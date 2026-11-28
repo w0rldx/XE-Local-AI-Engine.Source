@@ -140,7 +140,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
         }
 
         // Counted, the tool round adds its own 7; uncounted, the turn's reasoning is unknown rather than the last round's 255.
-        AssertEx.Equal(countable ? (int?)262 : null,AssertEx.NotNull(turn).ReasoningTokens);
+        AssertEx.Equal(countable ? (int?)262 : null, AssertEx.NotNull(turn).ReasoningTokens);
         AssertEx.Equal("okok", string.Concat(updates.Select(static update => update.Text)), "both answers arrive whole");
     }
 
@@ -398,10 +398,9 @@ public sealed class DeferredLlamaServerReasoningCountTests
         if (!streaming)
         {
             var reasoningField = reasoning is null ? string.Empty : ",\"reasoning_content\":\"" + reasoning + "\"";
-            return CapturingServer.Start(
-                "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"qwen3:8b\","
-                + "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"" + reasoningField + "},\"finish_reason\":\"stop\"}],"
-                + usage + "}",
+            return CapturingServer.Start("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"qwen3:8b\","
+                                         + "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"" + reasoningField + "},\"finish_reason\":\"stop\"}],"
+                                         + usage + "}",
                 "application/json");
         }
 
@@ -409,12 +408,11 @@ public sealed class DeferredLlamaServerReasoningCountTests
         var reasoningChunks = reasoning is null
             ? string.Empty
             : Chunk("{\"role\":\"assistant\",\"reasoning_content\":\"" + reasoning[..13] + "\"}") + Chunk("{\"reasoning_content\":\"" + reasoning[13..] + "\"}");
-        return CapturingServer.Start(
-            reasoningChunks
-            + Chunk("{\"content\":\"ok\"}")
-            + "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
-            + (withUsage ? "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"qwen3:8b\",\"choices\":[]," + usage + "}\n\n" : string.Empty)
-            + "data: [DONE]\n\n",
+        return CapturingServer.Start(reasoningChunks
+                                     + Chunk("{\"content\":\"ok\"}")
+                                     + "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                                     + (withUsage ? "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"qwen3:8b\",\"choices\":[]," + usage + "}\n\n" : string.Empty)
+                                     + "data: [DONE]\n\n",
             "text/event-stream");
 
         static string Chunk(string delta) =>

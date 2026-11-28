@@ -96,8 +96,7 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
 
             if (includeServingFiles && IsRootPickleWeight(file.FileName))
             {
-                throw new BaseCheckpointNotTrainableException(
-                    $"The repository ships the pickle weight file {file.FileName}, which a serving runtime is never handed.");
+                throw new BaseCheckpointNotTrainableException($"The repository ships the pickle weight file {file.FileName}, which a serving runtime is never handed.");
             }
 
             var role = ClassifyFile(file.FileName)

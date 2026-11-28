@@ -11,7 +11,6 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Dispatch;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
@@ -182,7 +181,10 @@ public sealed class ManagedTurnLeaseTests
         // The parent model asks for the tool, then answers from its (failed) result: MAF's tool loop turns the throw into a tool result.
         using var model = new ScriptedParentChatClient();
         using var parent = model.AsBuilder().UseFunctionInvocation().Build();
-        var answer = await parent.GetResponseAsync([new ChatMessage(ChatRole.User, "delegate this")], new ChatOptions { Tools = [spawn] }, token);
+        var answer = await parent.GetResponseAsync([new ChatMessage(ChatRole.User, "delegate this")], new ChatOptions
+        {
+            Tools = [spawn]
+        }, token);
         rig.ParentAnswer = answer.Text;
         yield return new AgentResponseUpdate(ChatRole.Assistant, answer.Text);
     }
@@ -257,7 +259,11 @@ public sealed class ManagedTurnLeaseTests
             // Under /tmp itself: sun_path holds 107 bytes.
             var socketRoot = new TempDirectory("xvr", root: "/tmp");
             var socket = Path.Combine(socketRoot.Path, "g.sock");
-            var gateway = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions { UnixSocketPath = socket, AllowUnlistedModels = true });
+            var gateway = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions
+            {
+                UnixSocketPath = socket,
+                AllowUnlistedModels = true
+            });
             var vllm = await VllmCoordinatorHarness.CreateAsync(socketPath: socket);
             return new Rig(socketRoot, gateway, vllm);
         }

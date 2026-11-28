@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
@@ -36,7 +37,7 @@ public sealed class VllmRuntimeServiceTests
         AssertEx.Equal(harness.Toolchain.PythonInstallDirectory, installed.PythonInstallDirectory);
         AssertEx.Equal("0.34.0", installed.VllmVersion);
         AssertEx.Equal("13.0", installed.TorchCudaVersion);
-        AssertEx.Equal(await XE_Local_AI_Engine.Providers.Abstractions.FileSha256.ComputeAsync(harness.Layout.ShippedLockfilePath, CancellationToken.None),
+        AssertEx.Equal(await FileSha256.ComputeAsync(harness.Layout.ShippedLockfilePath, CancellationToken.None),
             installed.LockfileSha256);
 
         // --frozen installs the lock as written; the env's lockfile metadata override is ignored under UV_NO_CONFIG.

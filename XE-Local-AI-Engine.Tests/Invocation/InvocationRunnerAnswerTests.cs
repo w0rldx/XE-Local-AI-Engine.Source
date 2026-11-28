@@ -264,18 +264,27 @@ public sealed class InvocationRunnerAnswerTests
             });
             yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("budget ran out")]);
             await Task.Yield();
-            foreach (var chunk in strayCloseTag ? new[] { "draft answer\n", "</think>", "\n\nHello there." } : ["Hello there."])
+            foreach (var chunk in strayCloseTag
+                         ? new[]
+                         {
+                             "draft answer\n",
+                             "</think>",
+                             "\n\nHello there."
+                         }
+                         : ["Hello there."])
             {
                 yield return new AgentResponseUpdate(ChatRole.Assistant, chunk);
                 await Task.Yield();
             }
 
-            yield return new AgentResponseUpdate(ChatRole.Assistant, [new UsageContent(new UsageDetails
-            {
-                InputTokenCount = 100,
-                OutputTokenCount = 300,
-                ReasoningTokenCount = 255
-            })])
+            yield return new AgentResponseUpdate(ChatRole.Assistant, [
+                new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 100,
+                    OutputTokenCount = 300,
+                    ReasoningTokenCount = 255
+                })
+            ])
             {
                 FinishReason = new ChatFinishReason("stop")
             };

@@ -52,7 +52,10 @@ public sealed partial class VllmModelStore
             var prepared = await PrepareDownloadAsync(entry, ct);
             if (prepared.Manifest is not { } manifest)
             {
-                return prepared.Refusal ?? new VllmActionResult { Outcome = VllmActionOutcome.Completed };
+                return prepared.Refusal ?? new VllmActionResult
+                {
+                    Outcome = VllmActionOutcome.Completed
+                };
             }
 
             // The in-flight entry owns the lock from here; the detached task releases it when the transfer ends.
@@ -60,7 +63,10 @@ public sealed partial class VllmModelStore
             modelLock = null;
             _inFlight[entry.Id] = download;
             download.Task = Task.Run(() => RunDownloadAsync(entry, manifest, prepared.Owner, download), CancellationToken.None);
-            return new VllmActionResult { Outcome = VllmActionOutcome.Started };
+            return new VllmActionResult
+            {
+                Outcome = VllmActionOutcome.Started
+            };
         }
         catch (Exception exception) when (exception is BaseCheckpointNotTrainableException or HuggingFaceDownloadException or VllmModelRefusedException)
         {
@@ -105,7 +111,10 @@ public sealed partial class VllmModelStore
 
         if (record?.State == VllmModelState.Deleting)
         {
-            return new PreparedDownload { Refusal = Refused(VllmActionOutcome.Busy, "This model is being deleted.") };
+            return new PreparedDownload
+            {
+                Refusal = Refused(VllmActionOutcome.Busy, "This model is being deleted.")
+            };
         }
 
         _layout.EnsureSafeTree(entry);
@@ -136,7 +145,10 @@ public sealed partial class VllmModelStore
         var manifest = await _checkpoints.ResolveAsync(entry.Repo, entry.Revision, includeServingFiles: true, ct);
         if (VllmModelArtifacts.ManifestRefusal(entry, manifest) is { } invalid)
         {
-            return new PreparedDownload { Refusal = Refused(VllmActionOutcome.Failed, invalid) };
+            return new PreparedDownload
+            {
+                Refusal = Refused(VllmActionOutcome.Failed, invalid)
+            };
         }
 
         // The downloader's own count: a shard interrupted mid-transfer sits in its .part, already on disk.
@@ -162,7 +174,11 @@ public sealed partial class VllmModelStore
                 OwnerToken = owner
             },
             ct);
-        return new PreparedDownload { Manifest = manifest, Owner = owner };
+        return new PreparedDownload
+        {
+            Manifest = manifest,
+            Owner = owner
+        };
     }
 
     private async Task RunDownloadAsync(VllmCatalogEntry entry, BaseCheckpointManifest manifest, string owner, InFlightDownload download)
@@ -190,7 +206,11 @@ public sealed partial class VllmModelStore
 
             // Configs and tokenizer first: a remote-code repo is refused before its weights are fetched.
             var small = manifest.Files.Where(static file => file.Role != BaseCheckpointFileRole.Weights).ToArray();
-            _ = await _checkpoints.DownloadAsync(manifest with { Files = small, TotalBytes = small.Sum(static file => file.SizeBytes) }, partial, progress, ct);
+            _ = await _checkpoints.DownloadAsync(manifest with
+            {
+                Files = small,
+                TotalBytes = small.Sum(static file => file.SizeBytes)
+            }, partial, progress, ct);
             await VllmModelArtifacts.RefuseRemoteCodeAsync(partial, small, ct);
             _ = await _checkpoints.DownloadAsync(manifest, partial, progress, ct);
 
@@ -242,7 +262,10 @@ public sealed partial class VllmModelStore
         {
             if (RecordOf(entry.Id) is { } record)
             {
-                await WriteRecordAsync(entry.Id, record with { LastFailure = failure }, CancellationToken.None);
+                await WriteRecordAsync(entry.Id, record with
+                {
+                    LastFailure = failure
+                }, CancellationToken.None);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

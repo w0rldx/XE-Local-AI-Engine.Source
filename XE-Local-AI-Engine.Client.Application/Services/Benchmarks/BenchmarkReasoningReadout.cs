@@ -35,5 +35,6 @@ public static class BenchmarkReasoningReadout
             : null;
 
     // shortcut: an untimed round (aborted or zero-update stream) beside one timed round still reads 1; upgrade to a runner-reported round count if that shows up.
-    private static bool IsSingleRound(int? toolCallCount, int? segmentCount) => toolCallCount is 0 && segmentCount is 1;
+    private static bool IsSingleRound(int? toolCallCount, int? segmentCount) =>
+        toolCallCount is 0 && segmentCount is 1;
 }

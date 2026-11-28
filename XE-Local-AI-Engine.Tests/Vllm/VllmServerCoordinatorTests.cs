@@ -66,7 +66,10 @@ public sealed class VllmServerCoordinatorTests
         var acquiring = harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None);
         await AssertEx.EventuallyAsync(() => harness.LoadAdmission.Waiting == 1, TestBudgets.Contended);
 
-        harness.Profile = harness.Profile with { AvailableVramBytes = 3 * VllmCoordinatorHarness.Gib };
+        harness.Profile = harness.Profile with
+        {
+            AvailableVramBytes = 3 * VllmCoordinatorHarness.Gib
+        };
         ticket.Dispose();
 
         var refused = await AssertEx.ThrowsAsync<VllmServerStartException>(() => acquiring);
@@ -86,9 +89,18 @@ public sealed class VllmServerCoordinatorTests
         await using var harness = await VllmCoordinatorHarness.CreateAsync();
         harness.Profile = reading switch
         {
-            "indeterminate" => harness.Profile with { GpuProbeIndeterminate = true },
-            "unknown free" => harness.Profile with { AvailableVramBytes = null },
-            _ => harness.Profile with { GpuVendor = GpuVendor.Amd }
+            "indeterminate" => harness.Profile with
+            {
+                GpuProbeIndeterminate = true
+            },
+            "unknown free" => harness.Profile with
+            {
+                AvailableVramBytes = null
+            },
+            _ => harness.Profile with
+            {
+                GpuVendor = GpuVendor.Amd
+            }
         };
 
         _ = await AssertEx.ThrowsAsync<VllmServerStartException>(() => harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
@@ -138,8 +150,7 @@ public sealed class VllmServerCoordinatorTests
     {
         VllmCoordinatorHarness? rig = null;
         Task<VllmServerLease>? joined = null;
-        await using var harness = await VllmCoordinatorHarness.CreateAsync(
-            beforeAbandonedStartCancel: () => joined ??= rig!.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
+        await using var harness = await VllmCoordinatorHarness.CreateAsync(beforeAbandonedStartCancel: () => joined ??= rig!.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
         rig = harness;
         harness.Supervisor.StartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var departing = new CancellationTokenSource();
@@ -173,7 +184,10 @@ public sealed class VllmServerCoordinatorTests
         await AssertReleasedAsync(harness);
         AssertEx.Equal("CUDA out of memory", harness.Coordinator.State.LastFailureTail);
 
-        harness.Supervisor.StartFailure = new VllmServerStartException("The vLLM server did not stop.") { Verified = false };
+        harness.Supervisor.StartFailure = new VllmServerStartException("The vLLM server did not stop.")
+        {
+            Verified = false
+        };
         _ = await AssertEx.ThrowsAsync<VllmServerStartException>(() => harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
 
         AssertEx.Equal(VllmServerPhase.StopUnverified, harness.Coordinator.State.Phase);

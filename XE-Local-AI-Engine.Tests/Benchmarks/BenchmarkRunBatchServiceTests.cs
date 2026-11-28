@@ -123,7 +123,12 @@ public sealed class BenchmarkRunBatchServiceTests
             ExpectedProjectVersion = 4,
             Items =
             [
-                .. new[] { 256, 4096, 1024 }.Select(static budget => new BenchmarkRunBatchItem
+                .. new[]
+                {
+                    256,
+                    4096,
+                    1024
+                }.Select(static budget => new BenchmarkRunBatchItem
                 {
                     ModelName = "model-a",
                     KvCacheType = null,

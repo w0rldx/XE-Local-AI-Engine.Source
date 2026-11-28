@@ -2,7 +2,6 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
@@ -180,8 +179,16 @@ public sealed class VllmManagedTransportTests
             var socketRoot = new TempDirectory("xvt", root: "/tmp");
             var firstPath = Path.Combine(socketRoot.Path, "a.sock");
             var secondPath = Path.Combine(socketRoot.Path, "b.sock");
-            var first = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions { UnixSocketPath = firstPath, AllowUnlistedModels = true });
-            var second = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions { UnixSocketPath = secondPath, AllowUnlistedModels = true });
+            var first = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions
+            {
+                UnixSocketPath = firstPath,
+                AllowUnlistedModels = true
+            });
+            var second = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions
+            {
+                UnixSocketPath = secondPath,
+                AllowUnlistedModels = true
+            });
             var vllm = await VllmCoordinatorHarness.CreateAsync(socketPath: firstPath);
             return new Rig(socketRoot, secondPath, first, second, vllm);
         }

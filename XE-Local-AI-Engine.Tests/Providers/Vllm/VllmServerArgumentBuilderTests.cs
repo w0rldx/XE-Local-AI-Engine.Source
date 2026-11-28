@@ -20,9 +20,9 @@ public sealed class VllmServerArgumentBuilderTests
             switches: VllmServerSwitches.DisableFlashInferAutotune), Socket);
 
         AssertEx.Equal("-I -m vllm.entrypoints.cli.main serve /models/vllm/org--repo/rev --uds " + Socket
-                       + " --served-model-name qwen3.5-9b-nvfp4 --max-model-len 16384 --max-num-seqs 4 --gpu-memory-utilization 0.42"
-                       + " --allowed-media-domains xe-media.invalid --reasoning-parser qwen3 --tool-call-parser qwen3_coder"
-                       + " --enable-auto-tool-choice --disable-flashinfer-autotune",
+                                                                                                 + " --served-model-name qwen3.5-9b-nvfp4 --max-model-len 16384 --max-num-seqs 4 --gpu-memory-utilization 0.42"
+                                                                                                 + " --allowed-media-domains xe-media.invalid --reasoning-parser qwen3 --tool-call-parser qwen3_coder"
+                                                                                                 + " --enable-auto-tool-choice --disable-flashinfer-autotune",
             string.Join(' ', arguments));
     }
 

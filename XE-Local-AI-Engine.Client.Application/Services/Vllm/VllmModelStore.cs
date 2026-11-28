@@ -321,8 +321,8 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
                 }
             }
             else if (record.State == VllmModelState.Downloading && (VllmModelLayout.RecordedPin(entry, record) ?? entry) is var pin
-                     && !await VllmModelLayout.IsMarkedByAsync(_layout.PartialDirectory(pin), record, ct)
-                     && (Directory.Exists(_layout.ModelDirectory(pin)) || Directory.Exists(_layout.PartialDirectory(pin))))
+                                                                && !await VllmModelLayout.IsMarkedByAsync(_layout.PartialDirectory(pin), record, ct)
+                                                                && (Directory.Exists(_layout.ModelDirectory(pin)) || Directory.Exists(_layout.PartialDirectory(pin))))
             {
                 // At the recorded pin, whatever a catalog upgrade put at the current one; its own marked staging keeps the record. A
                 // published tree or an unmarked staging drops it, the directory reported, never touched; with neither it may be offline.
@@ -401,14 +401,22 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
         if (modelLock is null)
         {
-            return RecordOf(entry.Id) is null ? new VllmActionResult { Outcome = VllmActionOutcome.Completed } : Refused(VllmActionOutcome.Failed, ModelsOffline);
+            return RecordOf(entry.Id) is null
+                ? new VllmActionResult
+                {
+                    Outcome = VllmActionOutcome.Completed
+                }
+                : Refused(VllmActionOutcome.Failed, ModelsOffline);
         }
 
         if (RecordOf(entry.Id) is not { } record)
         {
             return Directory.Exists(_layout.ModelDirectory(entry)) || Directory.Exists(_layout.PartialDirectory(entry))
                 ? Refused(VllmActionOutcome.Failed, $"The model's directory is not recorded by this node, so the engine does not delete it. {ForeignDirectoryRemedy}")
-                : new VllmActionResult { Outcome = VllmActionOutcome.Completed };
+                : new VllmActionResult
+                {
+                    Outcome = VllmActionOutcome.Completed
+                };
         }
 
         // Before Deleting is recorded and anything is forgotten. A superseded pin's files are the recorded revision's.
@@ -424,7 +432,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
         // A staging another record marked is not this record's to delete: the record goes, the staging stays reported.
         if (record.State == VllmModelState.Downloading && Directory.Exists(_layout.PartialDirectory(pin))
-            && !await VllmModelLayout.IsMarkedByAsync(_layout.PartialDirectory(pin), record, ct))
+                                                       && !await VllmModelLayout.IsMarkedByAsync(_layout.PartialDirectory(pin), record, ct))
         {
             await WriteRecordAsync(entry.Id, null, ct);
             return Refused(VllmActionOutcome.Failed, $"The model's staging directory is not this node's, so the engine does not delete it. {ForeignDirectoryRemedy}");
@@ -432,7 +440,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
         // A first pass would forget the model and then skip files that do not carry its token, reporting a delete that left the weights.
         if (record is { State: VllmModelState.Downloaded, OwnerToken: not null } && Directory.Exists(_layout.ModelDirectory(pin))
-            && !await VllmModelLayout.IsMarkedByAsync(_layout.ModelDirectory(pin), record, ct))
+                                                                                 && !await VllmModelLayout.IsMarkedByAsync(_layout.ModelDirectory(pin), record, ct))
         {
             return Refused(VllmActionOutcome.Failed,
                 $"The files at {_layout.RelativeToModels(_layout.ModelDirectory(pin))} do not carry this node's owner marker ({VllmModelLayout.OwnerMarkerFileName}), "
@@ -457,7 +465,10 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         // Only the transition into Deleting is a first pass: a retried pending delete may find another node's tree at the freed path.
         return await FinishDeleteAsync(entry, deleting, replay: record.State == VllmModelState.Deleting, ct) is { } failure
             ? Refused(VllmActionOutcome.Failed, failure)
-            : new VllmActionResult { Outcome = VllmActionOutcome.Completed };
+            : new VllmActionResult
+            {
+                Outcome = VllmActionOutcome.Completed
+            };
     }
 
     /// <summary>
@@ -502,7 +513,11 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
             PassedUtc = _time.GetUtcNow(),
             BudgetSupported = budgetSupported
         };
-        await WriteRecordAsync(record.Id, record with { Verification = verification, LastFailure = null }, ct);
+        await WriteRecordAsync(record.Id, record with
+        {
+            Verification = verification,
+            LastFailure = null
+        }, ct);
         await RefreshManagedAsync(ct);
     }
 
@@ -512,7 +527,11 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(failure);
         var record = DownloadedRecordOrThrow(modelId);
-        await WriteRecordAsync(record.Id, record with { Verification = null, LastFailure = failure }, ct);
+        await WriteRecordAsync(record.Id, record with
+        {
+            Verification = null,
+            LastFailure = failure
+        }, ct);
         await RefreshManagedAsync(ct);
     }
 
@@ -522,7 +541,10 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         var record = DownloadedRecordOrThrow(modelId);
-        await WriteRecordAsync(record.Id, record with { LastFailure = reason }, ct);
+        await WriteRecordAsync(record.Id, record with
+        {
+            LastFailure = reason
+        }, ct);
     }
 
     /// <summary>
@@ -574,14 +596,20 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         if (IsMissing(entry.Id))
         {
             var superseded = RecordOf(entry.Id) is { } record && VllmModelLayout.IsSuperseded(entry, record);
-            throw new VllmServerStartException(superseded ? SupersededOnDisk : FilesMissing) { Failure = VllmServerStartFailure.Busy };
+            throw new VllmServerStartException(superseded ? SupersededOnDisk : FilesMissing)
+            {
+                Failure = VllmServerStartFailure.Busy
+            };
         }
 
         if (VllmLaunchIdentity.UnsupportedReason(entry, report) is { } unsupported)
         {
             // A failed query proves nothing: retried like a busy GPU, so a verify keeps an earlier pass.
             throw report.GpuQueryFailed
-                ? new VllmServerStartException(unsupported) { Failure = VllmServerStartFailure.Busy }
+                ? new VllmServerStartException(unsupported)
+                {
+                    Failure = VllmServerStartFailure.Busy
+                }
                 : new InvalidOperationException(unsupported);
         }
 

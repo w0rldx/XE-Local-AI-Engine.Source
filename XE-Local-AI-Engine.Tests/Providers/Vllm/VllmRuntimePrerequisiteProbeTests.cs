@@ -2,7 +2,6 @@ namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using System.Runtime.InteropServices;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Python.Implementation;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
@@ -70,7 +69,11 @@ public sealed class VllmRuntimePrerequisiteProbeTests
         AssertEx.False(empty.Supported);
         AssertEx.False(empty.GpuQueryFailed, "An empty answer confirms no GPU.");
         AssertEx.Contains(Row(empty, VllmRuntimePrerequisiteKeys.NvidiaGpu).Detail, "No NVIDIA GPU");
-        foreach (var report in new[] { failed, malformed })
+        foreach (var report in new[]
+                 {
+                     failed,
+                     malformed
+                 })
         {
             AssertEx.True(report.GpuQueryFailed);
             AssertEx.True(report.Supported, "A failed query marked the node Unsupported.");

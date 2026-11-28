@@ -44,7 +44,11 @@ public sealed class VerifyVllmModelEndpoint : EndpointWithoutRequest<VllmStatusR
 
         var status = await _vllm.GetStatusAsync(ct);
         var result = status.State == VllmRuntimeState.Unsupported
-            ? new VllmActionResult { Outcome = VllmActionOutcome.Unsupported, Message = status.Reason }
+            ? new VllmActionResult
+            {
+                Outcome = VllmActionOutcome.Unsupported,
+                Message = status.Reason
+            }
             : await _loadTest.StartAsync(id!, ct);
         if (VllmBlockedEndpointSupport.BlockedOrNull(result) is { } blocked)
         {

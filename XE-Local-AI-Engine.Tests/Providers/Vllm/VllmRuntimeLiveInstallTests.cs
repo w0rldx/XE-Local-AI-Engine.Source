@@ -41,7 +41,8 @@ public sealed class VllmRuntimeLiveInstallTests
 
         var clock = Stopwatch.StartNew();
         var started = await service.InstallAsync(CancellationToken.None);
-        AssertEx.Equal(VllmRuntimeInstallOutcome.Started, started.Outcome, string.Join("; ", started.Prerequisites?.Items.Where(static item => !item.Satisfied).Select(static item => item.Detail) ?? []));
+        AssertEx.Equal(VllmRuntimeInstallOutcome.Started, started.Outcome,
+            string.Join("; ", started.Prerequisites?.Items.Where(static item => !item.Satisfied).Select(static item => item.Detail) ?? []));
         await service.DrainAsync(CancellationToken.None);
         clock.Stop();
 
@@ -51,7 +52,8 @@ public sealed class VllmRuntimeLiveInstallTests
         AssertEx.Equal("0.34.0", installed.VllmVersion);
         AssertEx.Equal("13.0", installed.TorchCudaVersion);
         AssertEx.Empty(status.Mismatches);
-        Console.WriteLine($"vllm-live-install: {clock.Elapsed.TotalSeconds:0} s, du {await DiskUsageAsync(layout.Root)}, vllm {installed.VllmVersion}, torch {installed.TorchVersion}, flashinfer {installed.FlashInferVersion}");
+        Console.WriteLine(
+            $"vllm-live-install: {clock.Elapsed.TotalSeconds:0} s, du {await DiskUsageAsync(layout.Root)}, vllm {installed.VllmVersion}, torch {installed.TorchVersion}, flashinfer {installed.FlashInferVersion}");
 
         AssertEx.Equal(VllmRuntimeRemoveOutcome.Removed, await service.RemoveAsync(CancellationToken.None));
         AssertEx.False(Directory.Exists(layout.Root));
@@ -61,7 +63,11 @@ public sealed class VllmRuntimeLiveInstallTests
     // du counts each hardlinked inode once; the venv shares most of its inodes with the uv cache.
     private static async Task<string> DiskUsageAsync(string path)
     {
-        var start = new ProcessStartInfo("du") { RedirectStandardOutput = true, UseShellExecute = false };
+        var start = new ProcessStartInfo("du")
+        {
+            RedirectStandardOutput = true,
+            UseShellExecute = false
+        };
         start.ArgumentList.Add("-sh");
         start.ArgumentList.Add(path);
         using var du = Process.Start(start) ?? throw new InvalidOperationException("du did not start.");

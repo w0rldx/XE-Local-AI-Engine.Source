@@ -12,6 +12,7 @@ public static partial class LocalApiRoutes
 
         /// <summary>A catalog model, addressed by its catalog id.</summary>
         public const string Model = "vllm/models/{id}";
+
         public const string ModelDownload = "vllm/models/{id}/download";
 
         /// <summary>Runs the per-node load test of a downloaded model; a pass offers it.</summary>

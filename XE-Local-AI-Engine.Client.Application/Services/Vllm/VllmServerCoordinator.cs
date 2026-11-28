@@ -457,8 +457,7 @@ public sealed class VllmServerCoordinator : IVllmModelServingStopper, IAsyncDisp
     private static ResourceFootprint Footprint(VllmServerStartRequest request, VllmCatalogEntry entry)
     {
         var utilization = VllmGpuMemoryUtilization.ComputeOrNull(request.GpuMemoryGiB, request.GpuMemoryTotalMiB)
-                          ?? throw Refusal(
-                              $"{entry.DisplayName} needs more than {VllmGpuMemoryUtilization.Maximum:P0} of this GPU's memory, so it cannot be served here.");
+                          ?? throw Refusal($"{entry.DisplayName} needs more than {VllmGpuMemoryUtilization.Maximum:P0} of this GPU's memory, so it cannot be served here.");
         return new ResourceFootprint((long)Math.Ceiling(utilization * request.GpuMemoryTotalMiB * Mib) + CudaContextBytes,
             (long)Math.Ceiling(entry.HostRamGiB * Gib));
     }

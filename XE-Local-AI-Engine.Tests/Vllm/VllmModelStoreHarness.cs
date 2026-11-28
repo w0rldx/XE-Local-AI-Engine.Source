@@ -10,7 +10,6 @@ using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
@@ -59,7 +58,11 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
         Switches = VllmServeSwitches.DisableFlashInferAutotune,
         Capabilities = VllmModelCapabilities.Tools | VllmModelCapabilities.Reasoning | VllmModelCapabilities.ThinkingSwitch
                        | VllmModelCapabilities.ThinkingBudgetCandidate,
-        Sampling = new ExternalProviderSamplingDefaults { Temperature = 0.7f, TopK = 20 }
+        Sampling = new ExternalProviderSamplingDefaults
+        {
+            Temperature = 0.7f,
+            TopK = 20
+        }
     };
 
     private readonly List<VllmModelStore> _stores = [];
@@ -212,7 +215,11 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
         IReadOnlyList<VllmCatalogEntry>? catalog = null,
         bool asHost = false)
     {
-        var options = new HuggingFaceOptions { ModelsDirectory = ModelsDirectory, DiskMarginBytes = 0 };
+        var options = new HuggingFaceOptions
+        {
+            ModelsDirectory = ModelsDirectory,
+            DiskMarginBytes = 0
+        };
         var data = Substitute.For<INodeDataDirectory>();
         data.Root.Returns(dataDirectory ?? DataDirectory);
         var checkpoints = new HuggingFaceBaseCheckpointStore(new HfHubClient(_hubHttp, options, NullLogger<HfHubClient>.Instance, TimeProvider.System),
@@ -294,7 +301,12 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
     {
         lock (_refreshes)
         {
-            _refreshes.Add(new Refresh { Offered = Store.Current.Count, FilesPresent = Directory.Exists(ModelDirectory), Forgot = forgot });
+            _refreshes.Add(new Refresh
+            {
+                Offered = Store.Current.Count,
+                FilesPresent = Directory.Exists(ModelDirectory),
+                Forgot = forgot
+            });
         }
     }
 
@@ -313,7 +325,10 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
         var revision = url.Split("/revision/") is [_, var rest] ? Uri.UnescapeDataString(rest.Split('?')[0]) : Revision;
         var detail = "{\"id\":\"" + Entry.Repo + "\",\"sha\":\"" + revision + "\",\"gated\":false,\"cardData\":{\"license\":\"apache-2.0\"},\"siblings\":["
                      + string.Join(',', siblings) + "]}";
-        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(detail) };
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(detail)
+        };
     }
 
     private HttpResponseMessage Serve(HttpRequestMessage request)
@@ -329,7 +344,10 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(bytes)
+        };
         response.Headers.TryAddWithoutValidation("X-Linked-Etag", $"\"{Sha256Of(bytes)}\"");
         return response;
     }

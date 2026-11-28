@@ -1139,7 +1139,14 @@ public sealed class ExternalProviderStoreTests : IDisposable
                     DisplayName = "Unsloth box",
                     BaseUrl = "http://127.0.0.1:18099/v1/",
                     Locality = ExternalProviderLocality.Local,
-                    Models = [new StoredExternalProviderModel { WireId = "qwen3", SupportsReasoning = true }]
+                    Models =
+                    [
+                        new StoredExternalProviderModel
+                        {
+                            WireId = "qwen3",
+                            SupportsReasoning = true
+                        }
+                    ]
                 }
             ]
         }, RawSerializerOptions)!;
@@ -1160,24 +1167,63 @@ public sealed class ExternalProviderStoreTests : IDisposable
     {
         using var store = CreateStore();
 
-        var saved = await SaveAsync(store, Request(models: [Model("qwen3") with { Sampling = new ExternalProviderSamplingDefaults() }]));
+        var saved = await SaveAsync(store, Request(models:
+        [
+            Model("qwen3") with
+            {
+                Sampling = new ExternalProviderSamplingDefaults()
+            }
+        ]));
 
         AssertEx.Null(saved.Config.Connections.Single().Models.Single().Sampling);
     }
 
     public static IEnumerable<Func<ExternalProviderModelSaveRequest>> RefusedThinkingDeclarations()
     {
-        yield return () => Model("qwen3") with { ThinkingSwitch = true };
-        yield return () => Model("qwen3") with { ThinkingBudget = true };
-        yield return () => ThinkingModel(sampling: null) with { ThinkingSwitch = false };
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { Temperature = 2.5f });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { Temperature = -0.1f });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { Temperature = float.NaN });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { TopP = 0f });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { TopP = 1.5f });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { TopK = 0 });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { PresencePenalty = -2.5f });
-        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { PresencePenalty = 2.5f });
+        yield return () => Model("qwen3") with
+        {
+            ThinkingSwitch = true
+        };
+        yield return () => Model("qwen3") with
+        {
+            ThinkingBudget = true
+        };
+        yield return () => ThinkingModel(sampling: null) with
+        {
+            ThinkingSwitch = false
+        };
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            Temperature = 2.5f
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            Temperature = -0.1f
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            Temperature = float.NaN
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            TopP = 0f
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            TopP = 1.5f
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            TopK = 0
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            PresencePenalty = -2.5f
+        });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults
+        {
+            PresencePenalty = 2.5f
+        });
     }
 
     [Test]

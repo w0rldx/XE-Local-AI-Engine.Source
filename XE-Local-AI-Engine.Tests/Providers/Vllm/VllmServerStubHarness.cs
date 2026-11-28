@@ -5,7 +5,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
@@ -101,8 +101,7 @@ internal sealed class VllmServerStubHarness : IAsyncDisposable
 
     public string ReceiptDirectory => Path.Combine(NodeDataRoot, "runtime", VllmServerSupervisor.ServerName);
 
-    public IReadOnlyList<string> ReceiptFiles =>
-        Directory.Exists(ReceiptDirectory) ? [.. Directory.EnumerateFiles(ReceiptDirectory, "*.json")] : [];
+    public IReadOnlyList<string> ReceiptFiles => Directory.Exists(ReceiptDirectory) ? [.. Directory.EnumerateFiles(ReceiptDirectory, "*.json")] : [];
 
     public static bool CanRun => File.Exists(SystemPython);
 
@@ -168,7 +167,7 @@ internal sealed class VllmServerStubHarness : IAsyncDisposable
         await Supervisor.DisposeAsync();
         foreach (var pid in LiveStubProcesses())
         {
-            _ = XE_Local_AI_Engine.Providers.Abstractions.LinuxKill.Send(pid, 9);
+            _ = LinuxKill.Send(pid, 9);
         }
 
         _root.Dispose();

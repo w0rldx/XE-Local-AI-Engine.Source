@@ -95,7 +95,13 @@ public sealed class VllmRuntimeLockTests
             RedirectStandardOutput = true,
             UseShellExecute = false
         };
-        foreach (var argument in new[] { "-s", lockPath, "-c", "echo locked; exec cat" })
+        foreach (var argument in new[]
+                 {
+                     "-s",
+                     lockPath,
+                     "-c",
+                     "echo locked; exec cat"
+                 })
         {
             start.ArgumentList.Add(argument);
         }
@@ -122,8 +128,17 @@ public sealed class VllmRuntimeLockTests
     /// <summary>A non-blocking <c>flock -n</c> from a child process: 0 when it got the lock, 1 when it is held against it.</summary>
     private static async Task<int> TryLockAsync(string lockPath, string mode)
     {
-        var start = new ProcessStartInfo("flock") { UseShellExecute = false };
-        foreach (var argument in new[] { "-n", mode, lockPath, "true" })
+        var start = new ProcessStartInfo("flock")
+        {
+            UseShellExecute = false
+        };
+        foreach (var argument in new[]
+                 {
+                     "-n",
+                     mode,
+                     lockPath,
+                     "true"
+                 })
         {
             start.ArgumentList.Add(argument);
         }

@@ -1,5 +1,7 @@
 namespace XE_Local_AI_Engine.Providers.Vllm.Implementation;
 
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -659,8 +661,8 @@ internal sealed class VllmRuntimeService : IVllmRuntimeService, IDisposable
             Compare(installed.LockfileSha256, shipped, "lockfile");
         }
 
-        Compare(installed.ProfileRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            VllmRuntimeLayout.ProfileRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Compare(installed.ProfileRevision.ToString(CultureInfo.InvariantCulture),
+            VllmRuntimeLayout.ProfileRevision.ToString(CultureInfo.InvariantCulture),
             "profileRevision");
         if (ManagedPythonPins.IsCurrentPlatformSupported)
         {
@@ -686,7 +688,7 @@ internal sealed class VllmRuntimeService : IVllmRuntimeService, IDisposable
             // Sync by contract: GetStatus() is synchronous, and this hashes a ~200 KB file once per process.
 #pragma warning disable MA0045 // Contract-forced: sync GetStatus() contract.
             using var stream = new FileStream(_layout.ShippedLockfilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
+            return Convert.ToHexStringLower(SHA256.HashData(stream));
 #pragma warning restore MA0045
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

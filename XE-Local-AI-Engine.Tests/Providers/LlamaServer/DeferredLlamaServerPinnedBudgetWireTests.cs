@@ -121,7 +121,8 @@ public sealed class DeferredLlamaServerPinnedBudgetWireTests
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("The factory test never runs the agent.");
 
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            null;
 
         public void Dispose()
         {
@@ -141,6 +142,7 @@ public sealed class DeferredLlamaServerPinnedBudgetWireTests
     {
         public static readonly EmptyServiceProvider Instance = new();
 
-        public object? GetService(Type serviceType) => null;
+        public object? GetService(Type serviceType) =>
+            null;
     }
 }

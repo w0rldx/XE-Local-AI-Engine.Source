@@ -126,8 +126,7 @@ public sealed class CapacityService : ICapacityService
         var freeRam = profile.AvailableRamBytes - reserved.RamBytes;
         if (footprint.RamBytes > freeRam)
         {
-            return FixedFootprintReservation.Refused(
-                $"Not enough free memory: {FormatGib(footprint.RamBytes)} is needed and {FormatGib(freeRam)} is free.");
+            return FixedFootprintReservation.Refused($"Not enough free memory: {FormatGib(footprint.RamBytes)} is needed and {FormatGib(freeRam)} is free.");
         }
 
         return new FixedFootprintReservation

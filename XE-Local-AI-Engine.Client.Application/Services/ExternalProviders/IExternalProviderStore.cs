@@ -74,14 +74,16 @@ public abstract record ExternalProviderLoadResult
     public sealed record Missing : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override StoredExternalProviderConfig AuthoritativeConfigOrNull() => new();
+        public override StoredExternalProviderConfig AuthoritativeConfigOrNull() =>
+            new();
     }
 
     /// <summary>The file was read and understood. Authoritative.</summary>
     public sealed record Loaded(StoredExternalProviderConfig Config) : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override StoredExternalProviderConfig AuthoritativeConfigOrNull() => Config;
+        public override StoredExternalProviderConfig AuthoritativeConfigOrNull() =>
+            Config;
     }
 
     /// <summary>
@@ -94,7 +96,8 @@ public abstract record ExternalProviderLoadResult
     public sealed record Unreadable(string Reason) : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override StoredExternalProviderConfig? AuthoritativeConfigOrNull() => null;
+        public override StoredExternalProviderConfig? AuthoritativeConfigOrNull() =>
+            null;
     }
 
     /// <summary>
@@ -105,7 +108,8 @@ public abstract record ExternalProviderLoadResult
     public sealed record UnsupportedSchema(int StoredVersion) : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override StoredExternalProviderConfig? AuthoritativeConfigOrNull() => null;
+        public override StoredExternalProviderConfig? AuthoritativeConfigOrNull() =>
+            null;
     }
 }
 

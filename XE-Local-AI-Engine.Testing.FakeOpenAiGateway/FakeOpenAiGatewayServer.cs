@@ -62,6 +62,7 @@ public sealed class FakeOpenAiGatewayServer : IAsyncDisposable
         {
             builder.WebHost.UseKestrel().UseUrls(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{state.Options.Port}"));
         }
+
         builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.TypeInfoResolverChain.Insert(index: 0, FakeOpenAiGatewayJsonContext.Default));
 
         var app = builder.Build();

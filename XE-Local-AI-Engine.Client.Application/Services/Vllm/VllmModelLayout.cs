@@ -63,7 +63,11 @@ internal sealed partial class VllmModelLayout
             throw new VllmModelRefusedException("A vLLM model path left the models directory.");
         }
 
-        if (new[] { Root, RepoDirectory(entry) }.FirstOrDefault(static directory => new DirectoryInfo(directory).LinkTarget is not null) is { } linked)
+        if (new[]
+            {
+                Root,
+                RepoDirectory(entry)
+            }.FirstOrDefault(static directory => new DirectoryInfo(directory).LinkTarget is not null) is { } linked)
         {
             throw LinkRefused(linked);
         }
@@ -160,7 +164,11 @@ internal sealed partial class VllmModelLayout
         }
 
         return RepoGrammar().IsMatch(record.Repo) && record.Revision.Length == 40 && !record.Revision.AsSpan().ContainsAnyExcept(LowerHexDigits)
-            ? entry with { Repo = record.Repo, Revision = record.Revision }
+            ? entry with
+            {
+                Repo = record.Repo,
+                Revision = record.Revision
+            }
             : null;
     }
 

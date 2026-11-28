@@ -11,12 +11,11 @@ using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Providers.Vllm;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Vllm.VllmModelStoreHarness;
+using static VllmModelStoreHarness;
 using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
@@ -34,7 +33,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task ADeleteReplay_AfterAnotherNodePublishedTheSameRevision_LeavesThatNodesTree()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         var record = harness.ReadRecord();
         record["state"] = "Deleting";
@@ -63,7 +62,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task AnUnrecordedDirectory_ThisNodeThenDownloads_LeavesTheWarningWithoutARestart()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         var otherData = Directory.CreateDirectory(Path.Combine(harness.Scratch, "other-data")).FullName;
         var other = await harness.RestartAsync(dataDirectory: otherData);
         await harness.DownloadToEndAsync(other);
@@ -85,7 +84,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task ARetriedTokenlessPendingDelete_AfterAnotherNodePublished_LeavesThatNodesTree()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         var otherData = Directory.CreateDirectory(Path.Combine(harness.Scratch, "other-data")).FullName;
         var other = await harness.RestartAsync(dataDirectory: otherData);
         await harness.DownloadToEndAsync(other);
@@ -119,7 +118,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Arguments("directory")]
     public async Task ARecordsPathWithoutAFullDocument_IsUnreadable_AndKeepsTheManagedDefault(string content)
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var node = new ManagedDefault();
@@ -159,7 +158,7 @@ public sealed class VllmModelStoreRecoveryTests
             Skip.Test("BLOCKED: a privileged process ignores the directory permissions this case removes, so nothing becomes unlistable.");
         }
 
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var node = new ManagedDefault();
@@ -200,7 +199,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Arguments("root missing")]
     public async Task AModelsRootWithoutItsFiles_KeepsTheRecordAsMissing_AndOffersTheModelAgainOnceTheFilesReturn(string form)
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var node = new ManagedDefault();
@@ -253,7 +252,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task Delete_OfAModelWhoseFilesAreMissing_DropsTheRecord_AndForgetsTheModel()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var root = harness.Store.Root;
@@ -280,8 +279,12 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task FilesReturningDuringAnotherDownload_AreReprojected_ByThatDownloadsRecordWrite()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
-        var other = Entry with { Id = "tiny-other", Revision = OtherRevision };
+        await using var harness = await CreateAsync();
+        var other = Entry with
+        {
+            Id = "tiny-other",
+            Revision = OtherRevision
+        };
         var store = await harness.RestartAsync(catalog: [Entry, other]);
         await harness.DownloadToEndAsync(store);
         await harness.VerifyAsync(store);
@@ -328,9 +331,12 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task ACatalogPinBump_SupersedesTheRecord_DeleteRemovesTheOldRevision_ThenTheNewPinDownloads()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
-        var store = await harness.RestartAsync(Entry with { Revision = OtherRevision });
+        var store = await harness.RestartAsync(Entry with
+        {
+            Revision = OtherRevision
+        });
         var state = store.GetStatus().Rows.Single().State.ToString();
 
         var early = await store.StartDownloadAsync(Entry.Id, CancellationToken.None);
@@ -354,9 +360,12 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task Start_OnASupersededRecord_IsRefusedWithTheOlderRevisionMessage()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
-        var store = await harness.RestartAsync(Entry with { Revision = OtherRevision });
+        var store = await harness.RestartAsync(Entry with
+        {
+            Revision = OtherRevision
+        });
 
         var start = await AssertEx.ThrowsAsync<VllmServerStartException>(() => store.CreateStartRequestAsync(Entry.Id, generation: 1, CancellationToken.None));
 
@@ -372,13 +381,16 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task ACatalogPinBump_KeepsAnInterruptedDownloadOfTheOldPin_WhileTheNewPinIsPublished()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         harness.SeedOwnedStaging();
         var newPin = Path.Combine(harness.RepoDirectory, OtherRevision);
         _ = Directory.CreateDirectory(newPin);
         await File.WriteAllTextAsync(Path.Combine(newPin, ".xe-owner"), "another-node");
 
-        var store = await harness.RestartAsync(Entry with { Revision = OtherRevision });
+        var store = await harness.RestartAsync(Entry with
+        {
+            Revision = OtherRevision
+        });
         var state = store.GetStatus().Rows.Single().State.ToString();
         var kept = harness.ReadRecords().Count;
         var deleted = await store.DeleteAsync(Entry.Id, CancellationToken.None);
@@ -395,7 +407,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task Delete_OfARecordNamingAForeignRevisionPath_IsRefused_BeforeItForgetsOrMarksDeleting()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         var record = harness.ReadRecord();
         record["revision"] = "../escape";
@@ -417,11 +429,14 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task ACatalogRepoRename_SupersedesTheRecord_AndNeverListsTheOwnedOldRepoAsUnrecorded()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         _ = Directory.CreateDirectory(Path.Combine(harness.RepoDirectory, "f00"));
 
-        var store = await harness.RestartAsync(Entry with { Repo = "org/renamed" });
+        var store = await harness.RestartAsync(Entry with
+        {
+            Repo = "org/renamed"
+        });
 
         AssertEx.Equal("Superseded", store.GetStatus().Rows.Single().State.ToString());
         AssertEx.Equal("vllm/org--tiny/f00", string.Join('|', store.GetStatus().UnrecordedDirectories));
@@ -434,7 +449,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task Delete_OfADownloadedTreeWithoutItsOwnerMarker_IsRefused_AndKeepsTheRecordAndTheRouting()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var node = new ManagedDefault();
@@ -469,13 +484,17 @@ public sealed class VllmModelStoreRecoveryTests
             Skip.Test("BLOCKED: a privileged process ignores the directory permissions this case removes, so nothing becomes unlistable.");
         }
 
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var node = new ManagedDefault();
         _ = await node.ReconcileAsync(harness.Store);
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
-        var sibling = Entry with { Id = "sibling-nvfp4", Repo = "org/sibling" };
+        var sibling = Entry with
+        {
+            Id = "sibling-nvfp4",
+            Repo = "org/sibling"
+        };
         var siblingRepo = Directory.CreateDirectory(Path.Combine(harness.Store.Root, "org--sibling")).FullName;
         VllmModelStore restarted;
         ExternalProviderReconciliationReport report;
@@ -504,12 +523,17 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task AGpuProbeThatSawNoGpuAtStartup_KeepsTheDefault_AndTheNextProbeOffersTheModelAgain()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var node = new ManagedDefault();
         _ = await node.ReconcileAsync(harness.Store);
-        harness.Runtime.Report = new VllmRuntimePrerequisiteReport { Supported = false, CanInstall = false, Items = [] };
+        harness.Runtime.Report = new VllmRuntimePrerequisiteReport
+        {
+            Supported = false,
+            CanInstall = false,
+            Items = []
+        };
 
         var restarted = await harness.RestartAsync();
         var report = await node.ReconcileAsync(restarted);
@@ -531,10 +555,16 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task AFailedGpuQuery_KeepsTheLastConfirmedGpu_AndAStatusPollRecoversOneThatFailedAtStartup()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var failed = new VllmRuntimePrerequisiteReport { Supported = false, CanInstall = false, Items = [], GpuQueryFailed = true };
+        var failed = new VllmRuntimePrerequisiteReport
+        {
+            Supported = false,
+            CanInstall = false,
+            Items = [],
+            GpuQueryFailed = true
+        };
         harness.Runtime.Report = failed;
 
         _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
@@ -556,7 +586,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task AModelLockWhileTheModelsRootIsMissing_CreatesNoRoot_AndARestartBeforeTheRemountKeepsTheRecords()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
@@ -594,7 +624,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task ADownloadWhileTheModelsRootIsMissing_IsRefusedOffline_AndARestartBeforeTheRemountKeepsTheRecords()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
@@ -635,7 +665,7 @@ public sealed class VllmModelStoreRecoveryTests
     [Test]
     public async Task RequestsDuringAReconcilePausedMidRecovery_WaitForIt_AndSeeTheFinalState()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         var record = harness.ReadRecord();
         record["state"] = "Deleting";
@@ -673,7 +703,10 @@ public sealed class VllmModelStoreRecoveryTests
 
         public ManagedDefault()
         {
-            _settings = new FakeNodeSettingsStore(new StoredNodeSettings { DefaultModelName = _modelId });
+            _settings = new FakeNodeSettingsStore(new StoredNodeSettings
+            {
+                DefaultModelName = _modelId
+            });
         }
 
         public async Task<ExternalProviderReconciliationReport> ReconcileAsync(VllmModelStore store)

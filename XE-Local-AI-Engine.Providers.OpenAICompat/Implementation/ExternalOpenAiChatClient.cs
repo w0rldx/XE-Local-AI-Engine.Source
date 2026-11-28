@@ -187,8 +187,8 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
 
         // Images go as data: URIs only (a DataContent); vLLM would fetch any other URI itself. Refused before a lease can start the server.
         if (messages.SelectMany(static message => message.Contents)
-            .OfType<UriContent>()
-            .Any(static content => !string.Equals(content.Uri.Scheme, "data", StringComparison.OrdinalIgnoreCase)))
+                    .OfType<UriContent>()
+                    .Any(static content => !string.Equals(content.Uri.Scheme, "data", StringComparison.OrdinalIgnoreCase)))
         {
             throw new ExternalProviderRequestRejectedException();
         }

@@ -10,13 +10,12 @@ using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Providers.Vllm;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Vllm.VllmModelStoreHarness;
+using static VllmModelStoreHarness;
 using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
@@ -31,7 +30,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Download_StagesHashesAndPublishes_AndTheModelIsOfferedOnlyOnceVerified()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
 
         await harness.DownloadToEndAsync();
 
@@ -60,7 +59,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Download_OfASameSizeCorruptStagedShard_IsCaughtByTheHash_AndTheNextDownloadRefetchesIt()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         harness.SeedOwnedStaging();
         var shard = harness.Payloads["model.safetensors"];
         var corrupt = shard.ToArray();
@@ -86,7 +85,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Download_AfterARestartMidTransfer_ResumesFromThePartialDirectory()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         harness.SeedOwnedStaging();
         await File.WriteAllBytesAsync(Path.Combine(harness.PartialDirectory, "model.safetensors"), harness.Payloads["model.safetensors"]);
 
@@ -107,7 +106,7 @@ public sealed class VllmModelStoreTests
     [Arguments("another revision")]
     public async Task Download_OverAnUnrecordedPartialDirectory_IsRefused_AndItsFilesSurvive(string owner)
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         _ = Directory.CreateDirectory(harness.PartialDirectory);
         var sentinel = Path.Combine(harness.PartialDirectory, "notes.txt");
         await File.WriteAllTextAsync(sentinel, "not the engine's");
@@ -136,7 +135,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task TwoNodesSharingTheModelsDirectory_NeverBothClaimOneDownload()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         var otherData = Directory.CreateDirectory(Path.Combine(harness.Scratch, "other-data")).FullName;
         var other = await harness.RestartAsync(dataDirectory: otherData);
         using var hub = new ManualResetEventSlim();
@@ -170,11 +169,11 @@ public sealed class VllmModelStoreTests
     public async Task AStagingMarkedByAnotherNodesRecord_IsNeitherKeptNorResumed()
     {
         // The remote-code refusal stops the first download after the configs: its staging stays, marked by its record.
-        await using var harness = await VllmModelStoreHarness.CreateAsync(config: """{"model_type":"tiny","auto_map":{"AutoModel":"modeling_tiny.TinyModel"}}""");
+        await using var harness = await CreateAsync(config: """{"model_type":"tiny","auto_map":{"AutoModel":"modeling_tiny.TinyModel"}}""");
         await harness.DownloadToEndAsync();
         AssertEx.True(File.Exists(Path.Combine(harness.PartialDirectory, "config.json")));
         var otherData = Directory.CreateDirectory(Path.Combine(harness.Scratch, "other-data")).FullName;
-        VllmModelStoreHarness.WriteRecordsTo(otherData, RecordJson("Downloading", ownerToken: "another-node"));
+        WriteRecordsTo(otherData, RecordJson("Downloading", ownerToken: "another-node"));
         var other = await harness.RestartAsync(dataDirectory: otherData);
         var requested = harness.Requested.Count;
 
@@ -191,7 +190,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Delete_OfADownloadingRecord_WhoseStagingAnotherRecordMarked_LeavesTheStaging()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         harness.SeedOwnedStaging();
         var store = await harness.RestartAsync();
         var marker = Path.Combine(harness.PartialDirectory, ".xe-owner");
@@ -208,7 +207,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Restart_AfterEachPublishBoundary_ReportsAnUnrecordedDirectory_AndKeepsAMissingOne()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
 
         // Crash after the rename, before the record: the published directory has a Downloading record and no staging.
@@ -239,7 +238,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Restart_WithADownloadingRecordWhoseStagingIsAbsent_KeepsItInterrupted()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         _ = Directory.CreateDirectory(harness.Store.Root);
         harness.WriteRecords(RecordJson("Downloading", ownerToken: "t0"));
 
@@ -255,7 +254,7 @@ public sealed class VllmModelStoreTests
     [Arguments("after-delete")]
     public async Task Restart_AfterEachDeleteBoundary_FinishesTheDelete_AndForgetsTheModel(string boundary)
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         var record = harness.ReadRecord();
         record["state"] = "Deleting";
@@ -290,7 +289,7 @@ public sealed class VllmModelStoreTests
     [Arguments("sibling")]
     public async Task Restart_WithADeleteRecordNamingAForeignDirectory_DeletesNothing(string form)
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         Directory.Delete(harness.ModelDirectory, recursive: true); // The source is already gone, as after a rename.
         var unrelated = form == "sibling"
@@ -320,7 +319,7 @@ public sealed class VllmModelStoreTests
     [Arguments("restarted")]
     public async Task Delete_OfADownloadedModel_LeavesAnUnownedSiblingStaging(string path)
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         _ = Directory.CreateDirectory(harness.PartialDirectory);
         var sentinel = Path.Combine(harness.PartialDirectory, "notes.txt");
@@ -351,7 +350,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task UnreadableRecordsFile_OffersNothing_DeletesNothing_AndRefusesMutations()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync(harness.Store);
         await File.WriteAllTextAsync(harness.RecordsPath, "{ not json");
@@ -373,17 +372,22 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task AnUnreadableRecordsFile_KeepsTheManagedDefault_ThroughItsRecovery()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var managedId = ManagedExternalTestData.ModelIdFor(Entry.Id);
-        var settings = new FakeNodeSettingsStore(new StoredNodeSettings { DefaultModelName = managedId });
+        var settings = new FakeNodeSettingsStore(new StoredNodeSettings
+        {
+            DefaultModelName = managedId
+        });
         var map = new InMemoryCoordinatedModelProviderMapStore();
         var leases = new ModelProviderMapLeaseCoordinator(new KeyedCompositeLockDomain());
         using var gate = new ExternalProviderReconciliationGate();
+
         Task<ExternalProviderReconciliationReport> ReconcileAsync(VllmModelStore store) =>
             new ExternalProviderReconciler(new FakeExternalProviderStore(), map, leases, Substitute.For<ILocalModelProviderResolver>(),
                 Substitute.For<ILocalChatClientCacheInvalidator>(), settings, NullLogger<ExternalProviderReconciler>.Instance, gate, store).ReconcileAsync();
+
         _ = await ReconcileAsync(harness.Store);
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
 
@@ -405,7 +409,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task UnrecordedDirectories_AreReported_AndNeverRemoved()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         var stranger = Directory.CreateDirectory(Path.Combine(harness.Store.Root, "someone--else", "abc")).FullName;
         var otherRevision = Directory.CreateDirectory(Path.Combine(harness.RepoDirectory, "f00")).FullName;
 
@@ -418,7 +422,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task SymbolicLinks_AreRefused_ForCreateReuseStartAndDelete()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         var outside = Directory.CreateDirectory(Path.Combine(harness.Scratch, "outside")).FullName;
         var outsideFile = Path.Combine(outside, "model.safetensors");
         await File.WriteAllBytesAsync(outsideFile, harness.Payloads["model.safetensors"]);
@@ -455,12 +459,15 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task AChangedLaunchSpecGpuOrLockfile_ResetsVerification()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync(harness.Store);
         AssertEx.Equal(1, harness.Store.Current.Count);
 
-        var respecced = await harness.RestartAsync(Entry with { MaxModelLen = 2048 });
+        var respecced = await harness.RestartAsync(Entry with
+        {
+            MaxModelLen = 2048
+        });
         AssertEx.Empty(respecced.Current, "A changed launch spec resets verification.");
         AssertEx.False(respecced.GetStatus().Rows.Single().Verified);
         AssertEx.Equal(1, (await harness.RestartAsync()).Current.Count, "The unchanged spec still matches.");
@@ -470,7 +477,13 @@ public sealed class VllmModelStoreTests
             Supported = true,
             CanInstall = true,
             Items = [],
-            Gpu = new VllmGpu { Uuid = "GPU-ffffffff-0000-0000-0000-000000000000", ComputeCapability = "12.0", MemoryTotalMiB = 32607, DriverVersion = "580.95.05" }
+            Gpu = new VllmGpu
+            {
+                Uuid = "GPU-ffffffff-0000-0000-0000-000000000000",
+                ComputeCapability = "12.0",
+                MemoryTotalMiB = 32607,
+                DriverVersion = "580.95.05"
+            }
         };
         _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
         AssertEx.Empty(harness.Store.Current, "Another GPU resets verification.");
@@ -481,7 +494,13 @@ public sealed class VllmModelStoreTests
             Supported = true,
             CanInstall = true,
             Items = [],
-            Gpu = new VllmGpu { Uuid = VllmRuntimeHarness.GpuUuid, ComputeCapability = "12.0", MemoryTotalMiB = 16303, DriverVersion = "580.95.05" }
+            Gpu = new VllmGpu
+            {
+                Uuid = VllmRuntimeHarness.GpuUuid,
+                ComputeCapability = "12.0",
+                MemoryTotalMiB = 16303,
+                DriverVersion = "580.95.05"
+            }
         };
         _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
         AssertEx.Empty(harness.Store.Current, "A launch that asks for another memory share resets verification.");
@@ -499,7 +518,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task AVerifiedModel_OnAGpuTooSmallForIt_IsUnoffered_AndAStoredConnectionStillResolves()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var stored = new StoredExternalProviderConnection
@@ -508,7 +527,13 @@ public sealed class VllmModelStoreTests
             DisplayName = "box-a",
             BaseUrl = "http://127.0.0.1:18099/v1/",
             Locality = ExternalProviderLocality.Local,
-            Models = [new StoredExternalProviderModel { WireId = "qwen3" }]
+            Models =
+            [
+                new StoredExternalProviderModel
+                {
+                    WireId = "qwen3"
+                }
+            ]
         };
         var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(stored), harness.Store);
         AssertEx.NotNull(await registry.FindRegistrationAsync(ManagedExternalTestData.ModelIdFor(Entry.Id), CancellationToken.None), "The verified model is offered first.");
@@ -518,7 +543,13 @@ public sealed class VllmModelStoreTests
             Supported = true,
             CanInstall = true,
             Items = [],
-            Gpu = new VllmGpu { Uuid = VllmRuntimeHarness.GpuUuid, ComputeCapability = "12.0", MemoryTotalMiB = 1000, DriverVersion = "580.95.05" }
+            Gpu = new VllmGpu
+            {
+                Uuid = VllmRuntimeHarness.GpuUuid,
+                ComputeCapability = "12.0",
+                MemoryTotalMiB = 1000,
+                DriverVersion = "580.95.05"
+            }
         };
         _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
         registry.Invalidate();
@@ -533,7 +564,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task AnotherHostsRuntimeUpdate_IsReadUnderTheUseLock_AndUnoffersTheModelVerifiedBeforeIt()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         AssertEx.Equal(1, harness.Store.Current.Count);
@@ -561,7 +592,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task RemoteCode_IsRefused_BeforeTheWeightsAreFetched()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync(config: """{"model_type":"tiny","auto_map":{"AutoModel":"modeling_tiny.TinyModel"}}""");
+        await using var harness = await CreateAsync(config: """{"model_type":"tiny","auto_map":{"AutoModel":"modeling_tiny.TinyModel"}}""");
 
         await harness.DownloadToEndAsync();
 
@@ -573,7 +604,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task PickleWeights_AreRefusedAtResolve()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync(extraFiles: new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        await using var harness = await CreateAsync(extraFiles: new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
             ["pytorch_model.bin"] = Encoding.UTF8.GetBytes("pickle")
         });
@@ -591,7 +622,7 @@ public sealed class VllmModelStoreTests
     {
         var stopper = Substitute.For<IVllmModelServingStopper>();
         stopper.TryStopServingAsync(Entry.Id, Arg.Any<CancellationToken>()).Returns(false, true);
-        await using var harness = await VllmModelStoreHarness.CreateAsync(stopper: stopper);
+        await using var harness = await CreateAsync(stopper: stopper);
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync(harness.Store);
 
@@ -613,7 +644,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Download_WithoutTheFreeDisk_IsRefusedBeforeAnyRecordOrTransfer()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync(freeBytes: 10);
+        await using var harness = await CreateAsync(freeBytes: 10);
 
         var result = await harness.Store.StartDownloadAsync(Entry.Id, CancellationToken.None);
 
@@ -627,7 +658,10 @@ public sealed class VllmModelStoreTests
     public async Task Download_ResumingAPartlyFetchedShard_NeedsFreeDiskOnlyForTheRest()
     {
         // Free space covers the remaining 400 kB (no margin in the harness), but not the whole 1 MB shard.
-        await using var harness = await VllmModelStoreHarness.CreateAsync(extraFiles: new Dictionary<string, byte[]> { ["model.safetensors"] = new byte[1_000_000] },
+        await using var harness = await CreateAsync(extraFiles: new Dictionary<string, byte[]>
+            {
+                ["model.safetensors"] = new byte[1_000_000]
+            },
             freeBytes: 500_000);
         harness.SeedOwnedStaging();
         await File.WriteAllBytesAsync(Path.Combine(harness.PartialDirectory, "model.safetensors.part"), new byte[600_000]);
@@ -641,7 +675,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task AHeldModelLock_RefusesDownloadAndDelete()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
 
         // A lock never creates the models root (only a download does), so this node has one, as after any download.
         _ = Directory.CreateDirectory(harness.Store.Root);
@@ -659,7 +693,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task StartCheck_RefusesFilesChangedSinceTheDownload()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
 
         var config = Path.Combine(harness.ModelDirectory, "config.json");
@@ -676,13 +710,19 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Download_OnAGpuBelowTheEntrysComputeCapability_IsUnsupported()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         harness.Runtime.Report = new VllmRuntimePrerequisiteReport
         {
             Supported = true,
             CanInstall = true,
             Items = [],
-            Gpu = new VllmGpu { Uuid = VllmRuntimeHarness.GpuUuid, ComputeCapability = "8.9", MemoryTotalMiB = 24564, DriverVersion = "580.95.05" }
+            Gpu = new VllmGpu
+            {
+                Uuid = VllmRuntimeHarness.GpuUuid,
+                ComputeCapability = "8.9",
+                MemoryTotalMiB = 24564,
+                DriverVersion = "580.95.05"
+            }
         };
 
         var result = await harness.Store.StartDownloadAsync(Entry.Id, CancellationToken.None);
@@ -695,7 +735,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task AVerification_AndAFailedOne_EachReprojectTheManagedModels_AfterTheRecordIsWritten()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
 
         await harness.VerifyAsync();
@@ -708,7 +748,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Delete_ForgetsExactlyThatModel_OnceTheDeletingRecordIsWritten_AndBeforeTheFilesGo()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
 
@@ -725,7 +765,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Delete_WhoseForgetFails_KeepsTheDeletingRecord_AndARepeatedDeleteFinishesIt()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         harness.ForgetFailure = new IOException("The node settings file is locked.");
@@ -751,7 +791,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task Restart_WithAPendingDeleteWhoseForgetFails_KeepsTheRecord_UntilARestartForgetsTheModel()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         var record = harness.ReadRecord();
         record["state"] = "Deleting";
@@ -772,7 +812,7 @@ public sealed class VllmModelStoreTests
     [Test]
     public async Task ARuntimeRemove_ReprojectsTheManagedModels()
     {
-        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
         var refreshed = harness.Refreshes.Count;

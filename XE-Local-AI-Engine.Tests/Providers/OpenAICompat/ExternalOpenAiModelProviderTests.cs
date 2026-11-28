@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 
 using System.Net;
+using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
@@ -226,7 +227,7 @@ public sealed class ExternalOpenAiModelProviderTests
             ProviderName = "external"
         });
 
-        _ = await client.GetResponseAsync([new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, "hi")], options: null, CancellationToken.None);
+        _ = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None);
 
         AssertEx.Equal(1, endpoint.Acquires);
         AssertEx.Equal(0, endpoint.Held);

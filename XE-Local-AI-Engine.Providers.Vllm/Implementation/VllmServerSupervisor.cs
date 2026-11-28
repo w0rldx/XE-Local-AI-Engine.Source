@@ -34,7 +34,10 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     private static readonly TimeSpan DrainBound = TimeSpan.FromSeconds(2);
 
     // The host is never resolved: the connect callback dials the generation's socket.
-    private static readonly Uri HealthUri = new UriBuilder(Uri.UriSchemeHttp, "localhost") { Path = "health" }.Uri;
+    private static readonly Uri HealthUri = new UriBuilder(Uri.UriSchemeHttp, "localhost")
+    {
+        Path = "health"
+    }.Uri;
 
     // Lowercase substrings of torch's OOM error and vLLM 0.34.0's memory-profiling refusals.
     private static readonly string[] GpuMemoryMarkers =

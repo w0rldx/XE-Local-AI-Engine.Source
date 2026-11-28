@@ -10,7 +10,10 @@ internal sealed class VllmModelRecordsFile
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
+        Converters =
+        {
+            new JsonStringEnumConverter()
+        }
     };
 
     public VllmModelRecordsFile(string path)
@@ -54,7 +57,10 @@ internal sealed class VllmModelRecordsFile
 
     public Task WriteAsync(IReadOnlyDictionary<string, VllmModelRecord> records, CancellationToken ct) =>
         SecureFilePermissions.WriteJsonAtomicAsync(Path,
-            new VllmModelRecordsDocument { Models = records.Values.OrderBy(static record => record.Id, StringComparer.Ordinal).ToArray() },
+            new VllmModelRecordsDocument
+            {
+                Models = records.Values.OrderBy(static record => record.Id, StringComparer.Ordinal).ToArray()
+            },
             JsonOptions,
             ct);
 }

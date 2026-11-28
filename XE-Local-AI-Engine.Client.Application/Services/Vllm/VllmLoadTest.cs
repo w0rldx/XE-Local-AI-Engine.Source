@@ -2,7 +2,6 @@ namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
@@ -110,7 +109,10 @@ public sealed class VllmLoadTest : IDisposable
                 _ = _inFlight.TryRemove(modelId, out _);
             }
         }, CancellationToken.None);
-        return new VllmActionResult { Outcome = VllmActionOutcome.Started };
+        return new VllmActionResult
+        {
+            Outcome = VllmActionOutcome.Started
+        };
     }
 
     /// <summary>Runs the load test to its end and records the outcome; the result's message is the failed step for a failure.</summary>
@@ -203,7 +205,10 @@ public sealed class VllmLoadTest : IDisposable
 
             await _models.RecordVerificationAsync(modelId, key, budgetSupported, ct);
             _logger.LogInformation("The vLLM load test of {ModelId} passed (budget supported: {BudgetSupported}).", modelId, budgetSupported);
-            return new VllmActionResult { Outcome = VllmActionOutcome.Completed };
+            return new VllmActionResult
+            {
+                Outcome = VllmActionOutcome.Completed
+            };
         }
     }
 
@@ -277,7 +282,13 @@ public sealed class VllmLoadTest : IDisposable
                         ["parameters"] = new JsonObject
                         {
                             ["type"] = "object",
-                            ["properties"] = new JsonObject { ["city"] = new JsonObject { ["type"] = "string" } },
+                            ["properties"] = new JsonObject
+                            {
+                                ["city"] = new JsonObject
+                                {
+                                    ["type"] = "string"
+                                }
+                            },
                             ["required"] = new JsonArray("city")
                         }
                     }
@@ -304,7 +315,10 @@ public sealed class VllmLoadTest : IDisposable
                         new JsonObject
                         {
                             ["type"] = "image_url",
-                            ["image_url"] = new JsonObject { ["url"] = "data:image/png;base64," + FixturePngBase64 }
+                            ["image_url"] = new JsonObject
+                            {
+                                ["url"] = "data:image/png;base64," + FixturePngBase64
+                            }
                         })
                 });
                 if (string.IsNullOrWhiteSpace(Content(await SendAsync(vision, ct))))
@@ -363,13 +377,20 @@ public sealed class VllmLoadTest : IDisposable
             };
             if (prompt is not null)
             {
-                request["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
+                request["messages"] = new JsonArray(new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = prompt
+                });
             }
 
             // Explicit either way: a thinking model would otherwise spend a short cap on reasoning and return no text.
             if (_entry.Capabilities.HasFlag(VllmModelCapabilities.ThinkingSwitch))
             {
-                request["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = thinking };
+                request["chat_template_kwargs"] = new JsonObject
+                {
+                    ["enable_thinking"] = thinking
+                };
             }
 
             return request;
@@ -398,7 +419,11 @@ public sealed class VllmLoadTest : IDisposable
 
         // vLLM 0.34 names the field "reasoning"; earlier builds used "reasoning_content".
         private static string? Reasoning(JsonNode? body) =>
-            new[] { "reasoning", "reasoning_content" }
+            new[]
+                {
+                    "reasoning",
+                    "reasoning_content"
+                }
                 .Select(name => Message(body)?[name])
                 .FirstOrDefault(static node => node?.GetValueKind() == JsonValueKind.String)
                 ?.GetValue<string>();

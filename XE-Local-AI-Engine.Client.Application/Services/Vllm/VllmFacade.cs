@@ -61,8 +61,14 @@ public sealed class VllmFacade
         var result = await _runtime.InstallAsync(ct);
         return result.Outcome switch
         {
-            VllmRuntimeInstallOutcome.Started => new VllmActionResult { Outcome = VllmActionOutcome.Started },
-            VllmRuntimeInstallOutcome.Repaired => new VllmActionResult { Outcome = VllmActionOutcome.Completed },
+            VllmRuntimeInstallOutcome.Started => new VllmActionResult
+            {
+                Outcome = VllmActionOutcome.Started
+            },
+            VllmRuntimeInstallOutcome.Repaired => new VllmActionResult
+            {
+                Outcome = VllmActionOutcome.Completed
+            },
             VllmRuntimeInstallOutcome.Unsupported => Refused(VllmActionOutcome.Unsupported, UnsupportedReason(result.Prerequisites)),
             VllmRuntimeInstallOutcome.InsufficientDisk => Refused(VllmActionOutcome.InsufficientDisk, FirstUnsatisfied(result.Prerequisites)),
             VllmRuntimeInstallOutcome.MissingPrerequisites => Refused(VllmActionOutcome.MissingPrerequisites, FirstUnsatisfied(result.Prerequisites)),
@@ -83,7 +89,10 @@ public sealed class VllmFacade
         {
             return await _runtime.RemoveAsync(ct) switch
             {
-                VllmRuntimeRemoveOutcome.Removed => new VllmActionResult { Outcome = VllmActionOutcome.Completed },
+                VllmRuntimeRemoveOutcome.Removed => new VllmActionResult
+                {
+                    Outcome = VllmActionOutcome.Completed
+                },
                 VllmRuntimeRemoveOutcome.AlreadyRunning => Refused(VllmActionOutcome.Busy, "A vLLM runtime install is running; cancel it first."),
                 _ => Refused(VllmActionOutcome.Busy, "A vLLM server or another install on this machine is using the runtime.")
             };
@@ -103,7 +112,10 @@ public sealed class VllmFacade
         }
 
         _ = _runtime.Cancel();
-        return new VllmActionResult { Outcome = VllmActionOutcome.Completed };
+        return new VllmActionResult
+        {
+            Outcome = VllmActionOutcome.Completed
+        };
     }
 
     internal static VllmRuntimeState Classify(VllmRuntimePrerequisiteReport report, VllmRuntimeStatus runtime)

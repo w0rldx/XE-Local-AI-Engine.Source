@@ -494,7 +494,10 @@ public sealed class ExternalOpenAiChatClientWireTests
     public async Task Send_ToAnEngineManagedConnection_HoldsARequestLeaseForTheSendOnly_AndInATurnUsesTheTurnsLease()
     {
         var recorder = new OpenAiWireRecorder();
-        var endpoint = new SpyManagedExternalEndpoint { Generation = 7 };
+        var endpoint = new SpyManagedExternalEndpoint
+        {
+            Generation = 7
+        };
         var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
         using var client = new ExternalOpenAiChatClient(registry, ManagedExternalTestData.ModelId, recorder.CreateHandler, endpoint);
 
@@ -536,7 +539,18 @@ public sealed class ExternalOpenAiChatClientWireTests
         AssertEx.Empty(recorder.Requests);
         AssertEx.Equal(0, endpoint.Acquires);
 
-        ChatMessage[] attached = [new(ChatRole.User, [new TextContent("what is this?"), new DataContent(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, "image/png")])];
+        ChatMessage[] attached =
+        [
+            new(ChatRole.User, [
+                new TextContent("what is this?"), new DataContent(new byte[]
+                {
+                    0x89,
+                    0x50,
+                    0x4E,
+                    0x47
+                }, "image/png")
+            ])
+        ];
         if (streaming)
         {
             _ = await client.GetStreamingResponseAsync(attached, options: null, CancellationToken.None).ToChatResponseAsync(CancellationToken.None);

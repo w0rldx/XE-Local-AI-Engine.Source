@@ -1593,7 +1593,10 @@ public sealed class CapacityServiceTests
     [Test]
     public async Task FixedFootprint_FitsLessThePendingReservations_AndRefusesWithTheNeededAndFreeBytes()
     {
-        var harness = new Harness { Profile = GpuProfileWithFreeVram(32 * Gb, 20 * Gb) };
+        var harness = new Harness
+        {
+            Profile = GpuProfileWithFreeVram(32 * Gb, 20 * Gb)
+        };
         var service = harness.Build();
         using var pending = harness.Ledger.Reserve(new ResourceFootprint(8 * Gb, 0));
 
@@ -1621,10 +1624,22 @@ public sealed class CapacityServiceTests
         {
             Profile = reading switch
             {
-                "indeterminate" => profile with { GpuProbeIndeterminate = true },
-                "unknown free" => profile with { AvailableVramBytes = null },
-                "not NVIDIA" => profile with { GpuVendor = GpuVendor.Amd },
-                _ => profile with { AvailableRamBytes = 1 * Gb }
+                "indeterminate" => profile with
+                {
+                    GpuProbeIndeterminate = true
+                },
+                "unknown free" => profile with
+                {
+                    AvailableVramBytes = null
+                },
+                "not NVIDIA" => profile with
+                {
+                    GpuVendor = GpuVendor.Amd
+                },
+                _ => profile with
+                {
+                    AvailableRamBytes = 1 * Gb
+                }
             }
         };
 

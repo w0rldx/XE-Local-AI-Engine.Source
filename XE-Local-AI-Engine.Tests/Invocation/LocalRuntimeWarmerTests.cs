@@ -13,8 +13,8 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -360,7 +360,10 @@ public sealed class LocalRuntimeWarmerTests
     public async Task PrepareLocalRuntimeAsync_WhenTheManagedLeaseFails_Rethrows_InsteadOfCapturingIt(bool busy)
     {
         Exception failure = busy ? new ManagedModelBusyException() : new InvalidOperationException("The vLLM server did not become ready.");
-        var endpoint = new SpyManagedExternalEndpoint { AcquireFailure = failure };
+        var endpoint = new SpyManagedExternalEndpoint
+        {
+            AcquireFailure = failure
+        };
         var warmer = CreateWarmer(CreateLlamaCppResolver(), trust: new FakeModelTrustResolver().Register(ManagedExternalTestData.Registration()),
             managedEndpoint: endpoint);
 

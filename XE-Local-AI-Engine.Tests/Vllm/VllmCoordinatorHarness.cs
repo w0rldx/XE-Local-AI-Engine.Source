@@ -9,7 +9,6 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
@@ -63,14 +62,23 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
         Gate = gate;
         Broker = broker;
         Catalog = catalog;
-        Supervisor = new FakeVllmServerSupervisor { SocketPath = socketPath ?? Path.Combine(scratch.Path, "no.sock") };
+        Supervisor = new FakeVllmServerSupervisor
+        {
+            SocketPath = socketPath ?? Path.Combine(scratch.Path, "no.sock")
+        };
         Runtime = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
         ModelsDirectory = Path.Combine(scratch.Path, "models");
         Profiler.GetProfileAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Profile));
 
         // The effective profile a llama CPU fallback leaves: no GPU at all. The fit check must never read it.
         Audit.GetEffectiveProfileAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>())
-             .Returns(_ => Task.FromResult(Profile with { GpuAccelAvailable = false, VramKnown = false, VramBytes = null, AvailableVramBytes = null }));
+             .Returns(_ => Task.FromResult(Profile with
+             {
+                 GpuAccelAvailable = false,
+                 VramKnown = false,
+                 VramBytes = null,
+                 AvailableVramBytes = null
+             }));
         Capacity = new CapacityService(Substitute.For<IActiveCloudChatClientFactory>(),
             Substitute.For<ILocalModelProviderResolver>(),
             Audit,
@@ -227,7 +235,11 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
     /// <summary>Every catalog model downloaded: real files, and a record whose sizes and mtimes match them.</summary>
     private async Task<VllmModelStore> SeedStoreAsync()
     {
-        var options = new HuggingFaceOptions { ModelsDirectory = ModelsDirectory, DiskMarginBytes = 0 };
+        var options = new HuggingFaceOptions
+        {
+            ModelsDirectory = ModelsDirectory,
+            DiskMarginBytes = 0
+        };
         var data = Directory.CreateDirectory(Path.Combine(_scratch.Path, "data")).FullName;
         var records = new Dictionary<string, VllmModelRecord>(StringComparer.Ordinal);
         foreach (var entry in Catalog)
@@ -246,7 +258,13 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
                 ArtifactDigest = "digest-" + entry.Id,
                 Files =
                 [
-                    new VllmModelFileRecord { Path = "config.json", SizeBytes = info.Length, LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks, Sha256 = "unused" }
+                    new VllmModelFileRecord
+                    {
+                        Path = "config.json",
+                        SizeBytes = info.Length,
+                        LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
+                        Sha256 = "unused"
+                    }
                 ]
             };
         }
@@ -373,7 +391,13 @@ internal sealed class FakeVllmServerSupervisor : IVllmServerSupervisor
             onExit = _exits[generation];
         }
 
-        onExit(new VllmServerExit { Generation = generation, Verified = verified, ExitCode = 137, StderrTail = "killed" });
+        onExit(new VllmServerExit
+        {
+            Generation = generation,
+            Verified = verified,
+            ExitCode = 137,
+            StderrTail = "killed"
+        });
     }
 }
 

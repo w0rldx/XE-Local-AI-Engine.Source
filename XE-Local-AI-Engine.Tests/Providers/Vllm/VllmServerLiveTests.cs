@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -9,7 +10,6 @@ using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
@@ -21,7 +21,7 @@ using OS = TUnit.Core.Enums.OS;
 ///     directory <c>XE_VLLM_LIVE_MODEL_DIR</c>, answers one chat over the socket, and stops with the group verified gone.
 /// </summary>
 /// <remarks><c>XE_VLLM_LIVE_ROOT</c> keeps the compile caches between runs; without it every run compiles cold.</remarks>
-[Category(TestCategories.ExternalInfra)]
+[TUnit.Core.Category(TestCategories.ExternalInfra)]
 [RunOn(OS.Linux)]
 [SupportedOSPlatform("linux")]
 public sealed class VllmServerLiveTests
@@ -121,7 +121,11 @@ public sealed class VllmServerLiveTests
         }
 
         var listeners = new List<IPEndPoint>();
-        foreach (var table in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
+        foreach (var table in new[]
+                 {
+                     "/proc/net/tcp",
+                     "/proc/net/tcp6"
+                 })
         {
             // Columns: sl local_address rem_address st ... inode (10th); st 0A is LISTEN; addresses are host-order 32-bit hex words.
             foreach (var fields in File.ReadLines(table).Skip(1).Select(static line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries)))
@@ -148,7 +152,11 @@ public sealed class VllmServerLiveTests
 
     private static async Task<GpuReading?> QueryGpuAsync()
     {
-        var start = new ProcessStartInfo("nvidia-smi") { RedirectStandardOutput = true, UseShellExecute = false };
+        var start = new ProcessStartInfo("nvidia-smi")
+        {
+            RedirectStandardOutput = true,
+            UseShellExecute = false
+        };
         start.ArgumentList.Add("--query-gpu=uuid,memory.total,memory.used");
         start.ArgumentList.Add("--format=csv,noheader,nounits");
         try
@@ -174,7 +182,7 @@ public sealed class VllmServerLiveTests
                 UsedMiB = long.Parse(fields[2], CultureInfo.InvariantCulture)
             };
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Win32Exception)
         {
             return null;
         }

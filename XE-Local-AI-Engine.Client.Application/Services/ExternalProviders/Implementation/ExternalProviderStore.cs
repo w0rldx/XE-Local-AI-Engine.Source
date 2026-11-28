@@ -424,8 +424,7 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
 
             if (model.SupportsReasoning != true && (model.ThinkingSwitch == true || model.ThinkingBudget == true))
             {
-                throw new ExternalProviderValidationException(
-                    $"The external model '{wireId}' declares a thinking switch or budget but not reasoning support. Enable reasoning, or remove them.");
+                throw new ExternalProviderValidationException($"The external model '{wireId}' declares a thinking switch or budget but not reasoning support. Enable reasoning, or remove them.");
             }
 
             // Refused rather than stored inert: the budget is sent only while the switch has turned thinking on.

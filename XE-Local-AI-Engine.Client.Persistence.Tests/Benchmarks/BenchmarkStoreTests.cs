@@ -1512,7 +1512,12 @@ public sealed class BenchmarkStoreTests : IDisposable
         var exported = (await store.ListAllRunsAsync(project.Id)).Items.Single(item => item.Id == run.Id);
         var cell = (await store.ListCellsAsync(project.Id)).Cells.Single();
 
-        foreach (var read in new[] { detail, paged, exported })
+        foreach (var read in new[]
+                 {
+                     detail,
+                     paged,
+                     exported
+                 })
         {
             AssertEx.Equal<int?>(256, read.ReasoningBudgetTokens, "every run read carries the frozen budget flat");
             AssertEx.Equal<int?>(255, read.ReasoningTokens);

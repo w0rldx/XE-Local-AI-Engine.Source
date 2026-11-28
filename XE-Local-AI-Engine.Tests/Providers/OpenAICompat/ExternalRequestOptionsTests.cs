@@ -90,7 +90,10 @@ public sealed class ExternalRequestOptionsTests
     {
         // A caller outside the agent factories sends no think value: it must not inherit a template that thinks by default.
         using var withoutOptions = await SendAsync(SwitchModel(), options: null);
-        using var withoutThink = await SendAsync(SwitchModel(), new ChatOptions { MaxOutputTokens = MaxOutputTokens });
+        using var withoutThink = await SendAsync(SwitchModel(), new ChatOptions
+        {
+            MaxOutputTokens = MaxOutputTokens
+        });
 
         AssertEx.False(EnableThinking(withoutOptions));
         AssertEx.False(EnableThinking(withoutThink));
@@ -132,7 +135,10 @@ public sealed class ExternalRequestOptionsTests
     [Test]
     public async Task SwitchModel_WithoutADeclaredBudget_SendsTheSwitchOnly()
     {
-        using var body = await SendAsync(SwitchModel() with { ThinkingBudget = false }, TurnOptions("high"));
+        using var body = await SendAsync(SwitchModel() with
+        {
+            ThinkingBudget = false
+        }, TurnOptions("high"));
 
         AssertEx.True(EnableThinking(body));
         AssertEx.False(body.RootElement.TryGetProperty("thinking_token_budget", out _));
@@ -144,7 +150,10 @@ public sealed class ExternalRequestOptionsTests
         var model = SwitchModel() with
         {
             ApiSurface = ExternalProviderApiSurface.Responses,
-            Sampling = new ExternalProviderSamplingDefaults { TopK = 20 }
+            Sampling = new ExternalProviderSamplingDefaults
+            {
+                TopK = 20
+            }
         };
 
         using var body = await SendAsync(model, TurnOptions("high"), ExternalProviderApiSurface.Responses);
@@ -166,7 +175,10 @@ public sealed class ExternalRequestOptionsTests
         options.AdditionalProperties!["num_ctx"] = 16384;
         List<ChatMessage> history = [new(ChatRole.User, "hi")];
 
-        using (ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { ReservedOutputTokenFloor = 0 }))
+        using (ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions
+               {
+                   ReservedOutputTokenFloor = 0
+               }))
         {
             _ = await sut.GetResponseAsync(history, options);
             // The second round carries a long tool result, which leaves less room for thinking.
@@ -218,7 +230,13 @@ public sealed class ExternalRequestOptionsTests
         var priorFactory = prior.RawRepresentationFactory;
         var propertyCount = prior.AdditionalProperties!.Count;
 
-        using var body = await SendAsync(SwitchModel() with { Sampling = new ExternalProviderSamplingDefaults { Temperature = 0.6f } }, prior);
+        using var body = await SendAsync(SwitchModel() with
+        {
+            Sampling = new ExternalProviderSamplingDefaults
+            {
+                Temperature = 0.6f
+            }
+        }, prior);
 
         AssertEx.Equal(0.05f, body.RootElement.GetProperty("min_p").GetSingle());
         AssertEx.True(EnableThinking(body));

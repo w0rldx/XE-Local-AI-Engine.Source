@@ -36,6 +36,7 @@ public sealed class VllmStatusResponse
 {
     /// <summary>A <c>VllmRuntimeState</c> name.</summary>
     public required string State { get; init; }
+
     public string? Reason { get; init; }
     public required string DiskFootprint { get; init; }
     public required bool Supported { get; init; }
@@ -45,6 +46,7 @@ public sealed class VllmStatusResponse
 
     /// <summary>A <c>VllmRuntimePhase</c> name.</summary>
     public required string Phase { get; init; }
+
     public required bool IsRunning { get; init; }
     public required IReadOnlyList<string> LogLines { get; init; }
     public string? SanitizedError { get; init; }
@@ -52,6 +54,7 @@ public sealed class VllmStatusResponse
 
     /// <summary>The identity fields that differ from this build; a differing lockfile is named <c>lockfile</c>.</summary>
     public required IReadOnlyList<string> Mismatches { get; init; }
+
     public DateTimeOffset? StartedAtUtc { get; init; }
     public DateTimeOffset? CompletedAtUtc { get; init; }
 
@@ -79,10 +82,12 @@ public sealed class VllmServerResponse
 
     /// <summary>The catalog id it starts or serves.</summary>
     public string? ModelId { get; init; }
+
     public required int Leases { get; init; }
 
     /// <summary>When the current server began starting.</summary>
     public DateTimeOffset? StartedAtUtc { get; init; }
+
     public string? LastFailure { get; init; }
 
     /// <summary>The sanitized output tail of the last failure.</summary>
@@ -102,6 +107,7 @@ public sealed class VllmModelResponse
 
     /// <summary>The lowest CUDA compute capability the weights run on, <c>major.minor</c>.</summary>
     public required string MinComputeCapability { get; init; }
+
     public required int MaxModelLen { get; init; }
     public required bool SupportsTools { get; init; }
     public required bool SupportsVision { get; init; }
@@ -115,6 +121,7 @@ public sealed class VllmModelResponse
 
     /// <summary>True while its load test runs.</summary>
     public required bool Verifying { get; init; }
+
     public required bool BudgetSupported { get; init; }
     public DateTimeOffset? VerifiedAtUtc { get; init; }
     public string? LastFailure { get; init; }

@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Persistence.Tests;
 
 using System.Globalization;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using XE_Local_AI_Engine.Client.Persistence.Tests.Testing;
 
 /// <summary>
@@ -36,7 +37,12 @@ public sealed class AddBenchmarkRunReasoningBudgetMigrationTests
         AssertEx.Equal<long?>(2048, await ColumnAsync(probe, PinnedRunId, "reasoning_budget_tokens"));
         AssertEx.Null(await ColumnAsync(probe, UnpinnedRunId, "reasoning_budget_tokens"));
         AssertEx.Null(await ColumnAsync(probe, LegacyRunId, "reasoning_budget_tokens"));
-        foreach (var runId in new[] { PinnedRunId, UnpinnedRunId, LegacyRunId })
+        foreach (var runId in new[]
+                 {
+                     PinnedRunId,
+                     UnpinnedRunId,
+                     LegacyRunId
+                 })
         {
             AssertEx.Null(await ColumnAsync(probe, runId, "reasoning_tokens"), "no run was measured before the column existed");
             AssertEx.Null(await ColumnAsync(probe, runId, "applied_reasoning_budget_tokens"));
@@ -45,7 +51,7 @@ public sealed class AddBenchmarkRunReasoningBudgetMigrationTests
         var check = Convert.ToString(await probe.ScalarAsync("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'benchmark_runs';"),
             CultureInfo.InvariantCulture);
         AssertEx.True(AssertEx.NotNull(check).Contains("CK_benchmark_runs_reasoning_budget_tokens", StringComparison.Ordinal), "the CHECK is part of the rebuilt table");
-        _ = await AssertEx.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
+        _ = await AssertEx.ThrowsAsync<SqliteException>(() =>
             probe.ExecuteAsync("UPDATE benchmark_runs SET reasoning_budget_tokens = 0 WHERE id = $id;",
                 command => command.Parameters.AddWithValue("$id", PinnedRunId)));
     }
@@ -100,7 +106,7 @@ public sealed class AddBenchmarkRunReasoningBudgetMigrationTests
                 command => command.Parameters.AddWithValue("$id", PinnedRunId));
         }
 
-        var refusal = await AssertEx.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => probe.MigrateToAsync(PreviousMigrationId));
+        var refusal = await AssertEx.ThrowsAsync<SqliteException>(() => probe.MigrateToAsync(PreviousMigrationId));
         AssertEx.True(refusal.Message.Contains("Cannot roll back AddBenchmarkRunReasoningBudget", StringComparison.Ordinal), refusal.Message);
 
         // Still at the migration, so re-upgrading is a no-op and no backfill can relabel a run.

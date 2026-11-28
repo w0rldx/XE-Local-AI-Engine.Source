@@ -288,17 +288,17 @@ public sealed class BenchmarkEndpointTests
     {
         await using var context = CreateContext();
         var run = Run(BenchmarkPrimaryStatus.Succeeded,
-                      throughput: new BenchmarkRunThroughput
-                      {
-                          GenerationTokens = 556,
-                          SegmentCount = 1
-                      }) with
-                  {
-                      ToolCallCount = 0,
-                      ReasoningBudgetTokens = populated ? 256 : null,
-                      ReasoningTokens = populated ? 255 : null,
-                      AppliedReasoningBudgetTokens = populated ? 256 : null
-                  };
+                throughput: new BenchmarkRunThroughput
+                {
+                    GenerationTokens = 556,
+                    SegmentCount = 1
+                }) with
+            {
+                ToolCallCount = 0,
+                ReasoningBudgetTokens = populated ? 256 : null,
+                ReasoningTokens = populated ? 255 : null,
+                AppliedReasoningBudgetTokens = populated ? 256 : null
+            };
         context.Stores.Runs.GetRunAsync(RunId, Arg.Any<CancellationToken>()).Returns(run);
         context.Stores.Projects.GetProjectAsync(ProjectId, Arg.Any<CancellationToken>()).Returns(Project(isFrozen: true));
         context.Stores.Runs.ListRunsAsync(ProjectId, 0, 50, null, true, Arg.Any<CancellationToken>())
@@ -327,7 +327,11 @@ public sealed class BenchmarkEndpointTests
         AssertEx.Equal(HttpStatusCode.OK, listResponse.StatusCode, listBody);
         using var detail = JsonDocument.Parse(detailBody);
         using var list = JsonDocument.Parse(listBody);
-        foreach (var read in new[] { detail.RootElement, list.RootElement.GetProperty("items")[0] })
+        foreach (var read in new[]
+                 {
+                     detail.RootElement,
+                     list.RootElement.GetProperty("items")[0]
+                 })
         {
             AssertEx.Equal(1, read.EnumerateObject().Count(static property => property.Name == "reasoningBudgetTokens"), "declared once, inherited by the detail");
             if (populated)
@@ -340,7 +344,14 @@ public sealed class BenchmarkEndpointTests
             }
             else
             {
-                foreach (var name in new[] { "reasoningBudgetTokens", "reasoningTokens", "appliedReasoningBudgetTokens", "reasoningAtBudget", "nonReasoningOutputTokens" })
+                foreach (var name in new[]
+                         {
+                             "reasoningBudgetTokens",
+                             "reasoningTokens",
+                             "appliedReasoningBudgetTokens",
+                             "reasoningAtBudget",
+                             "nonReasoningOutputTokens"
+                         })
                 {
                     AssertEx.Equal(JsonValueKind.Null, read.GetProperty(name).ValueKind, name + " is unknown on a historical run");
                 }
@@ -578,7 +589,12 @@ public sealed class BenchmarkEndpointTests
                 expectedProjectVersion = 4,
                 repeatCount = 2,
                 warmup = true,
-                items = new[] { 256, 127, 1024 }.Select(static budget => new
+                items = new[]
+                {
+                    256,
+                    127,
+                    1024
+                }.Select(static budget => new
                 {
                     modelName = "model-a",
                     reasoningBudgetTokens = budget
@@ -599,9 +615,9 @@ public sealed class BenchmarkEndpointTests
         AssertEx.Contains(rejected.GetProperty("message").GetString() ?? string.Empty, "from 128 to 131072");
         AssertEx.Equal(expected: 10L, document.RootElement.GetProperty("projectVersion").GetInt64(), "two items of three runs each; the refused one consumes no version");
         _ = context.RunFreeze.Received(1).StartAsync(Arg.Is<BenchmarkRunStartRequest>(start => start.ReasoningBudgetTokens == 1024
-                                                                                                && start.ExpectedProjectVersion == 7
-                                                                                                && start.RepeatCount == 2
-                                                                                                && start.Warmup),
+                                                                                               && start.ExpectedProjectVersion == 7
+                                                                                               && start.RepeatCount == 2
+                                                                                               && start.Warmup),
             Arg.Any<BenchmarkFreezeScope?>(),
             Arg.Any<CancellationToken>());
     }

@@ -70,7 +70,8 @@ public sealed partial class InvocationRunner
         // Reasoning arrived after the last usage, so its round's count has not been reported; a turn ending now has no measured reasoning total.
         public bool ReasoningCountPending { get; private set; }
 
-        public void MarkReasoningCountPending() => ReasoningCountPending = true;
+        public void MarkReasoningCountPending() =>
+            ReasoningCountPending = true;
 
         /// <summary>
         ///     Called before every terminal report: a Stop or failure before the last reasoning round's count leaves the earlier

@@ -389,12 +389,26 @@ public sealed class InvocationRunnerTests
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("call the tool")]);
-            yield return new AgentResponseUpdate(ChatRole.Assistant, [new UsageContent(new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 300, ReasoningTokenCount = 40 })]);
+            yield return new AgentResponseUpdate(ChatRole.Assistant, [
+                new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 1_000,
+                    OutputTokenCount = 300,
+                    ReasoningTokenCount = 40
+                })
+            ]);
             await Task.Yield();
             yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("read the result")]);
             if (laterRoundCounted)
             {
-                yield return new AgentResponseUpdate(ChatRole.Assistant, [new UsageContent(new UsageDetails { InputTokenCount = 2_000, OutputTokenCount = 200, ReasoningTokenCount = 60 })]);
+                yield return new AgentResponseUpdate(ChatRole.Assistant, [
+                    new UsageContent(new UsageDetails
+                    {
+                        InputTokenCount = 2_000,
+                        OutputTokenCount = 200,
+                        ReasoningTokenCount = 60
+                    })
+                ]);
             }
 
             if (providerFails)
@@ -431,12 +445,26 @@ public sealed class InvocationRunnerTests
         static async IAsyncEnumerable<AgentResponseUpdate> Rounds(bool laterRoundReportsReasoning)
         {
             yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("call the tool")]);
-            yield return new AgentResponseUpdate(ChatRole.Assistant, [new UsageContent(new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 300, ReasoningTokenCount = 40 })]);
+            yield return new AgentResponseUpdate(ChatRole.Assistant, [
+                new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 1_000,
+                    OutputTokenCount = 300,
+                    ReasoningTokenCount = 40
+                })
+            ]);
             await Task.Yield();
             yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("read the result")]);
             yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextContent("done")]);
             yield return new AgentResponseUpdate(ChatRole.Assistant,
-                [new UsageContent(new UsageDetails { InputTokenCount = 2_000, OutputTokenCount = 200, ReasoningTokenCount = laterRoundReportsReasoning ? 60 : null })]);
+            [
+                new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 2_000,
+                    OutputTokenCount = 200,
+                    ReasoningTokenCount = laterRoundReportsReasoning ? 60 : null
+                })
+            ]);
         }
     }
 

@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
@@ -72,7 +71,14 @@ public sealed class VllmLoadTestTests
     {
         await using var rig = await Rig.CreateAsync(VllmModelCapabilities.Tools);
         rig.Gateway.State.ChatResponder = static (turn, _) => Task.FromResult(turn.OfferedToolNames.Contains("get_weather")
-            ? new FakeOpenAiGatewayScript { ToolCall = new FakeOpenAiGatewayToolCall { Name = "get_weather", Arguments = """{"city":"Paris"}""" } }
+            ? new FakeOpenAiGatewayScript
+            {
+                ToolCall = new FakeOpenAiGatewayToolCall
+                {
+                    Name = "get_weather",
+                    Arguments = """{"city":"Paris"}"""
+                }
+            }
             : null);
 
         var result = await rig.LoadTest.RunAsync(rig.Entry.Id, CancellationToken.None);
@@ -136,7 +142,10 @@ public sealed class VllmLoadTestTests
     public async Task AnUnansweredBudgetProbe_KeepsTheRequiredPass_WithTheBudgetUnproven(FakeOpenAiGatewayFailure budgetFailure)
     {
         await using var rig = await Rig.CreateAsync(VllmModelCapabilities.Reasoning | VllmModelCapabilities.ThinkingSwitch | VllmModelCapabilities.ThinkingBudgetCandidate);
-        using var loadTest = new VllmLoadTest(rig.Vllm.Coordinator, rig.Vllm.Store, NullLogger<VllmLoadTest>.Instance) { RequestTimeout = TimeSpan.FromSeconds(5) };
+        using var loadTest = new VllmLoadTest(rig.Vllm.Coordinator, rig.Vllm.Store, NullLogger<VllmLoadTest>.Instance)
+        {
+            RequestTimeout = TimeSpan.FromSeconds(5)
+        };
         rig.Gateway.State.EnqueueRawResponse(200, Chat);
         rig.Gateway.State.EnqueueRawResponse(200, NoReasoning);
         rig.Gateway.State.EnqueueRawResponse(200, Reasoned);
@@ -225,7 +234,15 @@ public sealed class VllmLoadTestTests
         {
             Supported = true,
             CanInstall = false,
-            Items = [new SourceBuildPrerequisiteRow { Key = VllmRuntimePrerequisiteKeys.NvidiaGpu, Satisfied = false, Detail = "nvidia-smi could not be read." }],
+            Items =
+            [
+                new SourceBuildPrerequisiteRow
+                {
+                    Key = VllmRuntimePrerequisiteKeys.NvidiaGpu,
+                    Satisfied = false,
+                    Detail = "nvidia-smi could not be read."
+                }
+            ],
             GpuQueryFailed = true
         };
 
@@ -307,7 +324,13 @@ public sealed class VllmLoadTestTests
             Supported = true,
             CanInstall = true,
             Items = [],
-            Gpu = new VllmGpu { Uuid = VllmRuntimeHarness.GpuUuid, ComputeCapability = "12.0", MemoryTotalMiB = 4096, DriverVersion = "580.95.05" }
+            Gpu = new VllmGpu
+            {
+                Uuid = VllmRuntimeHarness.GpuUuid,
+                ComputeCapability = "12.0",
+                MemoryTotalMiB = 4096,
+                DriverVersion = "580.95.05"
+            }
         };
 
         var result = await rig.LoadTest.StartAsync(rig.Entry.Id, CancellationToken.None);
@@ -345,8 +368,15 @@ public sealed class VllmLoadTestTests
             // Under /tmp itself: sun_path holds 107 bytes.
             var socketRoot = new TempDirectory("xvl", root: "/tmp");
             var socket = Path.Combine(socketRoot.Path, "g.sock");
-            var gateway = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions { UnixSocketPath = socket, AllowUnlistedModels = true });
-            var entry = VllmCoordinatorHarness.Entry with { Capabilities = capabilities };
+            var gateway = await FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions
+            {
+                UnixSocketPath = socket,
+                AllowUnlistedModels = true
+            });
+            var entry = VllmCoordinatorHarness.Entry with
+            {
+                Capabilities = capabilities
+            };
             var vllm = await VllmCoordinatorHarness.CreateAsync(catalog: [entry], socketPath: socket);
             return new Rig(socketRoot, gateway, vllm, entry);
         }

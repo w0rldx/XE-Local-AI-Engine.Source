@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using System.Diagnostics;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -25,12 +24,29 @@ public sealed class VllmServerEnvironmentTests
         AssertEx.Equal("/run/x/tmp", environment["TMPDIR"]);
         AssertEx.Equal(VllmRuntimeHarness.GpuUuid, environment["CUDA_VISIBLE_DEVICES"]);
         AssertEx.Equal("lo", environment["GLOO_SOCKET_IFNAME"]);
-        foreach (var cache in new[] { "XDG_CACHE_HOME", "HF_HOME", "VLLM_CACHE_ROOT", "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR", "FLASHINFER_WORKSPACE_BASE", "CUDA_CACHE_PATH" })
+        foreach (var cache in new[]
+                 {
+                     "XDG_CACHE_HOME",
+                     "HF_HOME",
+                     "VLLM_CACHE_ROOT",
+                     "TORCHINDUCTOR_CACHE_DIR",
+                     "TRITON_CACHE_DIR",
+                     "FLASHINFER_WORKSPACE_BASE",
+                     "CUDA_CACHE_PATH"
+                 })
         {
             AssertEx.True(environment[cache].StartsWith(Layout.CacheDirectory + "/", StringComparison.Ordinal), $"{cache} is under the runtime cache");
         }
 
-        foreach (var flag in new[] { "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY", "VLLM_NO_USAGE_STATS", "DO_NOT_TRACK", "PYTHONNOUSERSITE" })
+        foreach (var flag in new[]
+                 {
+                     "HF_HUB_OFFLINE",
+                     "TRANSFORMERS_OFFLINE",
+                     "HF_HUB_DISABLE_TELEMETRY",
+                     "VLLM_NO_USAGE_STATS",
+                     "DO_NOT_TRACK",
+                     "PYTHONNOUSERSITE"
+                 })
         {
             AssertEx.Equal("1", environment[flag]);
         }

@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using System.Runtime.Versioning;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
