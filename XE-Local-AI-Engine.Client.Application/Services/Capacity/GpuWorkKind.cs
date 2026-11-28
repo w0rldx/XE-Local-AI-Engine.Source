@@ -9,5 +9,8 @@ public enum GpuWorkKind
     Benchmark,
     DatasetGeneration,
     ImageJob,
-    ModelLabExperiment
+    ModelLabExperiment,
+
+    /// <summary>The managed vLLM server, from its start to a verified stop. Shared only: it is a device tenant, never exclusive.</summary>
+    VllmServer
 }

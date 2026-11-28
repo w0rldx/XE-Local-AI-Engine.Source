@@ -4,12 +4,15 @@ using System.Globalization;
 using System.Net;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.WhisperCpp;
 using XE_Local_AI_Engine.Providers.WhisperCpp.Contracts;
 using XE_Local_AI_Engine.Providers.WhisperCpp.Implementation;
 using XE_Local_AI_Engine.Providers.WhisperCpp.Options;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     Brief tests 2 (readiness is a probe, never a log line), 3 (GPU spawns serialize, CPU spawns do not) and 4 (the
@@ -300,6 +303,31 @@ public sealed class WhisperServerSupervisorTests
 
         AssertEx.Equal("small", switched.ModelId);
         _ = await idlePreemption.Received(2).WaitForReleaseAsync(Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>Through the real broker: an idle vLLM server yields to a GPU whisper load; a serving one does not, and the load proceeds as before.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task EnsureRunning_CudaBackend_BesideTheVllmServer_YieldsAnIdleOne_AndProceedsBesideABusyOne(bool busy)
+    {
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync();
+        await using var lease = await vllm.AcquireReadyAsync();
+        if (!busy)
+        {
+            await lease.DisposeAsync();
+        }
+
+        await using var harness = new WhisperSupervisorHarness(binaryManager: new FakeWhisperBinaryManager(WhisperBackend.Cuda),
+            backendSelector: new FakeWhisperBackendSelector(WhisperBackend.Cuda),
+            idlePreemption: vllm.Broker);
+
+        await harness.Supervisor.EnsureRunningAsync("base", CancellationToken.None);
+
+        AssertEx.Equal(expected: 1, harness.Launcher.LaunchCount, "Whisper loads either way.");
+        AssertEx.Equal(busy ? string.Empty : "1", string.Join(',', vllm.Supervisor.Stops));
+        AssertEx.Equal(busy ? VllmServerPhase.Ready : VllmServerPhase.Stopped, vllm.Coordinator.State.Phase);
     }
 
     [Test]

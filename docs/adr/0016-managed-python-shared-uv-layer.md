@@ -11,6 +11,9 @@
   `UV_PYTHON_INSTALL_REGISTRY=0` everywhere, the inherited `%LOCALAPPDATA%` ACL on Windows).
 - **Amends:** [ADR 0005](0005-training-runtime-python-exclusivity-and-project-placement.md) Decision §3 only — see
   [What this amends, and what it deliberately does not](#what-this-amends-and-what-it-deliberately-does-not).
+- **Amended:** 2026-11-28 (Proposed, with [ADR 0025](0025-managed-vllm-runtime.md)) — §3 and §4: a second torch stack
+  may run as a separate feature environment with its own lockfile, identity and sibling lock file. See
+  [the amendment](#amendment-2026-11-28-a-second-torch-stack-as-a-separate-feature-environment).
 
 ## Context
 
@@ -237,3 +240,51 @@ unsloth and unsloth_zoo 2026.10.11) ships cp314 wheels, and 3.15 stays blocked b
 (`pythonMinor`, and the lockfile digest) and is handled like any other identity change: Training reports
 `UpdateRequired`, the compute environment is reprovisioned. The 3.13 CPython stays in the shared store until an operator removes it
 through uv, per "No automatic pruning".
+
+## Amendment 2026-11-28: a second torch stack as a separate feature environment
+
+**Status:** Proposed, with [ADR 0025](0025-managed-vllm-runtime.md).
+
+§3 and §4 were written for two features whose closures can share one CPython minor, and only one of them carries
+torch. The managed vLLM runtime (ADR 0025) needs torch 2.14 from the cu130 index with FlashInfer's prebuilt kernels,
+while Training pins torch 2.13 from cu129 and excludes cu130 for a bitsandbytes ABI reason (ADR 0005 §1). The two stacks
+cannot live in one environment. This amendment allows a second torch stack on these terms:
+
+- **Its own environment and profile.** The stack is a separate feature environment with its own engine-authored profile
+  (`tools/vllm/pyproject.toml` and `uv.lock`) and its own root under `RuntimeCacheDirectory.Resolve()`
+  (`vllm-runtime/`). It never shares a venv with Training or Compute.
+- **The same toolchain store and minor.** It uses the pinned uv, the shared CPython installs and the shared uv cache of
+  §3, and its `requires-python` names the shared minor (`ManagedPythonPins.PythonMinor`). A profile that needs a
+  different minor is a new decision, not an implementation detail. "No automatic pruning" holds: removing the
+  environment deletes its root only.
+- **Its own identity.** §4 applies unchanged: profile id `vllm`, Python minor, lockfile SHA-256, profile revision and
+  RID; a differing shipped lockfile reads `UpdateRequired`, and reading status never provisions. `Unsupported` also
+  covers its platform and GPU prerequisites (Linux x64, one NVIDIA GPU, a CUDA-13 driver).
+- **Its own sibling lock file.** `vllm-runtime.lock` sits beside the environment root, outside the tree a remove
+  deletes, and like every lock file of §3 is never deleted while hosts run. Install, update and remove take it
+  exclusively and refuse while it is held. Unlike the compute provision lock, it is also taken **shared** by every
+  process that runs from the environment, each server and each load test, from spawn to exit. That closes, for this
+  environment, the cross-host gap §4 records for the compute execution lease: no host can swap or delete the
+  environment under a running server on another host.
+- **Staged swap.** Install and update follow the compute migration of §3: sync into a staging venv with
+  `uv sync --frozen`, the lock as written. Never `--locked`: the profile's `tool.uv.dependency-metadata` table is
+  ignored under the runner's `UV_NO_CONFIG`, so a re-resolution without it disagrees with the lock and refuses. Then
+  verify with the staged interpreter under `-I`, rename the live venv aside, rename the staging venv in, replace the record atomically,
+  delete the backup, and recover a lone backup under the lock after a crash.
+
+§1, §2, §5 and §6 are unchanged. `Providers.Python` still owns no feature semantics; the new `Providers.Vllm` references
+it as a further reviewed sibling edge, registered in `LayerDependencyTests`. §6 holds in full: the `vllm` profile is a
+reviewed source change with its own lockfile, and no agent tool installs packages, runs uv or pip, or names it.
+
+Rejected alternatives:
+
+- **One environment holding both stacks.** The torch versions and CUDA indexes conflict, and either feature's bump would
+  re-verify the other.
+- **A second CPython minor for the new stack.** The vLLM closure resolves on the shared minor, so a second interpreter
+  would only double the toolchain on disk.
+- **The environment under node data.** It is multi-gigabyte and identical for every node profile on the machine; the
+  machine-global root follows the Training and Compute precedent.
+
+Consequences: the shared store and its cache grow by the vLLM closure (about 19 GB with the environment, more when the
+cache sits on another filesystem and files are copied rather than linked), and one more lockfile with a hardware
+coupling joins the dependency-update triage.

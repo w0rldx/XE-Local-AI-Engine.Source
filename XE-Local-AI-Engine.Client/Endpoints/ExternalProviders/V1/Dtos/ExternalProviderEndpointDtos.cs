@@ -142,6 +142,31 @@ public sealed record ExternalProviderModelResponse
 
     /// <summary>The API surface as the <see cref="ExternalProviderApiSurface" /> enum name (<c>ChatCompletions</c> | <c>Responses</c>).</summary>
     public required string ApiSurface { get; init; }
+
+    /// <summary>Whether the chat template reads <c>chat_template_kwargs.enable_thinking</c>.</summary>
+    public required bool? ThinkingSwitch { get; init; }
+
+    /// <summary>Whether the server enforces a <c>thinking_token_budget</c> body field.</summary>
+    public required bool? ThinkingBudget { get; init; }
+
+    /// <summary>Declared default sampling, or null for none.</summary>
+    public ExternalProviderSamplingDto? Sampling { get; init; }
+}
+
+/// <summary>Declared default sampling for one model; each value is optional and applies only where a turn sets none.</summary>
+public sealed record ExternalProviderSamplingDto
+{
+    /// <summary>Default temperature, 0 to 2.</summary>
+    public float? Temperature { get; init; }
+
+    /// <summary>Default nucleus-sampling mass, above 0 and at most 1.</summary>
+    public float? TopP { get; init; }
+
+    /// <summary>Default top-k, at least 1.</summary>
+    public int? TopK { get; init; }
+
+    /// <summary>Default presence penalty, -2 to 2.</summary>
+    public float? PresencePenalty { get; init; }
 }
 
 /// <summary>Request DTO for reading or deleting one connection. <see cref="ConnectionId" /> is bound from the route.</summary>
@@ -237,6 +262,15 @@ public sealed record SaveExternalProviderModelRequest
 
     /// <summary>A case-insensitive <see cref="ExternalProviderApiSurface" /> enum name; absent means <c>ChatCompletions</c>.</summary>
     public string? ApiSurface { get; init; }
+
+    /// <summary>Whether the chat template reads <c>enable_thinking</c>; Yes needs reasoning support.</summary>
+    public bool? ThinkingSwitch { get; init; }
+
+    /// <summary>Whether the server enforces <c>thinking_token_budget</c>; Yes needs the thinking switch.</summary>
+    public bool? ThinkingBudget { get; init; }
+
+    /// <summary>Declared default sampling; range-checked by the store on save.</summary>
+    public ExternalProviderSamplingDto? Sampling { get; init; }
 }
 
 /// <summary>

@@ -34,8 +34,9 @@ components detected in a particular build.
 3. Inference runtimes obtained on the user's machine
 
    These are not shipped inside the product's artifacts. The application
-   downloads a prebuilt binary, or builds from pinned upstream source, at
-   runtime; each remains under its own upstream license.
+   downloads a prebuilt binary, builds from pinned upstream source, or
+   installs a locked package closure, at runtime; each remains under its own
+   upstream license.
 
    - llama.cpp — MIT — https://github.com/ggml-org/llama.cpp
      Supervised as `llama-server`; the default local chat runtime.
@@ -53,6 +54,11 @@ components detected in a particular build.
      conversion the application downloads (`ggml-silero-v6.2.0.bin`) is
      distributed through the Hugging Face repository `ggml-org/whisper-vad`;
      see `WhisperModelCatalog.VadRepoId` / `VadFileName`.
+   - vLLM — Apache-2.0 — https://github.com/vllm-project/vllm
+     The opt-in managed server, installed by the user's machine from the
+     locked Python closure in `tools/vllm/uv.lock` and never redistributed.
+     That closure includes FlashInfer (Apache-2.0), PyTorch (BSD-3-Clause) and
+     NVIDIA CUDA wheels under NVIDIA's license terms.
 
 4. Vendored agent persona templates
 

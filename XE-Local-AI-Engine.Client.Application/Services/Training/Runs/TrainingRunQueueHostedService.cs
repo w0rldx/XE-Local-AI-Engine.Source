@@ -5,6 +5,7 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Training.Evaluation;
+using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
@@ -25,6 +26,7 @@ public sealed class TrainingRunQueueHostedService : BackgroundService
 
     private readonly ITrainingRunEventBuffer _events;
     private readonly IGpuWorkGate _gpuWorkGate;
+    private readonly IGpuIdleHolderPreemption _idlePreemption;
     private readonly ILogger<TrainingRunQueueHostedService> _logger;
     private readonly TimeSpan _pollInterval;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -36,6 +38,7 @@ public sealed class TrainingRunQueueHostedService : BackgroundService
         ITrainingRunQueueSignal signal,
         ITrainingRunEventBuffer events,
         IGpuWorkGate gpuWorkGate,
+        IGpuIdleHolderPreemption idlePreemption,
         ILlamaServerProcessSupervisor supervisor,
         IOptions<TrainingRunQueueOptions> options,
         ILogger<TrainingRunQueueHostedService> logger)
@@ -44,6 +47,8 @@ public sealed class TrainingRunQueueHostedService : BackgroundService
         _events = events;
         ArgumentNullException.ThrowIfNull(gpuWorkGate);
         _gpuWorkGate = gpuWorkGate;
+        ArgumentNullException.ThrowIfNull(idlePreemption);
+        _idlePreemption = idlePreemption;
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
         ArgumentNullException.ThrowIfNull(options);
@@ -82,11 +87,16 @@ public sealed class TrainingRunQueueHostedService : BackgroundService
                 // Peek first: the exclusivity a kind needs has to be held before the claim, and an idle queue must not
                 // take the gate at all — holding it across the poll would starve every other GPU path on a quiet node.
                 kind = await PeekAsync(stoppingToken);
-                if (kind is TrainingWorkKind.TrainingRun or TrainingWorkKind.EvaluationRun
-                    && _gpuWorkGate.TryBeginExclusive(kind == TrainingWorkKind.TrainingRun
-                            ? GpuWorkKind.TrainingRun
-                            : GpuWorkKind.EvaluationRun,
-                        out admission))
+
+                // The one-retry admission: an idle vLLM server or Model Lab worker is waited out once; busy work leaves the run queued for the next poll.
+                if (kind is TrainingWorkKind.TrainingRun or TrainingWorkKind.EvaluationRun)
+                {
+                    admission = await _gpuWorkGate.BeginExclusiveOrNullAsync(_idlePreemption,
+                        kind == TrainingWorkKind.TrainingRun ? GpuWorkKind.TrainingRun : GpuWorkKind.EvaluationRun,
+                        stoppingToken);
+                }
+
+                if (admission is not null)
                 {
                     if (kind == TrainingWorkKind.TrainingRun)
                     {

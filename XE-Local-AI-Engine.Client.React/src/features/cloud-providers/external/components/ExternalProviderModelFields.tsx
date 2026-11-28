@@ -78,6 +78,27 @@ export function ExternalProviderModelFields({ values, errors, modelRowIds, dispa
 
 			{values.models.map((model, index) => {
 				const effortEnabled = model.supportsReasoning === true && model.supportsReasoningEffort === true;
+				const samplingInput = (
+					field: "temperature" | "topP" | "topK" | "presencePenalty",
+					testId: string,
+					label: string,
+					placeholder: string,
+				) => (
+					<TextInput
+						size="xs"
+						style={{ width: "8rem" }}
+						inputMode={field === "topK" ? "numeric" : "decimal"}
+						data-testid={`external-provider-model-${testId}-${index}`}
+						label={label}
+						placeholder={placeholder}
+						value={model[field]}
+						onChange={(event) => {
+							const value = event.currentTarget.value;
+							dispatch({ type: "setModelField", index, field, value });
+						}}
+						onBlur={() => dispatch({ type: "touchField", field: "models" })}
+					/>
+				);
 				const capability = (flag: ExternalProviderModelFlag, testId: string, label: string, disabled = false) => (
 					<Stack gap={2}>
 						<Text size="xs" id={`external-provider-model-${testId}-${index}-label`}>
@@ -174,6 +195,18 @@ export function ExternalProviderModelFields({ values, errors, modelRowIds, dispa
 								value={model.defaultReasoningEffort}
 								onChange={(value) => dispatch({ type: "setModelEffort", index, value: (value ?? "") as ReasoningEffort | "" })}
 							/>
+							{capability(
+								"thinkingSwitch",
+								"thinking-switch",
+								t("pages.externalProviders.models.thinkingSwitch", "Thinking switch"),
+								model.supportsReasoning !== true,
+							)}
+							{capability(
+								"thinkingBudget",
+								"thinking-budget",
+								t("pages.externalProviders.models.thinkingBudget", "Thinking budget"),
+								model.thinkingSwitch !== true,
+							)}
 							<Select
 								size="xs"
 								style={{ width: "12rem" }}
@@ -188,6 +221,46 @@ export function ExternalProviderModelFields({ values, errors, modelRowIds, dispa
 									}
 								}}
 							/>
+						</Group>
+
+						<Text size="xs" c="dimmed">
+							{t("pages.externalProviders.models.thinkingHelp")}
+						</Text>
+
+						<Text size="xs" id={`external-provider-model-sampling-${index}-label`}>
+							{t("pages.externalProviders.models.samplingTitle", "Default sampling (used only when a turn sets none)")}
+						</Text>
+						<Group
+							gap="xs"
+							wrap="wrap"
+							align="flex-end"
+							role="group"
+							aria-labelledby={`external-provider-model-sampling-${index}-label`}
+						>
+							{samplingInput(
+								"temperature",
+								"temperature",
+								t("pages.externalProviders.models.temperatureLabel", "Temperature"),
+								t("pages.externalProviders.models.temperaturePlaceholder", "0 to 2"),
+							)}
+							{samplingInput(
+								"topP",
+								"top-p",
+								t("pages.externalProviders.models.topPLabel", "Top P"),
+								t("pages.externalProviders.models.topPPlaceholder", "above 0, up to 1"),
+							)}
+							{samplingInput(
+								"topK",
+								"top-k",
+								t("pages.externalProviders.models.topKLabel", "Top K"),
+								t("pages.externalProviders.models.topKPlaceholder", "1 or more"),
+							)}
+							{samplingInput(
+								"presencePenalty",
+								"presence-penalty",
+								t("pages.externalProviders.models.presencePenaltyLabel", "Presence penalty"),
+								t("pages.externalProviders.models.presencePenaltyPlaceholder", "-2 to 2"),
+							)}
 						</Group>
 
 						<Text size="xs" c="dimmed">

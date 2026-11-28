@@ -11,6 +11,7 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Common;
 using XE_Local_AI_Engine.Client.Services.ModelFit;
 using XE_Local_AI_Engine.Client.Services.ModelLab;
@@ -23,7 +24,9 @@ using XE_Local_AI_Engine.Providers.Training.Contracts;
 using XE_Local_AI_Engine.Tests.Capacity;
 using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
 using static ModelLabTestSupport;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     The job on the node's real DI: real GPU gate, supervisor lease, footprint ledger, capacity gate, store and blob store. Only the
@@ -85,6 +88,61 @@ public sealed class ModelLabExperimentServiceTests
         await process.Spawned.WaitAsync(TestBudgets.Contended);
         process.Finish(CompleteRun, exitCode: 0);
         await host.Service.InFlight!.WaitAsync(TestBudgets.Contended);
+    }
+
+    /// <summary>The vLLM server is a tenant the gate refusal never reaches: the pre-wait stops an idle one before the session registers, and a serving one refuses, named.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AStart_BesideTheVllmServer_YieldsAnIdleOne_AndIsRefusedNamingABusyOne(bool busy)
+    {
+        using var process = new ScriptedProcess();
+        await using var host = await LabHost.StartAsync(process);
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync(host.Gate, host.Services.GetRequiredService<GpuIdleHolderBroker>());
+        var lease = await vllm.AcquireReadyAsync();
+        if (!busy)
+        {
+            await lease.DisposeAsync();
+        }
+
+        var start = await host.Service.StartExperimentAsync(host.Request(), CancellationToken.None);
+
+        if (busy)
+        {
+            AssertEx.Equal(ModelLabStartRefusal.Busy, start.Refusal!.Value);
+            AssertEx.Equal(GpuWorkHolderNotice.VllmBusyMessage, start.RefusalMessage);
+            AssertEx.Empty(vllm.Supervisor.Stops);
+            AssertEx.Null(process.Request, "Nothing was spawned.");
+            await lease.DisposeAsync();
+            return;
+        }
+
+        AssertEx.True(start.ExperimentId.HasValue, start.RefusalMessage ?? "The job should have started.");
+        AssertEx.Equal("1", string.Join(',', vllm.Supervisor.Stops), "The idle server was stopped first.");
+        await process.Spawned.WaitAsync(TestBudgets.Contended);
+        process.Finish(CompleteRun, exitCode: 0);
+        await host.Service.InFlight!.WaitAsync(TestBudgets.Contended);
+    }
+
+    /// <summary>A loaded llama model refuses the start before the idle vLLM server is stopped: the stop would buy nothing.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task AStart_WithALoadedModel_BesideAnIdleVllmServer_IsRefusedWithoutStoppingIt()
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher);
+        _ = await supervisor.EnsureRunningAsync("loaded-model", ModelRole.Chat, CancellationToken.None);
+        using var process = new ScriptedProcess();
+        await using var host = await LabHost.StartAsync(process, supervisor: supervisor);
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync(host.Gate, host.Services.GetRequiredService<GpuIdleHolderBroker>());
+        await (await vllm.AcquireReadyAsync()).DisposeAsync();
+
+        var start = await host.Service.StartExperimentAsync(host.Request(), CancellationToken.None);
+
+        AssertEx.Equal(ModelLabStartRefusal.ModelLoaded, start.Refusal!.Value);
+        AssertEx.Empty(vllm.Supervisor.Stops, "The idle vLLM server keeps running.");
+        AssertEx.Null(process.Request, "Nothing was spawned.");
     }
 
     /// <summary>

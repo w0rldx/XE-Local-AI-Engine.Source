@@ -896,7 +896,8 @@ internal static class InvocationRunnerTestSupport
         TimeProvider? coordinatorTimeProvider = null,
         ICloudModelResolver? cloudModelResolver = null,
         IModelTrustResolver? modelTrustResolver = null,
-        Lazy<IWorkerEventDispatcher>? lazyEventDispatcher = null)
+        Lazy<IWorkerEventDispatcher>? lazyEventDispatcher = null,
+        IManagedExternalEndpoint? managedEndpoint = null)
     {
         var resolvedContextBudgetOptions = contextBudgetOptions ?? new ConversationContextBudgetOptions();
         var resolvedFactory = invocationAgentFactory ?? CreateFactory(agentUpdates ?? CreateUpdates("ok"));
@@ -961,7 +962,8 @@ internal static class InvocationRunnerTestSupport
             resolvedOrchestrationFactory,
             resolvedValidator,
             new LocalRuntimeWarmer(resolvedProviderResolver, resolvedActiveCloudFactory, modelTrustResolver ?? new FakeModelTrustResolver(),
-                cloudModelResolver ?? Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance),
+                cloudModelResolver ?? Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance,
+                perfLog: null, managedEndpoint),
             resolvedProviderStreamResilience,
             contextBudgeter ?? new ConversationContextBudgeter(new HeuristicTokenEstimator(), Options.Create(resolvedContextBudgetOptions), runtimeSettings),
             Options.Create(resolvedContextBudgetOptions),

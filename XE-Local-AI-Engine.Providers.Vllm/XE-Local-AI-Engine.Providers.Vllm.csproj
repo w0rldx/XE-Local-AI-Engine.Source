@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>XE_Local_AI_Engine.Providers.Vllm</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Same packages Providers.Training takes for its named uv-download HttpClient; nothing new enters
+         Directory.Packages.props for this project. -->
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience"/>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Abstractions\XE-Local-AI-Engine.Providers.Abstractions.csproj"/>
+    <!-- Two reviewed sibling edges onto leaves that reference no provider: the uv pipeline the runtime installs
+         through, and the child-process containment the vLLM server supervisor is built from. -->
+    <ProjectReference Include="..\XE-Local-AI-Engine.Providers.ProcessSupervision\XE-Local-AI-Engine.Providers.ProcessSupervision.csproj"/>
+    <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Python\XE-Local-AI-Engine.Providers.Python.csproj"/>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Tests drive the install phase machine against a fake process runner and a pre-seeded uv, never a real venv. -->
+    <InternalsVisibleTo Include="XE-Local-AI-Engine.Tests" />
+  </ItemGroup>
+</Project>

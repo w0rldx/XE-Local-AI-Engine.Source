@@ -2595,45 +2595,6 @@ export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderC
 	subAgents: z.boolean(),
 });
 
-export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderModelResponse = z.object({
-	wireId: z.string(),
-	modelId: z.string(),
-	displayName: z.string().nullish(),
-	contextLength: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
-		.nullish(),
-	supportsTools: z.boolean().nullable(),
-	supportsVision: z.boolean().nullable(),
-	supportsReasoning: z.boolean().nullable(),
-	supportsReasoningEffort: z.boolean().nullable(),
-	defaultReasoningEffort: z.string().nullish(),
-	apiSurface: z.string(),
-});
-
-export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderConnectionResponse = z.object({
-	id: z.string(),
-	displayName: z.string(),
-	baseUrl: z.string(),
-	locality: z.string(),
-	cloudGrants: zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderCloudGrantsResponse,
-	hasApiKey: z.boolean(),
-	timeoutSeconds: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
-		.nullish(),
-	allowInsecureHttp: z.boolean(),
-	insecureTransport: z.boolean(),
-	models: z.array(zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderModelResponse).optional(),
-});
-
-export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderConnectionsResponse = z.object({
-	revision: z.string(),
-	connections: z.array(zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderConnectionResponse).optional(),
-});
-
 export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderProbeModelResponse = z.object({
 	id: z.string(),
 	contextLength: z
@@ -2658,6 +2619,59 @@ export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderP
 	noRoute: z.boolean().optional(),
 });
 
+export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto = z.object({
+	temperature: z.number().nullish(),
+	topP: z.number().nullish(),
+	topK: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	presencePenalty: z.number().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderModelResponse = z.object({
+	wireId: z.string(),
+	modelId: z.string(),
+	displayName: z.string().nullish(),
+	contextLength: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	supportsTools: z.boolean().nullable(),
+	supportsVision: z.boolean().nullable(),
+	supportsReasoning: z.boolean().nullable(),
+	supportsReasoningEffort: z.boolean().nullable(),
+	defaultReasoningEffort: z.string().nullish(),
+	apiSurface: z.string(),
+	thinkingSwitch: z.boolean().nullable(),
+	thinkingBudget: z.boolean().nullable(),
+	sampling: zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto.nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderConnectionResponse = z.object({
+	id: z.string(),
+	displayName: z.string(),
+	baseUrl: z.string(),
+	locality: z.string(),
+	cloudGrants: zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderCloudGrantsResponse,
+	hasApiKey: z.boolean(),
+	timeoutSeconds: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	allowInsecureHttp: z.boolean(),
+	insecureTransport: z.boolean(),
+	models: z.array(zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderModelResponse).optional(),
+});
+
+export const zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderConnectionsResponse = z.object({
+	revision: z.string(),
+	connections: z.array(zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderConnectionResponse).optional(),
+});
+
 export const zXeLocalAiEngineClientEndpointsExternalProvidersV1GetExternalProviderConnectionRequest = z.record(
 	z.string(),
 	z.never(),
@@ -2677,6 +2691,9 @@ export const zXeLocalAiEngineClientEndpointsExternalProvidersV1SaveExternalProvi
 	supportsReasoningEffort: z.boolean().nullish(),
 	defaultReasoningEffort: z.string().nullish(),
 	apiSurface: z.string().nullish(),
+	thinkingSwitch: z.boolean().nullish(),
+	thinkingBudget: z.boolean().nullish(),
+	sampling: zXeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto.nullish(),
 });
 
 export const zXeLocalAiEngineClientEndpointsExternalProvidersV1SaveExternalProviderConnectionRequest = z.object({
@@ -6348,6 +6365,102 @@ export const zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryRes
 
 export const zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateResponse = z.object({
 	entries: z.array(zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryResponse),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1StopVllmServerRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse = z.object({
+	reason: z.string(),
+	message: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse = z.object({
+	computeCapability: z.string(),
+	memoryTotalMiB: z.int(),
+	driverVersion: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse = z.object({
+	pythonMinor: z.string(),
+	profileRevision: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	rid: z.string(),
+	uvVersion: z.string(),
+	pythonVersion: z.string(),
+	vllmVersion: z.string(),
+	torchVersion: z.string(),
+	torchCudaVersion: z.string(),
+	flashInferVersion: z.string(),
+	installedAtUtc: z.iso.datetime({ offset: true }),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = z.object({
+	id: z.string(),
+	displayName: z.string(),
+	repo: z.string(),
+	revision: z.string(),
+	license: z.string(),
+	approxDownloadBytes: z.int(),
+	gpuMemoryGiB: z.number(),
+	minComputeCapability: z.string(),
+	maxModelLen: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	supportsTools: z.boolean(),
+	supportsVision: z.boolean(),
+	supportsReasoning: z.boolean(),
+	state: z.string(),
+	verified: z.boolean(),
+	verifying: z.boolean(),
+	budgetSupported: z.boolean(),
+	verifiedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	lastFailure: z.string().nullish(),
+	downloadedBytes: z.int().nullish(),
+	totalBytes: z.int().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse = z.object({
+	key: z.string(),
+	satisfied: z.boolean(),
+	detail: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmServerResponse = z.object({
+	phase: z.string(),
+	modelId: z.string().nullish(),
+	leases: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	startedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	lastFailure: z.string().nullish(),
+	lastFailureTail: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse = z.object({
+	state: z.string(),
+	reason: z.string().nullish(),
+	diskFootprint: z.string(),
+	supported: z.boolean(),
+	canInstall: z.boolean(),
+	prerequisites: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse),
+	gpu: zXeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse.nullish(),
+	phase: z.string(),
+	isRunning: z.boolean(),
+	logLines: z.array(z.string()),
+	sanitizedError: z.string().nullish(),
+	installed: zXeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse.nullish(),
+	mismatches: z.array(z.string()),
+	startedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	completedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	models: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmModelResponse),
+	unrecordedDirectories: z.array(z.string()),
+	modelRecordsError: z.string().nullish(),
+	server: zXeLocalAiEngineClientEndpointsVllmV1VllmServerResponse,
+	managedConnectionSuppressed: z.boolean(),
 });
 
 export const zXeLocalAiEngineClientEndpointsWorkSessionsV1CreateWorkSessionRequest = z.object({
@@ -14584,6 +14697,62 @@ export const zGetAiAcknowledgementResponse = zXeLocalAiEngineClientEndpointsTuto
  * Success
  */
 export const zAcknowledgeAiResponse = zXeLocalAiEngineClientEndpointsTutorialStateV1AiAcknowledgementResponse;
+
+export const zDeleteVllmModelPath = z.object({
+	id: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zDeleteVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+export const zDownloadVllmModelPath = z.object({
+	id: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zDownloadVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+export const zVerifyVllmModelPath = z.object({
+	id: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zVerifyVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+/**
+ * Success
+ */
+export const zRemoveVllmRuntimeResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+/**
+ * Success
+ */
+export const zCancelVllmRuntimeInstallResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+/**
+ * Success
+ */
+export const zInstallVllmRuntimeResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+export const zStopVllmServerQuery = z.object({
+	force: z.boolean().nullish(),
+});
+
+/**
+ * Success
+ */
+export const zStopVllmServerResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+/**
+ * Success
+ */
+export const zGetVllmStatusResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
 
 /**
  * Success

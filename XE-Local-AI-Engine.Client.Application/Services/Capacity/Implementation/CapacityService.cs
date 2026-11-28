@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 
+using System.Globalization;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
@@ -26,6 +27,8 @@ public sealed class CapacityService : ICapacityService
     private const string ReasonRejectFootprintUnknown = "the model's memory footprint could not be determined.";
     private const string ReasonRejectContextTooLarge = "the requested context is larger than the model's process can allocate.";
     private const string ReasonRejectByteBudget = "not enough free memory for another model.";
+    private const string ByteBudgetStem = "not enough free memory for another model";
+    private const string VllmHoldsGpuSentence = "The managed vLLM server holds GPU memory; stop it in Node Settings to free it.";
     private const string ReasonRejectProcessCap = "the maximum number of concurrent models is already loaded.";
     private const string ReasonRejectLaunchBlocker = "another model is still loading; try again when it finishes.";
 
@@ -39,7 +42,11 @@ public sealed class CapacityService : ICapacityService
     private readonly ILocalModelProviderResolver _localProviderResolver;
     private readonly ILlamaServerProcessSupervisor _supervisor;
     private readonly ILogger<CapacityService> _logger;
+    private readonly IHardwareProfiler? _hardwareProfiler;
+    private readonly IGpuWorkGate? _gpuWorkGate;
 
+    /// <param name="hardwareProfiler">The raw profile <see cref="TryReserveFixedFootprintAsync" /> measures; null refuses every fixed footprint.</param>
+    /// <param name="gpuWorkGate">Read only to name the vLLM server in a memory refusal; null names nothing.</param>
     public CapacityService(IActiveCloudChatClientFactory cloudFactory,
         ILocalModelProviderResolver localProviderResolver,
         IRuntimeDeviceAudit runtimeAudit,
@@ -49,7 +56,9 @@ public sealed class CapacityService : ICapacityService
         IProcessLaunchAdmissionRegistry launchAdmissions,
         LlamaServerExternalEndpointOptions externalEndpoints,
         LlamaServerSupervisorOptions supervisorOptions,
-        ILogger<CapacityService> logger)
+        ILogger<CapacityService> logger,
+        IHardwareProfiler? hardwareProfiler = null,
+        IGpuWorkGate? gpuWorkGate = null)
     {
         ArgumentNullException.ThrowIfNull(cloudFactory);
         _cloudFactory = cloudFactory;
@@ -71,6 +80,60 @@ public sealed class CapacityService : ICapacityService
         _supervisorOptions = supervisorOptions;
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _hardwareProfiler = hardwareProfiler;
+        _gpuWorkGate = gpuWorkGate;
+    }
+
+    /// <inheritdoc />
+    public async Task<FixedFootprintReservation> TryReserveFixedFootprintAsync(ResourceFootprint footprint, CancellationToken ct)
+    {
+        if (footprint.GpuBytes < 0 || footprint.RamBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(footprint), "Resource axes must be non-negative.");
+        }
+
+        if (_hardwareProfiler is null)
+        {
+            return FixedFootprintReservation.Refused("The free GPU memory cannot be measured on this node.");
+        }
+
+        // The forced refresh runs under the gate, as DecideAsync's does: a decision taken on a snapshot read before it could over-admit.
+        using var gate = await _ledger.EnterDecisionAsync(ct);
+        var profile = await _hardwareProfiler.GetProfileAsync(forceRefresh: true, ct);
+        if (profile.GpuProbeIndeterminate)
+        {
+            return FixedFootprintReservation.Refused("The GPU memory probe did not answer in time. Try again.");
+        }
+
+        if (profile.GpuVendor != GpuVendor.Nvidia)
+        {
+            return FixedFootprintReservation.Refused("No NVIDIA GPU is visible to the node.");
+        }
+
+        if (profile.AvailableVramBytes is not { } availableVram)
+        {
+            return FixedFootprintReservation.Refused("The free GPU memory could not be read. Try again.");
+        }
+
+        var reserved = _ledger.Reserved;
+        var freeVram = availableVram - reserved.GpuBytes;
+        if (footprint.GpuBytes > freeVram)
+        {
+            return FixedFootprintReservation.Refused(
+                $"Not enough free GPU memory: {FormatGib(footprint.GpuBytes)} is needed and {FormatGib(freeVram)} is free. Eject a model or stop other GPU work, then try again.");
+        }
+
+        var freeRam = profile.AvailableRamBytes - reserved.RamBytes;
+        if (footprint.RamBytes > freeRam)
+        {
+            return FixedFootprintReservation.Refused(
+                $"Not enough free memory: {FormatGib(footprint.RamBytes)} is needed and {FormatGib(freeRam)} is free.");
+        }
+
+        return new FixedFootprintReservation
+        {
+            Reservation = _ledger.Reserve(footprint)
+        };
     }
 
     /// <inheritdoc />
@@ -191,19 +254,19 @@ public sealed class CapacityService : ICapacityService
         var fits = TryFitByDownTier(request, profile, hasUnmeasuredGpuLoad, ref footprint, out var requiredWindowRefused);
         if (requiredWindowRefused)
         {
-            return Reject(ReasonRejectByteBudget, modelName, role, runningSnapshot, launchSnapshot);
+            return Reject(ByteBudgetDetail(profile, footprint.Resources), modelName, role, runningSnapshot, launchSnapshot);
         }
 
         if (!fits && !neverReject)
         {
-            return Reject(ReasonRejectByteBudget, modelName, role, runningSnapshot, launchSnapshot, isMemoryShortfall: true, footprint.Admission);
+            return Reject(ByteBudgetDetail(profile, footprint.Resources), modelName, role, runningSnapshot, launchSnapshot, isMemoryShortfall: true, footprint.Admission);
         }
 
         var committed = _footprintProvider.TryCommitAdmissionFootprint(footprint, out footprint);
         fits = fits && committed && FitsResourceBudget(profile, footprint.Resources, hasUnmeasuredGpuLoad);
         if (!fits && !neverReject)
         {
-            return Reject(ReasonRejectByteBudget, modelName, role, runningSnapshot, launchSnapshot, isMemoryShortfall: committed,
+            return Reject(ByteBudgetDetail(profile, footprint.Resources), modelName, role, runningSnapshot, launchSnapshot, isMemoryShortfall: committed,
                 committed ? footprint.Admission : null);
         }
 
@@ -223,7 +286,7 @@ public sealed class CapacityService : ICapacityService
         // Only the embedder reaches here with a refused publication: it keeps the ledger bytes and launches unbound, as before it was gated.
         return neverReject
             ? AllowOverBudget(modelName, role, reservation)
-            : Reject(ReasonRejectByteBudget, modelName, role, runningSnapshot, launchSnapshot);
+            : Reject(ByteBudgetDetail(profile, footprint.Resources), modelName, role, runningSnapshot, launchSnapshot);
     }
 
     /// <summary>A decision that books no budget: a cloud or external model, or a launch that joins one already running or loading.</summary>
@@ -417,11 +480,14 @@ public sealed class CapacityService : ICapacityService
                                     .Where(key => !key.Equals(requested) && !runningSnapshot.Keys.Contains(key))
                                     .Distinct()
                                     .ToArray();
+        // The vLLM server is not a llama process, so "no model is loaded" would be false beside it: a memory refusal names it instead.
+        var vllmHoldsGpu = detail.StartsWith(ByteBudgetStem, StringComparison.Ordinal) && _gpuWorkGate?.Holders.Contains(GpuWorkKind.VllmServer) == true;
         var loaded = loading.Length == 0 ? "The loaded models could not be listed." : $"The loaded models could not be listed. Loading now: {Describe(loading)}.";
         if (runningSnapshot.IsKnown)
         {
             loaded = (resident.Length, loading.Length) switch
             {
+                (0, 0) when vllmHoldsGpu => VllmHoldsGpuSentence,
                 (0, 0) => "No model is loaded.",
                 (_, 0) => $"Loaded now: {Describe(resident)}.",
                 (0, _) => $"Loading now: {Describe(loading)}.",
@@ -436,6 +502,11 @@ public sealed class CapacityService : ICapacityService
                                            && !string.Equals(detail, ReasonRejectLaunchBlocker, StringComparison.Ordinal)
             ? " Eject one of them or pick a loaded model."
             : string.Empty;
+        if (vllmHoldsGpu && !string.Equals(loaded, VllmHoldsGpuSentence, StringComparison.Ordinal))
+        {
+            hint += " " + VllmHoldsGpuSentence;
+        }
+
         var reason = $"Insufficient capacity for '{modelName}' ({role}): {detail} {loaded}{hint}";
         _logger.LogWarning("Capacity rejected {Model} ({Role}): {Detail} {Loaded}",
             modelName, role, detail, loaded);
@@ -447,6 +518,24 @@ public sealed class CapacityService : ICapacityService
             Admission = shortfallAdmission
         };
     }
+
+    /// <summary>The byte-budget refusal with the short axis's need and free figure (net of the ledger), when the free figure is measured.</summary>
+    private string ByteBudgetDetail(HardwareProfile profile, ResourceFootprint needed)
+    {
+        var reserved = _ledger.Reserved;
+        if (profile.AvailableVramBytes is { } availableVram && needed.GpuBytes > availableVram - reserved.GpuBytes)
+        {
+            return $"{ByteBudgetStem}: {FormatGib(needed.GpuBytes)} of GPU memory is needed and {FormatGib(availableVram - reserved.GpuBytes)} is free.";
+        }
+
+        var freeRam = profile.AvailableRamBytes - reserved.RamBytes;
+        return needed.RamBytes > 0 && profile.AvailableRamBytes > 0 && needed.RamBytes > freeRam
+            ? $"{ByteBudgetStem}: {FormatGib(needed.RamBytes)} of memory is needed and {FormatGib(freeRam)} is free."
+            : ReasonRejectByteBudget;
+    }
+
+    private static string FormatGib(long bytes) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, bytes) / (double)(1024 * Mib):0.0} GiB");
 
     private static string Describe(IEnumerable<RunningKey> keys) =>
         string.Join(", ", keys.Select(static key => $"'{key.ModelName}' ({key.Role})"));

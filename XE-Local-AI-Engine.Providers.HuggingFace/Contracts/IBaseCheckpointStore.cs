@@ -69,6 +69,17 @@ public interface IBaseCheckpointStore
     Task<BaseCheckpointManifest> ResolveAsync(string repoId, string? revision, CancellationToken ct);
 
     /// <summary>
+    ///     <see cref="ResolveAsync(string, string?, CancellationToken)" />, plus the root files a serving runtime reads when
+    ///     <paramref name="includeServingFiles" /> is set (processor, chat-template and quantization configs).
+    /// </summary>
+    /// <remarks>
+    ///     With <paramref name="includeServingFiles" /> set, a repo that ships pickle weights (<c>*.bin</c>, <c>*.pt</c>,
+    ///     <c>*.pth</c>, <c>*.pkl</c>, <c>*.ckpt</c>) at its root is refused: a serving runtime must never be handed one.
+    /// </remarks>
+    /// <exception cref="BaseCheckpointNotTrainableException">As the three-argument overload, or a refused pickle weight file.</exception>
+    Task<BaseCheckpointManifest> ResolveAsync(string repoId, string? revision, bool includeServingFiles, CancellationToken ct);
+
+    /// <summary>
     ///     Downloads every file of <paramref name="manifest" /> into <paramref name="destinationDirectory" />, one file
     ///     at a time with <c>.part</c> staging, resume and SHA-256 verification, and returns the manifest with each
     ///     file's verified local path filled in.
@@ -83,8 +94,14 @@ public interface IBaseCheckpointStore
         CancellationToken ct);
 
     /// <summary>
+    ///     The bytes of <paramref name="manifest" /> already in <paramref name="destinationDirectory" />: complete files whole, an
+    ///     interrupted <c>.part</c> by its resume cursors, as the download's disk guard counts them.
+    /// </summary>
+    Task<long> GetStagedBytesAsync(BaseCheckpointManifest manifest, string destinationDirectory, CancellationToken ct);
+
+    /// <summary>
     ///     Resolves <paramref name="repoId" /> to its commit and downloads only its <c>config.json</c> into
-    ///     <paramref name="destinationDirectory" />. Unlike <see cref="ResolveAsync" /> it needs no safetensors.
+    ///     <paramref name="destinationDirectory" />. Unlike <see cref="ResolveAsync(string, string?, CancellationToken)" /> it needs no safetensors.
     /// </summary>
     /// <returns>A manifest naming the resolved commit, with the one config file and its local path.</returns>
     /// <exception cref="BaseCheckpointConfigException">The repo could not be read, has no config, or its config is over <see cref="BaseCheckpointConfigException.MaxConfigBytes" />.</exception>

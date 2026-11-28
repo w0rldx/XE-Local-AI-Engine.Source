@@ -30,12 +30,14 @@ public sealed class LocalRuntimeWarmer
     private readonly IActiveCloudChatClientFactory _activeCloudFactory;
     private readonly ICloudModelResolver _cloudModelResolver;
     private readonly ILogger<LocalRuntimeWarmer> _logger;
+    private readonly IManagedExternalEndpoint? _managedEndpoint;
     private readonly IModelTrustResolver _modelTrustResolver;
     private readonly ILocalModelProviderResolver _providerResolver;
     private readonly TimeProvider _timeProvider;
     private readonly LocalModelPerfLog? _perfLog;
 
     /// <param name="perfLog">Why a model is unloaded and how long its last load took, for the loading phase's detail; null reports none.</param>
+    /// <param name="managedEndpoint">The node's managed server, leased for an engine-managed model's turn; null when none runs here.</param>
     public LocalRuntimeWarmer(ILocalModelProviderResolver providerResolver,
         IActiveCloudChatClientFactory activeCloudFactory,
         IModelTrustResolver modelTrustResolver,
@@ -44,9 +46,11 @@ public sealed class LocalRuntimeWarmer
         TimeProvider timeProvider,
         IGpuWorkGate gpuWorkGate,
         IGpuIdleHolderPreemption idlePreemption,
-        LocalModelPerfLog? perfLog = null)
+        LocalModelPerfLog? perfLog = null,
+        IManagedExternalEndpoint? managedEndpoint = null)
     {
         _perfLog = perfLog;
+        _managedEndpoint = managedEndpoint;
         ArgumentNullException.ThrowIfNull(gpuWorkGate);
         _gpuWorkGate = gpuWorkGate;
         ArgumentNullException.ThrowIfNull(idlePreemption);
@@ -70,11 +74,11 @@ public sealed class LocalRuntimeWarmer
     ///     the supervisor's own size-aware window instead of dying to the shorter no-first-chunk watchdog.
     /// </summary>
     /// <remarks>
-    ///     Cloud and external models route elsewhere, so they are a no-op. It surfaces the phase
-    ///     into the invocation state and records readiness on <see cref="NodeMetrics" />. INVARIANT: this wait is
-    ///     decoupled from the load's lifetime — a cancellation abandons the WAIT and rethrows while the load keeps
-    ///     going, leaving the model warm for the next send. An operator-eject veto rethrows too. A warm FAILURE is swallowed so the streaming send surfaces
-    ///     the classified error, but an admission-gated caller is handed it first, or a null-context refusal masks it.
+    ///     Cloud and external models are a no-op; an engine-managed one is leased instead (<see cref="AcquireManagedAsync" />). It
+    ///     reports the phase and records readiness on <see cref="NodeMetrics" />. INVARIANT: this wait is decoupled from the load's
+    ///     lifetime — a cancellation abandons the WAIT and rethrows while the load keeps going, leaving the model warm for the next
+    ///     send. An operator-eject veto rethrows too. A warm FAILURE is swallowed so the streaming send surfaces the classified
+    ///     error, but an admission-gated caller is handed it first, or a null-context refusal masks it.
     /// </remarks>
     internal async Task<LocalRuntimePreparationResult> PrepareLocalRuntimeAsync(string resolvedModel,
         IWorkerEventDispatcher dispatcher,
@@ -92,8 +96,15 @@ public sealed class LocalRuntimeWarmer
         {
             stream.ProviderTag = "remote";
             stream.ModelReadyTimestamp = turnStartedTimestamp;
-            var declaredContextTokens = await ResolveDeclaredRemoteContextAsync(resolvedModel, invocationId, cancellationToken);
-            return new LocalRuntimePreparationResult(declaredContextTokens, ExternalProviderConstants.ProviderName, WarmFailure: null);
+            var registration = await FindExternalOrNullAsync(resolvedModel, invocationId, cancellationToken);
+            var declaredContextTokens = registration?.Model.ContextLength is > 0 ? registration.Model.ContextLength : null;
+            var managedLease = registration is { Connection.EngineManaged: true } && _managedEndpoint is { } endpoint
+                ? await AcquireManagedAsync(endpoint, registration, dispatcher, invocationId, stream, cancellationToken)
+                : null;
+            return new LocalRuntimePreparationResult(declaredContextTokens, ExternalProviderConstants.ProviderName, WarmFailure: null)
+            {
+                ManagedLease = managedLease
+            };
         }
 
         var provider = await ResolveWarmableProviderAsync(resolvedModel, invocationId, cancellationToken);
@@ -165,6 +176,35 @@ public sealed class LocalRuntimeWarmer
         // size against llama.cpp's real -c. Best-effort: a null keeps the default, a cancellation propagates.
         var effectiveContextTokens = await ResolveEffectiveContextTokensAsync(provider, resolvedModel, invocationId, cancellationToken);
         return new LocalRuntimePreparationResult(effectiveContextTokens, provider.ProviderName, WarmFailure: null);
+    }
+
+    /// <summary>
+    ///     Leases the engine-managed server for the turn, starting it when it must, BEFORE the stream-idle watchdog is armed: a
+    ///     cold start takes minutes. Every failure propagates.
+    /// </summary>
+    private async Task<IManagedExternalLease> AcquireManagedAsync(IManagedExternalEndpoint endpoint,
+        ExternalProviderModelRegistration registration,
+        IWorkerEventDispatcher dispatcher,
+        Guid invocationId,
+        InvocationRunner.StreamState stream,
+        CancellationToken cancellationToken)
+    {
+        await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.PreparingRuntime);
+        await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.LoadingModel);
+        var lease = await endpoint.AcquireAsync(registration.Model.WireId, cancellationToken);
+        try
+        {
+            stream.ModelReadyTimestamp = Stopwatch.GetTimestamp();
+            _logger.LogInformation("Managed model server ready for invocation {InvocationId} (generation {Generation}); arming the stream-idle watchdog for generation.",
+                invocationId, lease.Generation);
+            await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.Generating);
+            return lease;
+        }
+        catch
+        {
+            await lease.DisposeAsync();
+            throw;
+        }
     }
 
     public static string BuildGenerationAdmissionRejectionMessage(string? reasonCode,
@@ -254,10 +294,16 @@ public sealed class LocalRuntimeWarmer
     /// </remarks>
     private async Task<int?> ResolveDeclaredExternalContextAsync(string resolvedModel, Guid invocationId, CancellationToken cancellationToken)
     {
+        var registration = await FindExternalOrNullAsync(resolvedModel, invocationId, cancellationToken);
+        return registration?.Model.ContextLength is > 0 ? registration.Model.ContextLength : null;
+    }
+
+    /// <summary>The external model's registration, or <see langword="null" /> when it does not resolve or the read failed; a cancellation propagates.</summary>
+    private async Task<ExternalProviderModelRegistration?> FindExternalOrNullAsync(string resolvedModel, Guid invocationId, CancellationToken cancellationToken)
+    {
         try
         {
-            var registration = await _modelTrustResolver.FindExternalAsync(resolvedModel, cancellationToken);
-            return registration?.Model.ContextLength is > 0 ? registration.Model.ContextLength : null;
+            return await _modelTrustResolver.FindExternalAsync(resolvedModel, cancellationToken);
         }
         catch (OperationCanceledException)
         {

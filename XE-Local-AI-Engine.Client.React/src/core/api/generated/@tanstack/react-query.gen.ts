@@ -45,6 +45,7 @@ import {
 	cancelTrainingRun,
 	cancelTranscriptionModelDownload,
 	cancelTranscriptionSession,
+	cancelVllmRuntimeInstall,
 	cancelWhisperCppSourceBuild,
 	cancelWorkSession,
 	clearBenchmarkFidelityCache,
@@ -119,6 +120,7 @@ import {
 	deleteTrainingDefinition,
 	deleteTranscriptionSession,
 	deleteUploadedImage,
+	deleteVllmModel,
 	deleteWorkSession,
 	deleteWorkspace,
 	detectDevelopmentRepositoryProfile,
@@ -126,6 +128,7 @@ import {
 	discardTrainingArtifactQuality,
 	downloadRecommendedEmbedding,
 	downloadRecommendedReranker,
+	downloadVllmModel,
 	draftAgentDefinition,
 	draftImagePrompt,
 	draftSkill,
@@ -258,6 +261,7 @@ import {
 	getTranscriptionRuntimeStatus,
 	getTranscriptionSession,
 	getTutorialState,
+	getVllmStatus,
 	getWhisperCppSourceBuildPrerequisites,
 	getWhisperCppSourceBuildStatus,
 	getWorkSession,
@@ -271,6 +275,7 @@ import {
 	inspectGgufRepository,
 	inspectImageRepository,
 	installExternalApp,
+	installVllmRuntime,
 	invalidateInferenceProfile,
 	invokeGraphWorkflowIntent,
 	listAgentDefinitions,
@@ -389,6 +394,7 @@ import {
 	removeLlamaCppSourceBuild,
 	removeStableDiffusionCppSourceBuild,
 	removeTrainingRuntime,
+	removeVllmRuntime,
 	removeWhisperCppSourceBuild,
 	renameNodeChatConversation,
 	reorderBenchmarkTaskItems,
@@ -459,6 +465,7 @@ import {
 	stopExternalApp,
 	stopNodeChatToolCommand,
 	stopProcessCapture,
+	stopVllmServer,
 	submitBenchmarkRunReview,
 	suggestComparison,
 	tokenizeModelLabPrompt,
@@ -495,6 +502,7 @@ import {
 	validateGraphWorkflowDefinition,
 	validationProblemProbe,
 	verifyToolMock,
+	verifyVllmModel,
 } from "../sdk.gen";
 import type {
 	AcknowledgeAiData,
@@ -585,6 +593,9 @@ import type {
 	CancelTranscriptionSessionData,
 	CancelTranscriptionSessionError,
 	CancelTranscriptionSessionResponse,
+	CancelVllmRuntimeInstallData,
+	CancelVllmRuntimeInstallError,
+	CancelVllmRuntimeInstallResponse,
 	CancelWhisperCppSourceBuildData,
 	CancelWhisperCppSourceBuildResponse,
 	CancelWorkSessionData,
@@ -781,6 +792,9 @@ import type {
 	DeleteUploadedImageData,
 	DeleteUploadedImageError,
 	DeleteUploadedImageResponse,
+	DeleteVllmModelData,
+	DeleteVllmModelError,
+	DeleteVllmModelResponse,
 	DeleteWorkSessionData,
 	DeleteWorkSessionError,
 	DeleteWorkSessionResponse,
@@ -801,6 +815,9 @@ import type {
 	DownloadRecommendedRerankerData,
 	DownloadRecommendedRerankerError,
 	DownloadRecommendedRerankerResponse,
+	DownloadVllmModelData,
+	DownloadVllmModelError,
+	DownloadVllmModelResponse,
 	DraftAgentDefinitionData,
 	DraftAgentDefinitionError,
 	DraftAgentDefinitionResponse,
@@ -1106,6 +1123,8 @@ import type {
 	GetTranscriptionSessionResponse,
 	GetTutorialStateData,
 	GetTutorialStateResponse,
+	GetVllmStatusData,
+	GetVllmStatusResponse,
 	GetWhisperCppSourceBuildPrerequisitesData,
 	GetWhisperCppSourceBuildPrerequisitesError,
 	GetWhisperCppSourceBuildPrerequisitesResponse,
@@ -1139,6 +1158,9 @@ import type {
 	InstallExternalAppData,
 	InstallExternalAppError,
 	InstallExternalAppResponse,
+	InstallVllmRuntimeData,
+	InstallVllmRuntimeError,
+	InstallVllmRuntimeResponse,
 	InvalidateInferenceProfileData,
 	InvalidateInferenceProfileResponse,
 	InvokeGraphWorkflowIntentData,
@@ -1425,6 +1447,9 @@ import type {
 	RemoveTrainingRuntimeData,
 	RemoveTrainingRuntimeError,
 	RemoveTrainingRuntimeResponse,
+	RemoveVllmRuntimeData,
+	RemoveVllmRuntimeError,
+	RemoveVllmRuntimeResponse,
 	RemoveWhisperCppSourceBuildData,
 	RemoveWhisperCppSourceBuildError,
 	RemoveWhisperCppSourceBuildResponse,
@@ -1618,6 +1643,9 @@ import type {
 	StopNodeChatToolCommandError,
 	StopProcessCaptureData,
 	StopProcessCaptureResponse,
+	StopVllmServerData,
+	StopVllmServerError,
+	StopVllmServerResponse,
 	SubmitBenchmarkRunReviewData,
 	SubmitBenchmarkRunReviewError,
 	SubmitBenchmarkRunReviewResponse,
@@ -1720,6 +1748,9 @@ import type {
 	VerifyToolMockData,
 	VerifyToolMockError,
 	VerifyToolMockResponse,
+	VerifyVllmModelData,
+	VerifyVllmModelError,
+	VerifyVllmModelResponse,
 } from "../types.gen";
 
 export type QueryKey<TOptions extends Options> = [
@@ -12483,6 +12514,167 @@ export const acknowledgeAiMutation = (
 	};
 	return mutationOptions;
 };
+
+export const deleteVllmModelMutation = (
+	options?: Partial<Options<DeleteVllmModelData>>,
+): UseMutationOptions<DeleteVllmModelResponse, AxiosError<DeleteVllmModelError>, Options<DeleteVllmModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		DeleteVllmModelResponse,
+		AxiosError<DeleteVllmModelError>,
+		Options<DeleteVllmModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await deleteVllmModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const downloadVllmModelMutation = (
+	options?: Partial<Options<DownloadVllmModelData>>,
+): UseMutationOptions<DownloadVllmModelResponse, AxiosError<DownloadVllmModelError>, Options<DownloadVllmModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		DownloadVllmModelResponse,
+		AxiosError<DownloadVllmModelError>,
+		Options<DownloadVllmModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await downloadVllmModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const verifyVllmModelMutation = (
+	options?: Partial<Options<VerifyVllmModelData>>,
+): UseMutationOptions<VerifyVllmModelResponse, AxiosError<VerifyVllmModelError>, Options<VerifyVllmModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		VerifyVllmModelResponse,
+		AxiosError<VerifyVllmModelError>,
+		Options<VerifyVllmModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await verifyVllmModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const removeVllmRuntimeMutation = (
+	options?: Partial<Options<RemoveVllmRuntimeData>>,
+): UseMutationOptions<RemoveVllmRuntimeResponse, AxiosError<RemoveVllmRuntimeError>, Options<RemoveVllmRuntimeData>> => {
+	const mutationOptions: UseMutationOptions<
+		RemoveVllmRuntimeResponse,
+		AxiosError<RemoveVllmRuntimeError>,
+		Options<RemoveVllmRuntimeData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await removeVllmRuntime({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const cancelVllmRuntimeInstallMutation = (
+	options?: Partial<Options<CancelVllmRuntimeInstallData>>,
+): UseMutationOptions<
+	CancelVllmRuntimeInstallResponse,
+	AxiosError<CancelVllmRuntimeInstallError>,
+	Options<CancelVllmRuntimeInstallData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		CancelVllmRuntimeInstallResponse,
+		AxiosError<CancelVllmRuntimeInstallError>,
+		Options<CancelVllmRuntimeInstallData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await cancelVllmRuntimeInstall({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const installVllmRuntimeMutation = (
+	options?: Partial<Options<InstallVllmRuntimeData>>,
+): UseMutationOptions<InstallVllmRuntimeResponse, AxiosError<InstallVllmRuntimeError>, Options<InstallVllmRuntimeData>> => {
+	const mutationOptions: UseMutationOptions<
+		InstallVllmRuntimeResponse,
+		AxiosError<InstallVllmRuntimeError>,
+		Options<InstallVllmRuntimeData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await installVllmRuntime({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const stopVllmServerMutation = (
+	options?: Partial<Options<StopVllmServerData>>,
+): UseMutationOptions<StopVllmServerResponse, AxiosError<StopVllmServerError>, Options<StopVllmServerData>> => {
+	const mutationOptions: UseMutationOptions<
+		StopVllmServerResponse,
+		AxiosError<StopVllmServerError>,
+		Options<StopVllmServerData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await stopVllmServer({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const getVllmStatusQueryKey = (options?: Options<GetVllmStatusData>) =>
+	createQueryKey("getVllmStatus", options, false, ["Vllm"]);
+
+export const getVllmStatusOptions = (options?: Options<GetVllmStatusData>) =>
+	queryOptions<GetVllmStatusResponse, AxiosError<DefaultError>, GetVllmStatusResponse, ReturnType<typeof getVllmStatusQueryKey>>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getVllmStatus({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getVllmStatusQueryKey(options),
+	});
 
 export const listWorkSessionsQueryKey = (options?: Options<ListWorkSessionsData>) =>
 	createQueryKey("listWorkSessions", options, false, ["Work-Sessions"]);

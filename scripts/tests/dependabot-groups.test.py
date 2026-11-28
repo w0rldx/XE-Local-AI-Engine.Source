@@ -181,7 +181,7 @@ class DependabotGroupContractTests(unittest.TestCase):
 
     def test_every_shipped_or_tooling_uv_lock_is_watched_like_the_training_runtime(self) -> None:
         updates = load_yaml(DEPENDABOT)["updates"]
-        for directory in ("/tools/compute", "/"):
+        for directory in ("/tools/compute", "/tools/vllm", "/"):
             with self.subTest(directory=directory):
                 lock = REPO_ROOT / directory.lstrip("/") / "uv.lock"
                 self.assertTrue(lock.is_file(), f"uv directory does not hold a lock: {lock}")
@@ -192,6 +192,23 @@ class DependabotGroupContractTests(unittest.TestCase):
                 for key in ("schedule", "target-branch", "open-pull-requests-limit"):
                     self.assertEqual(self.uv_update[key], matching[0][key], key)
                 self.assertNotIn("groups", matching[0])
+
+    def test_vllm_runtime_hand_pins_move_only_with_vllm(self) -> None:
+        # torch* and the FlashInfer kernels must match vllm's own pins; a lone bump would fail `uv lock`.
+        vllm = [
+            u
+            for u in load_yaml(DEPENDABOT)["updates"]
+            if u.get("package-ecosystem") == "uv" and u.get("directory") == "/tools/vllm"
+        ]
+        self.assertEqual(
+            [
+                {"dependency-name": "torch"},
+                {"dependency-name": "torchvision"},
+                {"dependency-name": "torchaudio"},
+                {"dependency-name": "flashinfer-*"},
+            ],
+            vllm[0]["ignore"],
+        )
 
     def test_root_tooling_torch_is_left_to_the_training_pin(self) -> None:
         root = [

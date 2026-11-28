@@ -35,6 +35,18 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
         "chat_template.jinja"
     ];
 
+    // Root files only a serving runtime reads (vision processors, the quantization recipe); training never needs them.
+    private static readonly string[] ServingFileNames =
+    [
+        "preprocessor_config.json",
+        "processor_config.json",
+        "chat_template.json",
+        "hf_quant_config.json",
+        "video_preprocessor_config.json"
+    ];
+
+    private static readonly string[] PickleWeightExtensions = [".bin", ".pt", ".pth", ".pkl", ".ckpt"];
+
     private readonly HfDownloadClient _downloadClient;
     private readonly HfHubClient _hubClient;
     private readonly ILogger<HuggingFaceBaseCheckpointStore> _logger;
@@ -52,7 +64,11 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
     }
 
     /// <inheritdoc />
-    public async Task<BaseCheckpointManifest> ResolveAsync(string repoId, string? revision, CancellationToken ct)
+    public Task<BaseCheckpointManifest> ResolveAsync(string repoId, string? revision, CancellationToken ct) =>
+        ResolveAsync(repoId, revision, includeServingFiles: false, ct);
+
+    /// <inheritdoc />
+    public async Task<BaseCheckpointManifest> ResolveAsync(string repoId, string? revision, bool includeServingFiles, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
 
@@ -78,7 +94,16 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
                 continue;
             }
 
-            var role = ClassifyFile(file.FileName);
+            if (includeServingFiles && IsRootPickleWeight(file.FileName))
+            {
+                throw new BaseCheckpointNotTrainableException(
+                    $"The repository ships the pickle weight file {file.FileName}, which a serving runtime is never handed.");
+            }
+
+            var role = ClassifyFile(file.FileName)
+                       ?? (includeServingFiles && Array.Exists(ServingFileNames, name => string.Equals(name, file.FileName, StringComparison.OrdinalIgnoreCase))
+                           ? BaseCheckpointFileRole.Config
+                           : null);
             if (role is null)
             {
                 continue;
@@ -189,6 +214,23 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
     }
 
     /// <inheritdoc />
+    public async Task<long> GetStagedBytesAsync(BaseCheckpointManifest manifest, string destinationDirectory, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+
+        long staged = 0;
+        foreach (var file in manifest.Files)
+        {
+            var destinationPath = GgufFilePath.ResolveContainedPath(destinationDirectory, file.FileName);
+            var partBytes = await HfDownloadClient.GetCompletedPartBytesAsync(destinationPath + HfDownloadClient.PartSuffix, ct).ConfigureAwait(false);
+            staged += TryReuseCompletedFile(destinationPath, file, out var reusedSize) ? reusedSize : Math.Min(file.SizeBytes, partBytes);
+        }
+
+        return staged;
+    }
+
+    /// <inheritdoc />
     public async Task<BaseCheckpointManifest> FetchConfigAsync(string repoId, string? revision, string destinationDirectory, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
@@ -263,6 +305,10 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
             ? BaseCheckpointFileRole.Tokenizer
             : null;
     }
+
+    private static bool IsRootPickleWeight(string fileName) =>
+        !fileName.Contains('/', StringComparison.Ordinal)
+        && Array.Exists(PickleWeightExtensions, extension => fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     ///     Reuse requires a declared size that matches the file exactly.

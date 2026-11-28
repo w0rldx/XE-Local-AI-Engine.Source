@@ -3,8 +3,11 @@ namespace XE_Local_AI_Engine.Tests.Capacity;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Capacity.Tools.Implementation;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -76,6 +79,29 @@ public sealed class SpawnSubAgentToolHandlerTests
 
             AssertEx.True(result.Contains("payload", StringComparison.OrdinalIgnoreCase));
             await spawnService.DidNotReceive().SpawnAsync(Arg.Any<SubAgentSpawnRequest>(), Arg.Any<CancellationToken>());
+        }
+    }
+
+    // Thrown, a managed refusal would reach the parent model as MEAI's bare "Error: Function failed."; the tool result carries its user-safe reason instead.
+    [Test]
+    public async Task ExecuteAsync_WhenTheManagedServerIsBusyOrFailsToStart_ReturnsTheUserSafeReasonAsAToolError()
+    {
+        var (handler, spawnService, provider) = CreateHandler();
+        await using (provider)
+        {
+            foreach (var refusal in new InvalidOperationException[]
+                     {
+                         new ManagedModelBusyException(),
+                         new ExternalProviderModelUnavailableException("The vLLM server could not be started.")
+                     })
+            {
+                spawnService.SpawnAsync(Arg.Any<SubAgentSpawnRequest>(), Arg.Any<CancellationToken>()).Returns<string>(_ => throw refusal);
+
+                var result = await handler.ExecuteAsync("{\"modelId\":\"ext:xe-vllm/other\",\"task\":\"task\"}");
+
+                AssertEx.Equal(ToolFailureText.ToolReportedCode, ToolFailureText.GetCodeOrNull(result), result);
+                AssertEx.Contains(result, refusal.Message);
+            }
         }
     }
 

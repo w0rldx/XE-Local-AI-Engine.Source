@@ -64,6 +64,15 @@ export interface ExternalProviderModelDraft {
 	defaultReasoningEffort: ReasoningEffort | "";
 	// Which endpoint the model answers on. The gateway catalog does not say, so the operator declares it.
 	apiSurface: ExternalProviderApiSurface;
+	// Tri-states like the capabilities. Yes needs reasoning Yes, and the budget also needs the switch Yes; form state
+	// copies the parent answer down otherwise, the same way the effort answer follows reasoning.
+	thinkingSwitch: boolean | null;
+	thinkingBudget: boolean | null;
+	// Default sampling, used only when a turn sets none. Text like the other numeric fields; blank = not set.
+	temperature: string;
+	topP: string;
+	topK: string;
+	presencePenalty: string;
 }
 
 export interface ExternalProviderFormValues {
@@ -289,6 +298,39 @@ function isOptionalIntegerInRange(value: string, min: number, max: number): bool
 }
 
 const MAX_CONTEXT_LENGTH = 10_000_000;
+const MAX_INT32 = 2_147_483_647;
+
+/** A decimal sampling field as typed: a decimal comma ("0,7") reads as a dot, so the server is always sent a plain number. */
+export function parseDecimalField(value: string): number {
+	return Number(value.trim().replace(",", "."));
+}
+
+// Blank is valid (not set); otherwise a finite number accepted by the predicate.
+function isOptionalNumber(value: string, accepts: (parsed: number) => boolean): boolean {
+	const trimmed = value.trim();
+	if (trimmed.length === 0) {
+		return true;
+	}
+	const parsed = parseDecimalField(trimmed);
+	return Number.isFinite(parsed) && accepts(parsed);
+}
+
+// The store's sampling bounds (ExternalProviderStore.Validate), restated so the operator is told inline instead of by a 400.
+function samplingError(model: ExternalProviderModelDraft, wireId: string): string | undefined {
+	if (!isOptionalNumber(model.temperature, (value) => value >= 0 && value <= 2)) {
+		return `Temperature for "${wireId}" must be between 0 and 2, or blank.`;
+	}
+	if (!isOptionalNumber(model.topP, (value) => value > 0 && value <= 1)) {
+		return `Top P for "${wireId}" must be above 0 and at most 1, or blank.`;
+	}
+	if (!isOptionalIntegerInRange(model.topK, 1, MAX_INT32)) {
+		return `Top K for "${wireId}" must be a whole number of at least 1, or blank.`;
+	}
+	if (!isOptionalNumber(model.presencePenalty, (value) => value >= -2 && value <= 2)) {
+		return `Presence penalty for "${wireId}" must be between -2 and 2, or blank.`;
+	}
+	return undefined;
+}
 
 function validateModelDrafts(models: readonly ExternalProviderModelDraft[]): string | undefined {
 	const seen = new Set<string>();
@@ -306,6 +348,11 @@ function validateModelDrafts(models: readonly ExternalProviderModelDraft[]): str
 
 		if (!isOptionalIntegerInRange(model.contextLength, 1, MAX_CONTEXT_LENGTH)) {
 			return `Context length for "${wireId}" must be a whole number of tokens, or blank when the server's window is unknown.`;
+		}
+
+		const sampling = samplingError(model, wireId);
+		if (sampling !== undefined) {
+			return sampling;
 		}
 	}
 	return undefined;

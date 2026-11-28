@@ -18,6 +18,7 @@ import {
 	type ExternalProviderModelDraft,
 	noCloudGrants,
 	parseCloudGrants,
+	parseDecimalField,
 	parseLocality,
 } from "@/features/cloud-providers/external/models/ExternalProviderModel";
 
@@ -70,6 +71,12 @@ export const emptyModelDraft: ExternalProviderModelDraft = {
 	supportsReasoningEffort: null,
 	defaultReasoningEffort: "",
 	apiSurface: "ChatCompletions",
+	thinkingSwitch: null,
+	thinkingBudget: null,
+	temperature: "",
+	topP: "",
+	topK: "",
+	presencePenalty: "",
 };
 
 export const emptyFormValues: ExternalProviderFormValues = {
@@ -98,12 +105,22 @@ function numberToField(value: number | null | undefined): string {
  * (No or Unknown); and one without declared graded effort has no default effort to carry. The backend rejects both
  * contradictions, so changing an answer clears what it made meaningless here too. Doing it in form state rather than
  * only in the save mapper is what makes the DISABLED controls stop showing a stale value the operator cannot reach.
+ *
+ * The thinking switch follows reasoning the same way, and the thinking budget follows the switch: the backend refuses
+ * a Yes on either without its parent at Yes.
  */
 function withCoherentReasoning(model: ExternalProviderModelDraft): ExternalProviderModelDraft {
 	if (model.supportsReasoning !== true) {
-		return { ...model, supportsReasoningEffort: model.supportsReasoning, defaultReasoningEffort: "" };
+		return {
+			...model,
+			supportsReasoningEffort: model.supportsReasoning,
+			defaultReasoningEffort: "",
+			thinkingSwitch: model.supportsReasoning,
+			thinkingBudget: model.supportsReasoning,
+		};
 	}
-	return model.supportsReasoningEffort === true ? model : { ...model, defaultReasoningEffort: "" };
+	const thinking = model.thinkingSwitch === true ? model : { ...model, thinkingBudget: model.thinkingSwitch };
+	return thinking.supportsReasoningEffort === true ? thinking : { ...thinking, defaultReasoningEffort: "" };
 }
 
 // Loads a stored connection into the editor. The API key is never returned by the backend, so it always loads blank
@@ -122,6 +139,12 @@ export function connectionToFormValues(connection: ExternalProviderConnectionDto
 			supportsReasoningEffort: model.supportsReasoningEffort ?? null,
 			defaultReasoningEffort: (model.defaultReasoningEffort ?? "") as ReasoningEffort | "",
 			apiSurface: model.apiSurface === "Responses" ? "Responses" : "ChatCompletions",
+			thinkingSwitch: model.thinkingSwitch ?? null,
+			thinkingBudget: model.thinkingBudget ?? null,
+			temperature: numberToField(model.sampling?.temperature),
+			topP: numberToField(model.sampling?.topP),
+			topK: numberToField(model.sampling?.topK),
+			presencePenalty: numberToField(model.sampling?.presencePenalty),
 		}),
 	);
 
@@ -145,6 +168,10 @@ function fieldToNumber(value: string): number | undefined {
 	return trimmed.length > 0 ? Number(trimmed) : undefined;
 }
 
+function decimalFieldToNumber(value: string): number | undefined {
+	return value.trim().length > 0 ? parseDecimalField(value) : undefined;
+}
+
 /**
  * Builds the save body. The contracts live here and nowhere else:
  *
@@ -152,8 +179,9 @@ function fieldToNumber(value: string): number | undefined {
  *   it would just fail the store's own merge differently, so the field is never sent empty.
  * - `clearApiKey: true` is the only route back to a keyless connection, and it is set only by the explicit
  *   "Remove key" action.
- * - A model's default reasoning effort is dropped unless the model declares BOTH reasoning and effort support, so
- *   changing either answer cannot leave a stale effort behind in the store.
+ * - Every row is made coherent first (withCoherentReasoning): a default effort without reasoning and effort support,
+ *   or a thinking switch or budget Yes without its parent at Yes, never reaches the store.
+ * - Blank sampling fields are omitted, and a row with none set sends no `sampling` object at all.
  * - An Unknown capability is sent as `null`, never omitted, so the store records the operator's answer explicitly.
  * - Cloud grants ride only on a Cloud save; a Local save omits them, which the backend reads as none.
  */
@@ -170,9 +198,15 @@ export function toSaveRequestBody(values: ExternalProviderFormValues, expectedRe
 		...(values.allowInsecureHttp ? { allowInsecureHttp: true } : {}),
 		models: values.models
 			.filter((model) => model.wireId.trim().length > 0)
-			.map((model) => {
+			.map((draft) => {
+				const model = withCoherentReasoning(draft);
 				const displayName = model.displayName.trim();
-				const effortDeclared = model.supportsReasoning === true && model.supportsReasoningEffort === true;
+				const sampling = {
+					temperature: decimalFieldToNumber(model.temperature),
+					topP: decimalFieldToNumber(model.topP),
+					topK: fieldToNumber(model.topK),
+					presencePenalty: decimalFieldToNumber(model.presencePenalty),
+				};
 				return {
 					wireId: model.wireId.trim(),
 					displayName: displayName.length > 0 ? displayName : undefined,
@@ -180,10 +214,12 @@ export function toSaveRequestBody(values: ExternalProviderFormValues, expectedRe
 					supportsTools: model.supportsTools,
 					supportsVision: model.supportsVision,
 					supportsReasoning: model.supportsReasoning,
-					supportsReasoningEffort: model.supportsReasoning === true ? model.supportsReasoningEffort : model.supportsReasoning,
-					defaultReasoningEffort:
-						effortDeclared && model.defaultReasoningEffort.length > 0 ? model.defaultReasoningEffort : undefined,
+					supportsReasoningEffort: model.supportsReasoningEffort,
+					defaultReasoningEffort: model.defaultReasoningEffort.length > 0 ? model.defaultReasoningEffort : undefined,
 					apiSurface: model.apiSurface,
+					thinkingSwitch: model.thinkingSwitch,
+					thinkingBudget: model.thinkingBudget,
+					sampling: Object.values(sampling).some((value) => value !== undefined) ? sampling : undefined,
 				};
 			}),
 		expectedRevision,
@@ -255,7 +291,13 @@ export interface ExternalProviderFormState {
 }
 
 // The tri-state capability answers a model row carries, named as one type so the set action cannot address another field.
-export type ExternalProviderModelFlag = "supportsTools" | "supportsVision" | "supportsReasoning" | "supportsReasoningEffort";
+export type ExternalProviderModelFlag =
+	| "supportsTools"
+	| "supportsVision"
+	| "supportsReasoning"
+	| "supportsReasoningEffort"
+	| "thinkingSwitch"
+	| "thinkingBudget";
 
 export type ExternalProviderFormAction =
 	| { type: "reset"; values: ExternalProviderFormValues; rowIds: ExternalProviderRowIds }
@@ -267,7 +309,12 @@ export type ExternalProviderFormAction =
 	| { type: "keepApiKey" }
 	| { type: "addModel"; rowId: string }
 	| { type: "removeModel"; index: number; replacementRowId: string }
-	| { type: "setModelField"; index: number; field: "wireId" | "displayName" | "contextLength"; value: string }
+	| {
+			type: "setModelField";
+			index: number;
+			field: "wireId" | "displayName" | "contextLength" | "temperature" | "topP" | "topK" | "presencePenalty";
+			value: string;
+	  }
 	| { type: "setModelFlag"; index: number; flag: ExternalProviderModelFlag; value: boolean | null }
 	| { type: "setModelEffort"; index: number; value: ReasoningEffort | "" }
 	| { type: "setModelApiSurface"; index: number; value: ExternalProviderApiSurface }

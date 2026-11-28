@@ -82,6 +82,24 @@ updates:
     target-branch: develop
     open-pull-requests-limit: 1
 
+  # The shipped managed vLLM runtime (VllmRuntimeService installs from this lock). Watched like training:
+  # torch* and the FlashInfer kernels are pinned by hand to what vllm requires and move only with a vllm bump.
+  # See the triage note in tools/vllm/pyproject.toml. Security updates still open PRs.
+  - package-ecosystem: uv
+    directory: /tools/vllm
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    target-branch: develop
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: torch
+      - dependency-name: torchvision
+      - dependency-name: torchaudio
+      - dependency-name: "flashinfer-*"
+
   # Repository Python tooling (the root uv.lock).
   - package-ecosystem: uv
     directory: /

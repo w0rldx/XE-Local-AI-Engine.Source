@@ -661,13 +661,45 @@ public sealed class CapacityServiceTests
 
         AssertEx.Equal(CapacityVerdict.RejectInsufficient, decision.Verdict);
         // The reason names the requested model and every resident one, so the user can pick a loaded model instead.
-        AssertEx.Equal($"Insufficient capacity for '{Model}' (Chat): not enough free memory for another model. "
+        AssertEx.Equal($"Insufficient capacity for '{Model}' (Chat): not enough free memory for another model: 40.0 GiB of GPU memory is needed and 4.0 GiB is free. "
                        + "Loaded now: 'unsloth/Big-GGUF:UD-Q2_K_XL' (Chat), 'nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M' (Embedding). "
                        + "Eject one of them or pick a loaded model.",
             decision.Reason);
         AssertRejectionLogged(harness, "not enough free memory", "'nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M' (Embedding)");
         harness.FootprintProvider.DidNotReceive()
                .TryCommitAdmissionFootprint(Arg.Any<ModelFootprint>(), out Arg.Any<ModelFootprint>());
+    }
+
+    /// <summary>Beside the vLLM server a memory refusal names it and how to free it, gives the numbers, and never claims nothing is loaded.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Capacity_ANoFitBesideTheVllmServer_NamesIt_WithTheNeededAndFreeMemory(bool vllmHolds)
+    {
+        var gate = new GpuWorkGate();
+        IDisposable? vllm = null;
+        if (vllmHolds)
+        {
+            AssertEx.Succeeded(gate.TryBeginShared(GpuWorkKind.VllmServer, out vllm));
+        }
+
+        using var vllmScope = vllm;
+        var harness = new Harness
+        {
+            Profile = GpuProfileWithFreeVram(32 * Gb, availableVramBytes: 7 * Gb),
+            Footprint = GpuFootprint(14 * Gb + (Gb / 2)),
+            GpuWorkGate = gate
+        };
+        var service = harness.Build();
+
+        var decision = await service.DecideAsync(Model, ModelRole.Chat, CancellationToken.None);
+
+        AssertEx.Equal(CapacityVerdict.RejectInsufficient, decision.Verdict);
+        var numbers = "not enough free memory for another model: 14.5 GiB of GPU memory is needed and 7.0 GiB is free.";
+        AssertEx.Equal(vllmHolds
+                ? $"Insufficient capacity for '{Model}' (Chat): {numbers} The managed vLLM server holds GPU memory; stop it in Node Settings to free it."
+                : $"Insufficient capacity for '{Model}' (Chat): {numbers} No model is loaded.",
+            decision.Reason);
     }
 
     [Test]
@@ -1557,6 +1589,52 @@ public sealed class CapacityServiceTests
         return GpuProfileWithFreeVram(vramBytes, availableVramBytes: vramBytes);
     }
 
+    /// <summary>A fixed footprint is booked against the raw live free figure less what is already pending, and refused with the numbers when short.</summary>
+    [Test]
+    public async Task FixedFootprint_FitsLessThePendingReservations_AndRefusesWithTheNeededAndFreeBytes()
+    {
+        var harness = new Harness { Profile = GpuProfileWithFreeVram(32 * Gb, 20 * Gb) };
+        var service = harness.Build();
+        using var pending = harness.Ledger.Reserve(new ResourceFootprint(8 * Gb, 0));
+
+        var fits = await service.TryReserveFixedFootprintAsync(new ResourceFootprint(12 * Gb, 2 * Gb), CancellationToken.None);
+        using var booked = AssertEx.NotNull(fits.Reservation, fits.Refusal);
+        AssertEx.Equal(20 * Gb, harness.Ledger.Reserved.GpuBytes, "The booking adds to the pending total once.");
+
+        var refused = await service.TryReserveFixedFootprintAsync(new ResourceFootprint(1 * Gb, 0), CancellationToken.None);
+
+        AssertEx.Null(refused.Reservation, "Nothing is left once both bookings are subtracted.");
+        AssertEx.Contains(refused.Refusal, "1.0 GiB is needed and 0.0 GiB is free");
+        _ = await harness.HardwareProfiler.Received().GetProfileAsync(forceRefresh: true, Arg.Any<CancellationToken>());
+        _ = await harness.RuntimeAudit.DidNotReceiveWithAnyArgs().GetEffectiveProfileAsync(default, default);
+    }
+
+    [Test]
+    [Arguments("indeterminate")]
+    [Arguments("unknown free")]
+    [Arguments("not NVIDIA")]
+    [Arguments("short on RAM")]
+    public async Task FixedFootprint_OnAnUnreliableOrShortReading_RefusesAndBooksNothing(string reading)
+    {
+        var profile = GpuProfileWithFreeVram(32 * Gb, 30 * Gb);
+        var harness = new Harness
+        {
+            Profile = reading switch
+            {
+                "indeterminate" => profile with { GpuProbeIndeterminate = true },
+                "unknown free" => profile with { AvailableVramBytes = null },
+                "not NVIDIA" => profile with { GpuVendor = GpuVendor.Amd },
+                _ => profile with { AvailableRamBytes = 1 * Gb }
+            }
+        };
+
+        var refused = await harness.Build().TryReserveFixedFootprintAsync(new ResourceFootprint(4 * Gb, 2 * Gb), CancellationToken.None);
+
+        AssertEx.Null(refused.Reservation);
+        AssertEx.NotNullOrEmpty(refused.Refusal);
+        AssertEx.Equal(default, harness.Ledger.Reserved);
+    }
+
     // A GPU profile with an explicit free-VRAM baseline (or null to force the total-VRAM fallback). Total VRAM is held
     // separate from free so a test can model residents already holding VRAM the ledger never saw.
     private static HardwareProfile GpuProfileWithFreeVram(long vramBytes, long? availableVramBytes)
@@ -1609,6 +1687,12 @@ public sealed class CapacityServiceTests
         public PendingFootprintLedger Ledger { get; } = new();
         public RecordingLogger<CapacityService> Logger { get; } = new();
 
+        /// <summary>The raw profiler the fixed-footprint check reads; answers <see cref="Profile" /> unless a test replaces the answer.</summary>
+        public IHardwareProfiler HardwareProfiler { get; } = Substitute.For<IHardwareProfiler>();
+
+        /// <summary>The gate a memory refusal reads to name the vLLM server; none by default.</summary>
+        public IGpuWorkGate? GpuWorkGate { get; init; }
+
         public CapacityService Build()
         {
             var cloud = Substitute.For<IActiveCloudChatClientFactory>();
@@ -1660,6 +1744,7 @@ public sealed class CapacityServiceTests
                                  return true;
                              });
 
+            HardwareProfiler.GetProfileAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Profile));
             return new CapacityService(cloud,
                 resolver,
                 RuntimeAudit,
@@ -1669,7 +1754,9 @@ public sealed class CapacityServiceTests
                 LaunchAdmissions,
                 ExternalEndpoints,
                 SupervisorOptions,
-                Logger);
+                Logger,
+                HardwareProfiler,
+                GpuWorkGate);
         }
     }
 }

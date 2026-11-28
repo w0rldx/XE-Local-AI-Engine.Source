@@ -5,6 +5,7 @@ using XE_Local_AI_Engine.Client.Common;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Common;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
@@ -408,7 +409,10 @@ public sealed class ImageJobCoordinator : IImageJobCoordinator, IDisposable, IAs
             gpuAdmission = await _gpuWorkGate.BeginSharedOrNullAsync(_idlePreemption, GpuWorkKind.ImageJob, token);
             if (gpuAdmission is null)
             {
-                await FailJobAsync(jobId, new ImageJobFailure(ImageJobFailureReason.TrainingRunning, GpuBusyMessage));
+                // The gate refuses an image job beside the vLLM server and the retry waited an idle one out (ADR 0005 amendment 2026-11-28): read only to name it.
+                await FailJobAsync(jobId, _gpuWorkGate.Holders.Contains(GpuWorkKind.VllmServer)
+                    ? new ImageJobFailure(ImageJobFailureReason.ChatModelBusy, GpuWorkHolderNotice.VllmBusyMessage)
+                    : new ImageJobFailure(ImageJobFailureReason.TrainingRunning, GpuBusyMessage));
                 return;
             }
 

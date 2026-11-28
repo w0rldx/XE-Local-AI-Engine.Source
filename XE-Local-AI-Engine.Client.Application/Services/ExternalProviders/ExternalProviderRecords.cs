@@ -138,6 +138,15 @@ public sealed record StoredExternalProviderModel
 
     /// <summary>The API surface the model is sent on. Absent in a file written before it, so it reads Chat Completions.</summary>
     public ExternalProviderApiSurface ApiSurface { get; init; }
+
+    /// <summary>Whether the chat template reads <c>chat_template_kwargs.enable_thinking</c>; tri-state, absent in an older file.</summary>
+    public bool? ThinkingSwitch { get; init; }
+
+    /// <summary>Whether the server enforces a <c>thinking_token_budget</c> body field; tri-state, absent in an older file.</summary>
+    public bool? ThinkingBudget { get; init; }
+
+    /// <summary>Declared default sampling, or <see langword="null" /> for none.</summary>
+    public ExternalProviderSamplingDefaults? Sampling { get; init; }
 }
 
 /// <summary>Schema constants for the encrypted external-provider store.</summary>
@@ -151,7 +160,8 @@ public static class ExternalProviderStoreSchema
     ///     A stored <c>headers</c> member is ignored on read and dropped by the next save, so the removal needs no bump.
     ///     Cloud grants added no version: an older build ignores them, which only withholds more. The API surface added
     ///     no version: an older build ignores it and sends Chat Completions, which fails loudly for a Responses-only model
-    ///     and never widens what is sent.
+    ///     and never widens what is sent. The thinking and sampling declarations added no version: an older build ignores
+    ///     them and sends the request it always sent.
     /// </remarks>
     public const int CurrentVersion = 3;
 

@@ -131,9 +131,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _maxPendingToolCallAge;
     private readonly int _maxResponseSizeBytes;
-
     private readonly IOrchestrationAgentFactory _orchestrationAgentFactory;
-
     private readonly ProviderCallBudgetOptions _providerCallBudgetOptions;
     private readonly IProviderStreamResilience _providerStreamResilience;
     private readonly ProviderResilienceOptions _resilienceOptions;
@@ -143,7 +141,6 @@ public sealed partial class InvocationRunner : IInvocationRunner
     // dependencies are), and capturing that under any wrapper — Lazy<T> defers construction but opens no scope — is the captive dependency ValidateScopes catches.
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ToolApprovalCoordinator _toolApprovalCoordinator;
-
     private readonly AgentToolPipelineOptions _toolPipelineOptions;
     private readonly IToolRelevanceCoreSet _toolRelevanceCoreSet;
 
@@ -604,10 +601,11 @@ public sealed partial class InvocationRunner : IInvocationRunner
         // attachments into the sandbox. Like the spawn context it flows as an AsyncLocal through the pipeline; disposal restores the prior ambient value.
         using var conversationScope = AgentRunConversationContext.BeginScope(package.ConversationId);
 
-        // Warm the local model BEFORE the watched streaming pull, so a cold big-model load runs in its own size-aware supervisor window and is never
-        // killed by the shorter stream-idle watchdog. Cloud models no-op; the load is decoupled from this token, so a cancel only abandons the wait.
+        // Warm the local model BEFORE the watched streaming pull, so a cold big-model load runs in its own size-aware supervisor window and is never killed by the
+        // stream-idle watchdog; the load is decoupled from this token. A managed model's lease is held to turn end (tools, retries, stream disposal) in this frame's scope.
         var requestedContextTokens = turnPolicy.RequestedContextTokens ?? turnPolicy.ContextCapacityTokens;
         var localRuntime = await _localRuntimeWarmer.PrepareLocalRuntimeAsync(resolvedModel, dispatcher, package.InvocationId, stream, turn.TurnStartedTimestamp, invocationToken);
+        await using var managedTurn = ManagedExternalLeaseScope.Begin(resolvedModel, localRuntime.ManagedLease);
         var effectiveContextTokens = localRuntime.EffectiveContextTokens;
         await EmitCpuFallbackNoticeAsync(transport, localRuntime);
 
@@ -703,9 +701,10 @@ public sealed partial class InvocationRunner : IInvocationRunner
             // reached the client, so re-run once on the authorized model. Keyed on "nothing streamed", which covers every such cause and cannot rot on provider wording.
             catch (Exception) when (selection.SwapRetryEligible && !stream.FirstOutputRecorded && !invocationToken.IsCancellationRequested)
             {
-                // RELEASE THE FAST RESERVATION FIRST: it books the small model's bytes and, on an Allow verdict, a launch admission and one of the
-                // loaded-process slots, so carrying it in double-books the ledger and can starve the original model's own spawn at the process cap. Dispose is idempotent.
+                // RELEASE THE FAST RESERVATION FIRST: it books the small model's bytes and, on an Allow verdict, a launch admission and one of the loaded-process slots, so carrying
+                // it in double-books the ledger and can starve the original model's spawn at the process cap; likewise its managed lease, which pins the one server. Idempotent.
                 selection.FastReservation?.Dispose();
+                await (ManagedExternalLeaseScope.Find(resolvedModel)?.DisposeAsync() ?? ValueTask.CompletedTask);
                 resolvedModel = selection.OriginalModel;
                 package = package with
                 {
@@ -717,6 +716,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
                 // Re-warm the ORIGINAL model and re-derive its window: the policy and effective context above were measured against the fast model's
                 // launched window, and carrying them in would size this turn's history — and the definition's num_ctx — against a window this model never had.
                 var retryRuntime = await _localRuntimeWarmer.PrepareLocalRuntimeAsync(resolvedModel, dispatcher, package.InvocationId, stream, turn.TurnStartedTimestamp, invocationToken);
+                await using var retryManagedTurn = ManagedExternalLeaseScope.Begin(resolvedModel, retryRuntime.ManagedLease);
                 var retryContextTokens = retryRuntime.EffectiveContextTokens;
                 var retryPolicy = preWarmPolicy.WithEffectiveContext(retryContextTokens);
                 await dispatcher.ReportTurnContextWindowAsync(package.InvocationId, retryPolicy.ContextCapacityTokens, retryPolicy.ReservedOutputTokens);

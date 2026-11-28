@@ -1,0 +1,94 @@
+# Managed vLLM runtime dependency closure (ADR 0025; ADR 0016 amendment: a second torch stack in its own env).
+#
+# This file plus uv.lock ARE the runtime: `uv sync --frozen` provisions the venv the managed vLLM server runs in.
+# Nothing here floats: an upgrade is a deliberate bump, re-verified by the per-model load test on a GPU node.
+# It is a separate closure from tools/training on purpose: training pins torch 2.13 on cu129 for unsloth and
+# bitsandbytes, while vLLM 0.34.0 requires torch 2.14.0 on cu130, so the two can never share a venv.
+#
+# Pins that look arbitrary and are not:
+#
+#   * torch, torchvision and torchaudio come from the cu130 index, at the exact versions vllm 0.34.0 requires
+#     (torch==2.14.0, torchvision==0.29.0, torchaudio==2.11.0). The CUDA-13 build is what a CUDA-13 driver floor
+#     on the prerequisite probe means.
+#
+#   * flashinfer-cubin and flashinfer-jit-cache are the precompiled FlashInfer kernels that `vllm download-kernels`
+#     would otherwise fetch unpinned at run time (~5 GB). Locking them here is the only kernel source: the runtime
+#     never runs download-kernels. Both must match vllm's flashinfer-python pin (0.7.3) exactly, because FlashInfer
+#     refuses to import beside kernels of another version. The jit-cache shim pulls one wheel per GPU architecture
+#     family (sm80 ... sm120f); all are locked so one lockfile serves every supported card.
+#
+#   * tool.uv.environments narrows resolution to linux/x86_64: the runtime is gated to Linux x64 with one NVIDIA
+#     GPU (VllmRuntimePrerequisiteProbe), and solving for other platforms only adds entries no host installs.
+#
+# Dependabot: grouped like tools/training. A vllm bump is never a lock-only change: re-read vllm's Requires-Dist for
+# torch*, flashinfer-python and the CUDA index, move every pin above together, `uv lock`, then re-run the load test
+# on a GPU node before merging. A transitive-only security bump may be taken with `uv lock --upgrade-package <name>`.
+
+[project]
+name = "xe-vllm-runtime"
+version = "0.1.0"
+description = "Pinned Python runtime for the XE Local AI Engine managed vLLM server."
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "vllm==0.34.0",
+    "torch==2.14.0",
+    "torchvision==0.29.0",
+    "torchaudio==2.11.0",
+    "flashinfer-python==0.7.3",
+    "flashinfer-cubin==0.7.3",
+    "flashinfer-jit-cache==0.7.3+cu130",
+    # The shim's provider wheels, listed directly because an explicit index applies to direct dependencies only.
+    "flashinfer-jit-cache-sm80==0.7.3+cu130",
+    "flashinfer-jit-cache-sm89==0.7.3+cu130",
+    "flashinfer-jit-cache-sm90a==0.7.3+cu130",
+    "flashinfer-jit-cache-sm100a==0.7.3+cu130",
+    "flashinfer-jit-cache-sm103a==0.7.3+cu130",
+    "flashinfer-jit-cache-sm120f==0.7.3+cu130",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+torchvision = { index = "pytorch-cu130" }
+torchaudio = { index = "pytorch-cu130" }
+flashinfer-cubin = { index = "flashinfer" }
+flashinfer-jit-cache = { index = "flashinfer-cu130" }
+flashinfer-jit-cache-sm80 = { index = "flashinfer-cu130" }
+flashinfer-jit-cache-sm89 = { index = "flashinfer-cu130" }
+flashinfer-jit-cache-sm90a = { index = "flashinfer-cu130" }
+flashinfer-jit-cache-sm100a = { index = "flashinfer-cu130" }
+flashinfer-jit-cache-sm103a = { index = "flashinfer-cu130" }
+flashinfer-jit-cache-sm120f = { index = "flashinfer-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "flashinfer"
+url = "https://flashinfer.ai/whl"
+explicit = true
+
+[[tool.uv.index]]
+name = "flashinfer-cu130"
+url = "https://flashinfer.ai/whl/cu130"
+explicit = true
+
+[tool.uv]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+# The jit-cache shim's wheels disagree: the aarch64 one also requires an aarch64-only sm110a provider, and uv reads
+# one wheel's metadata for all. This is the x86_64 wheel's own Requires-Dist, copied verbatim; re-copy it on a bump.
+# uv ignores this table under --no-config (UV_NO_CONFIG, which the engine sets), so the engine installs with
+# `uv sync --frozen` (the lock as written) and never `--locked`, which would re-resolve without it and refuse.
+[[tool.uv.dependency-metadata]]
+name = "flashinfer-jit-cache"
+version = "0.7.3+cu130"
+requires-dist = [
+    "flashinfer-jit-cache-sm100a==0.7.3+cu130",
+    "flashinfer-jit-cache-sm103a==0.7.3+cu130",
+    "flashinfer-jit-cache-sm120f==0.7.3+cu130",
+    "flashinfer-jit-cache-sm80==0.7.3+cu130",
+    "flashinfer-jit-cache-sm89==0.7.3+cu130",
+    "flashinfer-jit-cache-sm90a==0.7.3+cu130",
+]

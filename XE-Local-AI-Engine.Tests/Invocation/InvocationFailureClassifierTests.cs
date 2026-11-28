@@ -6,8 +6,11 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -124,6 +127,43 @@ public sealed class InvocationFailureClassifierTests
 
         AssertEx.Equal(FailureCategory.InsufficientCapacity, classification.Category);
         AssertEx.Equal(refusal, classification.Message);
+    }
+
+    // The managed vLLM server is busy with another model's turn: a capacity refusal whose user-safe text says to wait.
+    [Test]
+    public void MapFailure_ManagedModelBusy_IsInsufficientCapacityWithItsMessage()
+    {
+        var busy = new ManagedModelBusyException();
+
+        var classification = InvocationFailureClassifier.MapFailure(busy);
+
+        AssertEx.Equal(FailureCategory.InsufficientCapacity, classification.Category);
+        AssertEx.Equal(busy.Message, classification.Message);
+    }
+
+    // A managed start failure reaches the chat wrapped by the transport as model-unavailable; the start's user-safe reason is what the chat shows.
+    [Test]
+    public void MapFailure_ManagedStartFailure_IsModelLoadFailedWithTheStartReason()
+    {
+        const string reason = "Another model load held the GPU too long. Try again.";
+        var wrapped = new ExternalProviderModelUnavailableException(reason, new VllmServerStartException(reason));
+
+        var classification = InvocationFailureClassifier.MapFailure(wrapped);
+
+        AssertEx.Equal(FailureCategory.ModelLoadFailed, classification.Category);
+        AssertEx.Equal(reason, classification.Message);
+    }
+
+    // A selected (or default) external model the node does not offer now, such as an unverified vLLM model: the turn fails on it with its own reason.
+    [Test]
+    public void MapFailure_AnExternalModelNotOfferedNow_IsModelUnavailableWithItsMessage()
+    {
+        var unavailable = new ExternalProviderModelUnavailableException();
+
+        var classification = InvocationFailureClassifier.MapFailure(unavailable);
+
+        AssertEx.Equal(FailureCategory.ModelUnavailable, classification.Category);
+        AssertEx.Equal(unavailable.Message, classification.Message);
     }
 
     // A user-waited load the supervisor vetoed because the operator ejected the model after it began: an operator action, not a load failure.

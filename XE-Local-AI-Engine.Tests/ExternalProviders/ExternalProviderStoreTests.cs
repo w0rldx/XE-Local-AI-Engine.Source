@@ -194,6 +194,20 @@ public sealed class ExternalProviderStoreTests : IDisposable
     }
 
     [Test]
+    [Arguments("xe-vllm")]
+    [Arguments("XE-VLLM")]
+    public async Task SaveConnectionAsync_ANewConnectionWithTheReservedManagedId_IsRejected(string id)
+    {
+        using var store = CreateStore();
+
+        // The node projects its own vLLM models under this id; a stored one would shadow them.
+        var exception = await AssertEx.ThrowsAsync<ExternalProviderValidationException>(async () => await SaveAsync(store, Request(id: id)));
+
+        AssertEx.Contains(exception.Message, "reserved");
+        AssertEx.Empty((await store.LoadAsync()).Connections);
+    }
+
+    [Test]
     public async Task SaveConnectionAsync_WithANonHttpBaseUrl_IsRejected()
     {
         using var store = CreateStore();
@@ -588,7 +602,7 @@ public sealed class ExternalProviderStoreTests : IDisposable
         // Empty is the right answer for a READER and the wrong one for a writer: reconciliation removes every route,
         // allow-list entry and default the configuration does not list, so it must be able to tell "there is nothing"
         // from "we cannot see what is there".
-        AssertEx.False(result.IsAuthoritative);
+        AssertEx.Null(result.AuthoritativeConfigOrNull());
         AssertEx.True(result is ExternalProviderLoadResult.UnsupportedSchema);
     }
 
@@ -1077,6 +1091,115 @@ public sealed class ExternalProviderStoreTests : IDisposable
 
         AssertEx.Contains(printed, "McpTools = True");
         AssertEx.False(printed.Contains(SecretMarker, StringComparison.Ordinal), "the key stays redacted beside the grants");
+    }
+
+    [Test]
+    public async Task SaveConnectionAsync_ThinkingAndSampling_RoundTripAtSchema3AndOntoTheDescriptor()
+    {
+        var sampling = new ExternalProviderSamplingDefaults
+        {
+            Temperature = 0.6f,
+            TopP = 0.95f,
+            TopK = 20,
+            PresencePenalty = 1.5f
+        };
+        using (var store = CreateStore())
+        {
+            _ = await SaveAsync(store, Request(models: [ThinkingModel(sampling)]));
+        }
+
+        // A fresh store instance reads the file back, so this is the encrypted payload, not an in-memory copy.
+        using var reread = CreateStore();
+        var config = await reread.LoadAsync();
+        var model = config.Connections.Single().Models.Single();
+        AssertEx.Equal(3, config.SchemaVersion);
+        AssertEx.Equal<bool?>(true, model.ThinkingSwitch);
+        AssertEx.Equal<bool?>(true, model.ThinkingBudget);
+        AssertEx.Equal(sampling, model.Sampling);
+
+        var descriptor = ExternalProviderStore.ToDescriptor(model);
+        AssertEx.True(descriptor.ThinkingSwitch);
+        AssertEx.True(descriptor.ThinkingBudget);
+        AssertEx.Equal(sampling, descriptor.Sampling);
+    }
+
+    [Test]
+    public async Task LoadAsync_ASchema3ModelWrittenBeforeTheThinkingFields_ReadsAsUndeclared()
+    {
+        using var store = CreateStore();
+        var schema3 = JsonSerializer.SerializeToNode(new StoredExternalProviderConfig
+        {
+            SchemaVersion = 3,
+            Revision = "r",
+            Connections =
+            [
+                new StoredExternalProviderConnection
+                {
+                    Id = "unsloth-box",
+                    DisplayName = "Unsloth box",
+                    BaseUrl = "http://127.0.0.1:18099/v1/",
+                    Locality = ExternalProviderLocality.Local,
+                    Models = [new StoredExternalProviderModel { WireId = "qwen3", SupportsReasoning = true }]
+                }
+            ]
+        }, RawSerializerOptions)!;
+        // Strip the new members so the payload is exactly what an earlier schema-3 build wrote.
+        var model = schema3["connections"]![0]!["models"]![0]!.AsObject();
+        AssertEx.True(model.Remove("thinkingSwitch") && model.Remove("thinkingBudget") && model.Remove("sampling"));
+        await File.WriteAllBytesAsync(StorePath, new MockDataProtector().Protect(Encoding.UTF8.GetBytes(schema3.ToJsonString())));
+
+        var descriptor = ExternalProviderStore.ToDescriptor((await store.LoadAsync()).Connections.Single().Models.Single());
+
+        AssertEx.False(descriptor.ThinkingSwitch);
+        AssertEx.False(descriptor.ThinkingBudget);
+        AssertEx.Null(descriptor.Sampling);
+    }
+
+    [Test]
+    public async Task SaveConnectionAsync_AnAllEmptySamplingDeclaration_StoresNone()
+    {
+        using var store = CreateStore();
+
+        var saved = await SaveAsync(store, Request(models: [Model("qwen3") with { Sampling = new ExternalProviderSamplingDefaults() }]));
+
+        AssertEx.Null(saved.Config.Connections.Single().Models.Single().Sampling);
+    }
+
+    public static IEnumerable<Func<ExternalProviderModelSaveRequest>> RefusedThinkingDeclarations()
+    {
+        yield return () => Model("qwen3") with { ThinkingSwitch = true };
+        yield return () => Model("qwen3") with { ThinkingBudget = true };
+        yield return () => ThinkingModel(sampling: null) with { ThinkingSwitch = false };
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { Temperature = 2.5f });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { Temperature = -0.1f });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { Temperature = float.NaN });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { TopP = 0f });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { TopP = 1.5f });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { TopK = 0 });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { PresencePenalty = -2.5f });
+        yield return () => ThinkingModel(new ExternalProviderSamplingDefaults { PresencePenalty = 2.5f });
+    }
+
+    [Test]
+    [MethodDataSource(nameof(RefusedThinkingDeclarations))]
+    public async Task SaveConnectionAsync_AnInconsistentOrOutOfRangeDeclaration_IsRefusedAndNothingIsWritten(ExternalProviderModelSaveRequest model)
+    {
+        using var store = CreateStore();
+
+        _ = await AssertEx.ThrowsAsync<ExternalProviderValidationException>(() => store.SaveConnectionAsync(Request(models: [model])));
+
+        AssertEx.False(File.Exists(StorePath), "a refused save must not create the store file.");
+    }
+
+    private static ExternalProviderModelSaveRequest ThinkingModel(ExternalProviderSamplingDefaults? sampling)
+    {
+        return Model("qwen3") with
+        {
+            SupportsReasoning = true,
+            ThinkingSwitch = true,
+            ThinkingBudget = true,
+            Sampling = sampling
+        };
     }
 
     private static ExternalProviderCloudGrants AllGrants =>

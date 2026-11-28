@@ -8,6 +8,7 @@
 - **Amended by:** [ADR 0016](0016-managed-python-shared-uv-layer.md) (2026-09-27) — Decision §3 only: the generic uv mechanics (uv acquisition and pin, the uv environment allowlist, the scrubbed runner) move to a shared `Providers.Python` that `Providers.Training` references. The text below is unchanged.
 - **Amended:** 2026-11-17 — Decision §2: an idle Model Lab worker may keep the exclusive admission as a preemptible holder. See [the amendment](#amendment-2026-11-17-an-idle-model-lab-worker-holds-the-node-as-a-preemptible-holder).
 - **Amended:** 2026-11-25 — Decision §2: two engine-authored CPU jobs on the training runtime run beside any GPU holder, and a runtime install or remove waits for them. See [the amendment](#amendment-2026-11-25-engine-authored-cpu-jobs-on-the-training-runtime).
+- **Amended:** 2026-11-28 (Proposed, with [ADR 0025](0025-managed-vllm-runtime.md)) — Decision §2: a managed vLLM server is a GPU device tenant that explicit waits reach and bare demand never does. See [the amendment](#amendment-2026-11-28-gpu-device-tenants).
 
 ## Context
 
@@ -146,6 +147,82 @@ Rejected alternatives:
 Decision §1 holds: the stepper's template and its training meaning live in Python, and C# holds lifecycle, persistence
 and the bounds of the knobs. **User-authored code is not covered.** Running code an operator writes on the training runtime
 is a different trust question and needs its own decision. The text of §2 above is unchanged.
+
+## Amendment 2026-11-28: GPU device tenants
+
+**Status:** Proposed, with [ADR 0025](0025-managed-vllm-runtime.md).
+
+Decision §2 and the 2026-11-17 amendment know two kinds of GPU holder: shared work that runs beside other shared work,
+and exclusive holders (a training run, an evaluation, an export, a Model Lab worker, idle or busy). A managed vLLM
+server (ADR 0025) is neither. It allocates most of the card at start and keeps it while idle, it must coexist with the
+llama.cpp embedder, reranker and chat models a turn needs, and it must not be stopped by them. This amendment, which
+touches §2 only, adds a third class.
+
+- **A new shared kind.** `GpuWorkKind.VllmServer` is shared-only. A server holds this shared `IGpuWorkGate` admission
+  from the start of its launch until a verified stop, so it runs beside other shared work and is refused while an
+  exclusive holder owns the node, and every exclusive start meets it.
+- **The tenant registry.** `GpuIdleHolderBroker` gains a second registry, `RegisterTenant` and `DeregisterTenant`, for
+  holders of the same `IGpuIdleHolder` interface. The server registers only after its shared admission is granted:
+  that admission's one retry may evict an idle Model Lab worker, and a holder not yet registered can never wait on
+  itself.
+- **Bare demand reaches lease holders only; explicit waits reach tenants.** `RequestPreemption()` and
+  `IsIdlePreemptible` are unchanged and see only the idle holder of the 2026-11-17 amendment. The paths that raise bare
+  demand, the runtime-mutation lease gate on entry (every llama ensure) and gate refusals, therefore never stop vLLM.
+  The readers of `IsIdlePreemptible` (`GpuWorkHolderNotice.ForModelLoad`, the app-update busy probe and
+  `TrainingRuntimeOrchestrationService.IsGpuJobRunning`) keep their exclusive-holder meaning. `WaitForReleaseAsync`
+  also asks tenants: an idle tenant stops and is awaited within the caller's bound; a starting or busy tenant answers
+  "no" at once.
+- **Tenants never latch.** The 2026-11-17 amendment latches demand on a busy Model Lab job and serves it when the job
+  ends. A tenant keeps nothing pending: a demander that meets a busy tenant is refused, naming vLLM, or retries on its
+  own schedule, and the server never stops later for a demander that has given up.
+- **Three paths gain an explicit wait.** The training and evaluation queue moves from `TryBeginExclusive` to
+  `BeginExclusiveOrNullAsync`, keeping its look-for-work-first order; the Model Lab start waits once, before its GPU
+  session registers, when the gate's holders include `VllmServer`; and an image job, whose shared admission the gate
+  refuses beside the server (`ImageJob` and `VllmServer` refuse each other under the gate lock, in both orders), waits
+  once through `BeginSharedOrNullAsync` and retries. A vLLM start beside an image job refuses, naming it.
+  Export already waited and retried through `BeginExclusiveOrNullAsync`, so it reaches the tenant unchanged; its
+  refusal and Model Lab's name vLLM.
+- **The load-admission rule holds.** `IGpuModelLoadAdmission` is held by vLLM only from the ticket that precedes its
+  fit check to readiness, a load window as §2 intends. vLLM never holds the runtime-mutation lease: that lease holds
+  every new llama ensure off, so a server holding it for its lifetime would block the embedder a knowledge-base turn on
+  that server needs.
+- **One tenant per server generation.** The coordinator registers each generation as its own tenant object, so a
+  release or wait reaching an old generation never touches its successor.
+- **An unverified exit keeps the hold.** When the server's process group cannot be seen gone, the shared admission and
+  the tenant registration stay, so exclusive work keeps refusing, naming vLLM as stopping, until a forced stop verifies
+  the group empty.
+
+How each GPU path meets the tenant:
+
+| Path | vLLM idle | vLLM starting or busy |
+|---|---|---|
+| llama ensure (embedder, reranker, decision, chat) | coexists; never evicts it | coexists; a chat that does not fit refuses on memory |
+| Export | yields; export admitted | export refuses, naming vLLM |
+| Training and evaluation queue | yields; run admitted | run stays queued; the next poll asks again |
+| Model Lab start | yields; start admitted | start refuses, naming vLLM |
+| Image job | yields | job refuses as busy (`ChatModelBusy`) |
+| Whisper GPU load | yields | whisper loads beside it, as today |
+| Training runtime install or remove | yields | unaffected |
+| Dataset generation, Direct Inference | unaffected: they wait only on an exclusive holder, and vLLM's shared hold excludes those | unaffected |
+
+The refusals of export, Model Lab and the image job share one message, `GpuWorkHolderNotice.VllmBusyMessage`. A whisper
+load that fails beside a busy server reports whisper's existing load error; its footprint is small, so it is not made
+to wait.
+
+Rejected alternatives:
+
+- **vLLM as a second idle holder of the 2026-11-17 kind.** Every llama ensure raises bare demand, so the first embedding
+  of a knowledge-base turn would stop the server that turn is talking to.
+- **An exclusive admission for vLLM.** It would refuse every image job, benchmark and dataset run beside an idle server.
+- **Latching demand on a busy tenant.** The server would stop at its next idle point for a demander that had already
+  given up, and the next turn would pay a cold start of about a minute for nothing.
+- **Automatic eviction between llama.cpp and vLLM.** Either direction can stop a model a user is talking to; both
+  refuse on memory with the needed and free numbers instead.
+
+Consequences: a GPU path that should be able to move vLLM must call `WaitForReleaseAsync` itself; raising demand is no
+longer enough. A busy server delays exclusive work rather than being preempted, which is visible as a named refusal or
+a queued run. §1 and §3 are untouched, and training's cu130 exclusion stays a training fact: vLLM runs from its own
+environment under the ADR 0016 amendment of 2026-11-28. The text of §2 above is unchanged.
 
 ## Relationship to ADR 0004
 

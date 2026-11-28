@@ -62,7 +62,7 @@ public sealed class GpuWorkGate : IGpuWorkGate
     {
         lock (_gate)
         {
-            if (_exclusive is null)
+            if (_exclusive is null && !_shared.Exists(held => ConflictsShared(kind, held)))
             {
                 _shared.Add(kind);
                 handle = new Handle(this, kind, exclusive: false);
@@ -74,6 +74,13 @@ public sealed class GpuWorkGate : IGpuWorkGate
         _idlePreemption.RequestPreemption();
         return false;
     }
+
+    /// <summary>
+    ///     The vLLM server preallocates its VRAM share and an image job loads sd-server beside it, so neither admits while the
+    ///     other holds: decided here, under the lock, in both acquisition orders.
+    /// </summary>
+    private static bool ConflictsShared(GpuWorkKind requested, GpuWorkKind held) =>
+        (requested == GpuWorkKind.ImageJob && held == GpuWorkKind.VllmServer) || (requested == GpuWorkKind.VllmServer && held == GpuWorkKind.ImageJob);
 
     private void Release(GpuWorkKind kind, bool exclusive)
     {

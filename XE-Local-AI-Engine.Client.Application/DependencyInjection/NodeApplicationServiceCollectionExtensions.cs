@@ -102,6 +102,7 @@ public static class NodeApplicationServiceCollectionExtensions
         // Same ordering reason as AddNodeImages above: the base-checkpoint store reuses the Hugging Face download
         // client AddNodeModelRuntime registers.
         builder.AddNodeTrainingRuntime();
+        builder.AddNodeVllm();
 
         // Before the run queue, so its reaper and its service start ahead of the queue's hosted services.
         builder.AddNodeModelLab();

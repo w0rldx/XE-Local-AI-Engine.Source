@@ -100,6 +100,13 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
             var index = connections.FindIndex(connection => IsSameId(connection.Id, merged.Id));
             if (index < 0)
             {
+                // Reserved for the engine-managed connection; a connection stored under it before the reservation stays editable.
+                if (string.Equals(merged.Id, ExternalProviderConfigProjection.ManagedConnectionId, StringComparison.Ordinal))
+                {
+                    throw new ExternalProviderValidationException(
+                        $"The connection id '{ExternalProviderConfigProjection.ManagedConnectionId}' is reserved for this node's vLLM models. Choose another id.");
+                }
+
                 if (connections.Count >= ExternalProviderStoreSchema.MaxConnections)
                 {
                     throw new ExternalProviderValidationException($"At most {ExternalProviderStoreSchema.MaxConnections} external connections can be configured.");
@@ -194,7 +201,10 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
             SupportsReasoning = model.SupportsReasoning == true,
             SupportsReasoningEffort = model.SupportsReasoningEffort == true,
             DefaultReasoningEffort = model.DefaultReasoningEffort,
-            ApiSurface = model.ApiSurface
+            ApiSurface = model.ApiSurface,
+            ThinkingSwitch = model.ThinkingSwitch == true,
+            ThinkingBudget = model.ThinkingBudget == true,
+            Sampling = model.Sampling
         };
     }
 
@@ -412,6 +422,20 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
                 throw new ExternalProviderValidationException($"The external model '{wireId}' declares an unsupported API surface.");
             }
 
+            if (model.SupportsReasoning != true && (model.ThinkingSwitch == true || model.ThinkingBudget == true))
+            {
+                throw new ExternalProviderValidationException(
+                    $"The external model '{wireId}' declares a thinking switch or budget but not reasoning support. Enable reasoning, or remove them.");
+            }
+
+            // Refused rather than stored inert: the budget is sent only while the switch has turned thinking on.
+            if (model.ThinkingBudget == true && model.ThinkingSwitch != true)
+            {
+                throw new ExternalProviderValidationException($"The external model '{wireId}' declares a thinking budget but not a thinking switch. Enable the switch, or remove the budget.");
+            }
+
+            var sampling = ValidateSampling(model.Sampling, wireId);
+
             var displayName = model.DisplayName?.Trim();
             if (displayName is { Length: > ExternalProviderStoreSchema.MaxDisplayNameLength })
             {
@@ -428,33 +452,64 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
                 SupportsReasoning = model.SupportsReasoning,
                 SupportsReasoningEffort = model.SupportsReasoningEffort,
                 DefaultReasoningEffort = ReasoningEffortNormalizer.Normalize(model.DefaultReasoningEffort),
-                ApiSurface = model.ApiSurface
+                ApiSurface = model.ApiSurface,
+                ThinkingSwitch = model.ThinkingSwitch,
+                ThinkingBudget = model.ThinkingBudget,
+                Sampling = sampling
             });
         }
 
         return validated;
     }
 
-    private async Task<ExternalProviderLoadResult> LoadUnlockedAsync(CancellationToken cancellationToken)
+    /// <summary>Range-checks declared sampling; an all-empty declaration stores as none, so it reads as undeclared.</summary>
+    private static ExternalProviderSamplingDefaults? ValidateSampling(ExternalProviderSamplingDefaults? sampling, string wireId)
     {
-        if (!File.Exists(_storePath))
+        if (sampling is null || sampling == new ExternalProviderSamplingDefaults())
         {
-            return new ExternalProviderLoadResult.Missing();
+            return null;
         }
 
+        // Written as "not inside" so a NaN, which matches no relational pattern, is refused too.
+        if (sampling.Temperature is not (null or (>= 0f and <= 2f))
+            || sampling.TopP is not (null or (> 0f and <= 1f))
+            || sampling.TopK is < 1
+            || sampling.PresencePenalty is not (null or (>= -2f and <= 2f)))
+        {
+            throw new ExternalProviderValidationException(
+                $"The external model '{wireId}' declares sampling out of range: temperature 0-2, top-p above 0 up to 1, top-k at least 1, presence penalty -2 to 2.");
+        }
+
+        return sampling;
+    }
+
+    private async Task<ExternalProviderLoadResult> LoadUnlockedAsync(CancellationToken cancellationToken)
+    {
         byte[] payload;
         try
         {
+            // Opened directly: File.Exists is also false for a directory or an untraversable parent, which must read Unreadable, never Missing.
             var protectedPayload = await File.ReadAllBytesAsync(_storePath, cancellationToken);
             payload = _protector.Unprotect(protectedPayload);
         }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new ExternalProviderLoadResult.Missing();
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            // Access denied, or a directory sits at the store path.
+            _logger.LogWarning(exception, "External provider store could not be opened.");
+            return new ExternalProviderLoadResult.Unreadable("The external provider store could not be opened.");
+        }
         catch (CryptographicException exception)
         {
-            // The key ring rotated out from under the file (a node re-key, a restored profile): the payload can never be recovered and leaving it
-            // would fail every later save's read-modify-write, so it is renamed aside as the cloud credential store does. Moved aside means GONE from this path, hence Missing, not Unreadable.
+            // The key ring rotated out from under the file (a node re-key, a restored profile): unrecoverable, and left in place it fails every later save, so it is
+            // renamed aside as the cloud credential store does. Moved aside is GONE, hence Missing; a failed move keeps it here, Unreadable, never an empty configuration.
             _logger.LogWarning(exception, "External provider store decryption failed. Moving the stored external connections aside.");
-            MoveStoreFileAsideBestEffort();
-            return new ExternalProviderLoadResult.Missing();
+            return MoveStoreFileAsideBestEffort()
+                ? new ExternalProviderLoadResult.Missing()
+                : new ExternalProviderLoadResult.Unreadable("The external provider store could not be decrypted or moved aside.");
         }
         catch (IOException exception)
         {
@@ -490,8 +545,9 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
         catch (JsonException exception)
         {
             _logger.LogWarning(exception, "External provider store could not be deserialized. Moving the stored external connections aside.");
-            MoveStoreFileAsideBestEffort();
-            return new ExternalProviderLoadResult.Missing();
+            return MoveStoreFileAsideBestEffort()
+                ? new ExternalProviderLoadResult.Missing()
+                : new ExternalProviderLoadResult.Unreadable("The external provider store could not be parsed or moved aside.");
         }
     }
 
@@ -560,16 +616,19 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
         return config;
     }
 
-    private void MoveStoreFileAsideBestEffort()
+    /// <returns>Whether the store path is now free; <see langword="false" /> when the rename failed and the file is still there.</returns>
+    private bool MoveStoreFileAsideBestEffort()
     {
         try
         {
             var movedTo = SecureFilePermissions.MoveAsideUnreadable(_storePath);
             _logger.LogWarning("The unreadable external provider store file was kept as {QuarantinePath}.", movedTo);
+            return true;
         }
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Failed to move the unreadable external provider store file aside.");
+            return false;
         }
     }
 }

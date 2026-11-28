@@ -387,6 +387,20 @@ public sealed class ExternalProviderProbeServiceTests
     }
 
     [Test]
+    public async Task Probe_ForTheManagedConnection_IsUnknownAndSendsNothing()
+    {
+        // The managed connection is projected, never stored: the probe resolves stored connections only, so it can never reach the
+        // node's vLLM server, and the placeholder address is never dialed.
+        var transport = new ProbeTransport(_ => Json("{\"data\":[]}"));
+        var service = CreateService(transport, CreateConfig());
+
+        var result = await service.ProbeAsync(new ExternalProviderProbeQuery("xe-vllm", BaseUrl: null, ApiKey: null));
+
+        AssertEx.Equal(ExternalProviderProbeOutcome.UnknownConnection, result.Outcome);
+        AssertEx.Equal(expected: 0, transport.RequestCount);
+    }
+
+    [Test]
     public async Task Probe_ForAStoredConnection_UsesItsAddressAndItsStoredKey()
     {
         // The masked editor sends no key back, so "Test connection" on an existing connection only works if the stored

@@ -1,0 +1,232 @@
+namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
+
+using System.Globalization;
+using System.Runtime.Versioning;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using XE_Local_AI_Engine.Client.Testing.Fakes;
+using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.ProcessSupervision;
+using XE_Local_AI_Engine.Providers.Vllm;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
+using XE_Local_AI_Engine.Tests.Testing;
+using OS = TUnit.Core.Enums.OS;
+
+/// <summary>The supervisor against a real stub child (<see cref="VllmServerStubHarness" />): receipt, readiness, verified kills and refusals.</summary>
+[Category(TestCategories.Integration)]
+[RunOn(OS.Linux)]
+[SupportedOSPlatform("linux")]
+public sealed class VllmServerSupervisorTests
+{
+    private const int Esrch = 3;
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+
+    [Before(Test)]
+    public void RequirePython() =>
+        Skip.Unless(VllmServerStubHarness.CanRun, $"The stub server needs {VllmServerStubHarness.SystemPython}.");
+
+    [Test]
+    public async Task Start_IsReadyOverTheSocket_WithAReceiptNamingTheVenvInterpreter_AndStopRemovesItAndTheSocket()
+    {
+        await using var harness = new VllmServerStubHarness();
+        var exits = new List<VllmServerExit>();
+
+        var started = await harness.Supervisor.StartAsync(harness.Request(7), exits.Add, CancellationToken.None);
+
+        AssertEx.Equal(harness.SocketDirectory.SocketPath(7), started.SocketPath);
+        AssertEx.True(File.Exists(started.SocketPath), "The server bound its socket.");
+        AssertEx.Equal(1, harness.ReceiptFiles.Count);
+        var receiptFile = harness.ReceiptFiles[0];
+        var receipt = AssertEx.NotNull(JsonSerializer.Deserialize<ProcessSpawnReceipt>(await File.ReadAllTextAsync(receiptFile), JsonSerializerOptions.Web));
+        AssertEx.Equal(started.ProcessId, receipt.Pid);
+        AssertEx.Equal(AssertEx.NotNull(LinuxProcFs.RealPathOrNull(harness.InterpreterPath)), receipt.ExecutablePath, "the receipt names the venv interpreter, launched directly");
+
+        AssertEx.True(await harness.Supervisor.StopAsync(7, CancellationToken.None));
+
+        AssertEx.Empty(harness.ReceiptFiles);
+        AssertEx.False(File.Exists(started.SocketPath), "A verified stop removes the generation's socket file.");
+        AssertEx.Empty(harness.LiveStubProcesses());
+        AssertEx.Empty(exits, "a stop raises no exit callback");
+    }
+
+    [Test]
+    public async Task Start_HandsTheChildExactlyTheAllowlistAndTheUdsSocket()
+    {
+        await using var harness = new VllmServerStubHarness();
+
+        var started = await harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None);
+
+        var argv = AssertEx.NotNull(JsonSerializer.Deserialize<string[]>(harness.ReadModelFile("argv.json")!));
+        AssertEx.Equal(started.SocketPath, argv[Array.IndexOf(argv, "--uds") + 1]);
+        AssertEx.Equal($"-I -m vllm.entrypoints.cli.main serve {harness.ModelDirectory}", string.Join(' ', argv[..5]));
+        var environment = AssertEx.NotNull(JsonSerializer.Deserialize<Dictionary<string, string>>(harness.ReadModelFile("env.json")!));
+        // Python's PEP 538 locale coercion sets LC_CTYPE in its own environment; nothing else may appear.
+        AssertEx.Equal(string.Join(',', VllmServerTestValues.Allowlist),
+            string.Join(',', environment.Keys.Where(static name => name != "LC_CTYPE").Order(StringComparer.Ordinal)));
+        AssertEx.Equal(harness.SocketDirectory.TempDirectory, environment["TMPDIR"]);
+    }
+
+    [Test]
+    public async Task Start_WhenTheReceiptCannotBeWritten_KillsTheChildAndFails()
+    {
+        await using var harness = new VllmServerStubHarness();
+        await File.WriteAllTextAsync(Path.Combine(harness.NodeDataRoot, "runtime"), "a file where the receipt directory must go");
+
+        var failure = await AssertEx.ThrowsAsync<VllmServerStartException>(() =>
+            harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None));
+
+        AssertEx.Equal(VllmServerStartFailure.ReceiptNotRecorded, failure.Failure);
+        AssertEx.True(failure.Verified);
+        await AssertEx.EventuallyAsync(() => harness.LiveStubProcesses().Count == 0, Bound, "the unrecorded child was killed");
+        File.Delete(Path.Combine(harness.NodeDataRoot, "runtime"));
+        var next = await harness.Supervisor.StartAsync(harness.Request(2), static _ => { }, CancellationToken.None);
+        AssertEx.Equal(2, next.Generation);
+    }
+
+    [Test]
+    public async Task Start_ExitingBeforeReady_ReportsGpuMemoryWithTheTail()
+    {
+        await using var harness = new VllmServerStubHarness();
+        harness.SetMode("oom");
+
+        var failure = await AssertEx.ThrowsAsync<VllmServerStartException>(() =>
+            harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None));
+
+        AssertEx.Equal(VllmServerStartFailure.InsufficientGpuMemory, failure.Failure);
+        AssertEx.Contains(failure.StderrTail, "CUDA out of memory");
+        AssertEx.True(failure.Verified);
+        AssertEx.Empty(harness.ReceiptFiles);
+    }
+
+    [Test]
+    public async Task Start_NeverReady_TimesOutAndKillsTheGroup()
+    {
+        await using var harness = new VllmServerStubHarness(readinessBudget: TimeSpan.FromSeconds(1));
+        harness.SetMode("hang");
+
+        var failure = await AssertEx.ThrowsAsync<VllmServerStartException>(() =>
+            harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None));
+
+        AssertEx.Equal(VllmServerStartFailure.TimedOut, failure.Failure);
+        AssertEx.Empty(harness.LiveStubProcesses());
+        AssertEx.Empty(harness.ReceiptFiles);
+    }
+
+    [Test]
+    public async Task Start_Cancelled_KillsTheChildAndRethrows()
+    {
+        await using var harness = new VllmServerStubHarness();
+        harness.SetMode("hang");
+        using var cts = new CancellationTokenSource();
+
+        var start = harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, cts.Token);
+        await AssertEx.EventuallyAsync(() => harness.ReadModelFile("pid") is not null, Bound, "the stub reached its hang");
+        await cts.CancelAsync();
+
+        _ = await AssertEx.ThrowsAsync<OperationCanceledException>(() => start);
+        AssertEx.Empty(harness.LiveStubProcesses());
+        AssertEx.Empty(harness.ReceiptFiles);
+    }
+
+    [Test]
+    public async Task SecondStart_WhileOneRuns_IsRefusedWithoutSpawning()
+    {
+        await using var harness = new VllmServerStubHarness();
+        var first = await harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None);
+
+        var refusal = await AssertEx.ThrowsAsync<VllmServerStartException>(() =>
+            harness.Supervisor.StartAsync(harness.Request(2), static _ => { }, CancellationToken.None));
+
+        AssertEx.Equal(VllmServerStartFailure.AlreadyRunning, refusal.Failure);
+        AssertEx.Equal(first.ProcessId.ToString(CultureInfo.InvariantCulture), string.Join(',', harness.LiveStubProcesses()));
+    }
+
+    [Test]
+    public async Task LeaderKilled_WithASurvivingMember_IsVerifiedOnlyOnceTheGroupKillEmptiesIt()
+    {
+        await using var harness = new VllmServerStubHarness();
+        harness.SetMode("member");
+        var exit = new TaskCompletionSource<VllmServerExit>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = await harness.Supervisor.StartAsync(harness.Request(4), value => exit.TrySetResult(value), CancellationToken.None);
+        var member = harness.ReadPid("member");
+
+        AssertEx.Equal(0, LinuxKill.Send(started.ProcessId, 9));
+
+        var observed = await exit.Task.WaitAsync(Bound);
+        AssertEx.Equal(4, observed.Generation);
+        AssertEx.True(observed.Verified);
+        AssertEx.Equal(Esrch, LinuxKill.Send(member, 0), "the TERM-ignoring member died with its group");
+        AssertEx.Empty(harness.ReceiptFiles);
+    }
+
+    [Test]
+    public async Task LeaderOnlyExit_WhileTheGroupStillAnswers_IsUnverified_HoldsTheGeneration_UntilAStopVerifies()
+    {
+        var groupGone = false;
+        await using var harness = new VllmServerStubHarness(groupGone: _ => Volatile.Read(ref groupGone));
+        harness.SetMode("member");
+        var exit = new TaskCompletionSource<VllmServerExit>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = await harness.Supervisor.StartAsync(harness.Request(5), value => exit.TrySetResult(value), CancellationToken.None);
+
+        AssertEx.Equal(0, LinuxKill.Send(started.ProcessId, 9));
+
+        AssertEx.False((await exit.Task.WaitAsync(Bound)).Verified, "a leader-only exit with the group still answering is unverified");
+        AssertEx.Equal(1, harness.ReceiptFiles.Count, "the receipt stays for the startup reaper");
+        var refusal = await AssertEx.ThrowsAsync<VllmServerStartException>(() =>
+            harness.Supervisor.StartAsync(harness.Request(6), static _ => { }, CancellationToken.None));
+        AssertEx.Equal(VllmServerStartFailure.AlreadyRunning, refusal.Failure);
+        AssertEx.False(await harness.Supervisor.StopAsync(5, CancellationToken.None), "the retried kill is still unverified");
+
+        Volatile.Write(ref groupGone, true);
+
+        AssertEx.True(await harness.Supervisor.StopAsync(5, CancellationToken.None));
+        AssertEx.Empty(harness.ReceiptFiles);
+        _ = await harness.Supervisor.StartAsync(harness.Request(6), static _ => { }, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task Dispose_TreeKillsTheRunningServer_AndRemovesItsReceipt()
+    {
+        var harness = new VllmServerStubHarness();
+        try
+        {
+            harness.SetMode("member");
+            _ = await harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None);
+
+            await harness.Supervisor.DisposeAsync();
+
+            AssertEx.Empty(harness.LiveStubProcesses());
+            AssertEx.Empty(harness.ReceiptFiles);
+        }
+        finally
+        {
+            await harness.DisposeAsync();
+        }
+    }
+
+    [Test]
+    public async Task AddVllmRuntime_RegistersTheSupervisor_AndAReceiptOnlyStartupReaper()
+    {
+        using var root = new TempDirectory("xe-vllm-di");
+        var reaperLog = new RecordingLogger<StaleProcessReaper>();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<INodeDataDirectory>(new FakeNodeDataDirectory(root.Path));
+        services.AddSingleton<ILogger<StaleProcessReaper>>(reaperLog);
+        services.AddVllmRuntime();
+        await using var provider = services.BuildServiceProvider();
+
+        AssertEx.NotNull(provider.GetService<IVllmServerSupervisor>());
+        var reapers = provider.GetServices<IHostedService>().OfType<StaleProcessReaper>().ToList();
+        AssertEx.Equal(1, reapers.Count);
+        var reaper = reapers[0];
+        await reaper.StartAsync(CancellationToken.None);
+
+        AssertEx.Contains(reaperLog.Entries.Select(static entry => entry.Message),
+            static message => message.StartsWith("Reaping vllm-server orphans by spawn receipt only", StringComparison.Ordinal),
+            "no binaries root: the shared CPython must never be path-reaped");
+    }
+}

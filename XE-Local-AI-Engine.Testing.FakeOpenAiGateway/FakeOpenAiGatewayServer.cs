@@ -51,7 +51,17 @@ public sealed class FakeOpenAiGatewayServer : IAsyncDisposable
         var state = new FakeOpenAiGatewayState(options ?? new FakeOpenAiGatewayOptions());
         var builder = WebApplication.CreateSlimBuilder();
 
-        builder.WebHost.UseKestrel().UseUrls(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{state.Options.Port}"));
+        if (state.Options.UnixSocketPath is { } socketPath)
+        {
+            builder.WebHost.UseKestrel(kestrel => kestrel.ListenUnixSocket(socketPath));
+
+            // Any Host, as the vLLM server it stands in for: a caller's placeholder host must not meet a host filter the test's appsettings set.
+            builder.Configuration["AllowedHosts"] = "*";
+        }
+        else
+        {
+            builder.WebHost.UseKestrel().UseUrls(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{state.Options.Port}"));
+        }
         builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.TypeInfoResolverChain.Insert(index: 0, FakeOpenAiGatewayJsonContext.Default));
 
         var app = builder.Build();
@@ -59,8 +69,11 @@ public sealed class FakeOpenAiGatewayServer : IAsyncDisposable
 
         await app.StartAsync(cancellationToken);
 
-        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.SingleOrDefault()
-                      ?? throw new InvalidOperationException("Fake OpenAI gateway did not publish a listening address.");
+        // A socket listener has no host to name: a client dials the socket and sends any host.
+        var address = state.Options.UnixSocketPath is not null
+            ? "http://localhost"
+            : app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.SingleOrDefault()
+              ?? throw new InvalidOperationException("Fake OpenAI gateway did not publish a listening address.");
 
         return new FakeOpenAiGatewayServer(app, new Uri(new Uri(address), state.Options.BasePath.Trim('/') + "/"), state);
     }

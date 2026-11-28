@@ -136,19 +136,21 @@ exclusive or shared, taken before a queued item is claimed) orders whole jobs; t
 it); the runtime-mutation lease (`AcquireRuntimeMutationLeaseOrNullAsync`) holds every new llama-server ensure off and
 is granted only while no llama-server runs; and the idle-holder broker (`GpuIdleHolderBroker`) evicts an idle holder
 when other work wants the GPU. Every refused gate entry, every blocked ensure and every lease request is that demand,
-except the idle holder's own lease request (`raisesDemand: false`).
+except the idle holder's own lease request (`raisesDemand: false`). A device tenant hears none of it, only explicit
+`WaitForReleaseAsync` waits ([ADR 0005](../adr/0005-training-runtime-python-exclusivity-and-project-placement.md), amendment 2026-11-28).
 
 | Holder | GPU work gate | Load admission | Mutation lease | How it gives the GPU back | Operator stop |
 |---|---|---|---|---|---|
 | llama-server, every role (`LlamaServerProcessSupervisor`) | none; a refused UX notice only (`GpuWorkHolderNotice`) | each GPU spawn | ensures enter the mutation gate shared, so they wait while a lease is held | the `RunningProcess.TryBeginEvict` claim (idle reaper, cap admission, memory eviction; "Eviction & reaper") | `model-fit/running/eject` |
-| sd-server, image jobs (`ImageJobCoordinator`, `ImageServerProcessSupervisor`) | shared `ImageJob` per job, after an idle holder is asked to leave (`BeginSharedOrNullAsync`) | each GPU-backend spawn | none | the daemon's `TryBeginEvict` latch, idle TTL or least-recently-used at its cap | `images/runtime/eject` |
+| sd-server, image jobs (`ImageJobCoordinator`, `ImageServerProcessSupervisor`) | shared `ImageJob` per job, after an idle holder is asked to leave (`BeginSharedOrNullAsync`); refused beside `VllmServer` | each GPU-backend spawn | none | the daemon's `TryBeginEvict` latch, idle TTL or least-recently-used at its cap | `images/runtime/eject` |
 | whisper-server (`WhisperServerProcessSupervisor`) | none, never | each spawn, after an idle holder is asked to leave (`AdmitGpuLoadAsync`) | none | the daemon's `TryBeginEvict` latch, only while no transcription holds it | `transcription/runtime/eject` |
 | Training run (`TrainingRunQueueHostedService`) | exclusive `TrainingRun`, peeked first | none (the trainer is Python) | yes, after the gate | never evicted; cooperative cancel | cancel the run |
 | Evaluation run (`EvaluationRunExecutor`) | exclusive `EvaluationRun`, peeked first | each arm's load in `TransientLlamaServerEvaluationHarness` | taken by the harness itself | never evicted | cancel the run |
 | Export and smoke (`TrainingExportService`, `TrainedModelSmokeGate`) | exclusive `Export` | the smoke load | yes | never evicted | — |
 | Benchmark queue (`BenchmarkQueueHostedService`) | shared `Benchmark`, peeked first | through llama-server | none | never evicted; a refused claim stays queued | cancel the run |
 | Dataset generation (`DatasetGenerationHostedService`) | shared `DatasetGeneration`, peeked first | through the teacher's llama-server | none | never evicted; a refused claim stays queued | cancel the dataset |
-| Model Lab warm worker (`ModelLabGpuSession`, [wiki 25](25-model-lab.md)) | exclusive `ModelLabExperiment`, held across jobs | none for the worker; steering arms load through the harness under the session's lease | yes, held across jobs (`raisesDemand: false`) | the only `IGpuIdleHolder`: demand evicts it once idle | `model-lab/warm/eject` |
+| Model Lab warm worker (`ModelLabGpuSession`, [wiki 25](25-model-lab.md)) | exclusive `ModelLabExperiment`, held across jobs | none for the worker; steering arms load through the harness under the session's lease | yes, held across jobs (`raisesDemand: false`) | the only lease holder: any demand evicts it once idle | `model-lab/warm/eject` |
+| vLLM server (`VllmServerCoordinator`, ADR 0025) | shared `VllmServer` from start to a verified stop, taken before it registers as a tenant; refused beside `ImageJob` | its start window, ticket before the fit check | never | a device tenant: an explicit wait stops it only while idle; a llama ensure never evicts it | `vllm/server/stop` |
 | Model Lab CPU jobs (PyTorch source index, training stepper) | none | none | none | no GPU; `TrainingRuntimeUsers` only keeps the runtime from being replaced under them | — |
 
 ### Spawn attempt sequencing, startup capture and one-shot fallbacks
@@ -357,6 +359,12 @@ See [the reference page](reference/03-satellite-and-cloud-providers.md#the-conne
 
 See [the reference page](reference/03-satellite-and-cloud-providers.md#the-model-catalogs-four-sources) for the rest of this section.
 
+### Managed vLLM runtime
+
+`Providers.Vllm` and `Client.Application/Services/Vllm/` run an opt-in vLLM server for safetensors models llama.cpp cannot run, on Linux x64 with exactly one NVIDIA GPU; any other node reports it unsupported ([ADR 0025](../adr/0025-managed-vllm-runtime.md)). On the Node Settings card the operator installs the locked `tools/vllm` environment, downloads a catalog model and verifies it with a load test on this node. Only a verified model is projected into the external provider as `ext:xe-vllm/<id>`, never stored. The server's API listens on a Unix socket in a verified 0700 directory, with no port and no key; its engine core also holds torch gloo listeners, pinned to `127.0.0.1` by `GLOO_SOCKET_IFNAME=lo` (ADR 0025 §7); a turn leases it from before generation to turn end, and it shares the GPU as a device tenant (table above).
+
+See [the reference page](reference/03-satellite-and-cloud-providers.md#managed-vllm-runtime) for the rest of this section.
+
 ---
 
 ## 4. `Providers.HuggingFace` — GGUF discovery & download store
@@ -468,4 +476,4 @@ The factory answers ROUTING: where this send goes now and through which provider
 - [LlamaServer Supervisor Internals](reference/03-llama-server-supervisor.md) — lists the supervisor's `EnsureRunningAsync` flow and spawn internals, spawn sequencing and fallbacks, startup failure classes, health and liveness probes, eviction and reaper rules, orphan reaping and DI wiring.
 - [LlamaServer Launch Flags](reference/03-llama-server-launch-flags.md) — lists the per-role launch flags, the accepted speculative-decoding modes, the launch-policy defaults, per-model extra arguments and the process context allocation.
 - [Runtime Binaries and Tuning](reference/03-runtime-binaries-and-tuning.md) — lists GPU vendor detection, the llama.cpp binary manager and updater, runtime-acquisition status, inference profiles and the in-app source build.
-- [Satellite and Cloud Providers](reference/03-satellite-and-cloud-providers.md) — lists the whisper.cpp runtime, the external OpenAI-compatible connections, the model catalog sources, and the Azure Foundry and Entra ID details.
+- [Satellite and Cloud Providers](reference/03-satellite-and-cloud-providers.md) — lists the whisper.cpp runtime, the external OpenAI-compatible connections and their per-model request options, the managed vLLM runtime, the model catalog sources, and the Azure Foundry and Entra ID details.

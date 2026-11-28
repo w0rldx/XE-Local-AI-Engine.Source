@@ -5,8 +5,8 @@ using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
-///     The node's GPU admission gate. Exclusive work owns the whole node; shared work coexists with shared work and
-///     with nothing else.
+///     The node's GPU admission gate. Exclusive work owns the whole node; shared work coexists with shared work (except an
+///     image job beside the vLLM server) and with nothing else.
 /// </summary>
 [Category(TestCategories.Unit)]
 public sealed class GpuWorkGateTests
@@ -48,6 +48,26 @@ public sealed class GpuWorkGateTests
         AssertEx.Succeeded(gate.TryBeginExclusive(GpuWorkKind.Export, out var exclusive), "The last release frees the gate.");
         using var exclusiveScope = exclusive;
         AssertEx.Equal(GpuWorkKind.Export, gate.ExclusiveKind);
+    }
+
+    /// <summary>The vLLM server's preallocated share and an image job's sd-server never load together: each refuses the other, in both orders.</summary>
+    [Test]
+    [Arguments(GpuWorkKind.ImageJob, GpuWorkKind.VllmServer)]
+    [Arguments(GpuWorkKind.VllmServer, GpuWorkKind.ImageJob)]
+    public void Gate_AnImageJobAndTheVllmServer_RefuseEachOther_AndOtherSharedWorkStillCoexists(GpuWorkKind first, GpuWorkKind second)
+    {
+        var gate = new GpuWorkGate();
+        AssertEx.Succeeded(gate.TryBeginShared(first, out var held));
+
+        AssertEx.False(gate.TryBeginShared(second, out _), $"{second} admitted beside {first}.");
+        AssertEx.Succeeded(gate.TryBeginShared(GpuWorkKind.Benchmark, out var benchmark), "Other shared work still coexists.");
+        AssertEx.Succeeded(gate.TryBeginShared(first, out var again), "Two holders of one kind coexist.");
+
+        held.Dispose();
+        again.Dispose();
+        AssertEx.Succeeded(gate.TryBeginShared(second, out var admitted), "Released, the other kind admits.");
+        admitted.Dispose();
+        benchmark.Dispose();
     }
 
     [Test]

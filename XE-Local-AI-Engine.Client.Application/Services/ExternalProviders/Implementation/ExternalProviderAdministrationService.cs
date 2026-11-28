@@ -75,6 +75,24 @@ public sealed class ExternalProviderAdministrationService : IExternalProviderAdm
         return result;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    ///     A pinned turn survives the generation bump: the managed connection's locality and address never change, which is what
+    ///     the pin compares. A model that is gone fails closed at its next send instead.
+    /// </remarks>
+    public async Task RefreshManagedAsync(CancellationToken cancellationToken = default)
+    {
+        _registryCache.Invalidate();
+        _ = await _reconciler.ReconcileAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<ManagedModelForgetOutcome> ForgetManagedModelAsync(string wireId, CancellationToken cancellationToken = default)
+    {
+        _registryCache.Invalidate();
+        return _reconciler.ForgetManagedModelAsync(wireId, cancellationToken);
+    }
+
     private async Task ApplySideEffectsAsync(bool changed, CancellationToken cancellationToken)
     {
         // Always invalidated, even on a no-op save: the cheapest correct thing is one re-projection of a file the node

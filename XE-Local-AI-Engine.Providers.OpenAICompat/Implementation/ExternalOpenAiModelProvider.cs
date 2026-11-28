@@ -26,6 +26,7 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
     /// </summary>
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromSeconds(3);
 
+    private readonly IManagedExternalEndpoint? _managedEndpoint;
     private readonly IExternalProviderRegistry _registry;
     private readonly TimeProvider _timeProvider;
     private readonly Func<HttpMessageHandler>? _transportHandlerFactory;
@@ -36,13 +37,18 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
     ///     Test seam supplying the innermost HTTP handler so the assembled stack (endpoint guard included) can be driven
     ///     without live network I/O. <see langword="null" /> in production.
     /// </param>
-    public ExternalOpenAiModelProvider(IExternalProviderRegistry registry, TimeProvider timeProvider, Func<HttpMessageHandler>? transportHandlerFactory = null)
+    /// <param name="managedEndpoint">The node's managed server behind engine-managed connections, or null when none runs here.</param>
+    public ExternalOpenAiModelProvider(IExternalProviderRegistry registry,
+        TimeProvider timeProvider,
+        Func<HttpMessageHandler>? transportHandlerFactory = null,
+        IManagedExternalEndpoint? managedEndpoint = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
         ArgumentNullException.ThrowIfNull(timeProvider);
         _timeProvider = timeProvider;
         _transportHandlerFactory = transportHandlerFactory;
+        _managedEndpoint = managedEndpoint;
     }
 
     /// <inheritdoc />
@@ -52,7 +58,8 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
     /// <remarks>
     ///     Probes every configured connection's <c>GET {base}/models</c> — the one endpoint that is near-universal
     ///     across OpenAI-compatible servers. A node with NO external connection is healthy, not unhealthy: nothing is
-    ///     configured, so nothing is broken.
+    ///     configured, so nothing is broken. An engine-managed connection is never probed: its placeholder address resolves
+    ///     nowhere, and the node reports its server's state itself.
     /// </remarks>
     public async Task<ModelProviderHealth> CheckHealthAsync(CancellationToken ct)
     {
@@ -94,7 +101,8 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
     /// <inheritdoc />
     /// <remarks>
     ///     A no-op by design. There is no local process to pay a cold start for, and the keep-warm background service
-    ///     warms whatever model is selected without asking which runtime serves it.
+    ///     warms whatever model is selected without asking which runtime serves it. An engine-managed model is no exception:
+    ///     only a turn starts its server, so keep-warm can never respawn one that yielded the GPU.
     /// </remarks>
     public Task WarmModelAsync(string modelName, CancellationToken ct)
     {
@@ -134,7 +142,7 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
             throw new ArgumentException($"The selection targets provider '{selection.ProviderName}', not '{ProviderName}'.", nameof(selection));
         }
 
-        return new ExternalOpenAiChatClient(_registry, selection.ModelName, _transportHandlerFactory);
+        return new ExternalOpenAiChatClient(_registry, selection.ModelName, _transportHandlerFactory, _managedEndpoint);
     }
 
     /// <inheritdoc />
@@ -204,7 +212,8 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
         var registrations = await _registry.ListRegistrationsAsync(ct).ConfigureAwait(false);
         return
         [
-            .. registrations.DistinctBy(registration => registration.Connection.Id, StringComparer.Ordinal)
+            .. registrations.Where(static registration => !registration.Connection.EngineManaged)
+                            .DistinctBy(registration => registration.Connection.Id, StringComparer.Ordinal)
                             .Select(registration => registration.ModelId)
         ];
     }

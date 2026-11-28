@@ -64,21 +64,24 @@ public abstract record ExternalProviderLoadResult
     {
     }
 
-    /// <summary>Whether writes and reconciliation may proceed from this result.</summary>
-    public abstract bool IsAuthoritative { get; }
+    /// <summary>
+    ///     The configuration writes and reconciliation may proceed from: the loaded config, an empty one when no file exists,
+    ///     or <see langword="null" /> when the read is not authoritative.
+    /// </summary>
+    public abstract StoredExternalProviderConfig? AuthoritativeConfigOrNull();
 
-    /// <summary>No file exists. Authoritative: a fresh node genuinely has no connections.</summary>
+    /// <summary>No file exists. Authoritative: a fresh node (or a quarantined store) genuinely has no connections.</summary>
     public sealed record Missing : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override bool IsAuthoritative => true;
+        public override StoredExternalProviderConfig AuthoritativeConfigOrNull() => new();
     }
 
     /// <summary>The file was read and understood. Authoritative.</summary>
     public sealed record Loaded(StoredExternalProviderConfig Config) : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override bool IsAuthoritative => true;
+        public override StoredExternalProviderConfig AuthoritativeConfigOrNull() => Config;
     }
 
     /// <summary>
@@ -91,7 +94,7 @@ public abstract record ExternalProviderLoadResult
     public sealed record Unreadable(string Reason) : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override bool IsAuthoritative => false;
+        public override StoredExternalProviderConfig? AuthoritativeConfigOrNull() => null;
     }
 
     /// <summary>
@@ -102,7 +105,7 @@ public abstract record ExternalProviderLoadResult
     public sealed record UnsupportedSchema(int StoredVersion) : ExternalProviderLoadResult
     {
         /// <inheritdoc />
-        public override bool IsAuthoritative => false;
+        public override StoredExternalProviderConfig? AuthoritativeConfigOrNull() => null;
     }
 }
 
@@ -198,6 +201,15 @@ public sealed record ExternalProviderModelSaveRequest
 
     /// <summary>The API surface the model is sent on; an undefined value is refused.</summary>
     public ExternalProviderApiSurface ApiSurface { get; init; }
+
+    /// <summary>Whether the chat template reads <c>enable_thinking</c>; Yes needs reasoning support.</summary>
+    public bool? ThinkingSwitch { get; init; }
+
+    /// <summary>Whether the server enforces <c>thinking_token_budget</c>; Yes needs the thinking switch.</summary>
+    public bool? ThinkingBudget { get; init; }
+
+    /// <summary>Declared default sampling; each value is range-checked on save.</summary>
+    public ExternalProviderSamplingDefaults? Sampling { get; init; }
 }
 
 /// <summary>

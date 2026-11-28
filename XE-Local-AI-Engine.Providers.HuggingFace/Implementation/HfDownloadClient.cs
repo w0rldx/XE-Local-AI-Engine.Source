@@ -710,7 +710,7 @@ internal sealed class HfDownloadClient
     ///     is counted here and refetched afterwards — it over-states free space by at most the partial, which the disk
     ///     margin absorbs.
     /// </remarks>
-    private static async Task<long> GetCompletedPartBytesAsync(string partPath, CancellationToken ct)
+    internal static async Task<long> GetCompletedPartBytesAsync(string partPath, CancellationToken ct)
     {
         if (!File.Exists(partPath))
         {

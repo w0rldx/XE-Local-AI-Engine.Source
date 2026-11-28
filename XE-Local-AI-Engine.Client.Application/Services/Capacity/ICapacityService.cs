@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Capacity;
 
 using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
 ///     The single admission gate before any local sub-agent model loads: provider class (cloud or llama.cpp), the running-models
@@ -28,6 +29,19 @@ public interface ICapacityService
     /// </summary>
     Task<CapacityDecision> DecideAsync(CapacityRequest request, CancellationToken ct) =>
         DecideAsync(request.ModelName, request.Role, ct);
+
+    /// <summary>
+    ///     Reserves a runtime's fixed <paramref name="footprint" /> (the managed vLLM server's, ADR 0005 amendment 2026-11-28) when it
+    ///     fits the bound NVIDIA GPU's live free memory and the free RAM, less every pending reservation; refuses otherwise.
+    /// </summary>
+    /// <remarks>
+    ///     The read and the reservation are one step under the pending-footprint ledger's decision gate, against the RAW hardware
+    ///     profile force-refreshed there: the effective profile would erase the GPU after a llama CPU fallback. An indeterminate
+    ///     probe, a non-NVIDIA GPU or an unknown free figure refuses. Nothing is evicted and nothing waits under the gate. An
+    ///     implementation that cannot measure the GPU refuses.
+    /// </remarks>
+    Task<FixedFootprintReservation> TryReserveFixedFootprintAsync(ResourceFootprint footprint, CancellationToken ct) =>
+        Task.FromResult(FixedFootprintReservation.Refused("The free GPU memory cannot be measured on this node."));
 }
 
 /// <summary>Context-aware capacity request used by frozen benchmark execution.</summary>

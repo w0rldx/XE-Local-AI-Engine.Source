@@ -14,7 +14,16 @@ namespace XE_Local_AI_Engine.Client.Services.ExternalProviders;
 public interface IExternalProviderReconciler
 {
     /// <summary>Runs one full reconciliation pass and reports what it repaired.</summary>
+    /// <remarks>An engine-managed id is never removed here, offered or not: its model's delete removes it (<see cref="ForgetManagedModelAsync" />).</remarks>
     Task<ExternalProviderReconciliationReport> ReconcileAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Removes one deleted engine-managed model's provider-map row, allow-list entry and, when it is selected, the node default;
+    ///     nothing while a stored connection holds the reserved id (<see cref="ManagedModelForgetOutcome.NotOurs" />) or the store
+    ///     cannot be read (<see cref="ManagedModelForgetOutcome.Failed" />).
+    /// </summary>
+    /// <param name="wireId">The managed model's wire id, its catalog id.</param>
+    Task<ManagedModelForgetOutcome> ForgetManagedModelAsync(string wireId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>What one reconciliation pass changed. All zeros is the healthy steady state.</summary>

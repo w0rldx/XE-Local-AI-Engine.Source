@@ -358,8 +358,9 @@ public sealed class StaleProcessReaperTests
         using var receipts = new ReceiptDirectory();
         receipts.Write(Receipt(5009, startTicks: 9, ForeignServer));
         var scanner = new FakeStaleProcessScanner([new StaleProcess(5009, ForeignServer)]);
+        var logger = new RecordingLogger<StaleProcessReaper>();
 
-        await CreateReaper(scanner, binariesRoot: null, receipts.Store).StartAsync(CancellationToken.None);
+        await new StaleProcessReaper(scanner, binariesRoot: null, ServerName, logExecutablePath: true, logger, receipts.Store).StartAsync(CancellationToken.None);
 
         AssertEx.Equal(new GuardedKill
         {
@@ -368,6 +369,9 @@ public sealed class StaleProcessReaperTests
             StartTicks = 9
         }, scanner.GuardedKills.Single());
         AssertEx.Equal(expected: 0, scanner.KilledPids.Count);
+        // A receipt-only reaper is a mode, not a skipped reap: no line may claim the reap was skipped.
+        AssertEx.False(logger.Entries.Any(static entry => entry.Message.StartsWith("Skipping ", StringComparison.Ordinal)), "the receipt reap ran");
+        AssertEx.True(logger.Entries.Any(static entry => entry.Message.Contains("by spawn receipt only", StringComparison.Ordinal)), "the receipt-only mode is named");
     }
 
     // --- Boot binding: a receipt of another boot names no live process ---------------------------------------------------------------

@@ -14,7 +14,9 @@ using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
+using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -323,14 +325,76 @@ public sealed class LocalRuntimeWarmerTests
         await dispatcher.Received(1).ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.LoadingModel, null);
     }
 
+    [Test]
+    public async Task PrepareLocalRuntimeAsync_ForAnEngineManagedModel_LeasesTheServerBeforeGenerating_AndKeepsTheDeclaredWindow()
+    {
+        var order = new List<string>();
+        var endpoint = new SpyManagedExternalEndpoint
+        {
+            Generation = 3,
+            OnAcquire = () => order.Add("acquire")
+        };
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        dispatcher.ReportInvocationPhaseAsync(Arg.Any<Guid>(), Arg.Do<InvocationRuntimePhase>(phase => order.Add(phase.ToString())), Arg.Any<InvocationRuntimePhaseDetail?>())
+                  .Returns(Task.CompletedTask);
+        var resolver = CreateLlamaCppResolver();
+        var warmer = CreateWarmer(resolver, trust: new FakeModelTrustResolver().Register(ManagedExternalTestData.Registration(contextLength: 16_384)),
+            managedEndpoint: endpoint);
+
+        var result = await warmer.PrepareLocalRuntimeAsync(ManagedExternalTestData.ModelId, dispatcher, Guid.NewGuid(), new InvocationRunner.StreamState(),
+            turnStartedTimestamp: 0, CancellationToken.None);
+
+        // The cold start runs inside the loading phase, before the runner arms the stream-idle watchdog for generation.
+        AssertEx.Equal("PreparingRuntime,LoadingModel,acquire,Generating", string.Join(',', order));
+        await using var lease = AssertEx.NotNull(result.ManagedLease);
+        AssertEx.Equal(3L, lease.Generation);
+        AssertEx.Equal(1, endpoint.Held, "The turn owns the lease; the warmer never gives it back.");
+        AssertEx.Equal(16_384, result.EffectiveContextTokens);
+        AssertEx.Null(result.WarmFailure);
+        await resolver.DidNotReceive().ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task PrepareLocalRuntimeAsync_WhenTheManagedLeaseFails_Rethrows_InsteadOfCapturingIt(bool busy)
+    {
+        Exception failure = busy ? new ManagedModelBusyException() : new InvalidOperationException("The vLLM server did not become ready.");
+        var endpoint = new SpyManagedExternalEndpoint { AcquireFailure = failure };
+        var warmer = CreateWarmer(CreateLlamaCppResolver(), trust: new FakeModelTrustResolver().Register(ManagedExternalTestData.Registration()),
+            managedEndpoint: endpoint);
+
+        // Captured, it would surface only after the stream watchdog armed, as a generic provider failure.
+        var thrown = await AssertEx.ThrowsAsync<InvalidOperationException>(() => warmer.PrepareLocalRuntimeAsync(ManagedExternalTestData.ModelId,
+            Substitute.For<IWorkerEventDispatcher>(), Guid.NewGuid(), new InvocationRunner.StreamState(), turnStartedTimestamp: 0, CancellationToken.None));
+
+        AssertEx.Equal(failure.Message, thrown.Message);
+    }
+
+    [Test]
+    public async Task PrepareLocalRuntimeAsync_ForAnOrdinaryExternalModel_TakesNoLease()
+    {
+        var endpoint = new SpyManagedExternalEndpoint();
+        var warmer = CreateWarmer(CreateLlamaCppResolver(), trust: new FakeModelTrustResolver().Register("local-box", "qwen3", contextLength: 8192),
+            managedEndpoint: endpoint);
+
+        var result = await warmer.PrepareLocalRuntimeAsync("ext:local-box/qwen3", Substitute.For<IWorkerEventDispatcher>(), Guid.NewGuid(),
+            new InvocationRunner.StreamState(), turnStartedTimestamp: 0, CancellationToken.None);
+
+        AssertEx.Null(result.ManagedLease);
+        AssertEx.Equal(8192, result.EffectiveContextTokens);
+        AssertEx.Equal(0, endpoint.Acquires);
+    }
+
     private static LocalRuntimeWarmer CreateWarmer(ILocalModelProviderResolver resolver, bool cloudSelected = false, GpuWorkGate? gate = null,
-        ICloudModelResolver? cloudModels = null, FakeModelTrustResolver? trust = null, LocalModelPerfLog? perfLog = null)
+        ICloudModelResolver? cloudModels = null, FakeModelTrustResolver? trust = null, LocalModelPerfLog? perfLog = null,
+        IManagedExternalEndpoint? managedEndpoint = null)
     {
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
         cloudFactory.IsCloudProviderSelected(Arg.Any<string?>()).Returns(cloudSelected);
 
         return new LocalRuntimeWarmer(resolver, cloudFactory, trust ?? new FakeModelTrustResolver(), cloudModels ?? Substitute.For<ICloudModelResolver>(),
-            NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, gate ?? new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance, perfLog);
+            NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, gate ?? new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance, perfLog, managedEndpoint);
     }
 
     private static ILocalModelProvider CreateLlamaCppProvider(int? effectiveContextTokens)

@@ -440,6 +440,7 @@ CLAUDE.local.md
 # Runtime node settings (written to ContentRootPath at runtime; must never be committed or shipped)
 node-settings.json
 model-catalog-remote-cache.json
+vllm-models.json
 
 # Generated at release time by scripts/generate-release-notes.sh (vpk --releaseNotes)
 RELEASE_NOTES.md

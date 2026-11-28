@@ -225,6 +225,35 @@ public sealed class GpuIdleHolderBrokerTests
         AssertEx.Equal(GpuWorkKind.ModelLabExperiment, harness.Gate.ExclusiveKind!.Value);
     }
 
+    /// <summary>A device tenant sees explicit waits only: bare demand (every llama ensure, every gate refusal) never reaches it.</summary>
+    [Test]
+    public async Task ATenant_IsReachedByExplicitWaitsOnly_AndNeverCountsForTheIdlePreemptibleReading()
+    {
+        await using var harness = new IdleHolderHarness();
+        var tenant = new FakeGpuIdleHolder(static () => Task.CompletedTask);
+        tenant.EnterActive();
+        tenant.ExitActive();
+        harness.Broker.RegisterTenant(tenant);
+
+        AssertEx.Succeeded(harness.Gate.TryBeginShared(GpuWorkKind.VllmServer, out var shared));
+        using var sharedScope = shared;
+        harness.Broker.RequestPreemption();
+        AssertEx.False(harness.Gate.TryBeginExclusive(GpuWorkKind.TrainingRun, out _), "The refusal raises bare demand.");
+        using (await harness.Supervisor.EnterRuntimeMutationSharedAsync(CancellationToken.None))
+        {
+            AssertEx.Equal(expected: 0, tenant.PreemptionRequestCount, "Bare demand reached the tenant.");
+        }
+
+        AssertEx.False(harness.Broker.IsIdlePreemptible, "An idle tenant alone is no idle lease holder.");
+
+        tenant.EnterActive();
+        AssertEx.False(await harness.Broker.WaitForReleaseAsync(Bound, CancellationToken.None), "A busy tenant answers the explicit wait at once.");
+        AssertEx.Equal(expected: 0, tenant.PreemptionRequestCount, "The wait asks the tenant itself; it sends it no bare demand to latch.");
+
+        harness.Broker.DeregisterTenant(tenant);
+        AssertEx.True(await harness.Broker.WaitForReleaseAsync(Bound, CancellationToken.None), "A deregistered tenant is no longer waited on.");
+    }
+
     /// <summary>A node with no idle holder refuses exactly as before: the wait answers at once and the one retry meets the same holder.</summary>
     [Test]
     public async Task OneRetry_WithNoHolder_RefusesAsBefore()

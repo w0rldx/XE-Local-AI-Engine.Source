@@ -27,4 +27,20 @@ public static class ExternalProviderConstants
     ///     unmapped additional properties, and its ABSENCE applies the registered model's declared default effort.
     /// </remarks>
     public const string ReasoningEffortMarkerKey = "xe.external.reasoning_effort";
+
+    /// <summary>
+    ///     The <see cref="ChatOptions.AdditionalProperties" /> key the agent factories write the turn's think value under:
+    ///     <see langword="false" />, <see langword="true" /> or a graded level string.
+    /// </summary>
+    /// <remarks>Duplicated as a literal because the writers live in a project this one cannot reference; a test pins the spelling.</remarks>
+    public const string ThinkKey = "think";
+
+    /// <summary>
+    ///     The in-process marker carrying the turn's thinking budget in tokens, already narrowed per provider round.
+    /// </summary>
+    /// <remarks>
+    ///     Duplicated from <c>ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey</c>, which this project cannot
+    ///     reference; a test pins the two spellings together.
+    /// </remarks>
+    public const string ReasoningBudgetMarkerKey = "xe.llama.reasoning_budget_tokens";
 }

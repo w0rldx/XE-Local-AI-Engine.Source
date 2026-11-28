@@ -20,6 +20,7 @@ using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp.Contracts;
 using XE_Local_AI_Engine.Providers.Training.Contracts;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.WhisperCpp;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.WindowsLauncher;
@@ -66,6 +67,9 @@ public sealed class LayerDependencyTests
     private const string TrainingNamespace = "XE_Local_AI_Engine.Providers.Training";
     private const string PythonNamespace = "XE_Local_AI_Engine.Providers.Python";
     private const string ProcessSupervisionNamespace = "XE_Local_AI_Engine.Providers.ProcessSupervision";
+
+    // Checked against the prefix trap: no other project's namespace starts with it, and it starts with none.
+    private const string VllmNamespace = "XE_Local_AI_Engine.Providers.Vllm";
     private const string AbstractionsNamespace = "XE_Local_AI_Engine.Providers.Abstractions";
     private const string AiAgentNamespace = "XE_Local_AI_Engine.AI.Agent";
 
@@ -81,6 +85,7 @@ public sealed class LayerDependencyTests
     private static readonly Assembly TrainingAssembly = typeof(ITrainingRuntimeService).Assembly;
     private static readonly Assembly PythonAssembly = typeof(ManagedPythonPins).Assembly;
     private static readonly Assembly ProcessSupervisionAssembly = typeof(StaleProcessReaper).Assembly;
+    private static readonly Assembly VllmAssembly = typeof(IVllmRuntimeService).Assembly;
     private static readonly Assembly WhisperCppAssembly = typeof(WhisperCppReleasePins).Assembly;
     private static readonly Assembly AbstractionsAssembly = typeof(ILocalModelProvider).Assembly;
     private static readonly Assembly ContractsAssembly = typeof(MessageRole).Assembly;
@@ -133,6 +138,7 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
                 "XE-Local-AI-Engine.Providers.Training",
+                "XE-Local-AI-Engine.Providers.Vllm",
                 "XE-Local-AI-Engine.Providers.WhisperCpp",
                 "XE-Local-AI-Engine.ServiceDefaults"
             ],
@@ -196,6 +202,14 @@ public sealed class LayerDependencyTests
             ["XE-Local-AI-Engine.Providers.Training"] =
             [
                 "XE-Local-AI-Engine.Providers.Abstractions",
+                "XE-Local-AI-Engine.Providers.Python"
+            ],
+            // DELIBERATE, reviewed sibling edges: the vLLM runtime installs through the shared uv pipeline and its server is
+            // supervised with the shared process containment; both leaves reference no provider.
+            ["XE-Local-AI-Engine.Providers.Vllm"] =
+            [
+                "XE-Local-AI-Engine.Providers.Abstractions",
+                "XE-Local-AI-Engine.Providers.ProcessSupervision",
                 "XE-Local-AI-Engine.Providers.Python"
             ],
             ["XE-Local-AI-Engine.Providers.WhisperCpp"] =
@@ -355,6 +369,12 @@ public sealed class LayerDependencyTests
                 "Microsoft.Extensions.Http.Resilience",
                 "Microsoft.Extensions.Logging.Abstractions"
             ],
+            ["XE-Local-AI-Engine.Providers.Vllm"] =
+            [
+                "Microsoft.Extensions.DependencyInjection.Abstractions",
+                "Microsoft.Extensions.Http.Resilience",
+                "Microsoft.Extensions.Logging.Abstractions"
+            ],
             ["XE-Local-AI-Engine.Providers.WhisperCpp"] =
             [
                 "Microsoft.Extensions.DependencyInjection.Abstractions",
@@ -430,6 +450,7 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
                 "XE-Local-AI-Engine.Providers.Training",
+                "XE-Local-AI-Engine.Providers.Vllm",
                 "XE-Local-AI-Engine.Providers.WhisperCpp",
                 "XE-Local-AI-Engine.ServiceDefaults",
                 "XE-Local-AI-Engine.Testing.FakeDocker",
@@ -487,6 +508,12 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Abstractions",
                 "XE-Local-AI-Engine.Providers.Python"
             ],
+            [VllmAssembly] =
+            [
+                "XE-Local-AI-Engine.Providers.Abstractions",
+                "XE-Local-AI-Engine.Providers.ProcessSupervision",
+                "XE-Local-AI-Engine.Providers.Python"
+            ],
             [WhisperCppAssembly] =
             [
                 "XE-Local-AI-Engine.Providers.Abstractions",
@@ -509,6 +536,7 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
                 "XE-Local-AI-Engine.Providers.Training",
+                "XE-Local-AI-Engine.Providers.Vllm",
                 "XE-Local-AI-Engine.Providers.WhisperCpp",
                 "XE-Local-AI-Engine.ServiceDefaults"
             ],
@@ -529,6 +557,8 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
                 "XE-Local-AI-Engine.Providers.Training",
+                // The vLLM endpoint mapper reads the provider's status and prerequisite types; transitive through Client.Application.
+                "XE-Local-AI-Engine.Providers.Vllm",
                 // The Client ASSEMBLY acquires this reference because its transcription endpoints bind the provider's
                 // contracts, even though the Client csproj does not reference the project (references are transitive
                 // through Client.Application) — the same position StableDiffusionCpp already holds.
@@ -795,6 +825,27 @@ public sealed class LayerDependencyTests
             CapabilitiesNamespace,
             StableDiffusionCppNamespace,
             WhisperCppNamespace,
+            TrainingNamespace,
+            VllmNamespace);
+    }
+
+    [Test]
+    public void VllmProvider_DoesNotDependOnApplicationPersistenceHostOrSiblingProviders()
+    {
+        AssertTypesScanned(VllmAssembly, VllmNamespace, 8);
+
+        // Python and ProcessSupervision are its approved downward leaves, so they are absent here.
+        AssertNoDependency(VllmAssembly,
+            VllmNamespace,
+            ClientNamespace,
+            PersistenceNamespace,
+            OpenAICompatNamespace,
+            LlamaServerNamespace,
+            HuggingFaceNamespace,
+            CodexOAuthNamespace,
+            CapabilitiesNamespace,
+            StableDiffusionCppNamespace,
+            WhisperCppNamespace,
             TrainingNamespace);
     }
 
@@ -817,7 +868,8 @@ public sealed class LayerDependencyTests
             StableDiffusionCppNamespace,
             WhisperCppNamespace,
             TrainingNamespace,
-            PythonNamespace);
+            PythonNamespace,
+            VllmNamespace);
     }
 
     [Test]

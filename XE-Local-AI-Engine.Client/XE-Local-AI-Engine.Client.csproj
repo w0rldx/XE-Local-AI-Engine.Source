@@ -32,6 +32,9 @@
     <!-- The remote catalog's cache lands beside it off local mode, and the same glob would ship it. -->
     <Content Remove="model-catalog-remote-cache.json"/>
     <None Remove="model-catalog-remote-cache.json"/>
+    <!-- So do the managed vLLM model records (VllmModelStore). -->
+    <Content Remove="vllm-models.json"/>
+    <None Remove="vllm-models.json"/>
     <!-- Repository scaffolding keeps wwwroot tracked but is not part of the executable web payload. -->
     <Content Update="wwwroot/.gitignore" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never"/>
   </ItemGroup>
@@ -146,6 +149,14 @@
     <Content Include="$(MSBuildProjectDirectory)/../tools/compute/**"
              Exclude="$(MSBuildProjectDirectory)/../tools/compute/**/.*/**;$(MSBuildProjectDirectory)/../tools/compute/**/__pycache__/**"
              Link="compute-scripts/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest"
+             CopyToOutputDirectory="Never"/>
+    <!-- The pinned managed vLLM runtime (pyproject.toml + uv.lock) VllmRuntimeService installs from. Same reasoning
+         and exclusions as the compute include above; VllmRuntimeLayout.ResolveScriptsDirectory walks up to tools/vllm/
+         when the published copy is absent. -->
+    <Content Include="$(MSBuildProjectDirectory)/../tools/vllm/**"
+             Exclude="$(MSBuildProjectDirectory)/../tools/vllm/**/.*/**;$(MSBuildProjectDirectory)/../tools/vllm/**/__pycache__/**"
+             Link="vllm-scripts/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToPublishDirectory="PreserveNewest"
              CopyToOutputDirectory="Never"/>
     <!-- The wikitext-2-raw test split the quant-fidelity axis scores perplexity over, and its CC BY-SA 3.0 licence.

@@ -64,6 +64,14 @@ internal sealed class FakeModelTrustResolver : IModelTrustResolver
         return this;
     }
 
+    /// <summary>Registers a ready-made registration, such as one on the engine-managed connection.</summary>
+    public FakeModelTrustResolver Register(ExternalProviderModelRegistration registration)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        _registrations[registration.ModelId] = registration;
+        return this;
+    }
+
     public Task<ModelTrustLocality> ResolveAsync(string? modelId, CancellationToken cancellationToken = default)
     {
         return Task.FromResult(ExternalModelId.HasExternalScheme(modelId) ? ClassifyRegistered(modelId) : ClassifyNonExternal(modelId));

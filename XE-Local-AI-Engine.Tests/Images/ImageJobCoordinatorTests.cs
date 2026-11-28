@@ -11,10 +11,12 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Common;
 using XE_Local_AI_Engine.Client.Services.Common.Implementation;
 using XE_Local_AI_Engine.Client.Services.Images;
 using XE_Local_AI_Engine.Client.Services.Images.Implementation;
+using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Image;
@@ -22,8 +24,11 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp.Contracts;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.Capacity;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     Behavioral tests for the image-job coordinator: queued persistence, serialize-to-one-running, both cancel modes,
@@ -87,6 +92,82 @@ public sealed class ImageJobCoordinatorTests
         await WaitForStatusAsync(harness, jobId, ImageJobStatus.Succeeded);
         AssertEx.Equal(expected: 1, holder.EvictionCount, "The refusal evicted the idle worker once.");
         AssertEx.Equal(expected: 1, harness.Runtime.CallCount);
+    }
+
+    /// <summary>The gate refuses the job beside the vLLM server; its one retry waits an idle server out and refuses behind a serving one.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunJob_BesideTheVllmServer_YieldsAnIdleOne_AndRefusesBehindABusyOne(bool busy)
+    {
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync();
+        var lease = await vllm.AcquireReadyAsync();
+        if (!busy)
+        {
+            await lease.DisposeAsync();
+        }
+
+        using var harness = Harness.Create(blockRuntime: false, gpuWorkGate: vllm.Gate, idlePreemption: vllm.Broker);
+
+        var jobId = await harness.Coordinator.EnqueueAsync(NewInput("beside vllm"), CancellationToken.None);
+
+        if (busy)
+        {
+            await WaitForStatusAsync(harness, jobId, ImageJobStatus.Failed);
+            await AssertFailedWithAsync(harness, jobId, ImageJobFailureReason.ChatModelBusy, GpuWorkHolderNotice.VllmBusyMessage);
+            AssertEx.Equal(expected: 0, harness.Runtime.CallCount, "sd-server never loads beside a serving vLLM.");
+            AssertEx.Empty(vllm.Supervisor.Stops);
+            await lease.DisposeAsync();
+            return;
+        }
+
+        await WaitForStatusAsync(harness, jobId, ImageJobStatus.Succeeded);
+        AssertEx.Equal("1", string.Join(',', vllm.Supervisor.Stops), "The idle server was stopped before the image loaded.");
+        AssertEx.Equal(expected: 1, harness.Runtime.CallCount);
+    }
+
+    /// <summary>An admitted job paused before its runtime call holds the GPU against a cold vLLM start: the gate refuses the start, naming the job.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task AnAdmittedJob_PausedBeforeGenerating_RefusesAColdVllmStart()
+    {
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync();
+        using var harness = Harness.Create(blockRuntime: false, gpuWorkGate: vllm.Gate, idlePreemption: vllm.Broker);
+        harness.Store.MarkGeneratingGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var jobId = await harness.Coordinator.EnqueueAsync(NewInput("before vllm"), CancellationToken.None);
+        await harness.Store.MarkingGenerating.Task.WaitAsync(TestBudgets.Contended);
+
+        var refused = await AssertEx.ThrowsAsync<VllmServerStartException>(() => vllm.Coordinator.AcquireAsync(VllmCoordinatorHarness.Entry.Id, CancellationToken.None));
+
+        AssertEx.Contains(refused.Message, "an image generation");
+        AssertEx.Empty(vllm.Supervisor.Starts, "No vLLM process was spawned beside the admitted image job.");
+        harness.Store.MarkGeneratingGate.SetResult();
+        await WaitForStatusAsync(harness, jobId, ImageJobStatus.Succeeded);
+        AssertEx.Equal(expected: 1, harness.Runtime.CallCount);
+    }
+
+    /// <summary>A cold vLLM start that took its gate hold but has not registered as a tenant yet still refuses the job: the conflict is the gate's, not the broker's.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task AColdVllmStart_PausedRightAfterItsGateHold_RefusesTheJob()
+    {
+        var broker = new GpuIdleHolderBroker();
+        using var gate = new PausingVllmGate(new GpuWorkGate(broker));
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync(gate, broker);
+        using var harness = Harness.Create(blockRuntime: false, gpuWorkGate: gate, idlePreemption: broker);
+        var acquiring = vllm.Coordinator.AcquireAsync(VllmCoordinatorHarness.Entry.Id, CancellationToken.None);
+        await gate.VllmHeld.Task.WaitAsync(TestBudgets.Contended);
+
+        var jobId = await harness.Coordinator.EnqueueAsync(NewInput("beside a cold start"), CancellationToken.None);
+        await AssertEx.EventuallyAsync(() => harness.Store.StatusOf(jobId) is ImageJobStatus.Failed or ImageJobStatus.Succeeded, TestBudgets.Contended,
+            $"Job {jobId} never finished.");
+
+        await AssertFailedWithAsync(harness, jobId, ImageJobFailureReason.ChatModelBusy, GpuWorkHolderNotice.VllmBusyMessage);
+        AssertEx.Equal(expected: 0, harness.Runtime.CallCount, "sd-server never loads beside a starting vLLM server.");
+        gate.Proceed.Set();
+        await using var lease = await acquiring.WaitAsync(TestBudgets.Contended);
+        AssertEx.Equal(VllmServerPhase.Ready, vllm.Coordinator.State.Phase);
     }
 
     /// <summary>A RUNNING experiment is never preempted: the job refuses at once with the holder-neutral message, and the demand waits for the job's end.</summary>
@@ -953,6 +1034,48 @@ public sealed class ImageJobCoordinatorTests
         }
     }
 
+    /// <summary>The real gate, holding a vLLM start right after its shared hold is taken: the window before the tenant registers.</summary>
+    private sealed class PausingVllmGate : IGpuWorkGate, IDisposable
+    {
+        private readonly IGpuWorkGate _inner;
+
+        public PausingVllmGate(IGpuWorkGate inner)
+        {
+            _inner = inner;
+        }
+
+        public TaskCompletionSource VllmHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ManualResetEventSlim Proceed { get; } = new();
+
+        public GpuWorkKind? ExclusiveKind => _inner.ExclusiveKind;
+
+        public IReadOnlyList<GpuWorkKind> Holders => _inner.Holders;
+
+        public bool TryBeginExclusive(GpuWorkKind kind, [NotNullWhen(true)] out IDisposable? handle) =>
+            _inner.TryBeginExclusive(kind, out handle);
+
+        public bool TryBeginShared(GpuWorkKind kind, [NotNullWhen(true)] out IDisposable? handle)
+        {
+            if (!_inner.TryBeginShared(kind, out handle))
+            {
+                return false;
+            }
+
+            if (kind == GpuWorkKind.VllmServer)
+            {
+                // On the start's own thread-pool thread: the coordinator is blocked between its hold and its tenant registration.
+                VllmHeld.TrySetResult();
+                AssertEx.True(Proceed.Wait(TestBudgets.Contended), "The test never released the paused vLLM start.");
+            }
+
+            return true;
+        }
+
+        public void Dispose() =>
+            Proceed.Dispose();
+    }
+
     private sealed class FakeImageJobStore : IImageJobStore
     {
         private readonly ConcurrentDictionary<Guid, ImageJobView> _jobs = new();
@@ -1017,14 +1140,25 @@ public sealed class ImageJobCoordinatorTests
             return Task.FromResult<IReadOnlyList<string>?>(paths);
         }
 
-        public Task MarkGeneratingAsync(Guid jobId, long startedAtUtc, CancellationToken cancellationToken)
+        /// <summary>When set, the generating write waits for it: the job is admitted and paused before its runtime call.</summary>
+        public TaskCompletionSource? MarkGeneratingGate { get; set; }
+
+        /// <summary>Completes once a generating write has begun.</summary>
+        public TaskCompletionSource MarkingGenerating { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task MarkGeneratingAsync(Guid jobId, long startedAtUtc, CancellationToken cancellationToken)
         {
+            MarkingGenerating.TrySetResult();
+            if (MarkGeneratingGate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+
             Update(jobId, view => view with
             {
                 Status = ImageJobStatus.Generating,
                 StartedAtUtc = startedAtUtc
             });
-            return Task.CompletedTask;
         }
 
         public Task MarkSucceededAsync(Guid jobId,

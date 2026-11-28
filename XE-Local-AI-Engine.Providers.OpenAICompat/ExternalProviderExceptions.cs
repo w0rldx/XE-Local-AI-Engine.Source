@@ -43,7 +43,8 @@ public sealed class ExternalProviderOperationNotSupportedException : InvalidOper
 public sealed class ExternalProviderModelUnavailableException : InvalidOperationException
 {
     public ExternalProviderModelUnavailableException()
-        : base("The selected external model is no longer registered on any connection.")
+        : base("The selected external model is not offered on this node now: its connection was removed, or it is a vLLM model that is not verified "
+               + "or whose runtime, GPU or models directory is unavailable. Pick another model, or check Node Settings.")
     {
     }
 

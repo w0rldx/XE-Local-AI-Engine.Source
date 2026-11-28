@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Services.Agents;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
 
 /// <summary>Server-side <see cref="IClientLocalToolHandler" /> for <c>spawn_subagent</c>.</summary>
 /// <remarks>
@@ -76,7 +78,15 @@ internal sealed class SpawnSubAgentToolHandler : IClientLocalToolHandler
         await using var scope = _scopeFactory.CreateAsyncScope();
         var spawnService = scope.ServiceProvider.GetRequiredService<ISubAgentSpawnService>();
 
-        return await spawnService.SpawnAsync(request, cancellationToken);
+        try
+        {
+            return await spawnService.SpawnAsync(request, cancellationToken);
+        }
+        catch (Exception exception) when (exception is ManagedModelBusyException or ExternalProviderModelUnavailableException)
+        {
+            // Thrown, it would reach the model as MEAI's bare "Error: Function failed."; both messages are user-safe. Not FormatNotRun: a child may have run tools first.
+            return ToolFailureText.Format(ToolFailureText.ToolReportedCode, exception.Message);
+        }
     }
 
     private static string? ValidateStringBounds(SubAgentSpawnRequest request)

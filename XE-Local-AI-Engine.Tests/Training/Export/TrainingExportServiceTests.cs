@@ -7,6 +7,7 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Training.Export;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
@@ -16,6 +17,8 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.Training.Contracts;
 using XE_Local_AI_Engine.Tests.Capacity;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     The export pipeline against scripted subprocesses: a failure lands ON the artifact and spares the run, a missing
@@ -188,6 +191,39 @@ public sealed class TrainingExportServiceTests : IDisposable
         AssertEx.Null(holders.Gate.ExclusiveKind, "The gate is given back.");
         await harness.Lease.Received(1).DisposeAsync();
         _ = await harness.Store.DidNotReceiveWithAnyArgs().CreateArtifactAsync(default!, default);
+    }
+
+    /// <summary>An idle vLLM server yields to the export's one-retry wait; a serving one refuses it, named.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Start_BesideTheVllmServer_YieldsAnIdleOne_AndIsRefusedNamingABusyOne(bool busy)
+    {
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync();
+        var lease = await vllm.AcquireReadyAsync();
+        if (!busy)
+        {
+            await lease.DisposeAsync();
+        }
+
+        using var harness = Harness.Create(this, gate: vllm.Gate, idlePreemption: vllm.Broker);
+        harness.ScriptMergedPipeline();
+
+        var start = await harness.StartAsync(TrainingArtifactKind.MergedGguf);
+
+        if (busy)
+        {
+            AssertEx.Equal(TrainingExportStartOutcome.Busy, start.Outcome);
+            AssertEx.Equal(GpuWorkHolderNotice.VllmBusyMessage, start.Reason);
+            AssertEx.Empty(vllm.Supervisor.Stops);
+            await lease.DisposeAsync();
+            return;
+        }
+
+        AssertEx.Equal(TrainingExportStartOutcome.Accepted, start.Outcome, start.Reason);
+        AssertEx.Equal("1", string.Join(',', vllm.Supervisor.Stops), "The idle server was stopped for the export.");
+        await harness.DrainAsync();
     }
 
     /// <summary>A RUNNING experiment refuses the export at once with the holder-neutral reason; its demand waits for the job's end.</summary>

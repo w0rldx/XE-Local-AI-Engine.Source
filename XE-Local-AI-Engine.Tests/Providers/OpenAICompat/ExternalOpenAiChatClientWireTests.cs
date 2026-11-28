@@ -7,6 +7,7 @@ using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
+using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -441,6 +442,124 @@ public sealed class ExternalOpenAiChatClientWireTests
             client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None));
 
         AssertEx.Empty(recorder.Requests);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Send_ToAnOrdinaryConnection_WithAManagedEndpointPresent_IsByteIdenticalAndNeverLeasesOrDials(bool streaming)
+    {
+        var plain = new OpenAiWireRecorder
+        {
+            Responder = _ => streaming ? OpenAiWireRecorder.Stream("{\"content\":\"ok\"}") : OpenAiWireRecorder.Completion("ok")
+        };
+        var withEndpoint = new OpenAiWireRecorder
+        {
+            Responder = plain.Responder
+        };
+        var endpoint = new SpyManagedExternalEndpoint();
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model(), apiKey: "sk-box");
+
+        using (var client = new ExternalOpenAiChatClient(registry, ExternalProviderTestData.ModelId, plain.CreateHandler))
+        {
+            await SendAsync(client, streaming);
+        }
+
+        using (var client = new ExternalOpenAiChatClient(registry, ExternalProviderTestData.ModelId, withEndpoint.CreateHandler, endpoint))
+        {
+            await SendAsync(client, streaming);
+        }
+
+        AssertEx.Equal(plain.LastRequest.Uri, withEndpoint.LastRequest.Uri);
+        AssertEx.Equal(AssertEx.NotNull(plain.LastRequest.Body), withEndpoint.LastRequest.Body);
+        AssertEx.Equal(AssertEx.NotNull(plain.LastRequest.Authorization), withEndpoint.LastRequest.Authorization);
+        AssertEx.Equal(0, endpoint.Acquires);
+        AssertEx.Equal(0, endpoint.Connects);
+    }
+
+    [Test]
+    public async Task Send_ToAnEngineManagedConnection_WithNoManagedEndpoint_FailsClosedAndSendsNothing()
+    {
+        var recorder = new OpenAiWireRecorder();
+        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
+        using var client = new ExternalOpenAiChatClient(registry, ManagedExternalTestData.ModelId, recorder.CreateHandler);
+
+        _ = await AssertEx.ThrowsAsync<ExternalProviderModelUnavailableException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None));
+
+        AssertEx.Empty(recorder.Requests);
+    }
+
+    [Test]
+    public async Task Send_ToAnEngineManagedConnection_HoldsARequestLeaseForTheSendOnly_AndInATurnUsesTheTurnsLease()
+    {
+        var recorder = new OpenAiWireRecorder();
+        var endpoint = new SpyManagedExternalEndpoint { Generation = 7 };
+        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
+        using var client = new ExternalOpenAiChatClient(registry, ManagedExternalTestData.ModelId, recorder.CreateHandler, endpoint);
+
+        _ = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None);
+        AssertEx.Equal(1, endpoint.Acquires);
+        AssertEx.Equal(0, endpoint.Held);
+
+        await using var turnLease = await endpoint.AcquireAsync(ManagedExternalTestData.WireId, CancellationToken.None);
+        await using (ManagedExternalLeaseScope.Begin(ManagedExternalTestData.ModelId, turnLease))
+        {
+            _ = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None);
+        }
+
+        // The turn's own acquire plus the direct send's: the in-turn send took none of its own.
+        AssertEx.Equal(2, endpoint.Acquires);
+        AssertEx.Equal(2, recorder.Requests.Count);
+        AssertEx.False(recorder.LastRequest.HasAuthorizationHeader, "the managed server is keyless.");
+    }
+
+    /// <summary>The managed server would fetch an image link itself: it is refused before a lease or a byte goes out, while a data: image still sends.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Send_ToAnEngineManagedConnection_WithAnImageByLink_IsRefusedBeforeLeasingOrSending(bool streaming)
+    {
+        var recorder = new OpenAiWireRecorder
+        {
+            Responder = _ => streaming ? OpenAiWireRecorder.Stream("{\"content\":\"ok\"}") : OpenAiWireRecorder.Completion("ok")
+        };
+        var endpoint = new SpyManagedExternalEndpoint();
+        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
+        using var client = new ExternalOpenAiChatClient(registry, ManagedExternalTestData.ModelId, recorder.CreateHandler, endpoint);
+        ChatMessage[] linked = [new(ChatRole.User, [new TextContent("what is this?"), new UriContent(new Uri("https://example.com/cat.png"), "image/png")])];
+
+        _ = await AssertEx.ThrowsAsync<ExternalProviderRequestRejectedException>(() => streaming
+            ? client.GetStreamingResponseAsync(linked, options: null, CancellationToken.None).ToChatResponseAsync(CancellationToken.None)
+            : client.GetResponseAsync(linked, options: null, CancellationToken.None));
+
+        AssertEx.Empty(recorder.Requests);
+        AssertEx.Equal(0, endpoint.Acquires);
+
+        ChatMessage[] attached = [new(ChatRole.User, [new TextContent("what is this?"), new DataContent(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, "image/png")])];
+        if (streaming)
+        {
+            _ = await client.GetStreamingResponseAsync(attached, options: null, CancellationToken.None).ToChatResponseAsync(CancellationToken.None);
+        }
+        else
+        {
+            _ = await client.GetResponseAsync(attached, options: null, CancellationToken.None);
+        }
+
+        AssertEx.Contains(AssertEx.NotNull(recorder.LastRequest.Body), "data:image/png;base64,");
+    }
+
+    private static async Task SendAsync(ExternalOpenAiChatClient client, bool streaming)
+    {
+        if (streaming)
+        {
+            _ = await client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None)
+                            .ToChatResponseAsync(CancellationToken.None);
+        }
+        else
+        {
+            _ = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None);
+        }
     }
 
     private static async Task<JsonDocument> SendWithEffortAsync(bool supportsEffort, string? defaultEffort, string? selectedEffort)

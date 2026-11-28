@@ -40,7 +40,9 @@ internal static class AddNodeExternalProvidersExtensions
         // data-protected external-provider store (and demand the node operator secret) before anything needs it.
         builder.Services.AddSingleton(static sp => new Lazy<IModelTrustResolver>(sp.GetRequiredService<IModelTrustResolver>));
 
-        // Scoped: the reconciliation pass reads the provider map through the scoped coordinated store.
+        // Scoped: the reconciliation pass reads the provider map through the scoped coordinated store. Its gate is the node's one,
+        // so a full pass and a managed model's forget never interleave across scopes.
+        builder.Services.AddSingleton<ExternalProviderReconciliationGate>();
         builder.Services.AddScoped<IExternalProviderReconciler, ExternalProviderReconciler>();
         builder.Services.AddScoped<IExternalProviderAdministrationService, ExternalProviderAdministrationService>();
 

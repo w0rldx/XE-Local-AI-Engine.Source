@@ -214,6 +214,97 @@ public sealed class ExternalProviderRegistryTests
         AssertEx.Equal("ext:healthy/qwen3", registrations.Single().ModelId);
     }
 
+    [Test]
+    public async Task ListRegistrationsAsync_ProjectsTheManagedModelsOnTheEngineManagedConnection_WithNoKey()
+    {
+        var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(Connection("box-a", models: ["qwen3"], apiKey: "sk-box")),
+            new FakeManagedExternalRegistrations(ManagedExternalTestData.Model()));
+
+        var registrations = await registry.ListRegistrationsAsync(CancellationToken.None);
+
+        AssertEx.Equal(2, registrations.Count);
+        var managed = registrations.Single(registration => registration.Connection.EngineManaged);
+        AssertEx.Equal(ManagedExternalTestData.ModelId, managed.ModelId);
+        AssertEx.Equal(ExternalProviderLocality.Local, managed.Connection.Locality);
+        AssertEx.Equal(ExternalProviderCloudGrants.None, managed.Connection.CloudGrants);
+        // RFC 6761: a send that ever skipped the managed socket would resolve nothing.
+        AssertEx.Equal("xe-vllm.invalid", managed.Connection.BaseUrl.Host);
+        AssertEx.Null(AssertEx.NotNull(await registry.FindTransportBindingAsync(ManagedExternalTestData.ModelId, CancellationToken.None)).ApiKey);
+    }
+
+    [Test]
+    public async Task ListRegistrationsAsync_WhenAStoredConnectionHoldsTheReservedId_KeepsItAndItsKeyAndProjectsNoManagedModel()
+    {
+        var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(Connection(ManagedExternalTestData.ConnectionId, models: ["operator-model"], apiKey: "sk-operator")),
+            new FakeManagedExternalRegistrations(ManagedExternalTestData.Model()));
+
+        var registrations = await registry.ListRegistrationsAsync(CancellationToken.None);
+
+        var stored = registrations.Single();
+        AssertEx.Equal("ext:xe-vllm/operator-model", stored.ModelId);
+        AssertEx.False(stored.Connection.EngineManaged);
+        AssertEx.Equal("sk-operator", AssertEx.NotNull(await registry.FindTransportBindingAsync(stored.ModelId, CancellationToken.None)).ApiKey);
+        AssertEx.Null(await registry.FindRegistrationAsync(ManagedExternalTestData.ModelId, CancellationToken.None));
+    }
+
+    /// <summary>
+    ///     A transiently unreadable store cannot say whose the reserved id is: the operator's colliding model gets no managed binding
+    ///     and that answer is not cached, so the first read after the store recovers binds the operator's connection.
+    /// </summary>
+    [Test]
+    public async Task FindTransportBindingAsync_WhileTheStoreIsUnreadable_BindsNoManagedModel_AndTheRecoveredReadBindsTheOperators()
+    {
+        var store = new FakeExternalProviderStore(Connection(ManagedExternalTestData.ConnectionId, models: [ManagedExternalTestData.WireId], apiKey: "sk-operator"))
+        {
+            Unreadable = true
+        };
+        var registry = new ExternalProviderRegistry(store, new FakeManagedExternalRegistrations(ManagedExternalTestData.Model()));
+
+        var whileUnreadable = await registry.FindTransportBindingAsync(ManagedExternalTestData.ModelId, CancellationToken.None);
+        store.Unreadable = false;
+        var recovered = AssertEx.NotNull(await registry.FindTransportBindingAsync(ManagedExternalTestData.ModelId, CancellationToken.None));
+
+        AssertEx.Null(whileUnreadable, "An unreadable store bound the operator's model id to the managed server.");
+        AssertEx.False(recovered.Binding.Registration.Connection.EngineManaged);
+        AssertEx.Equal("sk-operator", recovered.ApiKey);
+    }
+
+    [Test]
+    public async Task ListRegistrationsAsync_WithAFullStore_StillProjectsTheManagedModels()
+    {
+        var connections = Enumerable.Range(0, ExternalProviderStoreSchema.MaxConnections)
+                                    .Select(index => Connection($"box-{index}", models: ["qwen3"]))
+                                    .ToArray();
+        var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(connections),
+            new FakeManagedExternalRegistrations(ManagedExternalTestData.Model()));
+
+        var registrations = await registry.ListRegistrationsAsync(CancellationToken.None);
+
+        // The managed connection is projected, never stored, so it takes none of the operator's slots.
+        AssertEx.Equal(ExternalProviderStoreSchema.MaxConnections + 1, registrations.Count);
+        AssertEx.Contains(registrations.Select(registration => registration.ModelId), ManagedExternalTestData.ModelId);
+    }
+
+    [Test]
+    public async Task Invalidate_ReprojectsTheManagedModels_AndAPinnedTurnStillMatches()
+    {
+        var managed = new FakeManagedExternalRegistrations(ManagedExternalTestData.Model());
+        var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(), managed);
+        var before = AssertEx.NotNull(await registry.FindBindingAsync(ManagedExternalTestData.ModelId, CancellationToken.None));
+        var pin = new ExternalProviderBindingPin(before.Registration.ModelId, before.Generation, before.Locality, before.BaseAddress);
+
+        managed.Current = [ManagedExternalTestData.Model(), ManagedExternalTestData.Model("other-nvfp4")];
+        AssertEx.Null(await registry.FindRegistrationAsync("ext:xe-vllm/other-nvfp4", CancellationToken.None));
+        registry.Invalidate();
+
+        AssertEx.NotNull(await registry.FindRegistrationAsync("ext:xe-vllm/other-nvfp4", CancellationToken.None));
+        var after = AssertEx.NotNull(await registry.FindBindingAsync(ManagedExternalTestData.ModelId, CancellationToken.None));
+        // A managed refresh bumps the generation, but the managed connection's locality and address never move, so a turn pinned
+        // before it keeps sending.
+        AssertEx.NotEqual(before.Generation, after.Generation);
+        AssertEx.True(pin.Matches(after));
+    }
+
     internal static StoredExternalProviderConnection Connection(string id,
         IReadOnlyList<string>? models = null,
         string? apiKey = null,
@@ -257,6 +348,9 @@ internal sealed class FakeExternalProviderStore : IExternalProviderStore
 
     public Exception? LoadFailure { get; set; }
 
+    /// <summary>While set, a typed read finds the file unreadable and the plain load collapses to empty, as the real store does.</summary>
+    public bool Unreadable { get; set; }
+
     public void Replace(params StoredExternalProviderConnection[] replacement)
     {
         _config = new StoredExternalProviderConfig
@@ -269,12 +363,18 @@ internal sealed class FakeExternalProviderStore : IExternalProviderStore
     public Task<StoredExternalProviderConfig> LoadAsync(CancellationToken cancellationToken = default)
     {
         LoadCount++;
-        return LoadFailure is null ? Task.FromResult(_config) : Task.FromException<StoredExternalProviderConfig>(LoadFailure);
+        if (LoadFailure is not null)
+        {
+            return Task.FromException<StoredExternalProviderConfig>(LoadFailure);
+        }
+
+        return Task.FromResult(Unreadable ? new StoredExternalProviderConfig() : _config);
     }
 
     public async Task<ExternalProviderLoadResult> ReadForWriteAsync(CancellationToken cancellationToken = default)
     {
-        return new ExternalProviderLoadResult.Loaded(await LoadAsync(cancellationToken));
+        var config = await LoadAsync(cancellationToken);
+        return Unreadable ? new ExternalProviderLoadResult.Unreadable("locked") : new ExternalProviderLoadResult.Loaded(config);
     }
 
     public Task<ExternalProviderWriteResult> SaveConnectionAsync(ExternalProviderConnectionSaveRequest request,

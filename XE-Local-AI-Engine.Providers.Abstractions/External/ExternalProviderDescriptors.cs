@@ -40,6 +40,12 @@ public sealed record ExternalProviderConnectionDescriptor
     ///     runtime legitimately needs minutes for a long generation, so this is an outer floor, never a per-token bound.
     /// </summary>
     public TimeSpan? Timeout { get; init; }
+
+    /// <summary>
+    ///     Whether the node itself runs this connection's server (ADR 0025): projected, never stored, reached only through
+    ///     <see cref="IManagedExternalEndpoint" /> under a lease, and its <see cref="BaseUrl" /> a placeholder that never resolves.
+    /// </summary>
+    public bool EngineManaged { get; init; }
 }
 
 /// <summary>
@@ -89,6 +95,21 @@ public sealed record ExternalProviderModelDescriptor
 
     /// <summary>The API surface the model is sent on; <see cref="ExternalProviderApiSurface.ChatCompletions" /> unless declared.</summary>
     public ExternalProviderApiSurface ApiSurface { get; init; }
+
+    /// <summary>
+    ///     Whether the model's chat template reads <c>chat_template_kwargs.enable_thinking</c>; when set, every Chat
+    ///     Completions request carries that switch explicitly.
+    /// </summary>
+    public bool ThinkingSwitch { get; init; }
+
+    /// <summary>
+    ///     Whether the server enforces a <c>thinking_token_budget</c> body field. Sent only while thinking is on, clamped
+    ///     to half of <see cref="ContextLength" />.
+    /// </summary>
+    public bool ThinkingBudget { get; init; }
+
+    /// <summary>Declared default sampling, or <see langword="null" /> to send none of its own.</summary>
+    public ExternalProviderSamplingDefaults? Sampling { get; init; }
 }
 
 /// <summary>

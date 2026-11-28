@@ -15,8 +15,11 @@ using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
+using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     A training run holds the whole GPU, so exclusivity has to hold in BOTH directions: nothing else may claim while
@@ -512,10 +515,55 @@ public sealed class TrainingExclusivityTests
             NullLogger<DatasetGenerationHostedService>.Instance);
     }
 
+    /// <summary>
+    ///     The vLLM server is a shared holder the bare refusal never reaches: the queue's one-retry wait stops an idle server, and a
+    ///     serving one leaves the run queued until a later poll finds it idle.
+    /// </summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RunQueue_BesideTheVllmServer_StaysQueuedWhileItServes_AndIsAdmittedOnceItIsIdle()
+    {
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync();
+        var lease = await vllm.AcquireReadyAsync();
+        var runs = Substitute.For<ITrainingRunStore>();
+        _ = runs.RecoverOnStartupAsync(Arg.Any<CancellationToken>()).Returns<IReadOnlyList<Guid>>([]);
+        var peeks = 0;
+        _ = runs.PeekNextKindAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Interlocked.Increment(ref peeks);
+            return TrainingWorkKind.EvaluationRun;
+        });
+        var claimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = runs.ClaimNextAsync(TrainingWorkKind.EvaluationRun, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            claimed.TrySetResult();
+            return Task.FromResult<TrainingWorkClaim?>(null);
+        });
+
+        using var queue = BuildRunQueue(runs, vllm.Gate, idlePreemption: vllm.Broker);
+        await queue.StartAsync(CancellationToken.None);
+        try
+        {
+            await AssertEx.EventuallyAsync(() => Volatile.Read(ref peeks) >= 2, TestBudgets.Contended, "The queue never polled again after a refusal.");
+            AssertEx.False(claimed.Task.IsCompleted, "A serving vLLM server refused the evaluation.");
+            AssertEx.Empty(vllm.Supervisor.Stops);
+
+            await lease.DisposeAsync();
+
+            await AssertEx.CompletesAsync(claimed.Task, TestBudgets.Contended, "The idle server did not yield to the queued evaluation.");
+            AssertEx.Equal("1", string.Join(',', vllm.Supervisor.Stops));
+        }
+        finally
+        {
+            await queue.StopAsync(CancellationToken.None);
+        }
+    }
+
     private static TrainingRunQueueHostedService BuildRunQueue(ITrainingRunStore runs,
         IGpuWorkGate gate,
         ITrainingRunExecutor? executor = null,
-        ILlamaServerProcessSupervisor? supervisor = null)
+        ILlamaServerProcessSupervisor? supervisor = null,
+        IGpuIdleHolderPreemption? idlePreemption = null)
     {
         supervisor ??= Substitute.For<ILlamaServerProcessSupervisor>();
         // Owned by the returned service, which the caller disposes with a using.
@@ -537,6 +585,7 @@ public sealed class TrainingExclusivityTests
             signal,
             Substitute.For<ITrainingRunEventBuffer>(),
             gate,
+            idlePreemption ?? NoOpGpuIdleHolderPreemption.Instance,
             supervisor,
             Options.Create(new TrainingRunQueueOptions
             {

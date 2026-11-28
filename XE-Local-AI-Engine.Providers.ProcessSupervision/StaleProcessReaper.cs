@@ -83,13 +83,15 @@ public sealed class StaleProcessReaper : IHostedService
     {
         var hasRoot = !string.IsNullOrWhiteSpace(_binariesRoot);
         var hasReceipts = _receipts is { IsEnabled: true };
-        if (!hasRoot)
+        if (!hasRoot && !hasReceipts)
         {
             _logger.LogInformation("Skipping {ServerName} orphan reap: the runtime binaries directory could not be resolved.", _serverName);
-            if (!hasReceipts)
-            {
-                return;
-            }
+            return;
+        }
+
+        if (!hasRoot)
+        {
+            _logger.LogInformation("Reaping {ServerName} orphans by spawn receipt only: there is no runtime binaries directory to match.", _serverName);
         }
 
         // Every pid a receipt reaped or kept: a kept one may still be ours, or this host's own child, so the path match must not tree-kill it either.

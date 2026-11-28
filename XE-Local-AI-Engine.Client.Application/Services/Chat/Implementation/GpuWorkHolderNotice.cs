@@ -27,6 +27,11 @@ internal static class GpuWorkHolderNotice
 
     internal const string ModelLabExperimentMessage = "This message was queued behind a running Model Lab experiment.";
 
+    /// <summary>The refusal export, Model Lab and image jobs give while the managed vLLM server is starting, serving or stopping.</summary>
+    /// <remarks>Present tense: it is a refusal shown at once, not a notice persisted with a reply.</remarks>
+    internal const string VllmBusyMessage =
+        "The managed vLLM server is using the GPU. Wait for its turn to finish, or stop it in Node Settings, then try again.";
+
     /// <summary>Reports the notice when the turn is about to queue behind a benchmark measurement holding the invocation slot.</summary>
     public static async Task ReportIfQueuedBehindBenchmarkAsync(IGpuWorkGate gate,
         IWorkerEventDispatcher dispatcher,

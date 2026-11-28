@@ -13,7 +13,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class GpuWorkKindCoverageTests
 {
     /// <summary>The kinds that only ever take the shared hold, so neither reader can see them. A new kind joins this list only if that is true of it.</summary>
-    private static readonly GpuWorkKind[] SharedOnly = [GpuWorkKind.Benchmark, GpuWorkKind.DatasetGeneration, GpuWorkKind.ImageJob];
+    private static readonly GpuWorkKind[] SharedOnly = [GpuWorkKind.Benchmark, GpuWorkKind.DatasetGeneration, GpuWorkKind.ImageJob, GpuWorkKind.VllmServer];
 
     [Test]
     public async Task EveryExclusiveKind_HasAChatNoticeAndAnUpdateBusyRow()
@@ -40,6 +40,21 @@ public sealed class GpuWorkKindCoverageTests
         sources.GpuWorkGate.ExclusiveKind.Returns(GpuWorkKind.ModelLabExperiment);
         sources.IdlePreemption.IsIdlePreemptible.Returns(true);
 
+        AssertEx.Empty(await sources.Probe().CollectAsync(CancellationToken.None));
+    }
+
+    /// <summary>The vLLM server holds the gate shared, so neither reader can see it: no chat notice, no update-busy row.</summary>
+    [Test]
+    public async Task AVllmServerHolder_IsNoUpdateBusyRow_AndNoChatNotice()
+    {
+        var gate = new GpuWorkGate();
+        AssertEx.Succeeded(gate.TryBeginShared(GpuWorkKind.VllmServer, out var hold));
+        using var holdScope = hold;
+
+        AssertEx.Null(GpuWorkHolderNotice.ForModelLoad(gate, NoOpGpuIdleHolderPreemption.Instance, Guid.NewGuid()));
+        var sources = new AppUpdateBusySources();
+        sources.GpuWorkGate.ExclusiveKind.Returns(gate.ExclusiveKind);
+        sources.GpuWorkGate.Holders.Returns(gate.Holders);
         AssertEx.Empty(await sources.Probe().CollectAsync(CancellationToken.None));
     }
 }

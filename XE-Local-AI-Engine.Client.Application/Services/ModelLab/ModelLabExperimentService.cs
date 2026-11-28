@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Blobs;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Common;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Training.BaseArtifacts;
@@ -50,6 +51,8 @@ public sealed class ModelLabExperimentService : IHostedService, IModelLabActiveJ
     private const string StoppingMessage = "The node is stopping. Start the experiment again once it is back.";
 
     private const string CheckpointNotFoundMessage = "The checkpoint was not found. Download it first.";
+
+    private const string ModelLoadedMessage = "A model is loaded. Eject it, then start the experiment again.";
 
     /// <summary>One F32 value per hidden dimension: about 10 kB at a hidden size of 2560, so this bounds a vector for any model that fits a card.</summary>
     private const int MaxVectorBytes = 256 * 1024;
@@ -587,6 +590,22 @@ public sealed class ModelLabExperimentService : IHostedService, IModelLabActiveJ
                 return orphan;
             }
 
+            // The vLLM server is a device tenant the gate refusal below never reaches: an idle one is stopped and waited out here, before this
+            // session registers, so the wait never includes the session itself; a starting or serving one refuses.
+            if (_gpuWorkGate.Holders.Contains(GpuWorkKind.VllmServer))
+            {
+                // First, as the runtime lease below would: stopping the server for a start a loaded llama model refuses buys nothing.
+                if (_supervisor.CountRunningProcesses() > 0)
+                {
+                    return Refuse(ModelLabStartRefusal.ModelLoaded, ModelLoadedMessage);
+                }
+
+                if (!await _broker.WaitForReleaseAsync(GpuWorkAdmission.IdleHolderReleaseBound, ct))
+                {
+                    return Refuse(ModelLabStartRefusal.Busy, GpuWorkHolderNotice.VllmBusyMessage);
+                }
+            }
+
             session = new ModelLabGpuSession(modelKey, artifact.Id, artifact.RepoId, new ModelLabGpuSessionServices
             {
                 Broker = _broker,
@@ -603,7 +622,9 @@ public sealed class ModelLabExperimentService : IHostedService, IModelLabActiveJ
 #pragma warning restore CA2000
             {
                 session.Abandon();
-                return Refuse(ModelLabStartRefusal.Busy, "The GPU is busy with other work. Wait for it to finish, or cancel it, and start the experiment again.");
+                return Refuse(ModelLabStartRefusal.Busy, _gpuWorkGate.Holders.Contains(GpuWorkKind.VllmServer)
+                    ? GpuWorkHolderNotice.VllmBusyMessage
+                    : "The GPU is busy with other work. Wait for it to finish, or cancel it, and start the experiment again.");
             }
 
             // The job is held from here, before the lease wait and the row, so a delete in the wait is refused. Like the warm claim, never once
@@ -660,7 +681,7 @@ public sealed class ModelLabExperimentService : IHostedService, IModelLabActiveJ
                 lease = await _supervisor.AcquireRuntimeMutationLeaseOrNullAsync(waits.Token, raisesDemand: false);
                 if (lease is null)
                 {
-                    return Refuse(ModelLabStartRefusal.ModelLoaded, "A model is loaded. Eject it, then start the experiment again.");
+                    return Refuse(ModelLabStartRefusal.ModelLoaded, ModelLoadedMessage);
                 }
             }
 

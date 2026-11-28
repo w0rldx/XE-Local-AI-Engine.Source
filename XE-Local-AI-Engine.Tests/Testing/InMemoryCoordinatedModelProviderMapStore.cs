@@ -18,14 +18,22 @@ internal sealed class InMemoryCoordinatedModelProviderMapStore : ICoordinatedMod
         _mappings[modelName] = Create(modelName, providerName);
     }
 
+    /// <summary>Awaited before each listing: a test pauses a reconciliation pass there, after it took its registrations snapshot.</summary>
+    public Func<Task>? BeforeList { get; set; }
+
     public void ResetMutationCount() =>
         MutationCount = 0;
 
-    public Task<IReadOnlyList<ModelProviderMapRecord>> ListAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ModelProviderMapRecord>> ListAsync(CancellationToken cancellationToken = default)
     {
+        if (BeforeList is { } before)
+        {
+            await before();
+        }
+
         // Lease-free by contract, ordered by model name like the persisted store, so a reconciliation pass under test
         // sees the same stable order it sees in production.
-        return Task.FromResult<IReadOnlyList<ModelProviderMapRecord>>([.. _mappings.Values.OrderBy(mapping => mapping.ModelName, StringComparer.OrdinalIgnoreCase)]);
+        return [.. _mappings.Values.OrderBy(mapping => mapping.ModelName, StringComparer.OrdinalIgnoreCase)];
     }
 
     public Task<ModelProviderMapRecord?> ReadWithRevisionAsync(IModelProviderMapReadLease lease,

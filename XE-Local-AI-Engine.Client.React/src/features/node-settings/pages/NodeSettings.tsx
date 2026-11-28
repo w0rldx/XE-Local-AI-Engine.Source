@@ -30,6 +30,7 @@ import { DownloadProgressPanel } from "@/core/model-downloads/components/Downloa
 import { ImageRuntimeSourceBuildCard } from "@/features/node-settings/components/ImageRuntimeSourceBuildCard";
 import { LlamaCppUpdaterPanel } from "@/features/node-settings/components/LlamaCppUpdaterPanel";
 import { ManagedPythonCard } from "@/features/node-settings/components/ManagedPythonCard";
+import { VllmRuntimeCard } from "@/features/node-settings/components/VllmRuntimeCard";
 import { NodeChangePasswordCard } from "@/features/node-settings/components/NodeChangePasswordCard";
 import { NodeSessionsCard } from "@/features/node-settings/components/NodeSessionsCard";
 import {
@@ -389,6 +390,7 @@ export function NodeSettings({ section, onSectionChange, updateChannelSelector, 
 						<ImageRuntimeSourceBuildCard />
 						<WhisperRuntimeSourceBuildCard />
 						<ManagedPythonCard />
+						<VllmRuntimeCard />
 						{fields}
 					</>
 				);

@@ -131,7 +131,18 @@ internal static class ExternalProviderEndpointDtoMapper
             SupportsReasoning = model.SupportsReasoning,
             SupportsReasoningEffort = model.SupportsReasoningEffort,
             DefaultReasoningEffort = model.DefaultReasoningEffort,
-            ApiSurface = model.ApiSurface.ToString()
+            ApiSurface = model.ApiSurface.ToString(),
+            ThinkingSwitch = model.ThinkingSwitch,
+            ThinkingBudget = model.ThinkingBudget,
+            Sampling = model.Sampling is { } sampling
+                ? new ExternalProviderSamplingDto
+                {
+                    Temperature = sampling.Temperature,
+                    TopP = sampling.TopP,
+                    TopK = sampling.TopK,
+                    PresencePenalty = sampling.PresencePenalty
+                }
+                : null
         };
     }
 
@@ -150,7 +161,18 @@ internal static class ExternalProviderEndpointDtoMapper
             // The validator has already refused anything that does not name a defined surface.
             ApiSurface = string.IsNullOrWhiteSpace(model.ApiSurface)
                 ? ExternalProviderApiSurface.ChatCompletions
-                : Enum.Parse<ExternalProviderApiSurface>(model.ApiSurface.Trim(), ignoreCase: true)
+                : Enum.Parse<ExternalProviderApiSurface>(model.ApiSurface.Trim(), ignoreCase: true),
+            ThinkingSwitch = model.ThinkingSwitch,
+            ThinkingBudget = model.ThinkingBudget,
+            Sampling = model.Sampling is { } sampling
+                ? new ExternalProviderSamplingDefaults
+                {
+                    Temperature = sampling.Temperature,
+                    TopP = sampling.TopP,
+                    TopK = sampling.TopK,
+                    PresencePenalty = sampling.PresencePenalty
+                }
+                : null
         };
     }
 

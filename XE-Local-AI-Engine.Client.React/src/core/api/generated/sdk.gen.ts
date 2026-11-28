@@ -112,6 +112,9 @@ import type {
 	CancelTranscriptionSessionData,
 	CancelTranscriptionSessionErrors,
 	CancelTranscriptionSessionResponses,
+	CancelVllmRuntimeInstallData,
+	CancelVllmRuntimeInstallErrors,
+	CancelVllmRuntimeInstallResponses,
 	CancelWhisperCppSourceBuildData,
 	CancelWhisperCppSourceBuildErrors,
 	CancelWhisperCppSourceBuildResponses,
@@ -334,6 +337,9 @@ import type {
 	DeleteUploadedImageData,
 	DeleteUploadedImageErrors,
 	DeleteUploadedImageResponses,
+	DeleteVllmModelData,
+	DeleteVllmModelErrors,
+	DeleteVllmModelResponses,
 	DeleteWorkSessionData,
 	DeleteWorkSessionErrors,
 	DeleteWorkSessionResponses,
@@ -355,6 +361,9 @@ import type {
 	DownloadRecommendedRerankerData,
 	DownloadRecommendedRerankerErrors,
 	DownloadRecommendedRerankerResponses,
+	DownloadVllmModelData,
+	DownloadVllmModelErrors,
+	DownloadVllmModelResponses,
 	DraftAgentDefinitionData,
 	DraftAgentDefinitionErrors,
 	DraftAgentDefinitionResponses,
@@ -751,6 +760,9 @@ import type {
 	GetTutorialStateData,
 	GetTutorialStateErrors,
 	GetTutorialStateResponses,
+	GetVllmStatusData,
+	GetVllmStatusErrors,
+	GetVllmStatusResponses,
 	GetWhisperCppSourceBuildPrerequisitesData,
 	GetWhisperCppSourceBuildPrerequisitesErrors,
 	GetWhisperCppSourceBuildPrerequisitesResponses,
@@ -790,6 +802,9 @@ import type {
 	InstallExternalAppData,
 	InstallExternalAppErrors,
 	InstallExternalAppResponses,
+	InstallVllmRuntimeData,
+	InstallVllmRuntimeErrors,
+	InstallVllmRuntimeResponses,
 	InvalidateInferenceProfileData,
 	InvalidateInferenceProfileErrors,
 	InvalidateInferenceProfileResponses,
@@ -1141,6 +1156,9 @@ import type {
 	RemoveTrainingRuntimeData,
 	RemoveTrainingRuntimeErrors,
 	RemoveTrainingRuntimeResponses,
+	RemoveVllmRuntimeData,
+	RemoveVllmRuntimeErrors,
+	RemoveVllmRuntimeResponses,
 	RemoveWhisperCppSourceBuildData,
 	RemoveWhisperCppSourceBuildErrors,
 	RemoveWhisperCppSourceBuildResponses,
@@ -1351,6 +1369,9 @@ import type {
 	StopProcessCaptureData,
 	StopProcessCaptureErrors,
 	StopProcessCaptureResponses,
+	StopVllmServerData,
+	StopVllmServerErrors,
+	StopVllmServerResponses,
 	SubmitBenchmarkRunReviewData,
 	SubmitBenchmarkRunReviewErrors,
 	SubmitBenchmarkRunReviewResponses,
@@ -1459,6 +1480,9 @@ import type {
 	VerifyToolMockData,
 	VerifyToolMockErrors,
 	VerifyToolMockResponses,
+	VerifyVllmModelData,
+	VerifyVllmModelErrors,
+	VerifyVllmModelResponses,
 } from "./types.gen";
 import {
 	zAcknowledgeAiResponse,
@@ -1492,6 +1516,7 @@ import {
 	zCancelTrainingRunResponse,
 	zCancelTranscriptionModelDownloadResponse,
 	zCancelTranscriptionSessionResponse,
+	zCancelVllmRuntimeInstallResponse,
 	zCancelWhisperCppSourceBuildResponse,
 	zCancelWorkSessionResponse,
 	zClearBenchmarkFidelityCacheResponse,
@@ -1566,6 +1591,7 @@ import {
 	zDeleteTrainingDefinitionResponse,
 	zDeleteTranscriptionSessionResponse,
 	zDeleteUploadedImageResponse,
+	zDeleteVllmModelResponse,
 	zDeleteWorkSessionResponse,
 	zDeleteWorkspaceResponse,
 	zDetectDevelopmentRepositoryProfileResponse,
@@ -1573,6 +1599,7 @@ import {
 	zDiscardTrainingArtifactQualityResponse,
 	zDownloadRecommendedEmbeddingResponse,
 	zDownloadRecommendedRerankerResponse,
+	zDownloadVllmModelResponse,
 	zDraftAgentDefinitionResponse,
 	zDraftImagePromptResponse,
 	zDraftSkillResponse,
@@ -1705,6 +1732,7 @@ import {
 	zGetTranscriptionRuntimeStatusResponse,
 	zGetTranscriptionSessionResponse,
 	zGetTutorialStateResponse,
+	zGetVllmStatusResponse,
 	zGetWhisperCppSourceBuildPrerequisitesResponse,
 	zGetWhisperCppSourceBuildStatusResponse,
 	zGetWorkSessionArtifactContentResponse,
@@ -1718,6 +1746,7 @@ import {
 	zInspectGgufRepositoryResponse,
 	zInspectImageRepositoryResponse,
 	zInstallExternalAppResponse,
+	zInstallVllmRuntimeResponse,
 	zInvalidateInferenceProfileResponse,
 	zInvokeGraphWorkflowIntentResponse,
 	zListAgentDefinitionsResponse,
@@ -1835,6 +1864,7 @@ import {
 	zRemoveLlamaCppSourceBuildResponse,
 	zRemoveStableDiffusionCppSourceBuildResponse,
 	zRemoveTrainingRuntimeResponse,
+	zRemoveVllmRuntimeResponse,
 	zRemoveWhisperCppSourceBuildResponse,
 	zRenameNodeChatConversationResponse,
 	zReorderBenchmarkTaskItemsResponse,
@@ -1902,6 +1932,7 @@ import {
 	zSteerGraphWorkflowNodeRunResponse,
 	zStopExternalAppResponse,
 	zStopProcessCaptureResponse,
+	zStopVllmServerResponse,
 	zSubmitBenchmarkRunReviewResponse,
 	zSuggestComparisonResponse,
 	zTokenizeModelLabPromptResponse,
@@ -1938,6 +1969,7 @@ import {
 	zValidateGraphWorkflowDefinitionResponse,
 	zValidationProblemProbeResponse,
 	zVerifyToolMockResponse,
+	zVerifyVllmModelResponse,
 } from "./zod.gen";
 
 export type Options<
@@ -12833,6 +12865,182 @@ export const acknowledgeAi = <ThrowOnError extends boolean = true>(
 			},
 		],
 		url: "/api/local/v1/tutorial-state/ai-acknowledgement",
+		...options,
+	});
+
+export const deleteVllmModel = <ThrowOnError extends boolean = true>(
+	options: Options<DeleteVllmModelData, ThrowOnError>,
+): RequestResult<DeleteVllmModelResponses, DeleteVllmModelErrors, ThrowOnError> =>
+	(options.client ?? client).delete<DeleteVllmModelResponses, DeleteVllmModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zDeleteVllmModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/models/{id}",
+		...options,
+	});
+
+export const downloadVllmModel = <ThrowOnError extends boolean = true>(
+	options: Options<DownloadVllmModelData, ThrowOnError>,
+): RequestResult<DownloadVllmModelResponses, DownloadVllmModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<DownloadVllmModelResponses, DownloadVllmModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zDownloadVllmModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/models/{id}/download",
+		...options,
+	});
+
+export const verifyVllmModel = <ThrowOnError extends boolean = true>(
+	options: Options<VerifyVllmModelData, ThrowOnError>,
+): RequestResult<VerifyVllmModelResponses, VerifyVllmModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<VerifyVllmModelResponses, VerifyVllmModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zVerifyVllmModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/models/{id}/verify",
+		...options,
+	});
+
+export const removeVllmRuntime = <ThrowOnError extends boolean = true>(
+	options?: Options<RemoveVllmRuntimeData, ThrowOnError>,
+): RequestResult<RemoveVllmRuntimeResponses, RemoveVllmRuntimeErrors, ThrowOnError> =>
+	(options?.client ?? client).delete<RemoveVllmRuntimeResponses, RemoveVllmRuntimeErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zRemoveVllmRuntimeResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/runtime",
+		...options,
+	});
+
+export const cancelVllmRuntimeInstall = <ThrowOnError extends boolean = true>(
+	options?: Options<CancelVllmRuntimeInstallData, ThrowOnError>,
+): RequestResult<CancelVllmRuntimeInstallResponses, CancelVllmRuntimeInstallErrors, ThrowOnError> =>
+	(options?.client ?? client).post<CancelVllmRuntimeInstallResponses, CancelVllmRuntimeInstallErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zCancelVllmRuntimeInstallResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/runtime/cancel",
+		...options,
+	});
+
+export const installVllmRuntime = <ThrowOnError extends boolean = true>(
+	options?: Options<InstallVllmRuntimeData, ThrowOnError>,
+): RequestResult<InstallVllmRuntimeResponses, InstallVllmRuntimeErrors, ThrowOnError> =>
+	(options?.client ?? client).post<InstallVllmRuntimeResponses, InstallVllmRuntimeErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zInstallVllmRuntimeResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/runtime/install",
+		...options,
+	});
+
+export const stopVllmServer = <ThrowOnError extends boolean = true>(
+	options?: Options<StopVllmServerData, ThrowOnError>,
+): RequestResult<StopVllmServerResponses, StopVllmServerErrors, ThrowOnError> =>
+	(options?.client ?? client).post<StopVllmServerResponses, StopVllmServerErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zStopVllmServerResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/server/stop",
+		...options,
+	});
+
+export const getVllmStatus = <ThrowOnError extends boolean = true>(
+	options?: Options<GetVllmStatusData, ThrowOnError>,
+): RequestResult<GetVllmStatusResponses, GetVllmStatusErrors, ThrowOnError> =>
+	(options?.client ?? client).get<GetVllmStatusResponses, GetVllmStatusErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetVllmStatusResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/status",
 		...options,
 	});
 

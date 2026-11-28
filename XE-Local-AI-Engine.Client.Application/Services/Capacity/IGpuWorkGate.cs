@@ -28,7 +28,8 @@ public interface IGpuWorkGate
 
     /// <summary>
     ///     Takes a shared hold, or returns <see langword="false" /> while an exclusive holder owns the node. Shared
-    ///     holders coexist. Disposing the handle releases it; disposing twice is a no-op.
+    ///     holders coexist, except an image job and the vLLM server, which refuse each other. Disposing the handle
+    ///     releases it; disposing twice is a no-op.
     /// </summary>
     bool TryBeginShared(GpuWorkKind kind, [NotNullWhen(true)] out IDisposable? handle);
 }

@@ -39,4 +39,7 @@ public sealed record FakeOpenAiGatewayOptions
 
     /// <summary>The loopback port to bind; 0 picks a free one.</summary>
     public int Port { get; init; }
+
+    /// <summary>When set, the gateway listens on this Unix domain socket instead of a loopback port, as a managed vLLM server does.</summary>
+    public string? UnixSocketPath { get; init; }
 }

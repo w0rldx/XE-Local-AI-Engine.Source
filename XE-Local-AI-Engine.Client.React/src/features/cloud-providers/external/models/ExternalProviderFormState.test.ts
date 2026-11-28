@@ -6,6 +6,7 @@ import {
 	connectionToFormValues,
 	createFormRowIds,
 	type ExternalProviderConnectionDto,
+	type ExternalProviderFormAction,
 	type ExternalProviderFormState,
 	emptyFormValues,
 	emptyModelDraft,
@@ -45,6 +46,8 @@ function storedConnection(overrides: Partial<ExternalProviderConnectionDto> = {}
 				supportsReasoningEffort: true,
 				defaultReasoningEffort: "medium",
 				apiSurface: "ChatCompletions",
+				thinkingSwitch: null,
+				thinkingBudget: null,
 			},
 		],
 		...overrides,
@@ -441,12 +444,19 @@ describe("formReducer — contradictory reasoning declarations", () => {
 						supportsReasoningEffort: true,
 						defaultReasoningEffort: "high",
 						apiSurface: "ChatCompletions",
+						thinkingSwitch: true,
+						thinkingBudget: true,
 					},
 				],
 			}),
 		);
 
-		expect(contradictory.models[0]).toMatchObject({ supportsReasoningEffort: false, defaultReasoningEffort: "" });
+		expect(contradictory.models[0]).toMatchObject({
+			supportsReasoningEffort: false,
+			defaultReasoningEffort: "",
+			thinkingSwitch: false,
+			thinkingBudget: false,
+		});
 	});
 
 	it("makes the effort answer Unknown too when reasoning becomes Unknown", () => {
@@ -466,6 +476,126 @@ describe("formReducer — contradictory reasoning declarations", () => {
 		expect(model?.supportsReasoning).toBe(false);
 		expect(model?.supportsReasoningEffort).toBe(false);
 		expect(model?.defaultReasoningEffort).toBeUndefined();
+	});
+});
+
+describe("thinking switch, thinking budget and default sampling", () => {
+	function thinkingConnection(): ExternalProviderConnectionDto {
+		const connection = storedConnection();
+		const [stored] = connection.models ?? [];
+		if (stored === undefined) {
+			throw new Error("expected a stored model");
+		}
+		return {
+			...connection,
+			models: [
+				{
+					...stored,
+					thinkingSwitch: true,
+					thinkingBudget: true,
+					sampling: { temperature: 0.7, topP: 0.95, topK: 20, presencePenalty: 1.5 },
+				},
+			],
+		};
+	}
+
+	function thinkingState(): ExternalProviderFormState {
+		return stateWith(connectionToFormValues(thinkingConnection()));
+	}
+
+	it("loads the stored answers and sampling, with the numbers as text", () => {
+		expect(firstModel(thinkingState().values)).toMatchObject({
+			thinkingSwitch: true,
+			thinkingBudget: true,
+			temperature: "0.7",
+			topP: "0.95",
+			topK: "20",
+			presencePenalty: "1.5",
+		});
+	});
+
+	it("round-trips edited tri-states and sampling through the save body and back", () => {
+		const edited = [
+			{ type: "setModelFlag", index: 0, flag: "thinkingBudget", value: null },
+			{ type: "setModelField", index: 0, field: "temperature", value: "1.1" },
+			{ type: "setModelField", index: 0, field: "topK", value: "" },
+		] satisfies ExternalProviderFormAction[];
+		const state = edited.reduce(formReducer, thinkingState());
+		const [saved] = toSaveRequestBody(state.values, "rev-1").models;
+		if (saved === undefined) {
+			throw new Error("expected a saved model");
+		}
+
+		expect(saved).toMatchObject({
+			thinkingSwitch: true,
+			thinkingBudget: null,
+			sampling: { temperature: 1.1, topP: 0.95, topK: undefined, presencePenalty: 1.5 },
+		});
+
+		// The server echoes the saved row (JSON drops the unset topK); loaded back, it is the edited row again.
+		const echoed = JSON.parse(JSON.stringify(saved)) as typeof saved;
+		const [stored] = thinkingConnection().models ?? [];
+		const reloaded = connectionToFormValues({
+			...thinkingConnection(),
+			models: stored
+				? [
+						{
+							...stored,
+							thinkingSwitch: echoed.thinkingSwitch ?? null,
+							thinkingBudget: echoed.thinkingBudget ?? null,
+							sampling: echoed.sampling,
+						},
+					]
+				: [],
+		});
+		expect(reloaded.models).toEqual(state.values.models);
+	});
+
+	it("sends a decimal comma as a plain number", () => {
+		const edited = [
+			{ type: "setModelField", index: 0, field: "temperature", value: "0,7" },
+			{ type: "setModelField", index: 0, field: "topP", value: " 0,95 " },
+			{ type: "setModelField", index: 0, field: "presencePenalty", value: "-1,5" },
+		] satisfies ExternalProviderFormAction[];
+		const [saved] = toSaveRequestBody(edited.reduce(formReducer, thinkingState()).values, "rev-1").models;
+
+		expect(saved?.sampling).toMatchObject({ temperature: 0.7, topP: 0.95, presencePenalty: -1.5 });
+	});
+
+	it("sends no sampling object for a row with every sampling field blank", () => {
+		const [model] = toSaveRequestBody(connectionToFormValues(storedConnection()), "rev-1").models;
+
+		expect(model?.sampling).toBeUndefined();
+		expect(model).toHaveProperty("thinkingSwitch", null);
+		expect(model).toHaveProperty("thinkingBudget", null);
+	});
+
+	it("makes the switch and budget follow reasoning when it is no longer Yes, and keeps them off when it returns", () => {
+		const off = formReducer(thinkingState(), { type: "setModelFlag", index: 0, flag: "supportsReasoning", value: false });
+		expect(off.values.models[0]).toMatchObject({ thinkingSwitch: false, thinkingBudget: false });
+
+		const unknown = formReducer(thinkingState(), { type: "setModelFlag", index: 0, flag: "supportsReasoning", value: null });
+		expect(unknown.values.models[0]).toMatchObject({ thinkingSwitch: null, thinkingBudget: null });
+
+		const on = formReducer(off, { type: "setModelFlag", index: 0, flag: "supportsReasoning", value: true });
+		expect(on.values.models[0]).toMatchObject({ thinkingSwitch: false, thinkingBudget: false });
+	});
+
+	it("makes the budget follow the switch, and leaves the switch alone when only the budget changes", () => {
+		const off = formReducer(thinkingState(), { type: "setModelFlag", index: 0, flag: "thinkingSwitch", value: false });
+		expect(off.values.models[0]).toMatchObject({ supportsReasoning: true, thinkingSwitch: false, thinkingBudget: false });
+
+		const budgetOff = formReducer(thinkingState(), { type: "setModelFlag", index: 0, flag: "thinkingBudget", value: false });
+		expect(budgetOff.values.models[0]).toMatchObject({ thinkingSwitch: true, thinkingBudget: false });
+	});
+
+	it("never sends a switch or budget Yes the store would refuse, even from raw values", () => {
+		const loaded = connectionToFormValues(thinkingConnection());
+		const noReasoning = { ...loaded, models: [{ ...firstModel(loaded), supportsReasoning: false }] };
+		const noSwitch = { ...loaded, models: [{ ...firstModel(loaded), thinkingSwitch: null }] };
+
+		expect(toSaveRequestBody(noReasoning, "rev-1").models[0]).toMatchObject({ thinkingSwitch: false, thinkingBudget: false });
+		expect(toSaveRequestBody(noSwitch, "rev-1").models[0]).toMatchObject({ thinkingSwitch: null, thinkingBudget: null });
 	});
 });
 

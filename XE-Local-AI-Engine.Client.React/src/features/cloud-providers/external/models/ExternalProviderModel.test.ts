@@ -260,4 +260,22 @@ describe("validateExternalProviderForm", () => {
 		expect(withContext("-1")).toBeDefined();
 		expect(withContext("lots")).toBeDefined();
 	});
+
+	// The store's own sampling bounds, checked inline so the operator is not told by a 400.
+	it.each([
+		["temperature", ["", "0", "2", "0.7", "0,7"], ["-0.1", "2.01", "2,01", "warm", "0,7,1"]],
+		["topP", ["", "1", "0.05", "0,95"], ["0", "1.5", "-0.2"]],
+		["topK", ["", "1", "40"], ["0", "2.5", "2,5", "-3"]],
+		["presencePenalty", ["", "-2", "2", "1.5", "-1,5"], ["-2.5", "3", "x"]],
+	] as const)("accepts %s inside the store's range or blank, and refuses it outside", (field, accepted, refused) => {
+		const withSampling = (value: string) =>
+			validateExternalProviderForm(values({ models: [{ ...emptyModelDraft, wireId: "m", [field]: value }] }), true).models;
+
+		for (const value of accepted) {
+			expect(withSampling(value), value).toBeUndefined();
+		}
+		for (const value of refused) {
+			expect(withSampling(value), value).toContain('"m"');
+		}
+	});
 });

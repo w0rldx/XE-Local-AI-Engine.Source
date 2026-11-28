@@ -25683,6 +25683,397 @@
         ]
       }
     },
+    "/api/local/v1/vllm/models/{id}": {
+      "delete": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "deleteVllmModel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/models/{id}/download": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "downloadVllmModel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/models/{id}/verify": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "verifyVllmModel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/runtime": {
+      "delete": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "removeVllmRuntime",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/runtime/cancel": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "cancelVllmRuntimeInstall",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/runtime/install": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "installVllmRuntime",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/server/stop": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "stopVllmServer",
+        "parameters": [
+          {
+            "name": "force",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/status": {
+      "get": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "getVllmStatus",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/local/v1/work-sessions": {
       "get": {
         "tags": [
@@ -35359,7 +35750,9 @@
           "supportsVision",
           "supportsReasoning",
           "supportsReasoningEffort",
-          "apiSurface"
+          "apiSurface",
+          "thinkingSwitch",
+          "thinkingBudget"
         ],
         "properties": {
           "wireId": {
@@ -35399,6 +35792,22 @@
           },
           "apiSurface": {
             "type": "string"
+          },
+          "thinkingSwitch": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "thinkingBudget": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "sampling": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto"
+              }
+            ]
           }
         }
       },
@@ -35466,6 +35875,32 @@
           },
           "noRoute": {
             "type": "boolean"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "temperature": {
+            "type": "number",
+            "format": "float",
+            "nullable": true
+          },
+          "topP": {
+            "type": "number",
+            "format": "float",
+            "nullable": true
+          },
+          "topK": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "presencePenalty": {
+            "type": "number",
+            "format": "float",
+            "nullable": true
           }
         }
       },
@@ -35572,6 +36007,22 @@
           "apiSurface": {
             "type": "string",
             "nullable": true
+          },
+          "thinkingSwitch": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "thinkingBudget": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "sampling": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto"
+              }
+            ]
           }
         }
       },
@@ -51653,6 +52104,354 @@
             "items": {
               "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsTutorialStateV1TutorialStateEntryResponse"
             }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1StopVllmServerRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "message"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmGpuResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "computeCapability",
+          "memoryTotalMiB",
+          "driverVersion"
+        ],
+        "properties": {
+          "computeCapability": {
+            "type": "string"
+          },
+          "memoryTotalMiB": {
+            "type": "integer"
+          },
+          "driverVersion": {
+            "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmInstalledRuntimeResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pythonMinor",
+          "profileRevision",
+          "rid",
+          "uvVersion",
+          "pythonVersion",
+          "vllmVersion",
+          "torchVersion",
+          "torchCudaVersion",
+          "flashInferVersion",
+          "installedAtUtc"
+        ],
+        "properties": {
+          "pythonMinor": {
+            "type": "string"
+          },
+          "profileRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rid": {
+            "type": "string"
+          },
+          "uvVersion": {
+            "type": "string"
+          },
+          "pythonVersion": {
+            "type": "string"
+          },
+          "vllmVersion": {
+            "type": "string"
+          },
+          "torchVersion": {
+            "type": "string"
+          },
+          "torchCudaVersion": {
+            "type": "string"
+          },
+          "flashInferVersion": {
+            "type": "string"
+          },
+          "installedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmModelResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "displayName",
+          "repo",
+          "revision",
+          "license",
+          "approxDownloadBytes",
+          "gpuMemoryGiB",
+          "minComputeCapability",
+          "maxModelLen",
+          "supportsTools",
+          "supportsVision",
+          "supportsReasoning",
+          "state",
+          "verified",
+          "verifying",
+          "budgetSupported"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "approxDownloadBytes": {
+            "type": "integer"
+          },
+          "gpuMemoryGiB": {
+            "type": "number",
+            "format": "double"
+          },
+          "minComputeCapability": {
+            "type": "string"
+          },
+          "maxModelLen": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "supportsTools": {
+            "type": "boolean"
+          },
+          "supportsVision": {
+            "type": "boolean"
+          },
+          "supportsReasoning": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "verifying": {
+            "type": "boolean"
+          },
+          "budgetSupported": {
+            "type": "boolean"
+          },
+          "verifiedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "lastFailure": {
+            "type": "string",
+            "nullable": true
+          },
+          "downloadedBytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "totalBytes": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmPrerequisiteRowResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "satisfied",
+          "detail"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "satisfied": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmServerResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "phase",
+          "leases"
+        ],
+        "properties": {
+          "phase": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "leases": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "startedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "lastFailure": {
+            "type": "string",
+            "nullable": true
+          },
+          "lastFailureTail": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "diskFootprint",
+          "supported",
+          "canInstall",
+          "prerequisites",
+          "phase",
+          "isRunning",
+          "logLines",
+          "mismatches",
+          "models",
+          "unrecordedDirectories",
+          "server",
+          "managedConnectionSuppressed"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "diskFootprint": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "boolean"
+          },
+          "canInstall": {
+            "type": "boolean"
+          },
+          "prerequisites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmPrerequisiteRowResponse"
+            }
+          },
+          "gpu": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmGpuResponse"
+              }
+            ]
+          },
+          "phase": {
+            "type": "string"
+          },
+          "isRunning": {
+            "type": "boolean"
+          },
+          "logLines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sanitizedError": {
+            "type": "string",
+            "nullable": true
+          },
+          "installed": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmInstalledRuntimeResponse"
+              }
+            ]
+          },
+          "mismatches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "completedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmModelResponse"
+            }
+          },
+          "unrecordedDirectories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "modelRecordsError": {
+            "type": "string",
+            "nullable": true
+          },
+          "server": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmServerResponse"
+          },
+          "managedConnectionSuppressed": {
+            "type": "boolean"
           }
         }
       },

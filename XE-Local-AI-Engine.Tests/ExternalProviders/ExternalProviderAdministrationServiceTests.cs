@@ -92,6 +92,23 @@ public sealed class ExternalProviderAdministrationServiceTests
         fixture.RegistryCache.DidNotReceive().Invalidate();
     }
 
+    [Test]
+    public async Task RefreshManagedAsync_InvalidatesThenReconciles_AndNeverClearsTheChatClientCache()
+    {
+        var fixture = new Fixture();
+
+        await fixture.Service.RefreshManagedAsync();
+
+        Received.InOrder(() =>
+        {
+            fixture.RegistryCache.Invalidate();
+            _ = fixture.Reconciler.ReconcileAsync(Arg.Any<CancellationToken>());
+        });
+
+        // ClearClientCache disposes every cached chat client, which would abort turns that have nothing to do with the managed models.
+        fixture.ChatClientCache.DidNotReceive().ClearClientCache();
+    }
+
     private sealed class Fixture
     {
         public Fixture()

@@ -12,7 +12,10 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
+using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Tests.Capacity;
+using XE_Local_AI_Engine.Tests.ExternalProviders;
+using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -365,6 +368,25 @@ public sealed class KeepModelWarmBackgroundServiceTests
         await service.StopAsync(stopTimeout.Token);
 
         await resolver.DidNotReceiveWithAnyArgs().ResolveProviderForModelAsync(default!, default);
+    }
+
+    [Test]
+    public async Task RunIterationAsync_ForAnEngineManagedSelection_NeverLeasesTheManagedServer()
+    {
+        // Keep-warm must not respawn a vLLM server that stopped idle or yielded the GPU: only a turn starts it.
+        var harness = CreateHarness(enabled: true, modelName: ManagedExternalTestData.ModelId, intervalSeconds: 60);
+        var endpoint = new SpyManagedExternalEndpoint();
+        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
+        harness.Resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+               .Returns(new ExternalOpenAiModelProvider(registry, TimeProvider.System, transportHandlerFactory: null, endpoint));
+
+        await harness.Service.RunIterationAsync(CancellationToken.None);
+        harness.Clock.Advance(TimeSpan.FromSeconds(60));
+        await harness.Service.RunIterationAsync(CancellationToken.None);
+
+        await harness.Resolver.Received(2).ResolveProviderForModelAsync(ManagedExternalTestData.ModelId, Arg.Any<CancellationToken>());
+        AssertEx.Equal(0, endpoint.Acquires);
+        AssertEx.Equal(0, endpoint.Connects);
     }
 
     private static Harness CreateHarness(bool enabled,

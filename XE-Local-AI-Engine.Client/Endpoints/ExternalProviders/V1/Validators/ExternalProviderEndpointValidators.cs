@@ -9,7 +9,8 @@ using XE_Local_AI_Engine.Providers.Abstractions.External;
 /// </summary>
 /// <remarks>
 ///     Every BOUND (caps, name lengths, timeout range, wire-id grammar, duplicates, reasoning-effort vocabulary,
-///     context length) is enforced by the store at save time and surfaces as a 400 carrying its own message.
+///     context length, thinking declarations, sampling ranges) is enforced by the store at save time and surfaces as
+///     a 400 carrying its own message.
 /// </remarks>
 public sealed class SaveExternalProviderConnectionRequestValidator : Validator<SaveExternalProviderConnectionRequest>
 {

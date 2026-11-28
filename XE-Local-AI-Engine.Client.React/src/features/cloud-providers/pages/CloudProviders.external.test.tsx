@@ -70,6 +70,8 @@ function connection(overrides: Partial<ExternalProviderConnectionDto> = {}): Ext
 				supportsReasoningEffort: false,
 				defaultReasoningEffort: null,
 				apiSurface: "ChatCompletions",
+				thinkingSwitch: null,
+				thinkingBudget: null,
 			},
 		],
 		...overrides,
@@ -180,6 +182,44 @@ describe("CloudProviders page — OpenAI-compatible connections", () => {
 		await waitFor(() => expect(generatedMock.saveFn).toHaveBeenCalledTimes(1));
 		const [call] = generatedMock.saveFn.mock.calls[0] as [{ body: { models: Record<string, unknown>[] } }];
 		expect(call.body.models[0]).toMatchObject({ supportsTools: null, supportsVision: false, supportsReasoning: false });
+	});
+
+	it("unlocks the thinking switch with reasoning and the budget with the switch, and saves them with default sampling", async () => {
+		await openStoredEditor();
+
+		const yes = (testId: string) => within(screen.getByTestId(testId)).getByLabelText("Yes") as HTMLInputElement;
+		expect(yes("external-provider-model-thinking-switch-0").disabled).toBe(true);
+		expect(yes("external-provider-model-thinking-budget-0").disabled).toBe(true);
+
+		fireEvent.click(yes("external-provider-model-reasoning-0"));
+		expect(yes("external-provider-model-thinking-switch-0").disabled).toBe(false);
+		expect(yes("external-provider-model-thinking-budget-0").disabled).toBe(true);
+
+		fireEvent.click(yes("external-provider-model-thinking-switch-0"));
+		fireEvent.click(yes("external-provider-model-thinking-budget-0"));
+		fireEvent.change(screen.getByTestId("external-provider-model-temperature-0"), { target: { value: "0.6" } });
+		fireEvent.change(screen.getByTestId("external-provider-model-top-k-0"), { target: { value: "40" } });
+		fireEvent.click(screen.getByTestId("external-provider-save"));
+
+		await waitFor(() => expect(generatedMock.saveFn).toHaveBeenCalledTimes(1));
+		const [call] = generatedMock.saveFn.mock.calls[0] as [{ body: { models: Record<string, unknown>[] } }];
+		expect(call.body.models[0]).toMatchObject({
+			supportsReasoning: true,
+			thinkingSwitch: true,
+			thinkingBudget: true,
+			sampling: { temperature: 0.6, topK: 40 },
+		});
+	});
+
+	it("refuses to save a default temperature outside the store's range", async () => {
+		await openStoredEditor();
+
+		const temperature = screen.getByTestId("external-provider-model-temperature-0");
+		fireEvent.change(temperature, { target: { value: "3" } });
+		fireEvent.blur(temperature);
+
+		expect((await screen.findByTestId("external-provider-models-error")).textContent).toContain("Temperature");
+		expect((screen.getByTestId("external-provider-save") as HTMLButtonElement).disabled).toBe(true);
 	});
 
 	it("sends clearApiKey only after the explicit Remove key action", async () => {

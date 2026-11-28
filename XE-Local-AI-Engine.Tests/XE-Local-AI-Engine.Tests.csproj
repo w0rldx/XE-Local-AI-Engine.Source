@@ -39,6 +39,7 @@
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.WhisperCpp\XE-Local-AI-Engine.Providers.WhisperCpp.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Python\XE-Local-AI-Engine.Providers.Python.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Training\XE-Local-AI-Engine.Providers.Training.csproj"/>
+    <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Vllm\XE-Local-AI-Engine.Providers.Vllm.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

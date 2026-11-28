@@ -5,6 +5,7 @@ using System.Text.Json;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Training.BaseArtifacts;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
@@ -158,7 +159,7 @@ public sealed class TrainingExportService : ITrainingExportService
             return new TrainingExportStart
             {
                 Outcome = TrainingExportStartOutcome.Busy,
-                Reason = GpuBusyReason
+                Reason = BusyReason()
             };
         }
 
@@ -227,7 +228,7 @@ public sealed class TrainingExportService : ITrainingExportService
 
         var view = await ResolveSmokeViewAsync(store, artifact, cancellationToken);
         var activity = await _gpuWorkGate.BeginExclusiveOrNullAsync(_idlePreemption, GpuWorkKind.Export, cancellationToken)
-                       ?? throw new TrainingExportRejectedException(GpuBusyReason);
+                       ?? throw new TrainingExportRejectedException(BusyReason());
 
         ILlamaServerRuntimeMutationLease? lease = null;
         try
@@ -796,4 +797,8 @@ public sealed class TrainingExportService : ITrainingExportService
     // The outcome of planning an export: exactly one side is set — a plan the pipeline can run, or the refusal to
     // return to the caller. A refusal happens before any exclusivity is taken, so it has nothing to clean up.
     private sealed record PlanOrRefusal(ExportPlan? Value, TrainingExportStart? Refusal);
+
+    // The vLLM server is a shared holder the one retry could not stop: it is starting, serving or not yet confirmed gone.
+    private string BusyReason() =>
+        _gpuWorkGate.Holders.Contains(GpuWorkKind.VllmServer) ? GpuWorkHolderNotice.VllmBusyMessage : GpuBusyReason;
 }

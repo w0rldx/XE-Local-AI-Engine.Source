@@ -11,8 +11,11 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>
 ///     Maps a terminal invocation exception to the pair the client is allowed to see: the category the UI branches on,
@@ -127,6 +130,14 @@ internal static class InvocationFailureClassifier
             // A capacity refusal of the model's launch reaches the chat path unwrapped. Its sanitized reason names only models and says what to do
             // ("Eject one of them or pick a loaded model"), so it is surfaced verbatim under its own category rather than as a model-load failure.
             LlamaCapacityRefusedException capacityRefused => new FailureClassification(FailureCategory.InsufficientCapacity, capacityRefused.Message),
+            // The node's one managed vLLM server starts or serves another model for a turn: a capacity refusal whose user-safe message says to wait.
+            ManagedModelBusyException managedBusy => new FailureClassification(FailureCategory.InsufficientCapacity, managedBusy.Message),
+            // The managed vLLM server failed or was refused at start (the transport wraps it as model-unavailable); its message is user-safe.
+            _ when FindInChain<VllmServerStartException>(exception) is { } managedStart =>
+                new FailureClassification(FailureCategory.ModelLoadFailed, managedStart.Message),
+            // An external model this node does not offer now: a deleted connection's, or a vLLM model that is unverified or whose runtime,
+            // GPU or models directory is unavailable. The turn fails on the selected model, never on another, and its message says why.
+            ExternalProviderModelUnavailableException unavailable => new FailureClassification(FailureCategory.ModelUnavailable, unavailable.Message),
             // No runtime installed and the Offline profile refused to fetch one: its sanitized reason says so and names Node Settings.
             _ when FindInChain<LlamaRuntimeNotInstalledException>(exception) is { } runtimeNotInstalled =>
                 new FailureClassification(FailureCategory.ModelLoadFailed, runtimeNotInstalled.Message),

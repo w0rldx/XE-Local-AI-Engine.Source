@@ -2396,6 +2396,9 @@ export type XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderMod
 	supportsReasoningEffort: boolean | null;
 	defaultReasoningEffort?: string | null;
 	apiSurface: string;
+	thinkingSwitch: boolean | null;
+	thinkingBudget: boolean | null;
+	sampling?: XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto | null;
 };
 
 export type XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderProbeModelResponse = {
@@ -2416,6 +2419,13 @@ export type XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderPro
 	models?: Array<XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderProbeModelResponse>;
 	requestedUrl?: string | null;
 	noRoute?: boolean;
+};
+
+export type XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto = {
+	temperature?: number | null;
+	topP?: number | null;
+	topK?: number | null;
+	presencePenalty?: number | null;
 };
 
 export type XeLocalAiEngineClientEndpointsExternalProvidersV1GetExternalProviderConnectionRequest = {
@@ -2445,6 +2455,9 @@ export type XeLocalAiEngineClientEndpointsExternalProvidersV1SaveExternalProvide
 	supportsReasoningEffort?: boolean | null;
 	defaultReasoningEffort?: string | null;
 	apiSurface?: string | null;
+	thinkingSwitch?: boolean | null;
+	thinkingBudget?: boolean | null;
+	sampling?: XeLocalAiEngineClientEndpointsExternalProvidersV1ExternalProviderSamplingDto | null;
 };
 
 export type XeLocalAiEngineClientEndpointsGraphWorkflowsV1CreateGraphWorkflowDefinitionRequest = {
@@ -6811,6 +6824,95 @@ export type XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryRespo
 
 export type XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateResponse = {
 	entries: Array<XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1StopVllmServerRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse = {
+	reason: string;
+	message: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse = {
+	computeCapability: string;
+	memoryTotalMiB: number;
+	driverVersion: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse = {
+	pythonMinor: string;
+	profileRevision: number;
+	rid: string;
+	uvVersion: string;
+	pythonVersion: string;
+	vllmVersion: string;
+	torchVersion: string;
+	torchCudaVersion: string;
+	flashInferVersion: string;
+	installedAtUtc: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = {
+	id: string;
+	displayName: string;
+	repo: string;
+	revision: string;
+	license: string;
+	approxDownloadBytes: number;
+	gpuMemoryGiB: number;
+	minComputeCapability: string;
+	maxModelLen: number;
+	supportsTools: boolean;
+	supportsVision: boolean;
+	supportsReasoning: boolean;
+	state: string;
+	verified: boolean;
+	verifying: boolean;
+	budgetSupported: boolean;
+	verifiedAtUtc?: string | null;
+	lastFailure?: string | null;
+	downloadedBytes?: number | null;
+	totalBytes?: number | null;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse = {
+	key: string;
+	satisfied: boolean;
+	detail: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmServerResponse = {
+	phase: string;
+	modelId?: string | null;
+	leases: number;
+	startedAtUtc?: string | null;
+	lastFailure?: string | null;
+	lastFailureTail?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse = {
+	state: string;
+	reason?: string | null;
+	diskFootprint: string;
+	supported: boolean;
+	canInstall: boolean;
+	prerequisites: Array<XeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse>;
+	gpu?: XeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse | null;
+	phase: string;
+	isRunning: boolean;
+	logLines: Array<string>;
+	sanitizedError?: string | null;
+	installed?: XeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse | null;
+	mismatches: Array<string>;
+	startedAtUtc?: string | null;
+	completedAtUtc?: string | null;
+	models: Array<XeLocalAiEngineClientEndpointsVllmV1VllmModelResponse>;
+	unrecordedDirectories: Array<string>;
+	modelRecordsError?: string | null;
+	server: XeLocalAiEngineClientEndpointsVllmV1VllmServerResponse;
+	managedConnectionSuppressed: boolean;
 };
 
 export type XeLocalAiEngineClientEndpointsWorkSessionsV1CreateWorkSessionRequest = {
@@ -22871,6 +22973,263 @@ export type AcknowledgeAiResponses = {
 };
 
 export type AcknowledgeAiResponse = AcknowledgeAiResponses[keyof AcknowledgeAiResponses];
+
+export type DeleteVllmModelData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: "/api/local/v1/vllm/models/{id}";
+};
+
+export type DeleteVllmModelErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type DeleteVllmModelError = DeleteVllmModelErrors[keyof DeleteVllmModelErrors];
+
+export type DeleteVllmModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type DeleteVllmModelResponse = DeleteVllmModelResponses[keyof DeleteVllmModelResponses];
+
+export type DownloadVllmModelData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: "/api/local/v1/vllm/models/{id}/download";
+};
+
+export type DownloadVllmModelErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type DownloadVllmModelError = DownloadVllmModelErrors[keyof DownloadVllmModelErrors];
+
+export type DownloadVllmModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type DownloadVllmModelResponse = DownloadVllmModelResponses[keyof DownloadVllmModelResponses];
+
+export type VerifyVllmModelData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: "/api/local/v1/vllm/models/{id}/verify";
+};
+
+export type VerifyVllmModelErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type VerifyVllmModelError = VerifyVllmModelErrors[keyof VerifyVllmModelErrors];
+
+export type VerifyVllmModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type VerifyVllmModelResponse = VerifyVllmModelResponses[keyof VerifyVllmModelResponses];
+
+export type RemoveVllmRuntimeData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/vllm/runtime";
+};
+
+export type RemoveVllmRuntimeErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type RemoveVllmRuntimeError = RemoveVllmRuntimeErrors[keyof RemoveVllmRuntimeErrors];
+
+export type RemoveVllmRuntimeResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type RemoveVllmRuntimeResponse = RemoveVllmRuntimeResponses[keyof RemoveVllmRuntimeResponses];
+
+export type CancelVllmRuntimeInstallData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/vllm/runtime/cancel";
+};
+
+export type CancelVllmRuntimeInstallErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type CancelVllmRuntimeInstallError = CancelVllmRuntimeInstallErrors[keyof CancelVllmRuntimeInstallErrors];
+
+export type CancelVllmRuntimeInstallResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type CancelVllmRuntimeInstallResponse = CancelVllmRuntimeInstallResponses[keyof CancelVllmRuntimeInstallResponses];
+
+export type InstallVllmRuntimeData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/vllm/runtime/install";
+};
+
+export type InstallVllmRuntimeErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type InstallVllmRuntimeError = InstallVllmRuntimeErrors[keyof InstallVllmRuntimeErrors];
+
+export type InstallVllmRuntimeResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type InstallVllmRuntimeResponse = InstallVllmRuntimeResponses[keyof InstallVllmRuntimeResponses];
+
+export type StopVllmServerData = {
+	body?: never;
+	path?: never;
+	query?: {
+		force?: boolean | null;
+	};
+	url: "/api/local/v1/vllm/server/stop";
+};
+
+export type StopVllmServerErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type StopVllmServerError = StopVllmServerErrors[keyof StopVllmServerErrors];
+
+export type StopVllmServerResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type StopVllmServerResponse = StopVllmServerResponses[keyof StopVllmServerResponses];
+
+export type GetVllmStatusData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/vllm/status";
+};
+
+export type GetVllmStatusErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type GetVllmStatusResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type GetVllmStatusResponse = GetVllmStatusResponses[keyof GetVllmStatusResponses];
 
 export type ListWorkSessionsData = {
 	body?: never;
