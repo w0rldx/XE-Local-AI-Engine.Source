@@ -94,12 +94,18 @@ public sealed class DevelopmentAttemptExecutionSupervisorTests
         var publisher = Substitute.For<IDevelopmentAttemptLiveEventPublisher>();
         var delivered = new ConcurrentQueue<DevelopmentAttemptLiveUpdate>();
         var validationEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The coder and validation streams deliver on separate loops, so the coder Terminal may reach the publisher after the validation's.
+        var coderEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         publisher.PublishAsync(Arg.Do<DevelopmentAttemptLiveUpdate>(update =>
                  {
                      delivered.Enqueue(update);
                      if (update.CurrentActivity == "Validation passed.")
                      {
                          validationEnded.TrySetResult();
+                     }
+                     else if (update.CurrentActivity == "Attempt finished.")
+                     {
+                         coderEnded.TrySetResult();
                      }
                  }), Arg.Any<CancellationToken>())
                  .Returns(Task.CompletedTask);
@@ -119,7 +125,7 @@ public sealed class DevelopmentAttemptExecutionSupervisorTests
         await coder.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         AssertEx.True(supervisor.StartValidation(taskId));
         coder.Release.SetResult();
-        await validationEnded.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.WhenAll(validationEnded.Task, coderEnded.Task).WaitAsync(TimeSpan.FromSeconds(30));
 
         var updates = delivered.ToArray();
         var coderTerminal = updates.Single(static update => update.CurrentActivity == "Attempt finished.");

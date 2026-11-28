@@ -411,14 +411,9 @@ public sealed partial class InvocationRunner : IInvocationRunner
             turn.Stream?.SettlePendingReasoningCount();
             var efficiency = providerBudget.CaptureEfficiencySnapshot();
             await dispatcher.ReportToolSchemaTokensAsync(invocationId, efficiency.ToolSchemaTokens, efficiency.MaximumToolSchemaTokens);
-            if (providerBudget.LastRoundContext is { } roundContext)
+            if (providerBudget.LastRoundContext is { } context)
             {
-                await dispatcher.ReportTurnContextSnapshotAsync(invocationId, turn.Stream?.LastRoundUsage is { ReasoningUncounted: true }
-                    ? roundContext with
-                    {
-                        ProviderReasoningTokens = null
-                    }
-                    : roundContext);
+                await dispatcher.ReportTurnContextSnapshotAsync(invocationId, turn.Stream?.LastRoundUsage is { ReasoningUncounted: true } ? context with { ProviderReasoningTokens = null } : context);
             }
 
             await dispatcher.ReportTurnTelemetryAsync(invocationId,
