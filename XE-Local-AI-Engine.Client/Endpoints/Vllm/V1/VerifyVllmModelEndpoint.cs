@@ -6,8 +6,8 @@ using XE_Local_AI_Engine.Client.Endpoints.Vllm.V1.Mappers;
 using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 
-/// <summary>Starts the load test of a downloaded catalog model, detached; the returned status shows the row <c>verifying</c> and the server starting.</summary>
-/// <remarks>404 for an unknown catalog id. Refusals are a typed 409: <c>unsupported</c>, <c>busy</c> (a verification already runs, or the server serves another model for a turn) and <c>failed</c> (not downloaded, or no ready runtime).</remarks>
+/// <summary>Starts the load test of a downloaded catalog or added model, detached; the returned status shows the row <c>verifying</c> and the server starting.</summary>
+/// <remarks>404 for an unknown id, also one an added model's delete removed while the request ran. Refusals are a typed 409: <c>unsupported</c>, <c>busy</c> (a verification already runs, or the server serves another model for a turn) and <c>failed</c> (not downloaded, no ready runtime, or an invalid added model).</remarks>
 public sealed class VerifyVllmModelEndpoint : EndpointWithoutRequest<VllmStatusResponse>
 {
     private readonly VllmLoadTest _loadTest;
@@ -36,7 +36,7 @@ public sealed class VerifyVllmModelEndpoint : EndpointWithoutRequest<VllmStatusR
     public override async Task HandleAsync(CancellationToken ct)
     {
         var id = Route<string>("id");
-        if (VllmCatalog.Find(id) is null)
+        if (_models.FindEntry(id) is null)
         {
             await Send.NotFoundAsync(ct);
             return;

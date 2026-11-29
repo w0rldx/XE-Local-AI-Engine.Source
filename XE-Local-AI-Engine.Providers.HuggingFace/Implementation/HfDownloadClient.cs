@@ -25,7 +25,7 @@ using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 ///     <see cref="HuggingFaceOptions.ParallelDownloadMinimumBytes" /> is split across
 ///     <see cref="HuggingFaceOptions.DownloadConnections" /> <c>Range</c> streams — see <see cref="DownloadRangesAsync" />.
 /// </remarks>
-internal sealed class HfDownloadClient
+internal sealed partial class HfDownloadClient
 {
     // The file sha256 is surfaced ONLY via the X-Linked-Etag on Hugging Face's resolve response; the plain ETag is NOT a trustworthy sha256, because for Xet-backed repos (HF's default storage) the
     // post-redirect CDN ETag is a content-defined chunking hash that is 64-hex, so trusting it guarantees a false HashMismatch. Read from the pre-redirect (302) via a no-redirect client, never ETag.
@@ -139,6 +139,7 @@ internal sealed class HfDownloadClient
         var directory = Path.GetDirectoryName(destinationPath)
                         ?? throw new InvalidOperationException("The model destination path has no directory.");
         Directory.CreateDirectory(directory);
+        await DiscardPartialFromAnotherCommitAsync(partPath, revision, ct).ConfigureAwait(false);
 
         // Hard disk guard FIRST — refuse before opening any stream so no .part is written when space is short.
         var existingPartBytes = await GetCompletedPartBytesAsync(partPath, ct).ConfigureAwait(false);
@@ -154,6 +155,7 @@ internal sealed class HfDownloadClient
         // The caller's discovery digest is the last-resort verification source when the resolve endpoint exposes no OID.
         // Reject a malformed value (not 64-hex) rather than fail every download against garbage.
         var fallbackSha = IsSha256Hex(expectedSha256) ? expectedSha256!.ToUpperInvariant() : null;
+        var pin = IsFullCommitId(revision) ? revision : null;
 
         var attempt = 0;
         while (true)
@@ -162,6 +164,7 @@ internal sealed class HfDownloadClient
             try
             {
                 return await DownloadOnceAsync(requestUri,
+                        pin,
                         commit => BuildResolveUri(repoId, commit, fileName),
                         expectedSha,
                         fallbackSha,
@@ -186,6 +189,7 @@ internal sealed class HfDownloadClient
     }
 
     private async Task<HfDownloadResult> DownloadOnceAsync(Uri requestUri,
+        string? pin,
         Func<string, Uri> resolveAtCommit,
         string? expectedSha,
         string? fallbackSha,
@@ -206,7 +210,7 @@ internal sealed class HfDownloadClient
         var connections = ResolveConnections(expectedSizeBytes);
         if (connections > 1)
         {
-            var ranged = await DownloadRangesAsync(requestUri, resolveAtCommit, modelName, partPath, expectedSizeBytes, connections, progress, ct).ConfigureAwait(false);
+            var ranged = await DownloadRangesAsync(requestUri, pin, resolveAtCommit, modelName, partPath, expectedSizeBytes, connections, progress, ct).ConfigureAwait(false);
             if (ranged is not null)
             {
                 return await CommitAsync(partPath, destinationPath, modelName, expectedSha ?? ranged.LinkedSha ?? fallbackSha, ranged.Revision, progress, ct)
@@ -223,7 +227,6 @@ internal sealed class HfDownloadClient
         var pinned = resume is not null && IsCommitId(resume.Revision);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, pinned ? resolveAtCommit(resume!.Revision) : requestUri);
-        await ApplyAuthorizationAsync(request, ct).ConfigureAwait(false);
         if (existingPartBytes > 0)
         {
             request.Headers.Range = new RangeHeaderValue(existingPartBytes, to: null);
@@ -253,12 +256,12 @@ internal sealed class HfDownloadClient
 
             ClassifyStatus(response.StatusCode);
 
-            // If the server ignored our Range and returned 200, restart the .part from scratch (truncate-append below).
-            var appending = existingPartBytes > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+            // A 200 restarts the .part from scratch; a 206 must describe exactly the rest of the file, or the partial is dropped.
+            var appending = HfSingleStreamResponse.Continues(response, partPath, existingPartBytes, resume?.TotalBytes ?? expectedSizeBytes);
             // Prefer the sha256 captured from the pre-redirect resolve probe; fall back to a directly-served X-Linked-Etag (e.g. a
             // non-redirecting inline response), then to the caller's discovery digest. Never the plain ETag (see ReadLinkedSha256).
             expectedSha ??= ReadLinkedSha256(response) ?? fallbackSha;
-            var resolvedRevision = ReadRepoCommit(response) ?? string.Empty;
+            var resolvedRevision = ServedCommit(pin, ReadRepoCommit(response));
 
             // Backstop for a pin that could not be applied (or did not hold): the body about to be appended belongs to a different version of the file than the prefix on disk. An origin naming no
             // commit compares equal to a record that named none — the residual the parallel path accepts too, because nothing is left to detect a move with.
@@ -269,22 +272,36 @@ internal sealed class HfDownloadClient
                     "The model changed on the server while it was downloading. Please try again.");
             }
 
-            var totalBytes = ResolveTotalBytes(response, appending, existingPartBytes, expectedSizeBytes);
+            var totalBytes = HfSingleStreamResponse.AnnouncedTotal(response, appending, existingPartBytes, expectedSizeBytes);
+            var requiredBytes = HfDeclaredSize.Required(totalBytes, expectedSizeBytes);
+            // The record keeps the total this partial must reach, so a later 206 that announces another one cannot shorten an unsized file.
             var resumeState = RangeResumeState.CreateSingle(partPath + RangeSidecarSuffix,
-                expectedSizeBytes,
+                HfDeclaredSize.RecordedTotal(requiredBytes),
                 resolvedRevision,
                 appending ? existingPartBytes : 0L);
 
+            var endConfirmed = false;
             try
             {
-                await CopyToPartAsync(response, partPath, appending, modelName, totalBytes, TimeSpan.FromSeconds(_options.DownloadReadIdleTimeoutSeconds), _downloadMetrics, resumeState, progress, ct)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await CopyToPartAsync(response, partPath, appending, modelName, totalBytes, requiredBytes, TimeSpan.FromSeconds(_options.DownloadReadIdleTimeoutSeconds), _downloadMetrics,
+                            resumeState, progress, ct)
+                        .ConfigureAwait(false);
+                    endConfirmed = true;
+                }
+                finally
+                {
+                    // The stream above is disposed (and therefore flushed) by now, so the .part length IS this run's cursor, recorded on ANY exit so the next
+                    // attempt trusts the prefix it finds; only a copy that read the body's EOF may record it complete (HfDeclaredSize.ResumeCursor).
+                    resumeState.Persist(index: 0, HfDeclaredSize.ResumeCursor(GetExistingPartLength(partPath), expectedSizeBytes, endConfirmed));
+                }
             }
-            finally
+            catch (HuggingFaceDownloadException exception) when (exception.Reason == HuggingFaceDownloadFailure.HashMismatch)
             {
-                // The stream above is disposed (and therefore flushed) by now, so the .part length IS this run's
-                // cursor. Recording it on ANY exit is what lets the next attempt trust the prefix it finds.
-                resumeState.Persist(index: 0, GetExistingPartLength(partPath));
+                // Only the declared-size guard throws this mid-copy: the prefix belongs to a longer body, so it is never resumed.
+                DiscardPartial(partPath);
+                throw;
             }
 
             return await CommitAsync(partPath, destinationPath, modelName, expectedSha, resolvedRevision, progress, ct).ConfigureAwait(false);
@@ -378,6 +395,7 @@ internal sealed class HfDownloadClient
     ///     the probe resolved, never the caller's mutable ref.
     /// </remarks>
     private async Task<RangeProbe?> DownloadRangesAsync(Uri requestUri,
+        string? pin,
         Func<string, Uri> resolveAtCommit,
         string modelName,
         string partPath,
@@ -392,6 +410,8 @@ internal sealed class HfDownloadClient
             await DiscardRangedPartialAsync(partPath, expectedSizeBytes, ct).ConfigureAwait(false);
             return null;
         }
+
+        probe = probe with { Revision = ServedCommit(pin, probe.Revision) };
 
         // Pin only to something that looks like a commit id: an unexpected header value must degrade to the caller's
         // ref (and the per-chunk commit check below) rather than turn a working download into a 404 on a bogus ref.
@@ -458,7 +478,6 @@ internal sealed class HfDownloadClient
     private async Task<RangeProbe?> ProbeRangeSupportAsync(Uri requestUri, long expectedSizeBytes, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
-        await ApplyAuthorizationAsync(request, ct).ConfigureAwait(false);
         request.Headers.Range = new RangeHeaderValue(from: 0, to: 0);
         using var response = await SendAsync(request, ct).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.PartialContent)
@@ -497,7 +516,6 @@ internal sealed class HfDownloadClient
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Get, context.RequestUri);
-            await ApplyAuthorizationAsync(request, token).ConfigureAwait(false);
             request.Headers.Range = new RangeHeaderValue(position, end - 1);
             using var response = await SendAsync(request, token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.PartialContent)
@@ -554,7 +572,7 @@ internal sealed class HfDownloadClient
         // A chunk that names a different commit means the pin did not hold (or there was nothing to pin to): its bytes
         // belong to a different version of the file than its siblings'.
         var commit = ReadRepoCommit(response);
-        if (context.Revision.Length > 0 && !string.IsNullOrEmpty(commit) && !string.Equals(commit, context.Revision, StringComparison.Ordinal))
+        if (context.Revision.Length > 0 && !string.IsNullOrEmpty(commit) && !string.Equals(commit, context.Revision, StringComparison.OrdinalIgnoreCase))
         {
             throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.Network,
                 "The model changed on the server while it was downloading. Please try again.");
@@ -619,14 +637,14 @@ internal sealed class HfDownloadClient
         }
     }
 
-    /// <summary>Sends a body request with headers-only completion, mapping transport faults to transient failures.</summary>
+    /// <summary>Sends a body request with headers-only completion, following its redirects per hop (<see cref="HfRedirects" />) and mapping transport faults to transient failures.</summary>
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
+        var token = await TokenForAsync(request.RequestUri, ct).ConfigureAwait(false);
         try
         {
-            return await _httpClient
-                         .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
-                         .ConfigureAwait(false);
+            return await HfRedirects.SendAsync(_httpClient, request, token, static message => new HuggingFaceDownloadException(HuggingFaceDownloadFailure.Network, message), ct)
+                                    .ConfigureAwait(false);
         }
         catch (HttpRequestException exception)
         {
@@ -661,14 +679,14 @@ internal sealed class HfDownloadClient
         DiscardPartial(partPath);
     }
 
-    /// <summary>Records <paramref name="partPath" /> as one complete run written at <paramref name="revision" />, so the next attempt only commits it.</summary>
+    /// <summary>Records a file this client already committed (so its end was confirmed) as one complete run at <paramref name="revision" />, so the next attempt only commits it.</summary>
     internal static void RecordCompletePartial(string partPath, long totalBytes, string revision)
     {
         RangeResumeState.CreateSingle(partPath + RangeSidecarSuffix, totalBytes, revision, totalBytes).Persist(index: 0, totalBytes);
     }
 
     /// <summary>Drops a partial and the record beside it, so the next attempt starts from byte 0 with nothing to trust.</summary>
-    private static void DiscardPartial(string partPath)
+    internal static void DiscardPartial(string partPath)
     {
         TryDeleteFile(partPath + RangeSidecarSuffix);
         TryDeleteFile(partPath);
@@ -691,12 +709,13 @@ internal sealed class HfDownloadClient
         }
 
         return await RangeResumeState.ReadRecordOrNullAsync(partPath + RangeSidecarSuffix, ct).ConfigureAwait(false) is { Cursors.Length: 1 } record
-               && record.Total == expectedSizeBytes
+               && HfDeclaredSize.AllowsResume(partBytes, record.Total, expectedSizeBytes)
                && record.Cursors[0] == partBytes
             ? new SingleStreamResume
             {
                 Bytes = partBytes,
-                Revision = record.Revision
+                Revision = record.Revision,
+                TotalBytes = record.Total
             }
             : null;
     }
@@ -748,6 +767,7 @@ internal sealed class HfDownloadClient
         bool appending,
         string modelName,
         long? totalBytes,
+        long declaredSizeBytes,
         TimeSpan readIdleTimeout,
         IHfDownloadMetrics downloadMetrics,
         RangeResumeState resumeState,
@@ -787,6 +807,7 @@ internal sealed class HfDownloadClient
                             break;
                         }
 
+                        HfDeclaredSize.EnsureWithin(completed + read, declaredSizeBytes);
                         await partStream.WriteAsync(buffer.AsMemory(start: 0, read), ct).ConfigureAwait(false);
                         completed += read;
                         progress?.Report(new PullProgress
@@ -802,13 +823,14 @@ internal sealed class HfDownloadClient
                             // Flush BEFORE the cursor: a cursor that outran the buffered bytes would claim a prefix the
                             // file does not hold, and the resume check compares it against the .part's length.
                             await partStream.FlushAsync(ct).ConfigureAwait(false);
-                            resumeState.Persist(index: 0, completed);
+                            resumeState.Persist(index: 0, HfDeclaredSize.ResumeCursor(completed, declaredSizeBytes, endConfirmed: false));
                             persistedAt = completed;
                         }
                     }
 
                     // Flush so the .part length on disk is accurate for a later resume.
                     await partStream.FlushAsync(ct).ConfigureAwait(false);
+                    HfDeclaredSize.EnsureReached(completed, declaredSizeBytes);
                 }
                 catch (IOException exception) when (IsDiskFull(exception))
                 {
@@ -889,15 +911,9 @@ internal sealed class HfDownloadClient
         return actualSha;
     }
 
-    private async Task ApplyAuthorizationAsync(HttpRequestMessage request, CancellationToken ct)
-    {
-        var token = await _tokenStore.GetTokenAsync(ct).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            // Token-bearing requests only; the value is never logged or surfaced.
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-    }
+    // The stored token when the first hop may carry it; a configured mirror or any other host never sees it, nor any hop it redirects to.
+    private async Task<string?> TokenForAsync(Uri? target, CancellationToken ct) =>
+        HfTokenOrigin.MayCarryToken(target) ? await _tokenStore.GetTokenAsync(ct).ConfigureAwait(false) : null;
 
     private void EnsureDiskSpace(string directory, long requiredFileBytes)
     {
@@ -964,7 +980,7 @@ internal sealed class HfDownloadClient
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Head, requestUri);
-            await ApplyAuthorizationAsync(request, ct).ConfigureAwait(false);
+            HfRedirects.Authorize(request, await TokenForAsync(requestUri, ct).ConfigureAwait(false));
             using var response = await _resolveHttpClient
                                        .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                                        .ConfigureAwait(false);
@@ -995,24 +1011,6 @@ internal sealed class HfDownloadClient
     private static string? ReadRepoCommit(HttpResponseMessage response)
     {
         return response.Headers.TryGetValues(RepoCommitHeader, out var values) ? values.FirstOrDefault() : null;
-    }
-
-    private static long? ResolveTotalBytes(HttpResponseMessage response, bool appending, long existingPartBytes, long expectedSizeBytes)
-    {
-        // For a 206 the Content-Range total is authoritative; otherwise fall back to Content-Length / the known size.
-        var rangeTotal = response.Content.Headers.ContentRange?.Length;
-        if (rangeTotal is > 0)
-        {
-            return rangeTotal;
-        }
-
-        var contentLength = response.Content.Headers.ContentLength;
-        if (contentLength is > 0)
-        {
-            return appending ? existingPartBytes + contentLength : contentLength;
-        }
-
-        return expectedSizeBytes > 0 ? expectedSizeBytes : null;
     }
 
     private static bool IsSha256Hex(string? value)
@@ -1075,12 +1073,14 @@ internal sealed class HfDownloadClient
         public required string? LinkedSha { get; init; }
     }
 
-    /// <summary>A single-stream partial the record beside it vouches for: its contiguous length and the writing commit.</summary>
+    /// <summary>A single-stream partial the record beside it vouches for: its contiguous length, the writing commit and the total it must reach.</summary>
     private sealed record SingleStreamResume
     {
         public required long Bytes { get; init; }
 
         public required string Revision { get; init; }
+
+        public required long TotalBytes { get; init; }
     }
 
     /// <summary>Everything a chunk needs that is identical for every chunk of one parallel download.</summary>
@@ -1115,9 +1115,9 @@ internal sealed class HfDownloadClient
     /// </remarks>
     private sealed class RangeResumeState
     {
-        // Bumped when the line's shape changed (a revision field was added). An older line fails the version check and
-        // is discarded as untrusted, which costs one re-download of an abandoned partial.
-        private const string FormatVersion = "2";
+        // Bumped when the line's shape or meaning changed (3: a single cursor at the total is written only after EOF). An older line fails
+        // the version check and is discarded as untrusted, which costs one re-download of an abandoned partial.
+        private const string FormatVersion = "3";
 
         // Stands in for "the origin named no commit": the fields are space separated, so no field may be empty.
         private const string UnknownRevision = "-";

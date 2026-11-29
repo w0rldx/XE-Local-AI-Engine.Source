@@ -51,9 +51,19 @@ internal sealed class RecommendationDiscoveryMemo : IHuggingFaceGgufDiscovery
         return _inner.ListRepoFilesAsync(repoId, ct);
     }
 
+    public Task<GgufRepoDetail> ListRepoFilesAsync(string repoId, string? revision, CancellationToken ct)
+    {
+        return _inner.ListRepoFilesAsync(repoId, revision, ct);
+    }
+
     public Task<GgufProjectorFile?> FindProjectorAsync(string repoId, CancellationToken ct)
     {
         return _inner.FindProjectorAsync(repoId, ct);
+    }
+
+    public Task<GgufProjectorFile?> FindProjectorAsync(string repoId, string? revision, CancellationToken ct)
+    {
+        return _inner.FindProjectorAsync(repoId, revision, ct);
     }
 
     private Task<T> Share<TKey, T>(ConcurrentDictionary<TKey, SharedCall<T>> calls,

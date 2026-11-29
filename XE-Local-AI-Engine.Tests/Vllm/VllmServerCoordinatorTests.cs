@@ -357,18 +357,22 @@ public sealed class VllmServerCoordinatorTests
         AssertEx.Equal(VllmServerPhase.Stopped, harness.Coordinator.State.Phase, "A lease of a stopped generation gives back nothing.");
     }
 
+    /// <summary>A delete or edit stops only an idle server, and the stop logs the caller's reason.</summary>
     [Test]
-    public async Task ADelete_StopsAnIdleServer_AndIsRefusedWhileATurnHoldsIt()
+    public async Task ADeleteOrEdit_StopsAnIdleServer_WithItsReason_AndIsRefusedWhileATurnHoldsIt()
     {
         await using var harness = await VllmCoordinatorHarness.CreateAsync();
         var lease = await harness.AcquireReadyAsync();
 
-        AssertEx.False(await harness.Coordinator.TryStopServingAsync(EntryId, CancellationToken.None));
-        AssertEx.True(await harness.Coordinator.TryStopServingAsync(VllmCoordinatorHarness.Other.Id, CancellationToken.None), "Another model is not served.");
+        AssertEx.False(await harness.Coordinator.TryStopServingAsync(EntryId, IVllmModelServingStopper.EditReason, CancellationToken.None));
+        AssertEx.True(await harness.Coordinator.TryStopServingAsync(VllmCoordinatorHarness.Other.Id, IVllmModelServingStopper.EditReason, CancellationToken.None),
+            "Another model is not served.");
 
         await lease.DisposeAsync();
-        AssertEx.True(await harness.Coordinator.TryStopServingAsync(EntryId, CancellationToken.None));
+        AssertEx.True(await harness.Coordinator.TryStopServingAsync(EntryId, IVllmModelServingStopper.EditReason, CancellationToken.None));
         await AssertReleasedAsync(harness);
+        var stop = harness.Logger.Entries.Single(static entry => entry.Level == LogLevel.Information && entry.Message.StartsWith("Stopping the vLLM server", StringComparison.Ordinal));
+        AssertEx.Contains(stop.Message, $"for {EntryId} (generation 1): {IVllmModelServingStopper.EditReason}.");
     }
 
     /// <summary>

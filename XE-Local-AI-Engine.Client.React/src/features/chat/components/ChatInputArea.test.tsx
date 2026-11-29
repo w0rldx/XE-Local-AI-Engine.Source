@@ -295,6 +295,12 @@ describe("ChatInputArea reasoning-effort menu capability gating", () => {
 		expect(screen.getByTestId("chat-reasoning-effort-menu-trigger").hasAttribute("disabled")).toBe(true);
 	});
 
+	it("shows no reasoning control for a model that offers no effort", () => {
+		renderWithMantine(<ChatInputArea {...baseProps()} availableReasoningEfforts={[]} reasoningEffort="none" />);
+
+		expect(screen.queryByTestId("chat-reasoning-effort-menu-trigger")).toBeNull();
+	});
+
 	it("enables the reasoning menu when multiple efforts are available (graded reasoning model)", () => {
 		renderWithMantine(
 			<ChatInputArea {...baseProps()} availableReasoningEfforts={["none", "low", "medium", "high"]} reasoningEffort="medium" />,

@@ -49,6 +49,69 @@ public sealed class VllmLoadTestTests
         AssertEx.Equal(VllmServerPhase.Ready, rig.Vllm.Coordinator.State.Phase);
     }
 
+    /// <summary>Verify on a model whose files are missing says so, not that the model is not downloaded, and starts nothing.</summary>
+    [Test]
+    public async Task Verify_OnAModelWhoseFilesAreMissing_AnswersTheFilesMissingText()
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
+        File.Delete(Path.Combine(rig.Vllm.ModelsDirectory, VllmModelStore.ModelsSubdirectory, rig.Entry.Repo.Replace("/", "--", StringComparison.Ordinal), rig.Entry.Revision,
+            "config.json"));
+
+        var refused = await rig.LoadTest.StartAsync(rig.Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Failed, refused.Outcome);
+        AssertEx.Equal(VllmModelStore.FilesMissing, refused.Message);
+        AssertEx.Equal(VllmModelRowState.Missing, rig.Vllm.Store.GetStatus().Rows.Single().State);
+        AssertEx.Empty(rig.LoadTest.Verifying);
+        AssertEx.Empty(rig.Gateway.RecordedRequests);
+    }
+
+    /// <summary>Verify on an operator-added model this build cannot serve answers the row's own reason, which outranks absent files as on its row, and starts nothing.</summary>
+    [Test]
+    public async Task Verify_OnAnInvalidCustomRow_AnswersTheRowsReason()
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
+        await using var models = await VllmModelStoreHarness.CreateAsync();
+        var definition = VllmCustomModelTestData.Definition() with
+        {
+            MaxNumSeqs = 100
+        };
+        await File.WriteAllTextAsync(models.RecordsPath, VllmCustomModelTestData.Document(2, VllmCustomModelTestData.Record(definition, "Downloaded")));
+        var store = await models.RestartAsync();
+        using var loadTest = new VllmLoadTest(rig.Vllm.Coordinator, store, NullLogger<VllmLoadTest>.Instance);
+
+        var refused = await loadTest.StartAsync(definition.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Failed, refused.Outcome);
+        AssertEx.Equal(AssertEx.NotNull(definition.ValidateRow()), refused.Message);
+        AssertEx.Equal(VllmModelRowState.Invalid, store.GetStatus().Rows.Single(row => row.Entry.Id == definition.Id).State);
+        AssertEx.Empty(loadTest.Verifying);
+        AssertEx.Empty(rig.Gateway.RecordedRequests);
+    }
+
+    /// <summary>Every step's turn carries a system prompt as a real turn does, so a template that refuses the system role fails the chat step.</summary>
+    [Test]
+    public async Task AServerRefusingTheSystemRole_FailsTheChatStep_WithItsReason_AndIsNotOffered()
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
+        AssertEx.Equal(VllmActionOutcome.Completed, (await rig.LoadTest.RunAsync(rig.Entry.Id, CancellationToken.None)).Outcome);
+        using (var passed = JsonDocument.Parse(rig.Gateway.RecordedRequests[0].Body!))
+        {
+            AssertEx.Equal("system", passed.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
+        }
+
+        rig.Gateway.State.EnqueueRawResponse(400, """{"error":{"message":"System role not supported","type":"BadRequestError"}}""");
+
+        var result = await rig.LoadTest.RunAsync(rig.Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Failed, result.Outcome);
+        AssertEx.Contains(result.Message, "must accept the system role");
+        var row = rig.Vllm.Store.GetStatus().Rows.Single();
+        AssertEx.False(row.Verified);
+        AssertEx.Contains(row.LastFailure, "system prompt");
+        AssertEx.Empty(rig.Vllm.Store.Current);
+    }
+
     [Test]
     public async Task ADeclaredToolCall_ThatIsNotMade_FailsTheTest_AndIsRecorded()
     {
@@ -85,6 +148,47 @@ public sealed class VllmLoadTestTests
 
         AssertEx.Equal(VllmActionOutcome.Completed, result.Outcome, result.Message);
         AssertEx.True(rig.Vllm.Store.GetStatus().Rows.Single().Verified);
+    }
+
+    /// <summary>An edit between the run's lookup and its lease is what the run tests: the tool step it enabled runs before the pass.</summary>
+    /// <remarks>The edit lands while the start is held, the last point before the lease; this harness's store has no serving stopper.</remarks>
+    [Test]
+    public async Task AnEditBeforeTheLease_IsTheSettingTheRunTests()
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
+        var definition = await SeedCustomAsync(rig);
+        rig.Gateway.State.ChatResponder = static (turn, _) => Task.FromResult(turn.OfferedToolNames.Contains("get_weather")
+            ? new FakeOpenAiGatewayScript
+            {
+                ToolCall = new FakeOpenAiGatewayToolCall
+                {
+                    Name = "get_weather",
+                    Arguments = """{"city":"Paris"}"""
+                }
+            }
+            : null);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Vllm.Supervisor.StartGate = start;
+
+        var run = rig.LoadTest.RunAsync(definition.Id, CancellationToken.None);
+        await AssertEx.EventuallyAsync(() => rig.Vllm.Supervisor.Starts.Count == 1, TestBudgets.Contended, "The server start never began.");
+        var edited = await rig.Vllm.Store.UpdateCustomOverridesAsync(definition.Id, new VllmModelStore.CustomOverrides
+        {
+            MaxModelLen = definition.MaxModelLen,
+            MaxNumSeqs = definition.MaxNumSeqs,
+            GpuMemoryGiB = definition.GpuMemoryGiB,
+            ToolParser = "hermes",
+            Capabilities = ["Tools"]
+        }, CancellationToken.None);
+        start.SetResult();
+        var result = await run;
+
+        AssertEx.Equal(VllmActionOutcome.Completed, edited.Outcome, edited.Message);
+        AssertEx.Equal(VllmActionOutcome.Completed, result.Outcome, result.Message);
+        AssertEx.Equal(2, rig.Gateway.RecordedRequests.Count, "The run skipped the tool step the edit enabled.");
+        using var tool = JsonDocument.Parse(rig.Gateway.RecordedRequests[1].Body!);
+        AssertEx.Equal("required", tool.RootElement.GetProperty("tool_choice").GetString());
+        AssertEx.True(rig.Vllm.Store.Current.Single(model => model.WireId == definition.Id).SupportsTools);
     }
 
     [Test]
@@ -161,6 +265,23 @@ public sealed class VllmLoadTestTests
         AssertEx.False(rig.Vllm.Store.Current.Single().ThinkingBudget);
         AssertEx.Equal(4, rig.Gateway.RecordedRequests.Count);
     }
+
+    /// <summary>
+    ///     A budgeted answer whose usage is valid JSON of the wrong shape (a parent that is not an object, a fractional or a
+    ///     negative count) is an unreported count: the required pass is recorded and the budget stays unoffered.
+    /// </summary>
+    [Test]
+    [Arguments("""{"completion_tokens_details":[]}""")]
+    [Arguments("""{"completion_tokens_details":7}""")]
+    [Arguments("""{"completion_tokens_details":{"reasoning_tokens":3.5}}""")]
+    [Arguments("""{"completion_tokens_details":{"reasoning_tokens":-5}}""")]
+    public async Task AMalformedBudgetUsage_KeepsTheRequiredPass_WithTheBudgetUnproven(string usage) =>
+        await AssertBudgetUnprovenAsync(usage);
+
+    /// <summary>A count sent as a string was never read as a number; it stays an unreported count.</summary>
+    [Test]
+    public async Task AStringBudgetCount_StaysUnreported_AndThePassIsKept() =>
+        await AssertBudgetUnprovenAsync("""{"completion_tokens_details":{"reasoning_tokens":"70"}}""");
 
     [Test]
     public async Task AModelThatReasonsWithThinkingOff_FailsTheSwitchStep()
@@ -314,6 +435,18 @@ public sealed class VllmLoadTestTests
         AssertEx.True(rig.Vllm.Store.GetStatus().Rows.Single().Verified);
     }
 
+    /// <summary>A detached run whose model was deleted after its admission ends at its first lookup, with nothing started or thrown.</summary>
+    [Test]
+    public async Task RunAsync_OfAModelDeletedAfterTheAdmission_EndsNotFound_AndStartsNothing()
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
+
+        var result = await rig.LoadTest.RunAsync("deleted-model", CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.NotFound, result.Outcome, result.Message);
+        AssertEx.Empty(rig.Vllm.Supervisor.Starts);
+    }
+
     /// <summary>A model whose share the bound GPU cannot give is refused with a typed fit reason before any start.</summary>
     [Test]
     public async Task StartAsync_OnAGpuTooSmallForTheModel_IsRefusedUnsupported_AndStartsNothing()
@@ -339,6 +472,63 @@ public sealed class VllmLoadTestTests
         AssertEx.Contains(result.Message, "cannot be served here");
         AssertEx.Empty(rig.LoadTest.Verifying);
         AssertEx.Empty(rig.Vllm.Supervisor.Starts);
+    }
+
+    private static async Task AssertBudgetUnprovenAsync(string usage)
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.Reasoning | VllmModelCapabilities.ThinkingSwitch | VllmModelCapabilities.ThinkingBudgetCandidate);
+        rig.Gateway.State.EnqueueRawResponse(200, Chat);
+        rig.Gateway.State.EnqueueRawResponse(200, NoReasoning);
+        rig.Gateway.State.EnqueueRawResponse(200, Reasoned);
+        rig.Gateway.State.EnqueueRawResponse(200, """{"choices":[{"message":{"role":"assistant","content":"1591","reasoning":"1591."}}],"usage":""" + usage + "}");
+
+        var result = await rig.LoadTest.RunAsync(rig.Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Completed, result.Outcome, result.Message);
+        var row = rig.Vllm.Store.GetStatus().Rows.Single();
+        AssertEx.True(row.Verified);
+        AssertEx.False(row.BudgetSupported);
+        AssertEx.Null(row.LastFailure);
+        AssertEx.False(rig.Vllm.Store.Current.Single().ThinkingBudget);
+        AssertEx.Equal(4, rig.Gateway.RecordedRequests.Count);
+    }
+
+    /// <summary>Records a downloaded operator-added model without tools beside the catalog one, and reloads the rig's store as a restart would.</summary>
+    private static async Task<VllmCustomModelDefinition> SeedCustomAsync(Rig rig)
+    {
+        var definition = VllmCustomModelTestData.Definition() with
+        {
+            ToolParser = null,
+            ReasoningParser = null,
+            Capabilities = []
+        };
+        var directory = VllmCustomModelTestData.SeedTree(VllmCustomModelTestData.ModelDirectory(rig.Vllm.ModelsDirectory, definition));
+        var config = new FileInfo(Path.Combine(directory, "config.json"));
+        var file = new VllmModelRecordsFile(Path.Combine(Path.GetDirectoryName(rig.Vllm.ModelsDirectory)!, "data", VllmModelStore.RecordsFileName));
+        var records = AssertEx.NotNull(await file.ReadOrNullAsync(CancellationToken.None));
+        records[definition.Id] = new VllmModelRecord
+        {
+            Id = definition.Id,
+            Repo = definition.Repo,
+            Revision = definition.Revision,
+            State = VllmModelState.Downloaded,
+            ArtifactDigest = "digest-custom",
+            OwnerToken = VllmCustomModelTestData.OwnerToken,
+            Custom = definition,
+            Files =
+            [
+                new VllmModelFileRecord
+                {
+                    Path = "config.json",
+                    SizeBytes = config.Length,
+                    LastWriteUtcTicks = config.LastWriteTimeUtc.Ticks,
+                    Sha256 = "unused"
+                }
+            ]
+        };
+        await file.WriteAsync(records, CancellationToken.None);
+        await rig.Vllm.Store.ReconcileAsync(CancellationToken.None);
+        return definition;
     }
 
     /// <summary>The fake gateway on a Unix socket under a short root, the coordinator harness reporting that socket, and the load test over both.</summary>

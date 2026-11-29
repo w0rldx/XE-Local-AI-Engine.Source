@@ -12,7 +12,7 @@ using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 ///     <c>.gguf</c> files (quant + size, with an Unsloth-Dynamic flag) so the browse UI can offer a quant picker.
 /// </summary>
 /// <remarks>
-///     Thin transport over <see cref="IHuggingFaceGgufDiscovery.ListRepoFilesAsync" />, the header-free fast path — the
+///     Thin transport over <see cref="IHuggingFaceGgufDiscovery.ListRepoFilesAsync(string, CancellationToken)" />, the header-free fast path — the
 ///     picker needs only quant + size, not per-file GGUF header reads. Rows are sanitized: no token, no internal URL,
 ///     no path. A discovery/network failure surfaces a 200 OK with an empty file list (never a 500) so the picker
 ///     degrades gracefully, mirroring <see cref="BrowseGgufRepositoriesEndpoint" />.

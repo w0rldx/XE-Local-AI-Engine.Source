@@ -238,6 +238,8 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             var existing = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
             if (existing is not null && File.Exists(existing.LocalPath))
             {
+                EnsureInstalledMatchesPin(existing, request.Revision, revision, fileName, fileSha);
+
                 // Projector backfill is intentionally fail-closed here. Retrofitting a projector changes the complete member set, aggregate fingerprint, universal sidecar, and registry revision and
                 // therefore belongs to the coordinated acquisition transaction rather than this legacy offline-reuse fast path.
 
@@ -394,9 +396,9 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     private async Task<ResolvedTarget> ResolveTargetAsync(GgufModelRequest request,
         CancellationToken ct)
     {
-        // The header-free listing suffices — resolution only needs file name / quant / size / sha / revision, never the
-        // per-file GGUF header metadata, so this avoids N range reads before a download.
-        var detail = await _discovery.ListRepoFilesAsync(request.RepoId, ct).ConfigureAwait(false);
+        // The header-free listing suffices (no per-file header range reads). It is read AT the requested revision: the download is held to the exact size and digest
+        // listed here, and the same file name can differ in both between a pinned commit and the default branch.
+        var detail = await _discovery.ListRepoFilesAsync(request.RepoId, request.Revision, ct).ConfigureAwait(false);
 
         if (request.FileName is not null)
         {
@@ -409,7 +411,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             }
 
             EnsureSafeFileName(byName.FileName);
-            return new ResolvedTarget(byName.FileName, byName.Quant, byName.SizeBytes, byName.Sha256, request.Revision ?? byName.Revision);
+            return new ResolvedTarget(byName.FileName, byName.Quant, byName.SizeBytes, byName.Sha256, PinnedRevision(request.Revision, byName.Revision));
         }
 
         var targetQuant = request.Quant ?? _options.DefaultQuant;
@@ -431,8 +433,32 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         }
 
         EnsureSafeFileName(byQuant.FileName);
-        return new ResolvedTarget(byQuant.FileName, byQuant.Quant, byQuant.SizeBytes, byQuant.Sha256, request.Revision ?? byQuant.Revision);
+        return new ResolvedTarget(byQuant.FileName, byQuant.Quant, byQuant.SizeBytes, byQuant.Sha256, PinnedRevision(request.Revision, byQuant.Revision));
     }
+
+    /// <summary>
+    ///     Refuses to hand back an installed file for a request pinned to a commit the file was not acquired at, keeping the
+    ///     installation untouched: the same repo and quant can name different weights at different commits.
+    /// </summary>
+    /// <remarks>A branch (or no) revision keeps reusing whatever is installed, as offline reuse always has.</remarks>
+    private static void EnsureInstalledMatchesPin(GgufModelRegistryEntry installed, string? requestedRevision, string revision, string fileName, string? fileSha)
+    {
+        if (!HfDownloadClient.IsFullCommitId(requestedRevision)
+            || (string.Equals(installed.SourceRevision, revision, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(installed.FileName, Path.GetFileName(fileName), StringComparison.Ordinal)
+                && (fileSha is null || installed.Sha256 is null || string.Equals(installed.Sha256, fileSha, StringComparison.OrdinalIgnoreCase))))
+        {
+            return;
+        }
+
+        throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.DestinationConflict,
+            "This model is already installed from a different revision. Delete it before downloading the requested revision.");
+    }
+
+    // The commit the listing resolved wins over the requested ref: a branch keeps moving, so fetching the weights and then the projector through it
+    // could pair files from two commits. The requested ref answers only when the listing named no commit.
+    private static string PinnedRevision(string? requestedRevision, string listedRevision) =>
+        string.IsNullOrEmpty(listedRevision) ? requestedRevision ?? listedRevision : listedRevision;
 
     private const string ProjectorSubdirectory = "projectors";
 
@@ -453,7 +479,10 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     {
         try
         {
-            var projector = await _discovery.FindProjectorAsync(repoId, ct).ConfigureAwait(false);
+            // Pin the projector to the SAME commit as the weights: a pinned older model must not pair with a newer, possibly incompatible projector from the repo head. It is looked up AT that
+            // commit, so its size and digest are the pinned file's; only when the weights revision is unknown (a rescanned entry) does the default branch answer.
+            var lookupRevision = string.IsNullOrWhiteSpace(weightsRevision) ? null : weightsRevision;
+            var projector = await _discovery.FindProjectorAsync(repoId, lookupRevision, ct).ConfigureAwait(false);
             if (projector is null || !GgufFilePath.IsSafeRelativePath(projector.FileName))
             {
                 return ProjectorDownloadResult.None;
@@ -461,11 +490,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
 
             var localRelativePath = $"{ProjectorSubdirectory}/{Path.GetFileNameWithoutExtension(modelFileName)}.mmproj.gguf";
             var destinationPath = GgufFilePath.ResolveContainedPath(_options.ModelsDirectory, localRelativePath);
-
-            // Pin the projector to the SAME commit as the weights: a pinned older model must not pair with a newer, possibly incompatible projector from the repo head. Fall back to the projector's
-            // own (head) revision only when the weights revision is unknown (a rescanned entry). The discovery sha is for the head file, so it is dropped when the pinned revision differs.
-            var pinnedRevision = string.IsNullOrWhiteSpace(weightsRevision) ? projector.Revision : weightsRevision;
-            var expectedSha = string.Equals(pinnedRevision, projector.Revision, StringComparison.Ordinal) ? projector.Sha256 : null;
+            var pinnedRevision = lookupRevision ?? projector.Revision;
 
             // No progress reporter: the pull UI keys progress by model name and the main weights already reported
             // completion; a second stream under the same name would flip the bar back to "downloading".
@@ -475,7 +500,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
                 $"{repoId} (vision projector)",
                 destinationPath,
                 projector.SizeBytes,
-                expectedSha,
+                projector.Sha256,
                 progress: null,
                 ct).ConfigureAwait(false);
 
@@ -665,6 +690,8 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.NotFound,
                 "The repository returned an unsafe model file path.");
         }
+
+        HuggingFaceGgufDiscovery.EnsureSingleFile(fileName);
     }
 
     // Identity for a downloaded GGUF file: a re-download changes the size and/or download timestamp, so a stale header

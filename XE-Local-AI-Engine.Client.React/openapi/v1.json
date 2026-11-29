@@ -25683,6 +25683,191 @@
         ]
       }
     },
+    "/api/local/v1/vllm/custom": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "addVllmCustomModel",
+        "requestBody": {
+          "x-name": "AddVllmCustomModelRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1AddVllmCustomModelRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/custom/inspect": {
+      "post": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "inspectVllmCustomModel",
+        "requestBody": {
+          "x-name": "InspectVllmCustomModelRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1InspectVllmCustomModelRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelReportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/vllm/custom/search": {
+      "get": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "searchVllmCustomModels",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1SearchVllmCustomModelsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/local/v1/vllm/models/{id}": {
       "delete": {
         "tags": [
@@ -25706,6 +25891,84 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Vllm"
+        ],
+        "operationId": "updateVllmCustomModel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "UpdateVllmCustomModelRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1UpdateVllmCustomModelRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
                 }
               }
             }
@@ -52107,9 +52370,87 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientEndpointsVllmV1AddVllmCustomModelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repoId",
+          "revision",
+          "manifestDigest",
+          "confirmedDownloadBytes"
+        ],
+        "properties": {
+          "repoId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "manifestDigest": {
+            "type": "string"
+          },
+          "confirmedDownloadBytes": {
+            "type": "integer"
+          },
+          "confirmUnverifiedPublisher": {
+            "type": "boolean"
+          },
+          "overrides": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelOverridesRequest"
+              }
+            ]
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1InspectVllmCustomModelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repoId"
+        ],
+        "properties": {
+          "repoId": {
+            "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1SearchVllmCustomModelsRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1SearchVllmCustomModelsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse"
+            }
+          }
+        }
+      },
       "XE_Local_AI_EngineClientEndpointsVllmV1StopVllmServerRequest": {
         "type": "object",
         "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1UpdateVllmCustomModelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "overrides"
+        ],
+        "properties": {
+          "overrides": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelOverridesRequest"
+          }
+        }
       },
       "XE_Local_AI_EngineClientEndpointsVllmV1VllmBlockedResponse": {
         "type": "object",
@@ -52124,6 +52465,255 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelChangeResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmStatusResponse"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelDetailsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "architecture",
+          "modelType",
+          "quantization",
+          "minComputeCapability",
+          "nativeMaxContext",
+          "maxModelLen",
+          "maxNumSeqs",
+          "gpuMemoryGiB",
+          "capabilities"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "architecture": {
+            "type": "string"
+          },
+          "modelType": {
+            "type": "string"
+          },
+          "quantization": {
+            "type": "string"
+          },
+          "minComputeCapability": {
+            "type": "string"
+          },
+          "nativeMaxContext": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxModelLen": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxNumSeqs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "gpuMemoryGiB": {
+            "type": "number",
+            "format": "double"
+          },
+          "toolParser": {
+            "type": "string",
+            "nullable": true
+          },
+          "reasoningParser": {
+            "type": "string",
+            "nullable": true
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelIssueResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelOverridesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "maxModelLen",
+          "maxNumSeqs"
+        ],
+        "properties": {
+          "maxModelLen": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxNumSeqs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "gpuMemoryGiB": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "toolParser": {
+            "type": "string",
+            "nullable": true
+          },
+          "reasoningParser": {
+            "type": "string",
+            "nullable": true
+          },
+          "capabilities": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelReportResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repoId",
+          "isGated",
+          "isTrustedPublisher",
+          "isAccepted",
+          "refusals",
+          "warnings",
+          "downloadBytes",
+          "gpuTotalMiB"
+        ],
+        "properties": {
+          "repoId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "nullable": true
+          },
+          "license": {
+            "type": "string",
+            "nullable": true
+          },
+          "isGated": {
+            "type": "boolean"
+          },
+          "isTrustedPublisher": {
+            "type": "boolean"
+          },
+          "isAccepted": {
+            "type": "boolean"
+          },
+          "refusals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelIssueResponse"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelIssueResponse"
+            }
+          },
+          "downloadBytes": {
+            "type": "integer"
+          },
+          "manifestDigest": {
+            "type": "string",
+            "nullable": true
+          },
+          "gpuTotalMiB": {
+            "type": "integer"
+          },
+          "alreadyAddedId": {
+            "type": "string",
+            "nullable": true
+          },
+          "inCatalogId": {
+            "type": "string",
+            "nullable": true
+          },
+          "model": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelDetailsResponse"
+              }
+            ]
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repoId",
+          "downloads",
+          "likes",
+          "lastModified",
+          "isGated",
+          "isTrustedPublisher"
+        ],
+        "properties": {
+          "repoId": {
+            "type": "string"
+          },
+          "downloads": {
+            "type": "integer"
+          },
+          "likes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastModified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isGated": {
+            "type": "boolean"
+          },
+          "license": {
+            "type": "string",
+            "nullable": true
+          },
+          "isTrustedPublisher": {
+            "type": "boolean"
           }
         }
       },
@@ -52205,14 +52795,18 @@
           "displayName",
           "repo",
           "revision",
-          "license",
           "approxDownloadBytes",
           "gpuMemoryGiB",
           "minComputeCapability",
           "maxModelLen",
+          "maxNumSeqs",
+          "capabilities",
           "supportsTools",
           "supportsVision",
           "supportsReasoning",
+          "isCustom",
+          "isTrustedPublisher",
+          "gpuMemoryExplicit",
           "state",
           "verified",
           "verifying",
@@ -52232,7 +52826,8 @@
             "type": "string"
           },
           "license": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "approxDownloadBytes": {
             "type": "integer"
@@ -52248,6 +52843,24 @@
             "type": "integer",
             "format": "int32"
           },
+          "maxNumSeqs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "toolParser": {
+            "type": "string",
+            "nullable": true
+          },
+          "reasoningParser": {
+            "type": "string",
+            "nullable": true
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "supportsTools": {
             "type": "boolean"
           },
@@ -52255,6 +52868,20 @@
             "type": "boolean"
           },
           "supportsReasoning": {
+            "type": "boolean"
+          },
+          "isCustom": {
+            "type": "boolean"
+          },
+          "isTrustedPublisher": {
+            "type": "boolean"
+          },
+          "nativeMaxContext": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "gpuMemoryExplicit": {
             "type": "boolean"
           },
           "state": {

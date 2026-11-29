@@ -6367,11 +6367,108 @@ export const zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateResponse
 	entries: z.array(zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryResponse),
 });
 
+export const zXeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest = z.object({
+	repoId: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsRequest = z.record(z.string(), z.never());
+
 export const zXeLocalAiEngineClientEndpointsVllmV1StopVllmServerRequest = z.record(z.string(), z.never());
 
 export const zXeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse = z.object({
 	reason: z.string(),
 	message: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse = z.object({
+	id: z.string(),
+	architecture: z.string(),
+	modelType: z.string(),
+	quantization: z.string(),
+	minComputeCapability: z.string(),
+	nativeMaxContext: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	maxModelLen: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	maxNumSeqs: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	gpuMemoryGiB: z.number(),
+	toolParser: z.string().nullish(),
+	reasoningParser: z.string().nullish(),
+	capabilities: z.array(z.string()),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse = z.object({
+	code: z.string(),
+	message: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest = z.object({
+	maxModelLen: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	maxNumSeqs: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	gpuMemoryGiB: z.number().nullish(),
+	toolParser: z.string().nullish(),
+	reasoningParser: z.string().nullish(),
+	capabilities: z.array(z.string()).nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest = z.object({
+	repoId: z.string(),
+	revision: z.string(),
+	manifestDigest: z.string(),
+	confirmedDownloadBytes: z.int(),
+	confirmUnverifiedPublisher: z.boolean().optional(),
+	overrides: zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest.nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest = z.object({
+	overrides: zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest,
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse = z.object({
+	repoId: z.string(),
+	revision: z.string().nullish(),
+	license: z.string().nullish(),
+	isGated: z.boolean(),
+	isTrustedPublisher: z.boolean(),
+	isAccepted: z.boolean(),
+	refusals: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse),
+	warnings: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse),
+	downloadBytes: z.int(),
+	manifestDigest: z.string().nullish(),
+	gpuTotalMiB: z.int(),
+	alreadyAddedId: z.string().nullish(),
+	inCatalogId: z.string().nullish(),
+	model: zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse.nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse = z.object({
+	repoId: z.string(),
+	downloads: z.int(),
+	likes: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	lastModified: z.iso.datetime({ offset: true }),
+	isGated: z.boolean(),
+	license: z.string().nullish(),
+	isTrustedPublisher: z.boolean(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse = z.object({
+	items: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse),
 });
 
 export const zXeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse = z.object({
@@ -6401,7 +6498,7 @@ export const zXeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = z.object({
 	displayName: z.string(),
 	repo: z.string(),
 	revision: z.string(),
-	license: z.string(),
+	license: z.string().nullish(),
 	approxDownloadBytes: z.int(),
 	gpuMemoryGiB: z.number(),
 	minComputeCapability: z.string(),
@@ -6409,9 +6506,24 @@ export const zXeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = z.object({
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	maxNumSeqs: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	toolParser: z.string().nullish(),
+	reasoningParser: z.string().nullish(),
+	capabilities: z.array(z.string()),
 	supportsTools: z.boolean(),
 	supportsVision: z.boolean(),
 	supportsReasoning: z.boolean(),
+	isCustom: z.boolean(),
+	isTrustedPublisher: z.boolean(),
+	nativeMaxContext: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	gpuMemoryExplicit: z.boolean(),
 	state: z.string(),
 	verified: z.boolean(),
 	verifying: z.boolean(),
@@ -6461,6 +6573,12 @@ export const zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse = z.object(
 	modelRecordsError: z.string().nullish(),
 	server: zXeLocalAiEngineClientEndpointsVllmV1VllmServerResponse,
 	managedConnectionSuppressed: z.boolean(),
+});
+
+export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse = z.object({
+	id: z.string(),
+	warning: z.string().nullish(),
+	status: zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse,
 });
 
 export const zXeLocalAiEngineClientEndpointsWorkSessionsV1CreateWorkSessionRequest = z.object({
@@ -14698,6 +14816,35 @@ export const zGetAiAcknowledgementResponse = zXeLocalAiEngineClientEndpointsTuto
  */
 export const zAcknowledgeAiResponse = zXeLocalAiEngineClientEndpointsTutorialStateV1AiAcknowledgementResponse;
 
+export const zAddVllmCustomModelBody = zXeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest;
+
+/**
+ * Success
+ */
+export const zAddVllmCustomModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
+
+export const zInspectVllmCustomModelBody = zXeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest;
+
+/**
+ * Success
+ */
+export const zInspectVllmCustomModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse;
+
+export const zSearchVllmCustomModelsQuery = z.object({
+	q: z.string().nullish(),
+	sort: z.string().nullish(),
+	limit: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+});
+
+/**
+ * Success
+ */
+export const zSearchVllmCustomModelsResponse = zXeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse;
+
 export const zDeleteVllmModelPath = z.object({
 	id: z.string(),
 });
@@ -14706,6 +14853,17 @@ export const zDeleteVllmModelPath = z.object({
  * Success
  */
 export const zDeleteVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+
+export const zUpdateVllmCustomModelBody = zXeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest;
+
+export const zUpdateVllmCustomModelPath = z.object({
+	id: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zUpdateVllmCustomModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
 
 export const zDownloadVllmModelPath = z.object({
 	id: z.string(),

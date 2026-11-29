@@ -305,8 +305,8 @@ public sealed class VllmServerCoordinator : IVllmModelServingStopper, IAsyncDisp
     }
 
     /// <inheritdoc />
-    /// <remarks>A starting, serving or unconfirmed server is never stopped for a delete; an idle one is stopped and awaited.</remarks>
-    public async Task<bool> TryStopServingAsync(string modelId, CancellationToken ct)
+    /// <remarks>A starting, serving or unconfirmed server is never stopped for a delete or edit; an idle one is stopped and awaited.</remarks>
+    public async Task<bool> TryStopServingAsync(string modelId, string reason, CancellationToken ct)
     {
         Task<bool> drained;
         lock (_sync)
@@ -318,7 +318,7 @@ public sealed class VllmServerCoordinator : IVllmModelServingStopper, IAsyncDisp
                 case { } other when !SameModel(other, modelId):
                     return true;
                 case { Phase: VllmServerPhase.Ready, Leases: 0 } idle:
-                    drained = BeginDrain(idle, "its model is being deleted");
+                    drained = BeginDrain(idle, reason);
                     break;
                 case { Phase: VllmServerPhase.Draining } draining:
                     drained = draining.Drain;

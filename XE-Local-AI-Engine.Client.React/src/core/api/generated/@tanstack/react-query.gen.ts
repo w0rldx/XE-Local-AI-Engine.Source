@@ -12,6 +12,7 @@ import type { AxiosError } from "axios";
 import { client } from "../client.gen";
 import {
 	acknowledgeAi,
+	addVllmCustomModel,
 	analyzePlaybook,
 	answerNowNodeChatMessage,
 	applyAgentHomePatch,
@@ -274,6 +275,7 @@ import {
 	importNodeChatConversations,
 	inspectGgufRepository,
 	inspectImageRepository,
+	inspectVllmCustomModel,
 	installExternalApp,
 	installVllmRuntime,
 	invalidateInferenceProfile,
@@ -424,6 +426,7 @@ import {
 	scoreBenchmarkRun,
 	searchKnowledge,
 	searchNodeChatConversations,
+	searchVllmCustomModels,
 	selectLocalModel,
 	selectTranscriptionModel,
 	sendGraphWorkflowChatMessage,
@@ -492,6 +495,7 @@ import {
 	updateSuggestedPlaybookAction,
 	updateTrainingDefinition,
 	updateTranscriptSegment,
+	updateVllmCustomModel,
 	updateWorkSession,
 	uploadConversationFile,
 	uploadImage,
@@ -508,6 +512,9 @@ import type {
 	AcknowledgeAiData,
 	AcknowledgeAiError,
 	AcknowledgeAiResponse,
+	AddVllmCustomModelData,
+	AddVllmCustomModelError,
+	AddVllmCustomModelResponse,
 	AnalyzePlaybookData,
 	AnalyzePlaybookResponse,
 	AnswerNowNodeChatMessageData,
@@ -1155,6 +1162,9 @@ import type {
 	InspectImageRepositoryData,
 	InspectImageRepositoryError,
 	InspectImageRepositoryResponse,
+	InspectVllmCustomModelData,
+	InspectVllmCustomModelError,
+	InspectVllmCustomModelResponse,
 	InstallExternalAppData,
 	InstallExternalAppError,
 	InstallExternalAppResponse,
@@ -1528,6 +1538,8 @@ import type {
 	SearchNodeChatConversationsData,
 	SearchNodeChatConversationsError,
 	SearchNodeChatConversationsResponse,
+	SearchVllmCustomModelsData,
+	SearchVllmCustomModelsResponse,
 	SelectLocalModelData,
 	SelectLocalModelError,
 	SelectLocalModelResponse,
@@ -1719,6 +1731,9 @@ import type {
 	UpdateTranscriptSegmentData,
 	UpdateTranscriptSegmentError,
 	UpdateTranscriptSegmentResponse,
+	UpdateVllmCustomModelData,
+	UpdateVllmCustomModelError,
+	UpdateVllmCustomModelResponse,
 	UpdateWorkSessionData,
 	UpdateWorkSessionError,
 	UpdateWorkSessionResponse,
@@ -12515,6 +12530,72 @@ export const acknowledgeAiMutation = (
 	return mutationOptions;
 };
 
+export const addVllmCustomModelMutation = (
+	options?: Partial<Options<AddVllmCustomModelData>>,
+): UseMutationOptions<AddVllmCustomModelResponse, AxiosError<AddVllmCustomModelError>, Options<AddVllmCustomModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		AddVllmCustomModelResponse,
+		AxiosError<AddVllmCustomModelError>,
+		Options<AddVllmCustomModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await addVllmCustomModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const inspectVllmCustomModelMutation = (
+	options?: Partial<Options<InspectVllmCustomModelData>>,
+): UseMutationOptions<
+	InspectVllmCustomModelResponse,
+	AxiosError<InspectVllmCustomModelError>,
+	Options<InspectVllmCustomModelData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		InspectVllmCustomModelResponse,
+		AxiosError<InspectVllmCustomModelError>,
+		Options<InspectVllmCustomModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await inspectVllmCustomModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const searchVllmCustomModelsQueryKey = (options?: Options<SearchVllmCustomModelsData>) =>
+	createQueryKey("searchVllmCustomModels", options, false, ["Vllm"]);
+
+export const searchVllmCustomModelsOptions = (options?: Options<SearchVllmCustomModelsData>) =>
+	queryOptions<
+		SearchVllmCustomModelsResponse,
+		AxiosError<DefaultError>,
+		SearchVllmCustomModelsResponse,
+		ReturnType<typeof searchVllmCustomModelsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await searchVllmCustomModels({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: searchVllmCustomModelsQueryKey(options),
+	});
+
 export const deleteVllmModelMutation = (
 	options?: Partial<Options<DeleteVllmModelData>>,
 ): UseMutationOptions<DeleteVllmModelResponse, AxiosError<DeleteVllmModelError>, Options<DeleteVllmModelData>> => {
@@ -12525,6 +12606,30 @@ export const deleteVllmModelMutation = (
 	> = {
 		mutationFn: async (fnOptions) => {
 			const { data } = await deleteVllmModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const updateVllmCustomModelMutation = (
+	options?: Partial<Options<UpdateVllmCustomModelData>>,
+): UseMutationOptions<
+	UpdateVllmCustomModelResponse,
+	AxiosError<UpdateVllmCustomModelError>,
+	Options<UpdateVllmCustomModelData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		UpdateVllmCustomModelResponse,
+		AxiosError<UpdateVllmCustomModelError>,
+		Options<UpdateVllmCustomModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await updateVllmCustomModel({
 				...options,
 				...fnOptions,
 				throwOnError: true,

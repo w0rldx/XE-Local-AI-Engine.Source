@@ -76,7 +76,7 @@ export function useChatModelSelection({
 		[t],
 	);
 	const preferredModel = useNodeChatPreferencesStore((state) => state.selectedModel);
-	const reasoningEffort = useNodeChatPreferencesStore((state) => state.reasoningEffort);
+	const preferredReasoningEffort = useNodeChatPreferencesStore((state) => state.reasoningEffort);
 	const { setSelectedModel, setReasoningEffort } = useNodeChatPreferencesStore((state) => state.actions);
 	const selectedModel = pinnedAgentId ? (pinnedAgentModelProfile ?? localDefaultModelValue) : preferredModel;
 
@@ -164,12 +164,19 @@ export function useChatModelSelection({
 	// a graded model, or a binary "on" carried onto a graded model) clampReasoningEffort maps to the nearest valid
 	// level that PRESERVES reasoning intent — xhigh→high, minimal→low, graded→"on" for binary — instead of collapsing
 	// reasoning OFF. Only "none" maps to "none". Runs on every model switch and on first load.
+	//
+	// A model with no effort vocabulary (an external model that declares no reasoning) sends "none" and leaves the stored
+	// preference alone, so switching back to a reasoning model does not find reasoning silently turned off.
+	const reasoningEffort: ReasoningEffort = availableReasoningEfforts.length === 0 ? "none" : preferredReasoningEffort;
 	useEffect(() => {
-		const clamped = clampReasoningEffort(reasoningEffort, availableReasoningEfforts);
-		if (clamped !== reasoningEffort) {
+		if (availableReasoningEfforts.length === 0) {
+			return;
+		}
+		const clamped = clampReasoningEffort(preferredReasoningEffort, availableReasoningEfforts);
+		if (clamped !== preferredReasoningEffort) {
 			setReasoningEffort(clamped);
 		}
-	}, [availableReasoningEfforts, reasoningEffort, setReasoningEffort]);
+	}, [availableReasoningEfforts, preferredReasoningEffort, setReasoningEffort]);
 	const selectedConcreteModelName = useMemo(() => {
 		const requestModel = toNodeChatRequestModel(selectedModel);
 		// For the "Local default" sentinel, prefer the INSTALLED model the backend resolver will actually run

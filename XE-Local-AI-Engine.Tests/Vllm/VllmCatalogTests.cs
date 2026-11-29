@@ -55,6 +55,21 @@ public sealed partial class VllmCatalogTests
     }
 
     [Test]
+    public void NoCatalogId_HasTheCustomModelShape() =>
+        AssertEx.Empty(VllmCatalog.Entries.Where(static entry => VllmCustomModelDefinition.IsCustomId(entry.Id)));
+
+    [Test]
+    [Arguments(VllmToolParser.Hermes, "hermes")]
+    [Arguments(VllmToolParser.Llama3Json, "llama3_json")]
+    [Arguments(VllmToolParser.Qwen3Coder, "qwen3_coder")]
+    [Arguments(VllmToolParser.Gemma4, "gemma4")]
+    public void EachToolParser_HasItsServerName(VllmToolParser parser, string name)
+    {
+        AssertEx.Equal(name, VllmCatalog.ToolParserName(parser));
+        AssertEx.True(ParserName().IsMatch(name), "the builder's parser grammar");
+    }
+
+    [Test]
     public void Qwen_UsesTheCardsPreciseThinkingPreset_WithoutPresencePenalty()
     {
         var sampling = AssertEx.NotNull(VllmCatalog.Find("qwen3.5-9b-nvfp4")?.Sampling);
@@ -70,4 +85,7 @@ public sealed partial class VllmCatalogTests
 
     [GeneratedRegex("^[0-9a-f]{40}$")]
     private static partial Regex RevisionGrammar();
+
+    [GeneratedRegex("^[a-z0-9_]{1,64}$")]
+    private static partial Regex ParserName();
 }

@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Runtime.Versioning;
+using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -691,6 +692,116 @@ public sealed class VllmModelStoreRecoveryTests
             _ = await store.RefreshGpuAsync(CancellationToken.None);
             return store.GetStatus().RecordsError;
         }
+    }
+
+    /// <summary>A custom model's delete that died after recording <c>Deleting</c> is finished at the next start from the record's own definition.</summary>
+    [Test]
+    public async Task APendingDeleteOfACustomModel_IsFinishedAtRestart_FromItsDefinition()
+    {
+        await using var harness = await CreateAsync();
+        var definition = VllmCustomModelTestData.Definition();
+        var tree = VllmCustomModelTestData.SeedTree(VllmCustomModelTestData.ModelDirectory(harness.ModelsDirectory, definition));
+        var record = VllmCustomModelTestData.Record(definition, "Deleting");
+        record["deletingDirectoryName"] = CrashTombstone;
+        record["deletingSource"] = "Published";
+        await File.WriteAllTextAsync(harness.RecordsPath, VllmCustomModelTestData.Document(2, record));
+
+        var restarted = await harness.RestartAsync();
+
+        AssertEx.False(Directory.Exists(tree), "The pending delete left the custom model's files.");
+        AssertEx.False(Directory.Exists(Path.GetDirectoryName(tree)), "The empty repo directory stayed.");
+        AssertEx.Empty(harness.ReadRecords());
+        AssertEx.Equal(definition.Id, harness.Refreshes.Single(refresh => refresh.Forgot is not null).Forgot);
+        AssertEx.Null(restarted.FindEntry(definition.Id));
+    }
+
+    /// <summary>
+    ///     A crash between the publish rename and the <c>Downloaded</c> write leaves a <c>Downloading</c> record beside its own marked
+    ///     tree: the record and its definition are kept at restart, and its delete removes that tree.
+    /// </summary>
+    [Test]
+    public async Task ADownloadingRecordBesideItsOwnPublishedTree_IsKeptAtRestart_AndItsDeleteRemovesTheTree()
+    {
+        await using var harness = await CreateAsync();
+        var definition = VllmCustomModelTestData.Definition();
+        var tree = VllmCustomModelTestData.SeedTree(VllmCustomModelTestData.ModelDirectory(harness.ModelsDirectory, definition));
+        await File.WriteAllTextAsync(harness.RecordsPath, VllmCustomModelTestData.Document(2, VllmCustomModelTestData.Record(definition, "Downloading")));
+
+        var restarted = await harness.RestartAsync();
+
+        var kept = harness.ReadRecord();
+        AssertEx.Equal("Downloading", kept["state"]!.GetValue<string>());
+        AssertEx.Equal(definition.ManifestDigest, kept["custom"]!["manifestDigest"]!.GetValue<string>());
+        AssertEx.Null(kept["lastFailure"]);
+        AssertEx.Equal(VllmModelRowState.Interrupted, restarted.GetStatus().Rows.Single(row => row.Entry.Id == definition.Id).State);
+
+        var deleted = await restarted.DeleteAsync(definition.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Completed, deleted.Outcome, deleted.Message);
+        AssertEx.False(Directory.Exists(tree), "The delete left the record's own published tree.");
+        AssertEx.Empty(harness.ReadRecords());
+    }
+
+    /// <summary>
+    ///     A crash between the publish rename and the <c>Downloaded</c> write, with a catalog chat template the Hub lists without a
+    ///     SHA-256: a same-size altered template is refused and nothing changes; the tree as downloaded is promoted.
+    /// </summary>
+    [Test]
+    public async Task PublishPending_RefusesASameSizeAlteredUnhashedTemplate_AndPromotesTheTreeAsDownloaded()
+    {
+        const string Template = "{{ messages }}";
+        await using var harness = await CreateAsync(extraFiles: new Dictionary<string, byte[]>
+        {
+            ["chat_template.jinja"] = Encoding.UTF8.GetBytes(Template)
+        });
+        _ = harness.Unhashed.Add("chat_template.jinja");
+        await harness.DownloadToEndAsync();
+
+        // The state the crash leaves: the download's own record, still Downloading, beside its published tree.
+        var crashed = harness.ReadRecord();
+        crashed["state"] = "Downloading";
+        _ = crashed.Remove("artifactDigest");
+        harness.WriteRecords(crashed.ToJsonString());
+        var template = Path.Combine(harness.ModelDirectory, "chat_template.jinja");
+        await File.WriteAllTextAsync(template, "{{ massages }}");
+        var store = await harness.RestartAsync();
+
+        var refused = await store.StartDownloadAsync(Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Failed, refused.Outcome, refused.Message);
+        AssertEx.Contains(refused.Message, "do not match the model's manifest");
+        AssertEx.Equal("Downloading", harness.ReadRecord()["state"]!.GetValue<string>());
+        AssertEx.Equal("{{ massages }}", await File.ReadAllTextAsync(template));
+
+        await File.WriteAllTextAsync(template, Template);
+        var promoted = await store.StartDownloadAsync(Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Completed, promoted.Outcome, promoted.Message);
+        AssertEx.Equal("Downloaded", harness.ReadRecord()["state"]!.GetValue<string>());
+    }
+
+    /// <summary>A <c>Downloading</c> custom record beside a tree it did not mark keeps its definition with the failure; the tree is never touched.</summary>
+    [Test]
+    public async Task ADownloadingCustomRecordBesideAForeignTree_KeepsItsDefinitionWithAFailure_AndLeavesTheTree()
+    {
+        await using var harness = await CreateAsync();
+        var definition = VllmCustomModelTestData.Definition();
+        var tree = VllmCustomModelTestData.SeedTree(VllmCustomModelTestData.ModelDirectory(harness.ModelsDirectory, definition), marker: "another-node");
+        await File.WriteAllTextAsync(harness.RecordsPath, VllmCustomModelTestData.Document(2, VllmCustomModelTestData.Record(definition, "Downloading")));
+
+        var restarted = await harness.RestartAsync();
+
+        var kept = harness.ReadRecord();
+        AssertEx.Equal(definition.ManifestDigest, kept["custom"]!["manifestDigest"]!.GetValue<string>());
+        AssertEx.Contains(kept["lastFailure"]!.GetValue<string>(), SharedDirectoryRemedy);
+        AssertEx.Contains(restarted.GetStatus().Rows.Single(row => row.Entry.Id == definition.Id).LastFailure, "not this node's");
+
+        var deleted = await restarted.DeleteAsync(definition.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Completed, deleted.Outcome, deleted.Message);
+        AssertEx.Empty(harness.ReadRecords());
+        AssertEx.Equal("another-node", await File.ReadAllTextAsync(Path.Combine(tree, ".xe-owner")));
+        AssertEx.True(File.Exists(Path.Combine(tree, "config.json")), "Another node's tree was touched.");
     }
 
     /// <summary>The operator's choice of a managed model: its node default, allow-list entry and map row, and the real reconciler over them.</summary>

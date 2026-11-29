@@ -51,6 +51,21 @@ describe("resolveAvailableReasoningEfforts", () => {
 		expect(efforts).toEqual(["on", "none"]);
 	});
 
+	// The external provider sends no reasoning field for "on" or "none", so On/Off for a model that does not reason was a
+	// switch that did nothing and labelled every turn "Reasoning: On".
+	it("offers no effort at all for an external model that declares no reasoning", () => {
+		expect(
+			resolveAvailableReasoningEfforts(
+				option({ provider: "external", isReasoningModel: false, isReasoningEffortCapable: false }),
+			),
+		).toEqual([]);
+	});
+
+	it("keeps a local model without the thinking capability on the binary set", () => {
+		// A GGUF template can reason by default without advertising it, so "On" still means something there.
+		expect(resolveAvailableReasoningEfforts(option({ provider: "llamacpp", isReasoningModel: false }))).toEqual(["on", "none"]);
+	});
+
 	it("gives an external model that declared graded effort the graded selector", () => {
 		const efforts = resolveAvailableReasoningEfforts(
 			option({ provider: "external", isReasoningModel: true, isReasoningEffortCapable: true }),

@@ -42,6 +42,10 @@ function model(overrides: Partial<VllmModel> = {}): VllmModel {
 		gpuMemoryGiB: 13.4,
 		minComputeCapability: "12.0",
 		maxModelLen: 16384,
+		maxNumSeqs: 4,
+		capabilities: ["Tools", "Reasoning", "ThinkingSwitch"],
+		isCustom: false,
+		isTrustedPublisher: true,
 		supportsTools: true,
 		supportsVision: false,
 		supportsReasoning: true,
@@ -49,6 +53,7 @@ function model(overrides: Partial<VllmModel> = {}): VllmModel {
 		verified: false,
 		verifying: false,
 		budgetSupported: false,
+		gpuMemoryExplicit: false,
 		...overrides,
 	};
 }
@@ -381,7 +386,15 @@ describe("VllmRuntimeCard", () => {
 		expect(calls).toEqual(["POST vllm/models/qwen3.5-9b-nvfp4/download"]);
 	});
 
-	it("says a model needs a Blackwell GPU and blocks its download on an older GPU", async () => {
+	it("says the license is not stated when the repo declared none", async () => {
+		server.use(jsonRoute("get", statusPath, status({ state: "Ready", installed, models: [model({ license: null })] })));
+		renderWithProviders(<VllmRuntimeCard />);
+
+		const row = await screen.findByTestId("vllm-model-qwen3.5-9b-nvfp4");
+		expect(within(row).getByText(`8.0 GiB download · 13.4 GiB GPU memory · License: ${copy.custom.noLicense}`)).toBeTruthy();
+	});
+
+	it("says which compute capability a model needs and blocks its download on an older GPU", async () => {
 		server.use(
 			jsonRoute(
 				"get",
@@ -392,7 +405,7 @@ describe("VllmRuntimeCard", () => {
 		renderWithProviders(<VllmRuntimeCard />);
 
 		const row = await screen.findByTestId("vllm-model-qwen3.5-9b-nvfp4");
-		expect(within(row).getByText(copy.models.needsBlackwell)).toBeTruthy();
+		expect(within(row).getByText(copy.models.needsComputeCapability.replace("{{capability}}", "12.0"))).toBeTruthy();
 		expect((within(row).getByRole("button", { name: copy.models.download }) as HTMLButtonElement).disabled).toBe(true);
 	});
 
@@ -562,6 +575,67 @@ describe("VllmRuntimeCard", () => {
 		renderWithProviders(<VllmRuntimeCard />);
 		await screen.findByTestId("vllm-models");
 		expect(screen.queryByTestId("vllm-connection-suppressed")).toBeNull();
+	});
+
+	it("shows an added model with its Custom and publisher badges and opens its settings form", async () => {
+		const custom = model({
+			id: "custom-someone-m-0123abcd",
+			displayName: "someone/m",
+			state: "Downloaded",
+			isCustom: true,
+			isTrustedPublisher: false,
+			minComputeCapability: "8.0",
+			nativeMaxContext: 32768,
+		});
+		server.use(jsonRoute("get", statusPath, status({ state: "Ready", installed, models: [model(), custom] })));
+		renderWithProviders(<VllmRuntimeCard />);
+
+		const row = await screen.findByTestId("vllm-model-custom-someone-m-0123abcd");
+		expect(within(row).getByText(copy.custom.badge)).toBeTruthy();
+		expect(within(row).getByText(copy.custom.untrustedPublisher)).toBeTruthy();
+		const catalog = screen.getByTestId("vllm-model-qwen3.5-9b-nvfp4");
+		expect(within(catalog).queryByText(copy.custom.badge)).toBeNull();
+		expect(within(catalog).queryByRole("button", { name: copy.custom.edit })).toBeNull();
+
+		fireEvent.click(within(row).getByRole("button", { name: copy.custom.edit }));
+		const dialog = await screen.findByRole("dialog", { name: "Settings of someone/m" });
+		expect(within(dialog).getByRole("button", { name: copy.custom.save })).toBeTruthy();
+	});
+
+	it("shows an invalid added model's reason with Delete only, and deletes it after the confirmation", async () => {
+		const calls = recordMutations();
+		const reason = "The saved settings name a parser this version does not know. Delete the model.";
+		const invalid = model({ id: "custom-org-m-0123abcd", state: "Invalid", isCustom: true, lastFailure: reason });
+		server.use(
+			jsonRoute("get", statusPath, status({ state: "Ready", installed, models: [invalid] })),
+			jsonRoute("delete", "vllm/models/custom-org-m-0123abcd", status({ state: "Ready", installed, models: [] })),
+		);
+		renderWithProviders(<VllmRuntimeCard />);
+
+		const row = await screen.findByTestId("vllm-model-custom-org-m-0123abcd");
+		expect(within(row).getByText(copy.models.states.Invalid)).toBeTruthy();
+		expect(within(row).getByText(reason)).toBeTruthy();
+		expect(
+			within(row)
+				.getAllByRole("button")
+				.map((button) => button.textContent),
+		).toEqual([copy.models.delete]);
+
+		fireEvent.click(within(row).getByRole("button", { name: copy.models.delete }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText(copy.models.deleteCustomConfirmBody.replace("{{model}}", "Qwen3.5 9B NVFP4"))).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole("button", { name: copy.models.deleteConfirm }));
+		await waitFor(() => expect(calls).toEqual(["DELETE vllm/models/custom-org-m-0123abcd"]));
+	});
+
+	it("opens the add panel from a supported node", async () => {
+		server.use(jsonRoute("get", statusPath, status({ state: "Ready", installed })));
+		renderWithProviders(<VllmRuntimeCard />);
+
+		fireEvent.click(await screen.findByRole("button", { name: copy.custom.add }));
+		const dialog = await screen.findByRole("dialog", { name: copy.custom.add });
+		expect(within(dialog).getByRole("textbox", { name: copy.custom.searchLabel })).toBeTruthy();
+		expect(within(dialog).getByRole("textbox", { name: copy.custom.pasteLabel })).toBeTruthy();
 	});
 
 	it("has the same keys in every locale", () => {

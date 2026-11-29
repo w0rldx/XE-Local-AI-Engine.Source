@@ -31,6 +31,10 @@ public sealed class VllmLoadTest : IDisposable
 
     private const string ToolName = "get_weather";
 
+    private const string NoLongerAdded = "The model is no longer added.";
+
+    private const string ModelLockBusy = "A download, verification or delete of this model is running.";
+
     internal const string OtherModelBusy = "The load test did not run: the vLLM server is serving another model for a turn. Verify again when it finishes.";
 
     // The host is never resolved: the connect callback dials the lease's generation.
@@ -65,24 +69,52 @@ public sealed class VllmLoadTest : IDisposable
     }
 
     /// <summary>Starts the load test detached (a cold start takes minutes); the card follows it on the status route.</summary>
-    /// <exception cref="ArgumentException"><paramref name="modelId" /> is not a catalog id.</exception>
+    /// <remarks>
+    ///     <see cref="VllmActionOutcome.NotFound" /> for an unknown id: an added model can be deleted after the route found it,
+    ///     or during either probe, so it is decided after them and again under the model lock.
+    /// </remarks>
     public async Task<VllmActionResult> StartAsync(string modelId, CancellationToken ct)
     {
-        _ = _models.FindEntry(modelId) ?? throw new ArgumentException("Not a vLLM catalog model.", nameof(modelId));
-        if (await _models.FitRefusalAsync(modelId, ct) is { } tooLarge)
+        // Both probes answer null for an unknown id without probing.
+        var tooLarge = await _models.FitRefusalAsync(modelId, ct);
+        var key = tooLarge is null ? await _models.CurrentVerificationKeyAsync(modelId, ct) : null;
+        if (_models.FindEntry(modelId) is null)
+        {
+            return Refused(VllmActionOutcome.NotFound, NoLongerAdded);
+        }
+
+        if (tooLarge is not null)
         {
             return Refused(VllmActionOutcome.Unsupported, tooLarge);
         }
 
-        if (await _models.CurrentVerificationKeyAsync(modelId, ct) is null)
+        // The key's probe rescans the files, so a missing model says why after it.
+        if (key is null)
         {
-            return Refused(VllmActionOutcome.Failed, "The model is not downloaded, or the vLLM runtime is not ready. Download it and install the runtime first.");
+            return Refused(VllmActionOutcome.Failed,
+                _models.InvalidReasonOrNull(modelId) ??
+                _models.MissingReasonOrNull(modelId) ?? "The model is not downloaded, or the vLLM runtime is not ready. Download it and install the runtime first.");
         }
 
         // Refused before it is accepted: the detached run could only end busy, with nobody to see it.
         if (ServesAnotherModelForATurn(modelId))
         {
             return Refused(VllmActionOutcome.Busy, OtherModelBusy);
+        }
+
+        // The final admission: a delete that finished during the probes is a 404, one still running holds the lock, and a later
+        // one leaves the detached run to end at its own lookup.
+        using (var admission = await _models.AcquireModelLockOrNullAsync(modelId, TimeSpan.Zero, ct))
+        {
+            if (admission is null)
+            {
+                return Refused(VllmActionOutcome.Busy, ModelLockBusy);
+            }
+
+            if (_models.FindEntry(modelId) is null)
+            {
+                return Refused(VllmActionOutcome.NotFound, NoLongerAdded);
+            }
         }
 
         if (!_inFlight.TryAdd(modelId, value: true))
@@ -118,7 +150,12 @@ public sealed class VllmLoadTest : IDisposable
     /// <summary>Runs the load test to its end and records the outcome; the result's message is the failed step for a failure.</summary>
     internal async Task<VllmActionResult> RunAsync(string modelId, CancellationToken ct)
     {
-        var entry = _models.FindEntry(modelId) ?? throw new ArgumentException("Not a vLLM catalog model.", nameof(modelId));
+        // Deleted after the admission: the detached run ends here, with nothing to record against.
+        if (_models.FindEntry(modelId) is null)
+        {
+            return Refused(VllmActionOutcome.NotFound, NoLongerAdded);
+        }
+
         VllmServerLease lease;
         try
         {
@@ -148,12 +185,13 @@ public sealed class VllmLoadTest : IDisposable
             using var modelLock = await _models.AcquireModelLockOrNullAsync(modelId, TimeSpan.Zero, ct);
             if (modelLock is null)
             {
-                return Refused(VllmActionOutcome.Busy, "A download, verification or delete of this model is running.");
+                return Refused(VllmActionOutcome.Busy, ModelLockBusy);
             }
 
-            // Under the lock and on the running server: the key this run proves is the one now in force.
+            // Under the lock and on the running server: the key this run proves is the one now in force, and the steps and budget
+            // probe test the entry read with it, so an edit that finished before the lease is the setting tested, not the one before.
             var key = await _models.CurrentVerificationKeyAsync(modelId, ct);
-            if (key is null)
+            if (key is null || _models.FindEntry(modelId) is not { } entry)
             {
                 return Refused(VllmActionOutcome.Failed, "The model or the vLLM runtime changed while the server started. Verify again.");
             }
@@ -191,9 +229,14 @@ public sealed class VllmLoadTest : IDisposable
             catch (Exception exception) when (IsTransportFailure(exception, ct))
             {
                 // Own wording: a socket error's text can carry a path.
-                failure = steps.Current + (exception is HttpRequestException { StatusCode: { } status }
-                    ? $": the server answered {(int)status}."
-                    : ": the server did not answer.");
+                failure = steps.Current + exception switch
+                {
+                    // The first request: a template that refuses the system role answers 400 to every real turn as well.
+                    HttpRequestException { StatusCode: HttpStatusCode.BadRequest } when steps.Current == "Chat" =>
+                        ": the server refused a turn with a system prompt (400). Every chat turn carries one, so the model's chat template must accept the system role.",
+                    HttpRequestException { StatusCode: { } status } => $": the server answered {(int)status}.",
+                    _ => ": the server did not answer."
+                };
             }
 
             if (failure is not null)
@@ -304,7 +347,7 @@ public sealed class VllmLoadTest : IDisposable
             {
                 Current = "Vision";
                 var vision = Request(prompt: null, maxTokens: 32);
-                vision["messages"] = new JsonArray(new JsonObject
+                vision["messages"] = new JsonArray(SystemMessage(), new JsonObject
                 {
                     ["role"] = "user",
                     ["content"] = new JsonArray(new JsonObject
@@ -377,7 +420,7 @@ public sealed class VllmLoadTest : IDisposable
             };
             if (prompt is not null)
             {
-                request["messages"] = new JsonArray(new JsonObject
+                request["messages"] = new JsonArray(SystemMessage(), new JsonObject
                 {
                     ["role"] = "user",
                     ["content"] = prompt
@@ -395,6 +438,14 @@ public sealed class VllmLoadTest : IDisposable
 
             return request;
         }
+
+        // Every real turn carries the engine's system prompt; a template that refuses the system role must fail here, not in a turn.
+        private static JsonObject SystemMessage() =>
+            new()
+            {
+                ["role"] = "system",
+                ["content"] = "You are a helpful assistant."
+            };
 
         private async Task<JsonNode?> SendAsync(JsonObject request, CancellationToken ct)
         {
@@ -428,10 +479,19 @@ public sealed class VllmLoadTest : IDisposable
                 .FirstOrDefault(static node => node?.GetValueKind() == JsonValueKind.String)
                 ?.GetValue<string>();
 
-        /// <summary>The server's reasoning-token count, or <see langword="null" /> when it reports none: an unreported count proves no bound.</summary>
+        /// <summary>
+        ///     The server's reasoning-token count, or <see langword="null" /> when it reports none: an unreported count proves no bound.
+        ///     Any other shape (a parent that is not an object, a fraction, a negative or a string) is unreported, never a throw.
+        /// </summary>
         private static int? ReasoningTokens(JsonNode? body) =>
-            body?["usage"]?["completion_tokens_details"]?["reasoning_tokens"] is { } tokens && tokens.GetValueKind() == JsonValueKind.Number
-                ? tokens.GetValue<int>()
+            body is JsonObject root
+            && root["usage"] is JsonObject usage
+            && usage["completion_tokens_details"] is JsonObject details
+            && details["reasoning_tokens"] is JsonValue value
+            && value.GetValueKind() == JsonValueKind.Number
+            && value.TryGetValue<int>(out var tokens)
+            && tokens >= 0
+                ? tokens
                 : null;
 
         private static bool IsToolCall(JsonNode? body)

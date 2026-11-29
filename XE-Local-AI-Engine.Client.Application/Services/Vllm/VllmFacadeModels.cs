@@ -28,7 +28,13 @@ public enum VllmActionOutcome
     Busy = 3,
     InsufficientDisk = 4,
     MissingPrerequisites = 5,
-    Failed = 6
+    Failed = 6,
+
+    /// <summary>The request cannot go ahead as submitted: an add that does not match its inspect, or an edit of a catalog model.</summary>
+    Refused = 7,
+
+    /// <summary>The id names no model now (an added model deleted while the request ran); the route answers 404.</summary>
+    NotFound = 8
 }
 
 /// <summary>A mutation's outcome; <see cref="Message" /> is user-safe and set for every refusal.</summary>
@@ -56,4 +62,53 @@ public sealed class VllmStatus
 
     /// <summary>Verified models are not offered, because a stored external connection uses the reserved id <c>xe-vllm</c>.</summary>
     public bool ManagedConnectionSuppressed { get; init; }
+}
+
+/// <summary>One custom-model search hit as the Hub listing reports it; the repo id is untrusted text.</summary>
+public sealed class VllmCustomModelSearchHit
+{
+    public required string RepoId { get; init; }
+
+    public required long Downloads { get; init; }
+
+    public required int Likes { get; init; }
+
+    public required DateTimeOffset LastModified { get; init; }
+
+    public required bool IsGated { get; init; }
+
+    public string? License { get; init; }
+
+    public required bool IsTrustedPublisher { get; init; }
+}
+
+/// <summary>An inspect report, with the row the operator should use instead when the repo is already added or in the catalog.</summary>
+public sealed class VllmCustomModelInspection
+{
+    public required VllmCustomModelReport Report { get; init; }
+
+    /// <summary>The id of the added model with this repo, or <see langword="null" />.</summary>
+    public string? AlreadyAddedId { get; init; }
+
+    /// <summary>The id of the catalog entry with this repo, or <see langword="null" />.</summary>
+    public string? InCatalogId { get; init; }
+}
+
+/// <summary>An add as the operator confirmed it from an inspect report; the server binds it to a fresh inspect at <see cref="Revision" />.</summary>
+public sealed class VllmCustomModelAddition
+{
+    public required string RepoId { get; init; }
+
+    /// <summary>The 40-hex commit the report pinned.</summary>
+    public required string Revision { get; init; }
+
+    public required string ManifestDigest { get; init; }
+
+    public required long ConfirmedDownloadBytes { get; init; }
+
+    /// <summary>Required when the publisher is not on the soft trust list.</summary>
+    public bool ConfirmUnverifiedPublisher { get; init; }
+
+    /// <summary>The operator's settings, or <see langword="null" /> for the report's defaults.</summary>
+    public VllmModelStore.CustomOverrides? Overrides { get; init; }
 }

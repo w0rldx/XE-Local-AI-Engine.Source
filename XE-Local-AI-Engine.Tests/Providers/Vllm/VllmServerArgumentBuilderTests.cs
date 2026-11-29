@@ -1,8 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
+using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
 
 /// <summary>The only place vLLM flag names live: what every launch carries, what none may, and the memory share it asks for.</summary>
 [Category(TestCategories.Unit)]
@@ -44,6 +46,46 @@ public sealed class VllmServerArgumentBuilderTests
             AssertEx.Equal(Socket, arguments[IndexAfter(arguments, "--uds")]);
             AssertEx.NotEmpty(arguments[IndexAfter(arguments, "--allowed-media-domains")]);
             AssertEx.Empty(arguments.Where(argument => Forbidden.Contains(argument, StringComparer.Ordinal) || argument.Contains("lora", StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    [Test]
+    public void Build_ACustomModelEntry_NeverEmitsAForbiddenFlag()
+    {
+        var sample = VllmCustomModelTestData.Definition();
+        VllmCustomModelDefinition[] definitions =
+        [
+            sample,
+            sample with
+            {
+                ToolParser = null,
+                ReasoningParser = null,
+                Capabilities = []
+            },
+            sample with
+            {
+                ToolParser = "llama3_json",
+                ReasoningParser = null,
+                Capabilities = ["Tools"],
+                Switches = ["DisableFlashInferAutotune"]
+            }
+        ];
+        var gpu = new VllmGpu
+        {
+            Uuid = VllmRuntimeHarness.GpuUuid,
+            ComputeCapability = "8.9",
+            MemoryTotalMiB = 32768,
+            DriverVersion = "580.95.05"
+        };
+
+        foreach (var definition in definitions)
+        {
+            var arguments = VllmServerArgumentBuilder.Build(VllmLaunchIdentity.StartRequest(definition.ToEntry(), "/models/vllm/qwen--qwen3-4b-awq/rev", gpu, 1), Socket);
+
+            AssertEx.Equal(definition.Id, arguments[IndexAfter(arguments, "--served-model-name")]);
+            AssertEx.Empty(arguments.Where(argument => Forbidden.Contains(argument, StringComparer.Ordinal) || argument.Contains("lora", StringComparison.OrdinalIgnoreCase)
+                                                                                                            || argument.Contains("remote", StringComparison.OrdinalIgnoreCase)));
+            AssertEx.Equal(definition.ToolParser is not null, arguments.Contains("--enable-auto-tool-choice", StringComparer.Ordinal));
         }
     }
 

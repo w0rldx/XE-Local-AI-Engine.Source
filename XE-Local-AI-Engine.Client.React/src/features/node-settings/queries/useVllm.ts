@@ -1,15 +1,22 @@
 import { type UseMutationOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse as VllmStatus } from "@/core/api/generated";
+import type {
+	XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse as VllmCustomModelChange,
+	XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse as VllmStatus,
+} from "@/core/api/generated";
 import {
+	addVllmCustomModelMutation,
 	cancelVllmRuntimeInstallMutation,
 	deleteVllmModelMutation,
 	downloadVllmModelMutation,
 	getVllmStatusOptions,
 	getVllmStatusQueryKey,
+	inspectVllmCustomModelMutation,
 	installVllmRuntimeMutation,
 	removeVllmRuntimeMutation,
+	searchVllmCustomModelsOptions,
 	stopVllmServerMutation,
+	updateVllmCustomModelMutation,
 	verifyVllmModelMutation,
 } from "@/core/api/generated/@tanstack/react-query.gen";
 
@@ -59,3 +66,29 @@ export const useDownloadVllmModel = () => useStatusMutation(downloadVllmModelMut
 export const useVerifyVllmModel = () => useStatusMutation(verifyVllmModelMutation());
 export const useDeleteVllmModel = () => useStatusMutation(deleteVllmModelMutation());
 export const useStopVllmServer = () => useStatusMutation(stopVllmServerMutation());
+
+/** The most results the node returns for one search; the server clamps to the same number. */
+const vllmCustomSearchLimit = 30;
+
+/** Hub search for the add panel; it runs only for a submitted, non-empty query. */
+export function useSearchVllmCustomModels(query: string) {
+	return useQuery({
+		...searchVllmCustomModelsOptions({ query: { q: query, limit: vllmCustomSearchLimit } }),
+		enabled: query.length > 0,
+	});
+}
+
+// The pre-check reads the Hub at the branch's current commit, so it is a mutation the operator triggers, never cached.
+export const useInspectVllmCustomModel = () => useMutation(inspectVllmCustomModelMutation());
+
+// Add and edit answer with the fresh status beside the model id, written into the cache like every other vLLM change.
+function useCustomModelChange<TError, TVariables>(options: UseMutationOptions<VllmCustomModelChange, TError, TVariables>) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		...options,
+		onSuccess: (data) => queryClient.setQueryData(getVllmStatusQueryKey(), data.status),
+	});
+}
+
+export const useAddVllmCustomModel = () => useCustomModelChange(addVllmCustomModelMutation());
+export const useUpdateVllmCustomModel = () => useCustomModelChange(updateVllmCustomModelMutation());

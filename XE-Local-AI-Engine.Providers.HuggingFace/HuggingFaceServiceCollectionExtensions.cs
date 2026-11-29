@@ -25,16 +25,17 @@ public static class HuggingFaceServiceCollectionExtensions
     /// <summary>Named <see cref="HttpClient" /> for the Hub REST API (list/tree).</summary>
     public const string HubHttpClientName = "hf-hub";
 
-    /// <summary>Named <see cref="HttpClient" /> for file downloads + GGUF header range reads.</summary>
+    /// <summary>Named <see cref="HttpClient" /> for GGUF header range reads; it follows redirects itself.</summary>
     public const string DownloadHttpClientName = "hf-download";
 
     /// <summary>
-    ///     Named <see cref="HttpClient" /> for the pre-download metadata probe.
+    ///     Named <see cref="HttpClient" /> for the pre-download metadata probe, file downloads and inspection file reads.
     /// </summary>
     /// <remarks>
     ///     Auto-redirect is DISABLED so the <c>X-Linked-Etag</c> (the true file sha256) on Hugging Face's <c>302</c>
     ///     resolve response can be read before the redirect to the Xet/LFS CDN, whose own <c>ETag</c> is a
-    ///     content-defined-chunking hash, not the file sha256.
+    ///     content-defined-chunking hash, not the file sha256, and so downloads follow each redirect themselves with the
+    ///     token judged per hop (<see cref="HfRedirects" />).
     /// </remarks>
     public const string ResolveHttpClientName = "hf-resolve";
 
@@ -82,7 +83,7 @@ public static class HuggingFaceServiceCollectionExtensions
             sp.GetRequiredService<HuggingFaceOptions>(),
             sp.GetRequiredService<ILogger<HuggingFaceGgufDiscovery>>()));
 
-        services.TryAddSingleton(static sp => new HfDownloadClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient(DownloadHttpClientName),
+        services.TryAddSingleton(static sp => new HfDownloadClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient(ResolveHttpClientName),
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(ResolveHttpClientName),
             sp.GetRequiredService<IHfTokenStore>(),
             sp.GetRequiredService<IFreeSpaceProbe>(),

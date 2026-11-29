@@ -45,16 +45,22 @@ internal static class ManagedExternalTestData
 /// <summary>A settable <see cref="IManagedExternalRegistrations" />: what a verified model store would project right now.</summary>
 internal sealed class FakeManagedExternalRegistrations : IManagedExternalRegistrations
 {
+    private readonly HashSet<string> _owned;
+
     /// <param name="models">The models offered now; their wire ids are the catalog the runtime owns.</param>
     public FakeManagedExternalRegistrations(params ExternalProviderModelDescriptor[] models)
     {
         Current = models;
-        OwnedWireIds = models.Select(static model => model.WireId).ToHashSet(StringComparer.Ordinal);
+        _owned = models.Select(static model => model.WireId).ToHashSet(StringComparer.Ordinal);
     }
 
     public IReadOnlyList<ExternalProviderModelDescriptor> Current { get; set; }
 
-    public IReadOnlySet<string> OwnedWireIds { get; }
+    /// <summary>Further wire ids the runtime owns without offering them now, as a recorded model whose records cannot be read.</summary>
+    public IReadOnlyCollection<string> AlsoOwned { get; init; } = [];
+
+    public bool OwnsWireId(string wireId) =>
+        _owned.Contains(wireId) || AlsoOwned.Contains(wireId, StringComparer.Ordinal);
 }
 
 /// <summary>A hand-written <see cref="IManagedExternalEndpoint" /> that counts leases and dials, and dials nothing real.</summary>

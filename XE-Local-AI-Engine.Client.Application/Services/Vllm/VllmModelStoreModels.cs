@@ -40,10 +40,10 @@ public sealed record VllmModelVerificationRecord
     public required bool BudgetSupported { get; init; }
 }
 
-/// <summary>One catalog model's persisted state in <c>vllm-models.json</c>.</summary>
+/// <summary>One catalog or operator-added model's persisted state in <c>vllm-models.json</c>.</summary>
 public sealed record VllmModelRecord
 {
-    /// <summary>The catalog id.</summary>
+    /// <summary>The catalog id, or an operator-added model's <see cref="VllmCustomModelDefinition.IdPattern" /> id.</summary>
     public required string Id { get; init; }
 
     public required string Repo { get; init; }
@@ -73,6 +73,38 @@ public sealed record VllmModelRecord
 
     /// <summary>The one directory a delete owns, taken from the state it replaced; a sibling it does not name is never touched.</summary>
     public VllmModelDeleteSource? DeletingSource { get; init; }
+
+    /// <summary>The operator-added model this record downloads and serves; set exactly when <see cref="Id" /> is a custom id.</summary>
+    public VllmCustomModelDefinition? Custom { get; init; }
+
+    /// <summary>
+    ///     The entry a custom record is served and deleted through, or <see langword="null" /> for a catalog record. One this build
+    ///     cannot serve keeps only its id, repo and revision: enough to list and delete it, never to launch it.
+    /// </summary>
+    internal VllmCatalogEntry? CustomEntryOrNull() =>
+        Custom switch
+        {
+            null => null,
+            { } custom when custom.ValidateRow() is null => custom.ToEntry(),
+            { } custom => new VllmCatalogEntry
+            {
+                Id = custom.Id,
+                DisplayName = custom.Repo,
+                Repo = custom.Repo,
+                Revision = custom.Revision,
+                License = custom.License ?? string.Empty,
+                ApproxDownloadBytes = 0,
+                GpuMemoryGiB = 0,
+                HostRamGiB = 0,
+                MinComputeCapability = new Version(8, 0),
+                MaxModelLen = 0,
+                MaxNumSeqs = 0,
+                ToolParser = VllmToolParser.None,
+                ReasoningParser = VllmReasoningParser.None,
+                Switches = VllmServeSwitches.None,
+                Capabilities = VllmModelCapabilities.None
+            }
+        };
 }
 
 /// <summary>Which directory of a model a delete removes: the one its record owned before it became <c>Deleting</c>.</summary>
@@ -88,7 +120,8 @@ public enum VllmModelDeleteSource
 /// <summary>The <c>vllm-models.json</c> document; both fields must be on disk, so a stub such as <c>{}</c> is not an empty store.</summary>
 public sealed record VllmModelRecordsDocument
 {
-    public const int CurrentSchemaVersion = 1;
+    /// <summary>Always written; schema 1 (catalog records only, no <c>custom</c> member) is still read.</summary>
+    public const int CurrentSchemaVersion = 2;
 
     [JsonRequired]
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
@@ -112,13 +145,19 @@ public enum VllmModelRowState
     Missing = 5,
 
     /// <summary>Recorded at another repo or revision than the catalog now pins: not offered; delete it, then download the new pin.</summary>
-    Superseded = 6
+    Superseded = 6,
+
+    /// <summary>An operator-added model this build cannot serve (<see cref="VllmCustomModelDefinition.ValidateRow" />, the reason in the row's failure): never offered, only deletable.</summary>
+    Invalid = 7
 }
 
-/// <summary>One catalog entry with its record's state on this node.</summary>
+/// <summary>One catalog entry, or one recorded operator-added model, with its record's state on this node.</summary>
 public sealed class VllmModelRow
 {
     public required VllmCatalogEntry Entry { get; init; }
+
+    /// <summary>The operator-added model's definition; <see langword="null" /> for a catalog row.</summary>
+    public VllmCustomModelDefinition? Custom { get; init; }
 
     public required VllmModelRowState State { get; init; }
 
@@ -136,7 +175,7 @@ public sealed class VllmModelRow
     public long? TotalBytes { get; init; }
 }
 
-/// <summary>Every catalog row plus what the startup reconcile found that it will not touch.</summary>
+/// <summary>Every catalog row and every recorded operator-added model, plus what the startup reconcile found that it will not touch.</summary>
 public sealed class VllmModelsStatus
 {
     public required IReadOnlyList<VllmModelRow> Rows { get; init; }

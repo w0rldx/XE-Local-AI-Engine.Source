@@ -12,7 +12,7 @@ namespace XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 /// </remarks>
 public static class GgufPublisherTrust
 {
-    // Reputable GGUF packagers + first-party model orgs, matched case-insensitively against the repo author (the segment before the
+    // Reputable GGUF and safetensors packagers + first-party model orgs, matched case-insensitively against the repo author (the segment before the
     // first '/'). Intentionally a curated, conservative set — this is a quality nudge, not an allowlist gate.
     private static readonly HashSet<string> TrustedAuthors = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -27,7 +27,11 @@ public static class GgufPublisherTrust
         "meta-llama",
         "deepseek-ai",
         "NousResearch",
-        "MaziyarPanahi"
+        "MaziyarPanahi",
+        "RedHatAI",
+        "nvidia",
+        "neuralmagic",
+        "ibm-granite"
     };
 
     /// <summary>

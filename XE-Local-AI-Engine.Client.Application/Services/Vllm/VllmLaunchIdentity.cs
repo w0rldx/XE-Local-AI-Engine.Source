@@ -25,7 +25,7 @@ public static class VllmLaunchIdentity
 
         return Version.TryParse(report.Gpu.ComputeCapability, out var capability) && capability >= entry.MinComputeCapability
             ? null
-            : $"{entry.DisplayName} needs a GPU with compute capability {entry.MinComputeCapability} or newer (Blackwell); this GPU reports {report.Gpu.ComputeCapability}.";
+            : $"{entry.DisplayName} needs compute capability {entry.MinComputeCapability} or newer; this GPU reports {report.Gpu.ComputeCapability}.";
     }
 
     /// <summary>The catalog values as the supervisor's start request: one mapping, so the launch and the verification key describe the same server.</summary>

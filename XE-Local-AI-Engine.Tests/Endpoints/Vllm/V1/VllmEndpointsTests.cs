@@ -1,13 +1,18 @@
 namespace XE_Local_AI_Engine.Tests.Endpoints.Vllm.V1;
 
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TUnit.Core.Interfaces;
+using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.Providers.Vllm;
 using XE_Local_AI_Engine.Tests.Testing;
+using XE_Local_AI_Engine.Tests.Vllm;
+using ManifestFile = Client.Services.Vllm.VllmCustomModelDefinition.ManifestFile;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     The vLLM routes: 401 without a bearer, 403 for a non-operator, and on an unsupported node (two GPUs here) a status
@@ -30,6 +35,10 @@ public sealed class VllmEndpointsTests
     [Arguments("DELETE", "models/qwen3.5-9b-nvfp4")]
     [Arguments("POST", "models/qwen3.5-9b-nvfp4/verify")]
     [Arguments("POST", "server/stop")]
+    [Arguments("GET", "custom/search")]
+    [Arguments("POST", "custom/inspect")]
+    [Arguments("POST", "custom")]
+    [Arguments("PATCH", "models/qwen3.5-9b-nvfp4")]
     public async Task EveryRoute_WhenNoBearerToken_ReturnsUnauthorized(string method, string route)
     {
         using var client = Host.Factory.CreateClient();
@@ -50,6 +59,10 @@ public sealed class VllmEndpointsTests
     [Arguments("DELETE", "models/qwen3.5-9b-nvfp4")]
     [Arguments("POST", "models/qwen3.5-9b-nvfp4/verify")]
     [Arguments("POST", "server/stop")]
+    [Arguments("GET", "custom/search")]
+    [Arguments("POST", "custom/inspect")]
+    [Arguments("POST", "custom")]
+    [Arguments("PATCH", "models/qwen3.5-9b-nvfp4")]
     public async Task EveryRoute_WithANonOperatorToken_ReturnsForbidden(string method, string route)
     {
         using var client = Host.Factory.CreateClient();
@@ -116,7 +129,10 @@ public sealed class VllmEndpointsTests
     [Arguments("POST", "models/not-a-model/download")]
     [Arguments("DELETE", "models/not-a-model")]
     [Arguments("POST", "models/not-a-model/verify")]
-    public async Task ModelRoutes_ForAnIdOutsideTheCatalog_ReturnNotFound(string method, string route)
+    [Arguments("POST", "models/custom-never-added-0123abcd/download")]
+    [Arguments("DELETE", "models/custom-never-added-0123abcd")]
+    [Arguments("POST", "models/custom-never-added-0123abcd/verify")]
+    public async Task ModelRoutes_ForAnIdNoCatalogEntryOrRecordHas_ReturnNotFound(string method, string route)
     {
         using var client = Host.Factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), $"{ApiPrefix}/{route}");
@@ -166,6 +182,86 @@ public sealed class VllmEndpointsTests
         AssertEx.Empty(Host.Harness.Runner.Invocations);
         AssertEx.False(Directory.Exists(Host.Harness.Layout.Root), "A refused mutation creates nothing.");
     }
+
+    /// <summary>Download resolves an added model's id through the store: a downloaded one completes with its row.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task Download_OnAnAddedModelsId_CompletesWithItsRow()
+    {
+        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        var id = await AddedAsync(harness);
+        await using var factory = VllmCustomModelHost.Factory(harness, harness.Store);
+
+        using var response = await VllmCustomModelHost.SendAsync(factory, HttpMethod.Post, $"models/{id}/download");
+
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var row = document.RootElement.GetProperty("models").EnumerateArray().Single(model => model.GetProperty("id").GetString() == id);
+        AssertEx.Equal("Downloaded", row.GetProperty("state").GetString());
+        AssertEx.True(row.GetProperty("isCustom").GetBoolean());
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task Delete_OnAnAddedModelsId_RemovesItsFilesAndDefinition()
+    {
+        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        var id = await AddedAsync(harness);
+        await using var factory = VllmCustomModelHost.Factory(harness, harness.Store);
+
+        using var response = await VllmCustomModelHost.SendAsync(factory, HttpMethod.Delete, $"models/{id}");
+
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        AssertEx.False(document.RootElement.GetProperty("models").EnumerateArray().Any(model => model.GetProperty("id").GetString() == id));
+        AssertEx.Empty(harness.ReadRecords());
+    }
+
+    /// <summary>Verify on an added model this build cannot serve answers the row's own reason, not a 404.</summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task Verify_OnAnInvalidAddedModel_IsAFailedConflict_WithTheRowsReason()
+    {
+        await using var harness = await VllmModelStoreHarness.CreateAsync();
+        var definition = VllmCustomModelTestData.Definition() with
+        {
+            MaxNumSeqs = 0
+        };
+        await File.WriteAllTextAsync(harness.RecordsPath, VllmCustomModelTestData.Document(2, VllmCustomModelTestData.Record(definition, "Downloaded")));
+        var store = await harness.RestartAsync();
+        await using var factory = VllmCustomModelHost.Factory(harness, store);
+
+        using var response = await VllmCustomModelHost.SendAsync(factory, HttpMethod.Post, $"models/{definition.Id}/verify");
+
+        AssertEx.Equal(HttpStatusCode.Conflict, response.StatusCode, await response.Content.ReadAsStringAsync());
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        AssertEx.Equal("failed", document.RootElement.GetProperty("reason").GetString());
+        AssertEx.Equal(AssertEx.NotNull(definition.ValidateRow()), document.RootElement.GetProperty("message").GetString());
+    }
+
+    /// <summary>Adds a model whose manifest is the harness's served files and downloads it to the end; returns its id.</summary>
+    private static async Task<string> AddedAsync(VllmModelStoreHarness harness)
+    {
+        ManifestFile[] manifest = [FileOf(harness, "config.json", "Config"), FileOf(harness, "tokenizer.json", "Tokenizer"), FileOf(harness, "model.safetensors", "Weights")];
+        var definition = VllmCustomModelTestData.Definition() with
+        {
+            Manifest = manifest,
+            ManifestDigest = VllmCustomModelDefinition.ComputeManifestDigest(manifest)
+        };
+        var added = await harness.Store.AddCustomAsync(definition, overrides: null, CancellationToken.None);
+        AssertEx.Equal(VllmActionOutcome.Started, added.Outcome, added.Message);
+        await VllmCustomModelHost.WaitForEndAsync(harness.Store, definition.Id);
+        return definition.Id;
+    }
+
+    private static ManifestFile FileOf(VllmModelStoreHarness harness, string name, string role) =>
+        new()
+        {
+            Name = name,
+            SizeBytes = harness.Payloads[name].Length,
+            Sha256 = Convert.ToHexStringLower(SHA256.HashData(harness.Payloads[name])),
+            Role = role
+        };
 }
 
 /// <summary>A host whose vLLM runtime runs over a temp cache and whose probe reports a two-GPU node.</summary>

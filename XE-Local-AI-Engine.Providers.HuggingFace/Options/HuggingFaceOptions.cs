@@ -30,7 +30,8 @@ public sealed class HuggingFaceOptions
     public int MaxDownloadRetries { get; set; } = 4;
 
     /// <summary>
-    ///     Read-idle timeout (seconds) for the download body-copy loop; a value <c>&lt;= 0</c> disables the idle bound.
+    ///     Read-idle timeout (seconds) for the download body-copy loop, the Hub JSON reads and the inspect file reads; a
+    ///     value <c>&lt;= 0</c> disables the idle bound.
     /// </summary>
     /// <remarks>
     ///     The download uses <c>HttpCompletionOption.ResponseHeadersRead</c>, so the HttpClient timeout covers only the response HEADERS;

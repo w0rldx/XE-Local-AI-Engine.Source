@@ -6,8 +6,8 @@ using XE_Local_AI_Engine.Client.Endpoints.Vllm.V1.Mappers;
 using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 
-/// <summary>Starts (or resumes) the staged download of a catalog model; the returned status shows it <c>Downloading</c>. A downloaded model is left as it is.</summary>
-/// <remarks>404 for an unknown catalog id. Refusals are a typed 409: <c>unsupported</c> (platform, multi-GPU or compute capability), <c>busy</c>, <c>disk</c> and <c>failed</c>.</remarks>
+/// <summary>Starts (or resumes) the staged download of a catalog or added model; the returned status shows it <c>Downloading</c>. A downloaded model is left as it is.</summary>
+/// <remarks>404 for an unknown id. Refusals are a typed 409: <c>unsupported</c> (platform, multi-GPU or compute capability), <c>busy</c>, <c>disk</c> and <c>failed</c>.</remarks>
 public sealed class DownloadVllmModelEndpoint : EndpointWithoutRequest<VllmStatusResponse>
 {
     private readonly VllmLoadTest _loadTest;
@@ -36,7 +36,7 @@ public sealed class DownloadVllmModelEndpoint : EndpointWithoutRequest<VllmStatu
     public override async Task HandleAsync(CancellationToken ct)
     {
         var id = Route<string>("id");
-        if (VllmCatalog.Find(id) is null)
+        if (_models.FindEntry(id) is null)
         {
             await Send.NotFoundAsync(ct);
             return;

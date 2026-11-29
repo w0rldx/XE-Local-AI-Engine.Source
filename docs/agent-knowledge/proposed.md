@@ -32,6 +32,14 @@ Once the operator approves it, move the entry to its topic file and delete it he
 
 **Rule:** Install the vLLM profile with `uv sync --frozen`; never `--locked`. **Prevents:** a refused install: the engine's uv environment sets `UV_NO_CONFIG`, under which uv ignores the profile's `tool.uv.dependency-metadata` table, so a `--locked` re-resolution disagrees with the lock written with it. **Authority:** `VllmRuntimeService` (the sync step), the `tools/vllm/pyproject.toml` header, and `VllmRuntimeServiceTests.Install_SyncsTheShippedLockFrozenVerifiesThenRecordsTheIdentity`.
 
+### A new member in the vLLM records file needs a schema bump
+
+**Rule:** A member added to `vllm-models.json` that an older build must not lose bumps `VllmModelRecordsDocument.CurrentSchemaVersion`, and the reader (`VllmModelRecordsFile.ReadOrNullAsync`) keeps accepting the earlier versions. **Prevents:** an older build erasing the new data: its reader uses `System.Text.Json` web defaults, which drop unknown members, and its next record write rewrites the file without them (custom-model definitions would vanish while their files stay). A bumped version makes the older reader treat the file as unreadable instead, offering and deleting nothing. **Authority:** `VllmModelRecordsFile.ReadOrNullAsync`; `VllmCustomModelRecordsTests.ASchema1File_IsRead_AndTheNextWriteRewritesItAsSchema2`; ADR 0026 §8.
+
+### A vllm or transformers bump in tools/vllm/uv.lock needs the support snapshot regenerated
+
+**Rule:** When `tools/vllm/uv.lock` changes the `vllm` or `transformers` version, regenerate `VllmSupportSnapshot.json` with the installed runtime's interpreter (`scripts/vllm/generate-vllm-support-snapshot.py`, recipe in `tools/vllm/README.md`) in the same change. **Prevents:** a red backend gate on a Dependabot or manual bump, and, if the binding were bypassed, a pre-check that admits architectures or parsers the new runtime dropped or refuses ones it added. **Authority:** `VllmSupportSnapshotTests.TheSnapshot_IsBoundToTheVllmAndTransformersVersionsOfTheLock`; the generator's header (exit 2 on a version mismatch).
+
 ### NVFP4 vLLM models need the FlashInfer autotune off
 
 **Rule:** A catalog entry for an NVFP4 model sets `VllmServeSwitches.DisableFlashInferAutotune`, so the server starts with `--disable-flashinfer-autotune`. **Prevents:** a server that never becomes ready: with the autotune on, NVFP4 models did not reach readiness and the process ignored SIGTERM during the autotune (spike, vLLM 0.34.0, 2026-11-28). **Authority:** `VllmCatalog.Entries`, `VllmServerArgumentBuilder.Build` and `VllmServerArgumentBuilderTests`.

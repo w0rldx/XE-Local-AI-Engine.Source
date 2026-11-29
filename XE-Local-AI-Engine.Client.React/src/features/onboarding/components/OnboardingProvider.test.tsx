@@ -71,6 +71,7 @@ vi.mock("@tanstack/react-query", () => ({
 		getQueriesData: () => conversationsRef.current,
 		getQueryCache: () => ({ subscribe: () => () => undefined }),
 	}),
+	notifyManager: { batchCalls: <T,>(callback: T) => callback },
 }));
 vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 	listLocalModelsOptions: () => ({}),

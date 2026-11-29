@@ -76,7 +76,9 @@ components detected in a particular build.
    terms that publisher attaches to them. Neither LICENSE nor this NOTICE grants
    any right in them. The same applies to the Whisper speech-recognition weights
    (ggml `.bin` files) the transcription runtime downloads on demand from
-   Hugging Face, and to the Silero voice-activity file it downloads beside them.
+   Hugging Face, and to the Silero voice-activity file it downloads beside them,
+   and to the safetensors weights the managed vLLM runtime downloads, whether
+   for a catalog model or for a repository the user adds.
 
 6. Weak-copyleft shipped component — UTF.Unknown (MPL-1.1)
 

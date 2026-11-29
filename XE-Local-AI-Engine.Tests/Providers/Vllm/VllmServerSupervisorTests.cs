@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Vllm;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
+using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 using OS = TUnit.Core.Enums.OS;
 
@@ -97,6 +98,18 @@ public sealed class VllmServerSupervisorTests
         AssertEx.Contains(failure.StderrTail, "CUDA out of memory");
         AssertEx.True(failure.Verified);
         AssertEx.Empty(harness.ReceiptFiles);
+    }
+
+    /// <summary>vLLM's refusal when the context needs more KV cache than the GPU has left is a memory failure, not a generic exit.</summary>
+    [Test]
+    public void AKvCacheSizeRefusalTail_ClassifiesAsGpuMemory_AndAnUnrelatedTailDoesNot()
+    {
+        const string KvCacheTail = "ValueError: To serve at least one request with the models's max seq len (262144), (8.00 GiB KV cache is needed, "
+                                   + "which is larger than the available KV cache memory (3.21 GiB). Try increasing `gpu_memory_utilization` or "
+                                   + "decreasing `max_model_len` when initializing the engine.";
+
+        AssertEx.True(VllmServerSupervisor.IsOutOfGpuMemory(KvCacheTail));
+        AssertEx.False(VllmServerSupervisor.IsOutOfGpuMemory("ValueError: Model architectures ['FooForCausalLM'] are not supported for now."));
     }
 
     [Test]

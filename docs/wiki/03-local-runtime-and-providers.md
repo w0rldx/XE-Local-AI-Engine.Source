@@ -363,6 +363,8 @@ See [the reference page](reference/03-satellite-and-cloud-providers.md#the-model
 
 `Providers.Vllm` and `Client.Application/Services/Vllm/` run an opt-in vLLM server for safetensors models llama.cpp cannot run, on Linux x64 with exactly one NVIDIA GPU; any other node reports it unsupported ([ADR 0025](../adr/0025-managed-vllm-runtime.md)). On the Node Settings card the operator installs the locked `tools/vllm` environment, downloads a catalog model and verifies it with a load test on this node. Only a verified model is projected into the external provider as `ext:xe-vllm/<id>`, never stored. The server's API listens on a Unix socket in a verified 0700 directory, with no port and no key; its engine core also holds torch gloo listeners, pinned to `127.0.0.1` by `GLOO_SOCKET_IFNAME=lo` (ADR 0025 §7); a turn leases it from before generation to turn end, and it shares the GPU as a device tenant (table above).
 
+The card also adds a public Hugging Face safetensors repo by search or pasted id ([ADR 0026](../adr/0026-operator-added-vllm-models.md)): a pre-check that reads no weight byte, then Add once the operator confirms the exact download size, plus a second confirmation for an unverified publisher. An added model downloads, verifies and deletes like a catalog one and is offered only after its load test passes.
+
 See [the reference page](reference/03-satellite-and-cloud-providers.md#managed-vllm-runtime) for the rest of this section.
 
 ---

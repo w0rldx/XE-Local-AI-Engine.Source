@@ -27,12 +27,34 @@ internal static class VllmModelArtifacts
             : null;
     }
 
+    /// <summary>The download manifest of an operator-added model: exactly its confirmed files, each sized and hashed.</summary>
+    /// <remarks>Requires <see cref="VllmCustomModelDefinition.ValidateRow" /> to pass (every role a member name).</remarks>
+    public static BaseCheckpointManifest ManifestOf(VllmCustomModelDefinition definition) =>
+        new()
+        {
+            RepoId = definition.Repo,
+            Revision = definition.Revision,
+            Files =
+            [
+                .. definition.Manifest.Select(static file => new BaseCheckpointFile
+                {
+                    Role = Enum.Parse<BaseCheckpointFileRole>(file.Role),
+                    FileName = file.Name,
+                    SizeBytes = file.SizeBytes,
+                    Sha256 = file.Sha256
+                })
+            ],
+            TotalBytes = definition.Manifest.Sum(static file => file.SizeBytes),
+            License = definition.License,
+            IsGated = false
+        };
+
     /// <summary>
     ///     Hashes every staged file once against the manifest. This is what catches a same-size corrupt file that the
-    ///     length-only reuse kept: it is deleted, so the next download refetches it.
+    ///     length-only reuse kept: with <paramref name="removeMismatch" /> it is deleted, so the next download refetches it.
     /// </summary>
     /// <exception cref="VllmModelRefusedException">A file does not match its published SHA-256.</exception>
-    public static async Task<List<VllmModelFileRecord>> HashStagedFilesAsync(string directory, BaseCheckpointManifest manifest, CancellationToken ct)
+    public static async Task<List<VllmModelFileRecord>> HashStagedFilesAsync(string directory, BaseCheckpointManifest manifest, bool removeMismatch, CancellationToken ct)
     {
         var records = new List<VllmModelFileRecord>(manifest.Files.Count);
         foreach (var file in manifest.Files)
@@ -41,6 +63,11 @@ internal static class VllmModelArtifacts
             var sha256 = await HashFileAsync(path, ct);
             if (!string.IsNullOrWhiteSpace(file.Sha256) && !string.Equals(sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))
             {
+                if (!removeMismatch)
+                {
+                    throw new VllmModelRefusedException($"{file.FileName} does not match its published SHA-256.");
+                }
+
                 File.Delete(path);
                 throw new VllmModelRefusedException($"{file.FileName} did not match its published SHA-256 and was removed. Download again to refetch it.");
             }

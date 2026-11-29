@@ -2,15 +2,21 @@ namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 
-/// <summary>The vLLM tool-call parsers a catalog entry may name; <see cref="VllmCatalog.ToolParserName" /> maps each to its server value.</summary>
+/// <summary>The vLLM tool-call parsers an entry may name; <see cref="VllmCatalog.ToolParserName" /> maps each to its server value.</summary>
 public enum VllmToolParser
 {
     None = 0,
     Qwen3Coder = 1,
-    Gemma4 = 2
+    Gemma4 = 2,
+
+    /// <summary>The <c>&lt;tool_call&gt;</c> JSON format of the Qwen2 and Qwen3 families.</summary>
+    Hermes = 3,
+
+    /// <summary>The JSON tool calls of the Llama 3 chat format.</summary>
+    Llama3Json = 4
 }
 
-/// <summary>The vLLM reasoning parsers a catalog entry may name; <see cref="VllmCatalog.ReasoningParserName" /> maps each to its server value.</summary>
+/// <summary>The vLLM reasoning parsers an entry may name; <see cref="VllmCatalog.ReasoningParserName" /> maps each to its server value.</summary>
 public enum VllmReasoningParser
 {
     None = 0,

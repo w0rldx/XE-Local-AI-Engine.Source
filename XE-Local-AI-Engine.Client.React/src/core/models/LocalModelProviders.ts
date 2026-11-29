@@ -10,5 +10,11 @@
  */
 export const EXTERNAL_PROVIDER = "external";
 
+/**
+ * The reserved external connection the node registers for its own managed vLLM server (backend
+ * `ExternalProviderConfigProjection.ManagedConnectionId`). It travels as an external provider but runs on this node.
+ */
+export const MANAGED_VLLM_CONNECTION_ID = "xe-vllm";
+
 /** The node's own llama-server runtime serving installed GGUF models (backend `LocalModelProviders.LlamaCpp`). */
 export const LLAMACPP_PROVIDER = "llamacpp";

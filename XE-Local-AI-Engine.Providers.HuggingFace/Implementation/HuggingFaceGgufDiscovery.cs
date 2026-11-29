@@ -84,13 +84,19 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
     /// </remarks>
     public Task<GgufRepoDetail> InspectRepoAsync(string repoId, CancellationToken ct)
     {
-        return InspectCoreAsync(repoId, includeHeaderMetadata: true, ct);
+        return InspectCoreAsync(repoId, revision: null, includeHeaderMetadata: true, ct);
     }
 
     /// <inheritdoc />
     public Task<GgufRepoDetail> ListRepoFilesAsync(string repoId, CancellationToken ct)
     {
-        return InspectCoreAsync(repoId, includeHeaderMetadata: false, ct);
+        return ListRepoFilesAsync(repoId, revision: null, ct);
+    }
+
+    /// <inheritdoc />
+    public Task<GgufRepoDetail> ListRepoFilesAsync(string repoId, string? revision, CancellationToken ct)
+    {
+        return InspectCoreAsync(repoId, revision, includeHeaderMetadata: false, ct);
     }
 
     /// <summary>
@@ -102,11 +108,11 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
     ///     headers ARE requested they are fetched with bounded concurrency (<see cref="ReadHeadersAsync" />) rather than one at a time —
     ///     a repo can ship 10-25 quant variants, and the header reads are independent per-file range requests with no ordering dependency.
     /// </remarks>
-    private async Task<GgufRepoDetail> InspectCoreAsync(string repoId, bool includeHeaderMetadata, CancellationToken ct)
+    private async Task<GgufRepoDetail> InspectCoreAsync(string repoId, string? revision, bool includeHeaderMetadata, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
 
-        var detail = await _hubClient.GetRepoAsync(repoId, ct).ConfigureAwait(false);
+        var detail = await _hubClient.GetRepoAsync(repoId, revision, ct).ConfigureAwait(false);
         if (detail is null)
         {
             return new GgufRepoDetail
@@ -186,11 +192,17 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
     }
 
     /// <inheritdoc />
-    public async Task<GgufProjectorFile?> FindProjectorAsync(string repoId, CancellationToken ct)
+    public Task<GgufProjectorFile?> FindProjectorAsync(string repoId, CancellationToken ct)
+    {
+        return FindProjectorAsync(repoId, revision: null, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<GgufProjectorFile?> FindProjectorAsync(string repoId, string? revision, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
 
-        var detail = await _hubClient.GetRepoAsync(repoId, ct).ConfigureAwait(false);
+        var detail = await _hubClient.GetRepoAsync(repoId, revision, ct).ConfigureAwait(false);
         if (detail is null)
         {
             return null;
@@ -377,7 +389,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
     /// <remarks>
     ///     A split group is dropped entirely when a merged single-file variant of the same quant is also present (dedupe by quant, prefer
     ///     the non-sharded file). Applied once, right after usability filtering, so every consumer of <see cref="GgufRepoFile" /> —
-    ///     <see cref="ListRepoFilesAsync" />, <see cref="InspectRepoAsync" />, and through them the advisor and the model catalog — sees
+    ///     <see cref="ListRepoFilesAsync(string, CancellationToken)" />, <see cref="InspectRepoAsync" />, and through them the advisor and the model catalog — sees
     ///     one candidate per logical model+quant, never a bare, unloadable split fragment.
     /// </remarks>
     private static List<UsableFile> GroupShards(List<UsableFile> usable)
@@ -437,6 +449,21 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
         }
 
         return result;
+    }
+
+    /// <summary>Refuses a split-GGUF candidate before any byte moves.</summary>
+    /// <remarks>
+    ///     <see cref="GroupShards" /> lists a split-only quant as its first split with the summed size, so search and fit see the
+    ///     whole model; an install fetches and registers exactly one file, and the first split alone is not the model.
+    /// </remarks>
+    /// <exception cref="HuggingFaceDownloadException">The file is one split of a multi-file GGUF.</exception>
+    internal static void EnsureSingleFile(string fileName)
+    {
+        if (ShardSuffixRegex().IsMatch(fileName))
+        {
+            throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.NotFound,
+                "This quantization is published only as a split GGUF (several files), which this node cannot install. Choose another quantization.");
+        }
     }
 
     private static bool IsUsableGgufFile(string fileName)

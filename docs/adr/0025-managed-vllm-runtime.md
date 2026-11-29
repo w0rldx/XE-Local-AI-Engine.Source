@@ -20,6 +20,9 @@
   clamped to half the declared context window, default sampling), applied in one seam, `ExternalRequestOptions`. They
   serve plain external connections and managed models alike; a managed model takes its values from the catalog and its
   load test, never from the operator store.
+- **Amended:** 2026-11-28 (Proposed, with [ADR 0026](0026-operator-added-vllm-models.md)) — §3, §4, Consequences
+  and Non-goals: operator-added Hugging Face safetensors models beside the catalog, and a compute capability 8.0
+  runtime floor. See [the amendment](#amendment-2026-11-28-operator-added-models-adr-0026).
 
 ## Context
 
@@ -76,8 +79,8 @@ reconciler from the vLLM model records at read time. It is never written to the 
   managed models' map rows and allow-list entries.
 - The reconciler never removes an `ext:xe-vllm/<catalog-id>` id, offered or not: a model is unoffered for transient
   reasons too (unreadable records, files missing from an offline models directory, a failed GPU probe, an unverified
-  key), and a removed default could not be rebuilt. The kept ids are the catalog's
-  (`IManagedExternalRegistrations.OwnedWireIds`); an `xe-vllm` id outside it, such as a model of a deleted legacy
+  key), and a removed default could not be rebuilt. The kept ids are the ones the runtime owns
+  (`IManagedExternalRegistrations.OwnsWireId`); an `xe-vllm` id outside them, such as a model of a deleted legacy
   `xe-vllm` connection, is reconciled as any operator id. The registry builds its snapshot from the typed store read: it
   projects managed models only after `Loaded` or `Missing`, so an unreadable or newer-schema store, which cannot say
   whether a stored connection holds `xe-vllm`, binds no managed model and is not cached. The store opens its file
@@ -497,3 +500,37 @@ free-form flags; LoRA; a remote catalog; an idle-time node setting; restart loop
   start window, as whisper does, and no existing supervisor is refactored.
 - **ADR 0016.** Amended (2026-11-28) to allow a second torch stack as a separate feature environment. §6 holds: no agent
   tool installs packages or names the `vllm` profile.
+- **ADR 0026.** Adds operator-added models and amends this record as below.
+
+## Amendment 2026-11-28: operator-added models (ADR 0026)
+
+**Status:** Proposed, with [ADR 0026](0026-operator-added-vllm-models.md).
+
+The operator decided to let the node serve Hugging Face safetensors repos beyond the catalog, on any GPU vLLM runs
+them on. ADR 0026 records how; this amendment changes the parts of this record that excluded it.
+
+- **§3 Prerequisites.** `VllmRuntimePrerequisiteProbe` also reads the GPU's compute capability and refuses one below
+  8.0 (`MinimumComputeCapability`): bf16 needs Ampere, and no model the runtime serves runs below it, so an install
+  that could never serve is refused up front. A capability that is not `major.minor` is a failed query, not
+  `Unsupported`. A model's own minimum stays per entry; `VllmLaunchIdentity.UnsupportedReason` names it generically
+  ("needs compute capability X.Y or newer; this GPU reports A.B"), no longer as Blackwell.
+- **§4 Catalog.** The static catalog stays, unchanged, at 12.0. Beside it the store serves operator-added models whose
+  definitions live on their records (`VllmModelRecord.Custom`); every place that enumerated the catalog enumerates
+  catalog and added models together. The records file is schema 2 (always written; schema 1 still read), with
+  structural rules whose violation makes the whole file unreadable and a per-row `Invalid` state (ADR 0026 §8).
+- **§4 Download.** For every model, catalog entries included, the non-weight files are downloaded and hash-checked
+  before any weight request, every file is held to its declared size before each write, and the free-disk check
+  includes the downloader's margin. A `Downloading` record whose published tree carries its owner marker (a crash
+  after publish) is kept, and its next download hashes that tree against the manifest and records it without a
+  transfer.
+- **§1 and §4 ownership.** `IManagedExternalRegistrations.OwnsWireId(string)` replaces the catalog id set: a catalog
+  id or an exact custom-id pattern match (ADR 0026 §8), recorded or not.
+- **§4 rejected alternative "Operator-entered repositories"** is withdrawn. Its trust and compatibility story is ADR
+  0026: a pre-download check against a committed support snapshot, an explicit quantization table, a calibrated
+  estimate, family parsers and the same per-node load test.
+- **Non-goals** no longer list operator-entered models.
+- **Consequences, "The catalog is the product's coverage"**, now reads: the catalog is the reviewed, pre-measured set
+  (two Blackwell-only entries), and operator-added models extend coverage to what passes ADR 0026's check on this
+  node's GPU, Ampere or newer.
+
+§2, §5, §6 and §7 are unchanged; ADR 0026 adds its own untrusted-content residual to §7's posture.

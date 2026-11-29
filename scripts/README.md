@@ -55,3 +55,4 @@ Stopping a dev host safely: [README-dev-stop.md](README-dev-stop.md).
 - [`performance/`](performance/) — Holds `capture_inference_evidence.py`, `capture_windows_vram.ps1`, `inference_evidence/`, `run_scheduling_grid.py`, `tests/`.
 - [`release/`](release/) — Holds `dev-build-identity.py`, `verify-release-authority.py`, `verify-release-envelope.py`.
 - [`tests/`](tests/) — Holds `aspire-version-tuple.test.py`, `assembly-guard.test.sh`, `build-lock.test.sh`, `coverage-merge.test.sh`, `dependabot-groups.test.py`, `dev-aspire-helpers.test.sh` and more.
+- [`vllm/`](vllm/) — Holds `generate-vllm-support-snapshot.py`.

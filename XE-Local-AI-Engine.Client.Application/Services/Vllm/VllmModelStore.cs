@@ -11,8 +11,8 @@ using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using static VllmActionRefusal;
 
 /// <summary>
-///     The managed vLLM models on this node (ADR 0025 §4): staged, hashed downloads of the catalog entries, their records
-///     in <c>vllm-models.json</c>, and the projection of every verified model as an external registration.
+///     The managed vLLM models on this node (ADR 0025 §4): staged, hashed downloads of the catalog entries and the operator-added
+///     models, their records in <c>vllm-models.json</c>, and the projection of every verified model as an external registration.
 /// </summary>
 /// <remarks>
 ///     A download stages under <c>.partial/</c>, hashes every file, renames, then writes the record: a crash before the
@@ -42,13 +42,16 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         "The directory may belong to another node that shares this models directory: use Delete on that node, or give this node its own models "
         + "directory. Delete it by hand only if no other node uses it.";
 
-    private const string FilesMissing =
+    internal const string FilesMissing =
         "The model's files are missing, so it is not offered; its record and verification were kept. Reconnect or restore the models directory, or delete the model.";
 
     private const string SupersededOnDisk = "An older revision of this model is on disk. Delete it first, then download the new revision.";
 
+    private const string ForeignTree = $"The model's directory is not this node's, so the engine does not use or delete it. {ForeignDirectoryRemedy}";
+
     private readonly IReadOnlyList<VllmCatalogEntry> _catalog;
     private readonly IBaseCheckpointStore _checkpoints;
+    private readonly long _diskMarginBytes;
     private readonly VllmModelRecordsFile _file;
     private readonly IFreeSpaceProbe _freeSpace;
     private readonly ConcurrentDictionary<string, InFlightDownload> _inFlight = new(StringComparer.Ordinal);
@@ -66,7 +69,12 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     private readonly IVllmServerSupervisor _supervisor;
     private readonly TimeProvider _time;
 
+    // The catalog, then one entry per custom record: what every lookup, projection and scan enumerates (SetRecords).
+    private IReadOnlyList<VllmCatalogEntry> _entries;
     private VllmGpu? _gpu;
+
+    // Custom records this build cannot serve, with the reason: listed and deletable, never offered or launched.
+    private IReadOnlyDictionary<string, string> _invalid = new Dictionary<string, string>(StringComparer.Ordinal);
     private bool _loaded;
 
     // Downloaded records with a recorded file absent: kept and shown missing, never offered or started (RescanMissingAsync).
@@ -116,6 +124,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(logger);
         _catalog = catalog;
+        _entries = catalog;
         _checkpoints = checkpoints;
         _runtime = runtime;
         _probe = probe;
@@ -125,6 +134,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         _logger = logger;
         _stopper = stopper;
         _scopes = scopes;
+        _diskMarginBytes = huggingFace.DiskMarginBytes;
         _layout = new VllmModelLayout(huggingFace.ModelsDirectory);
         _modelLocks = new VllmModelLocks(_layout);
         _file = new VllmModelRecordsFile(Path.Combine(dataDirectory.Root, RecordsFileName));
@@ -143,7 +153,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         get
         {
             var descriptors = new List<ExternalProviderModelDescriptor>();
-            foreach (var entry in _catalog)
+            foreach (var entry in AllEntries())
             {
                 if (MatchingVerification(entry) is { } verification)
                 {
@@ -156,7 +166,9 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     }
 
     /// <inheritdoc />
-    public IReadOnlySet<string> OwnedWireIds => _catalog.Select(static entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+    /// <remarks>A catalog id or exactly the custom id pattern, recorded or not: a custom model's routing outlives an unreadable records file.</remarks>
+    public bool OwnsWireId(string wireId) =>
+        _catalog.Any(entry => string.Equals(entry.Id, wireId, StringComparison.Ordinal)) || VllmCustomModelDefinition.IsCustomId(wireId);
 
     /// <summary>The vLLM models root, <c>&lt;models&gt;/vllm</c>.</summary>
     public string Root => _layout.Root;
@@ -200,8 +212,8 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
     /// <summary>Loads the records and settles what a crash left behind; directories no record owns are reported, never removed.</summary>
     /// <remarks>
-    ///     A <c>Deleting</c> record finishes its delete; a <c>Downloading</c> one is dropped only when, at its recorded pin and without
-    ///     its own marked staging, a published tree or a staging it did not mark proves a crash or another owner. A downloaded record is never dropped: an absent directory
+    ///     A <c>Deleting</c> record finishes its delete; a catalog <c>Downloading</c> one is dropped only when, at its recorded pin and with
+    ///     neither its own marked staging nor published tree, another tree proves another owner (a custom one keeps its definition). A downloaded record is never dropped: an absent directory
     ///     may be an unmounted volume, so it stays missing (<see cref="RescanMissingAsync" />). An unlistable models directory keeps
     ///     every record and offers nothing. Probes the GPU when a verified model exists.
     /// </remarks>
@@ -263,7 +275,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         {
             // Errored until the recovery below finishes, so a pass that fails part way never reads as healthy. Actions and the status
             // wait the pass out under the gate; the synchronous projection offers nothing meanwhile, which the reconciler never prunes.
-            _records = loaded ?? new Dictionary<string, VllmModelRecord>(StringComparer.Ordinal);
+            SetRecords(loaded ?? new Dictionary<string, VllmModelRecord>(StringComparer.Ordinal));
             _recordsError = loaded is null ? RecordsUnreadable : ModelsUnreadable;
             _loaded = true;
         }
@@ -322,39 +334,48 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
             }
             else if (record.State == VllmModelState.Downloading && (VllmModelLayout.RecordedPin(entry, record) ?? entry) is var pin
                                                                 && !await VllmModelLayout.IsMarkedByAsync(_layout.PartialDirectory(pin), record, ct)
+                                                                && !await VllmModelLayout.IsMarkedByAsync(_layout.ModelDirectory(pin), record, ct)
                                                                 && (Directory.Exists(_layout.ModelDirectory(pin)) || Directory.Exists(_layout.PartialDirectory(pin))))
             {
-                // At the recorded pin, whatever a catalog upgrade put at the current one; its own marked staging keeps the record. A
-                // published tree or an unmarked staging drops it, the directory reported, never touched; with neither it may be offline.
-                await WriteRecordAsync(entry.Id, null, ct);
+                // At the recorded pin; its own marked staging or published tree (a crash before the Downloaded write) keeps the record. Another
+                // tree, reported and never touched, drops a catalog record; a custom one keeps its definition. With neither it may be offline.
+                await WriteRecordAsync(entry.Id, record.Custom is null
+                    ? null
+                    : record with
+                    {
+                        LastFailure = ForeignTree
+                    }, ct);
             }
         }
 
-        return _layout.ScanUnrecorded(_catalog, RecordsSnapshot());
+        return await ScanUnrecordedAsync(ct);
     }
 
-    /// <summary>Every catalog row with its state, verification and download progress.</summary>
+    /// <summary>Every catalog row and every recorded custom model, with its state, verification and download progress.</summary>
     public VllmModelsStatus GetStatus()
     {
-        var rows = _catalog.Select(entry =>
-                           {
-                               var record = RecordOf(entry.Id);
-                               var inFlight = _inFlight.GetValueOrDefault(entry.Id);
-                               var verification = MatchingVerification(entry);
-                               var state = IsMissing(entry.Id) ? VllmModelRowState.Missing : RowState(record, inFlight);
-                               return new VllmModelRow
+        var rows = AllEntries().Select(entry =>
                                {
-                                   Entry = entry,
-                                   State = record is not null && VllmModelLayout.IsSuperseded(entry, record) ? VllmModelRowState.Superseded : state,
-                                   Verified = verification is not null,
-                                   BudgetSupported = verification?.BudgetSupported ?? false,
-                                   VerifiedAtUtc = record?.Verification?.PassedUtc,
-                                   LastFailure = record?.LastFailure,
-                                   DownloadedBytes = inFlight?.CompletedBytes,
-                                   TotalBytes = inFlight?.TotalBytes
-                               };
-                           })
-                           .ToArray();
+                                   var record = RecordOf(entry.Id);
+                                   var inFlight = _inFlight.GetValueOrDefault(entry.Id);
+                                   var verification = MatchingVerification(entry);
+                                   var invalid = InvalidReasonOrNull(entry.Id);
+                                   var state = IsMissing(entry.Id) ? VllmModelRowState.Missing : RowState(record, inFlight);
+                                   state = invalid is not null && state != VllmModelRowState.Deleting ? VllmModelRowState.Invalid : state;
+                                   return new VllmModelRow
+                                   {
+                                       Entry = entry,
+                                       Custom = record?.Custom,
+                                       State = record is not null && VllmModelLayout.IsSuperseded(entry, record) ? VllmModelRowState.Superseded : state,
+                                       Verified = verification is not null,
+                                       BudgetSupported = verification?.BudgetSupported ?? false,
+                                       VerifiedAtUtc = record?.Verification?.PassedUtc,
+                                       LastFailure = invalid ?? record?.LastFailure,
+                                       DownloadedBytes = inFlight?.CompletedBytes,
+                                       TotalBytes = inFlight?.TotalBytes
+                                   };
+                               })
+                               .ToArray();
         lock (_state)
         {
             return new VllmModelsStatus
@@ -448,17 +469,18 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
                 + "If this node wrote them and a restore left the marker out, restore it. Then delete the model here again.");
         }
 
-        if (_stopper is not null && !await _stopper.TryStopServingAsync(entry.Id, ct))
+        if (_stopper is not null && !await _stopper.TryStopServingAsync(entry.Id, IVllmModelServingStopper.DeleteReason, ct))
         {
             return Refused(VllmActionOutcome.Busy, "The model is serving a turn. Wait for it to finish, then delete again.");
         }
 
+        // A Downloading record whose own tree is published (a crash before the Downloaded write) owns that tree, not a staging.
+        var staged = record.State == VllmModelState.Downloading && !await VllmModelLayout.IsMarkedByAsync(_layout.ModelDirectory(pin), record, ct);
         var deleting = record with
         {
             State = VllmModelState.Deleting,
             DeletingDirectoryName = record.DeletingDirectoryName ?? VllmModelLayout.NewDeletingName(),
-            DeletingSource = record.DeletingSource
-                             ?? (record.State == VllmModelState.Downloading ? VllmModelDeleteSource.Staging : VllmModelDeleteSource.Published)
+            DeletingSource = record.DeletingSource ?? (staged ? VllmModelDeleteSource.Staging : VllmModelDeleteSource.Published)
         };
         await WriteRecordAsync(entry.Id, deleting, ct);
 
@@ -488,11 +510,12 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
     /// <summary>
     ///     Why the bound GPU cannot hold <paramref name="modelId" />'s memory share, after a fresh GPU probe;
-    ///     <see langword="null" /> when it fits, when no GPU is bound, or for a non-catalog id.
+    ///     <see langword="null" /> when it fits, when no GPU is bound, for an unknown id, or for an invalid row (it has no share to fit).
     /// </summary>
     public async Task<string?> FitRefusalAsync(string modelId, CancellationToken ct)
     {
-        if (FindEntry(modelId) is not { } entry || (await RefreshGpuAsync(ct)).Gpu is not { } gpu || VllmLaunchIdentity.FitsGpu(entry, gpu))
+        if (FindEntry(modelId) is not { } entry || (await RefreshGpuAsync(ct)).Gpu is not { } gpu || InvalidReasonOrNull(entry.Id) is not null
+            || VllmLaunchIdentity.FitsGpu(entry, gpu))
         {
             return null;
         }
@@ -591,15 +614,18 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         var entry = FindEntry(modelId) ?? throw new InvalidOperationException("Not a vLLM catalog model.");
         var report = await RefreshGpuAsync(ct);
 
-        // Retried like a busy GPU: absent files may be an offline volume, so a verify keeps its earlier pass. The missing set also
-        // holds superseded records, which say so.
-        if (IsMissing(entry.Id))
+        // Retried like a busy GPU: absent files may be an offline volume, so a verify keeps its earlier pass.
+        if (MissingReasonOrNull(entry.Id) is { } missing)
         {
-            var superseded = RecordOf(entry.Id) is { } record && VllmModelLayout.IsSuperseded(entry, record);
-            throw new VllmServerStartException(superseded ? SupersededOnDisk : FilesMissing)
+            throw new VllmServerStartException(missing)
             {
                 Failure = VllmServerStartFailure.Busy
             };
+        }
+
+        if (InvalidReasonOrNull(entry.Id) is { } invalid)
+        {
+            throw new InvalidOperationException(invalid);
         }
 
         if (VllmLaunchIdentity.UnsupportedReason(entry, report) is { } unsupported)
@@ -646,7 +672,6 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
             VllmModelState.Downloaded => VllmModelRowState.Downloaded,
             _ => VllmModelRowState.Deleting
         };
-
 
     /// <summary>Forgets the <c>Deleting</c> model, deletes its files, and drops the record once both finished; otherwise says why the record stays.</summary>
     /// <remarks>
@@ -705,7 +730,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
             await _file.WriteAsync(next, ct);
             lock (_state)
             {
-                _records = next;
+                SetRecords(next);
             }
         }
         finally
@@ -745,7 +770,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         {
             try
             {
-                unrecorded = _layout.ScanUnrecorded(_catalog, RecordsSnapshot());
+                unrecorded = await ScanUnrecordedAsync(ct);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -781,6 +806,26 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         }
     }
 
+    /// <summary>Why a downloaded model is not served from disk now: its files are absent, or its record is a superseded revision; else <see langword="null" />.</summary>
+    internal string? MissingReasonOrNull(string modelId)
+    {
+        if (!IsMissing(modelId))
+        {
+            return null;
+        }
+
+        return FindEntry(modelId) is { } entry && RecordOf(modelId) is { } record && VllmModelLayout.IsSuperseded(entry, record) ? SupersededOnDisk : FilesMissing;
+    }
+
+    /// <summary>Why this build cannot serve the custom model <paramref name="modelId" /> (its row is invalid), or <see langword="null" />.</summary>
+    internal string? InvalidReasonOrNull(string modelId)
+    {
+        lock (_state)
+        {
+            return _invalid.GetValueOrDefault(modelId);
+        }
+    }
+
     /// <summary>The stored verification when it matches the key computed now, else <see langword="null" />.</summary>
     private VllmModelVerificationRecord? MatchingVerification(VllmCatalogEntry entry)
     {
@@ -797,7 +842,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         lock (_state)
         {
             gpu = _gpu;
-            usable = _loaded && _recordsError is null && !_missing.Contains(entry.Id);
+            usable = _loaded && _recordsError is null && !_missing.Contains(entry.Id) && !_invalid.ContainsKey(entry.Id);
         }
 
         if (!usable || gpu is null || record.State != VllmModelState.Downloaded || record.ArtifactDigest is null)
@@ -911,9 +956,26 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     private void OnRuntimeStateChanged(object? sender, EventArgs e) =>
         _ = RefreshManagedAsync(CancellationToken.None);
 
-    /// <summary>The catalog entry with <paramref name="modelId" /> (ordinal), or <see langword="null" />.</summary>
+    /// <summary>The catalog or custom entry with <paramref name="modelId" /> (ordinal), or <see langword="null" />.</summary>
     public VllmCatalogEntry? FindEntry(string? modelId) =>
-        _catalog.FirstOrDefault(entry => string.Equals(entry.Id, modelId, StringComparison.Ordinal));
+        AllEntries().FirstOrDefault(entry => string.Equals(entry.Id, modelId, StringComparison.Ordinal));
+
+    /// <summary>The catalog, then the entry of every custom record (<see cref="VllmModelRecord.CustomEntryOrNull" />).</summary>
+    private IReadOnlyList<VllmCatalogEntry> AllEntries()
+    {
+        lock (_state)
+        {
+            return _entries;
+        }
+    }
+
+    // The caller holds _state: the entries and invalid reasons always describe the records beside them.
+    private void SetRecords(IReadOnlyDictionary<string, VllmModelRecord> records)
+    {
+        _records = records;
+        _entries = [.. _catalog, .. records.Values.OrderBy(static record => record.Id, StringComparer.Ordinal).Select(static record => record.CustomEntryOrNull()).OfType<VllmCatalogEntry>()];
+        _invalid = InvalidRowsOf(records);
+    }
 
     private VllmModelRecord? RecordOf(string modelId)
     {

@@ -66,6 +66,7 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
     };
 
     private readonly List<VllmModelStore> _stores = [];
+    private readonly long _diskMarginBytes;
     private readonly IFreeSpaceProbe _freeSpace;
     private readonly HttpClient _fileHttp;
     private readonly GgufStoreTestInfrastructure.ScriptedHandler _files;
@@ -77,10 +78,11 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
     private readonly IVllmModelServingStopper? _stopper;
     private int _hubCalls;
 
-    private VllmModelStoreHarness(Dictionary<string, byte[]> payloads, IFreeSpaceProbe freeSpace, IVllmModelServingStopper? stopper)
+    private VllmModelStoreHarness(Dictionary<string, byte[]> payloads, IFreeSpaceProbe freeSpace, IVllmModelServingStopper? stopper, long diskMarginBytes)
     {
         Payloads = payloads;
         _freeSpace = freeSpace;
+        _diskMarginBytes = diskMarginBytes;
         _stopper = stopper;
         ModelsDirectory = Path.Combine(_scratch.Path, "models");
         DataDirectory = Directory.CreateDirectory(Path.Combine(_scratch.Path, "data")).FullName;
@@ -146,6 +148,9 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
 
     public TaskCompletionSource ForgetEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>Files the Hub lists without an LFS SHA-256, as it lists a small non-LFS file such as a chat template.</summary>
+    public HashSet<string> Unhashed { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The store the last <see cref="RestartAsync" /> created, available while its reconcile still runs.</summary>
     public VllmModelStore LatestStore => _stores[^1];
 
@@ -158,6 +163,9 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
 
     /// <summary>Hub requests that arrived, gated or not.</summary>
     public int HubCalls => Volatile.Read(ref _hubCalls);
+
+    /// <summary>When set, every file request waits for it after it is recorded: a started download then holds its model lock until it is set.</summary>
+    public ManualResetEventSlim? FileGate { get; set; }
 
     public VllmRuntimeHarness Runtime { get; }
 
@@ -183,7 +191,8 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
     public static async Task<VllmModelStoreHarness> CreateAsync(string config = """{"model_type":"tiny"}""",
         IReadOnlyDictionary<string, byte[]>? extraFiles = null,
         long freeBytes = long.MaxValue,
-        IVllmModelServingStopper? stopper = null)
+        IVllmModelServingStopper? stopper = null,
+        long diskMarginBytes = 0)
     {
         var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
@@ -199,7 +208,7 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
             payloads[extra.Key] = extra.Value;
         }
 
-        var harness = new VllmModelStoreHarness(payloads, GgufStoreTestInfrastructure.FixedSpace(freeBytes), stopper);
+        var harness = new VllmModelStoreHarness(payloads, GgufStoreTestInfrastructure.FixedSpace(freeBytes), stopper, diskMarginBytes);
         _ = await harness.Runtime.InstallToCompletionAsync();
         harness.Store = await harness.RestartAsync();
         return harness;
@@ -218,7 +227,7 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
         var options = new HuggingFaceOptions
         {
             ModelsDirectory = ModelsDirectory,
-            DiskMarginBytes = 0
+            DiskMarginBytes = _diskMarginBytes
         };
         var data = Substitute.For<INodeDataDirectory>();
         data.Root.Returns(dataDirectory ?? DataDirectory);
@@ -319,8 +328,9 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        var siblings = Payloads.Select(static entry =>
-            "{\"rfilename\":\"" + entry.Key + "\",\"size\":" + entry.Value.Length + ",\"lfs\":{\"size\":" + entry.Value.Length + ",\"sha256\":\"" + Sha256Of(entry.Value) + "\"}}");
+        var siblings = Payloads.Select(entry =>
+            "{\"rfilename\":\"" + entry.Key + "\",\"size\":" + entry.Value.Length
+            + (Unhashed.Contains(entry.Key) ? "}" : ",\"lfs\":{\"size\":" + entry.Value.Length + ",\"sha256\":\"" + Sha256Of(entry.Value) + "\"}}"));
         // The requested revision is the one resolved, so an entry pinned to another revision downloads too.
         var revision = url.Split("/revision/") is [_, var rest] ? Uri.UnescapeDataString(rest.Split('?')[0]) : Revision;
         var detail = "{\"id\":\"" + Entry.Repo + "\",\"sha\":\"" + revision + "\",\"gated\":false,\"cardData\":{\"license\":\"apache-2.0\"},\"siblings\":["
@@ -338,6 +348,8 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
         {
             Requested.Add(name);
         }
+
+        _ = FileGate?.Wait(TestBudgets.Contended);
 
         if (!Payloads.TryGetValue(name, out var bytes))
         {

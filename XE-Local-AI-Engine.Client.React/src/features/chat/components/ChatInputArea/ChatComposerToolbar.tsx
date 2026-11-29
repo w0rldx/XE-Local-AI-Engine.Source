@@ -179,7 +179,9 @@ export function ChatComposerToolbar({
 			))}
 		</>
 	) : null;
-	const reasoningItems = (
+	// A model that declares no reasoning offers no effort at all (see ChatReasoningEfforts), so there is no control to show.
+	const showReasoningControls = availableReasoningEfforts.length > 0;
+	const reasoningItems = showReasoningControls ? (
 		<>
 			<Menu.Label>{reasoningLabel}</Menu.Label>
 			{availableReasoningEfforts.map((effort) => {
@@ -205,7 +207,7 @@ export function ChatComposerToolbar({
 				);
 			})}
 		</>
-	);
+	) : null;
 	const sendControls = (
 		<>
 			{isSending && answerNowMessageId ? <AnswerNowButton messageId={answerNowMessageId} /> : null}
@@ -249,62 +251,70 @@ export function ChatComposerToolbar({
 		reasoningEnabled ||
 		(showLocalToolControls && toolsEnabled) ||
 		(showKnowledgeBaseControls && knowledgeBaseEnabled && knowledgeBaseHasDocuments);
-	const overflowMenu = compact ? (
-		<Menu position="top-end" offset={8} withinPortal={true}>
-			<Menu.Target>
-				<Tooltip label={t("pages.chat.composer.moreControls", "More composer options")}>
-					<ActionIcon
-						size={36}
-						variant={overflowActive ? "light" : "subtle"}
-						color={overflowActive ? "primary" : "gray"}
-						data-active={overflowActive ? "true" : undefined}
-						aria-label={t("pages.chat.composer.moreControls", "More composer options")}
-						data-testid="chat-composer-overflow-trigger"
-					>
-						<IconDots size={15} />
-					</ActionIcon>
-				</Tooltip>
-			</Menu.Target>
-			<Menu.Dropdown>
-				{reasoningItems}
-				{showLocalToolControls || showKnowledgeBaseControls || knowledgeCollection || showSamplingOptions ? (
-					<Menu.Divider />
-				) : null}
-				{showLocalToolControls ? (
-					<Menu.Item
-						leftSection={<IconDeviceDesktop size={15} />}
-						rightSection={toolsEnabled ? <IconCheck size={15} /> : null}
-						disabled={disabled || isSending || !onToggleTools}
-						onClick={onToggleTools}
-						data-testid="chat-local-tools-toggle"
-					>
-						{localToolsStateLabel}
-					</Menu.Item>
-				) : null}
-				{showKnowledgeBaseControls ? (
-					<Menu.Item
-						leftSection={<IconBooks size={15} />}
-						rightSection={knowledgeBaseEnabled && knowledgeBaseHasDocuments ? <IconCheck size={15} /> : null}
-						disabled={disabled || isSending || !onToggleKnowledgeBase || !knowledgeBaseHasDocuments}
-						onClick={onToggleKnowledgeBase}
-						data-testid="chat-knowledge-base-toggle"
-					>
-						{knowledgeBaseStateLabel}
-					</Menu.Item>
-				) : null}
-				{knowledgeCollectionItems}
-				{showSamplingOptions ? (
-					<Menu.Item
-						leftSection={<IconAdjustments size={15} />}
-						onClick={onOpenSamplingOptions}
-						data-testid="chat-sampling-options-trigger"
-					>
-						{t("pages.chat.composer.samplingOptions", "Advanced sampling options")}
-					</Menu.Item>
-				) : null}
-			</Menu.Dropdown>
-		</Menu>
-	) : null;
+	const hasOverflowItems =
+		showReasoningControls ||
+		showLocalToolControls ||
+		showKnowledgeBaseControls ||
+		knowledgeCollection !== undefined ||
+		showSamplingOptions;
+	const overflowMenu =
+		compact && hasOverflowItems ? (
+			<Menu position="top-end" offset={8} withinPortal={true}>
+				<Menu.Target>
+					<Tooltip label={t("pages.chat.composer.moreControls", "More composer options")}>
+						<ActionIcon
+							size={36}
+							variant={overflowActive ? "light" : "subtle"}
+							color={overflowActive ? "primary" : "gray"}
+							data-active={overflowActive ? "true" : undefined}
+							aria-label={t("pages.chat.composer.moreControls", "More composer options")}
+							data-testid="chat-composer-overflow-trigger"
+						>
+							<IconDots size={15} />
+						</ActionIcon>
+					</Tooltip>
+				</Menu.Target>
+				<Menu.Dropdown>
+					{reasoningItems}
+					{showReasoningControls &&
+					(showLocalToolControls || showKnowledgeBaseControls || knowledgeCollection || showSamplingOptions) ? (
+						<Menu.Divider />
+					) : null}
+					{showLocalToolControls ? (
+						<Menu.Item
+							leftSection={<IconDeviceDesktop size={15} />}
+							rightSection={toolsEnabled ? <IconCheck size={15} /> : null}
+							disabled={disabled || isSending || !onToggleTools}
+							onClick={onToggleTools}
+							data-testid="chat-local-tools-toggle"
+						>
+							{localToolsStateLabel}
+						</Menu.Item>
+					) : null}
+					{showKnowledgeBaseControls ? (
+						<Menu.Item
+							leftSection={<IconBooks size={15} />}
+							rightSection={knowledgeBaseEnabled && knowledgeBaseHasDocuments ? <IconCheck size={15} /> : null}
+							disabled={disabled || isSending || !onToggleKnowledgeBase || !knowledgeBaseHasDocuments}
+							onClick={onToggleKnowledgeBase}
+							data-testid="chat-knowledge-base-toggle"
+						>
+							{knowledgeBaseStateLabel}
+						</Menu.Item>
+					) : null}
+					{knowledgeCollectionItems}
+					{showSamplingOptions ? (
+						<Menu.Item
+							leftSection={<IconAdjustments size={15} />}
+							onClick={onOpenSamplingOptions}
+							data-testid="chat-sampling-options-trigger"
+						>
+							{t("pages.chat.composer.samplingOptions", "Advanced sampling options")}
+						</Menu.Item>
+					) : null}
+				</Menu.Dropdown>
+			</Menu>
+		) : null;
 
 	return (
 		<Group
@@ -326,7 +336,7 @@ export function ChatComposerToolbar({
 					disabled={modelSelectorDisabled || isSending || modelOptions.length === 0}
 					onModelChange={onModelChange}
 				/>
-				{compact ? null : (
+				{compact || !showReasoningControls ? null : (
 					<Menu position="top-start" offset={8} withinPortal={true} disabled={reasoningMenuDisabled}>
 						<Menu.Target>
 							<Tooltip label={reasoningLabel}>

@@ -42,6 +42,7 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
         var detail = await _discovery.ListRepoFilesAsync(request.RepoId, cancellationToken).ConfigureAwait(false);
         var selected = ResolveFile(detail.Files, request, _options.DefaultQuant);
         EnsureSafeSource(selected.FileName, selected.SizeBytes, selected.Sha256, selected.Revision);
+        HuggingFaceGgufDiscovery.EnsureSingleFile(selected.FileName);
 
         if (request.Revision is not null && !string.Equals(request.Revision, selected.Revision, StringComparison.Ordinal))
         {

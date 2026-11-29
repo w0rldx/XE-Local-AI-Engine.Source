@@ -139,7 +139,7 @@ public sealed class HfParallelDownloadTests
         AssertEx.False(File.Exists(destination), "A truncated range must never be committed.");
         // The cursors survive the interruption and record exactly what landed.
         var cursors = await File.ReadAllTextAsync(destination + ".part" + ".ranges.part");
-        AssertEx.Equal(string.Create(CultureInfo.InvariantCulture, $"2 {Payload.Length} {ProbeCommit} {chunkSize} {chunkOneBytes}"), cursors);
+        AssertEx.Equal(string.Create(CultureInfo.InvariantCulture, $"3 {Payload.Length} {ProbeCommit} {chunkSize} {chunkOneBytes}"), cursors);
 
         // Run 2: a healthy origin. The completed range must not be requested again.
         using var resumed = new GgufStoreTestInfrastructure.ScriptedHandler((request, _) => RangeResponse(Payload, request));
@@ -195,7 +195,7 @@ public sealed class HfParallelDownloadTests
 
         // A crash mid-rewrite leaves the one-line sidecar torn. The .part it describes is full-length but full of holes.
         AssertEx.Equal(Payload.Length, new FileInfo(partPath).Length);
-        await File.WriteAllTextAsync(partPath + ".ranges.part", "2 81");
+        await File.WriteAllTextAsync(partPath + ".ranges.part", "3 81");
 
         // Run 2: an unreadable cursor line must not be mistaken for "no cursors at all" — every range is refetched.
         using var resumed = new GgufStoreTestInfrastructure.ScriptedHandler((request, _) => RangeResponse(Payload, request));
@@ -716,12 +716,12 @@ public sealed class HfParallelDownloadTests
         return payload;
     }
 
-    // The v2 resume record both download paths share: "2 <total> <revision> <cursor…>", written beside the .part.
+    // The v3 resume record both download paths share: "3 <total> <revision> <cursor…>", written beside the .part.
     private static Task WriteSidecarAsync(string destination, long totalBytes, string revision, params long[] cursors)
     {
         var line = string.Join(' ',
         [
-            "2", totalBytes.ToString(CultureInfo.InvariantCulture), revision,
+            "3", totalBytes.ToString(CultureInfo.InvariantCulture), revision,
             .. cursors.Select(cursor => cursor.ToString(CultureInfo.InvariantCulture))
         ]);
         return File.WriteAllTextAsync(destination + ".part" + ".ranges.part", line);

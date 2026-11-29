@@ -274,9 +274,9 @@ internal sealed class GgufHeaderReader
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Range = new RangeHeaderValue(from: 0, Math.Max(val1: 0, count - 1));
-        if (!string.IsNullOrWhiteSpace(authToken))
+        if (!string.IsNullOrWhiteSpace(authToken) && HfTokenOrigin.MayCarryToken(request.RequestUri))
         {
-            // Token-bearing requests only; the value is never logged or surfaced.
+            // Only to the Hub itself (a configured mirror never sees it); the value is never logged or surfaced.
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
         }
 

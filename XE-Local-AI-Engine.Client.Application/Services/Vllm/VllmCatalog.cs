@@ -98,6 +98,8 @@ public static class VllmCatalog
             VllmToolParser.None => null,
             VllmToolParser.Qwen3Coder => "qwen3_coder",
             VllmToolParser.Gemma4 => "gemma4",
+            VllmToolParser.Hermes => "hermes",
+            VllmToolParser.Llama3Json => "llama3_json",
             _ => throw new ArgumentOutOfRangeException(nameof(parser), parser, "Unknown vLLM tool parser.")
         };
 

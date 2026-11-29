@@ -39,9 +39,9 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
         Path = "health"
     }.Uri;
 
-    // Lowercase substrings of torch's OOM error and vLLM 0.34.0's memory-profiling refusals.
+    // Lowercase substrings of torch's OOM error and vLLM 0.34.0's memory-profiling and KV-cache-size refusals.
     private static readonly string[] GpuMemoryMarkers =
-        ["cuda out of memory", "outofmemoryerror", "no available memory for the cache blocks", "free memory on device"];
+        ["cuda out of memory", "outofmemoryerror", "no available memory for the cache blocks", "free memory on device", "kv cache memory"];
 
     private readonly ILogger<VllmServerSupervisor> _logger;
     private readonly VllmRuntimeLayout _layout;
@@ -459,7 +459,7 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     internal static bool ProbeGroupGone(int processGroupId) =>
         LinuxKill.Send(-processGroupId, 0) == Esrch;
 
-    private static bool IsOutOfGpuMemory(string? tail) =>
+    internal static bool IsOutOfGpuMemory(string? tail) =>
         tail is not null && Array.Exists(GpuMemoryMarkers, marker => tail.Contains(marker, StringComparison.OrdinalIgnoreCase));
 
     private static string FailureMessage(VllmServerStartFailure failure) =>

@@ -6,7 +6,7 @@ using XE_Local_AI_Engine.Client.Endpoints.Vllm.V1.Mappers;
 using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 
-/// <summary>The managed vLLM runtime's state, prerequisites and install log, and one row per catalog model. Read-only: it never provisions.</summary>
+/// <summary>The managed vLLM runtime's state, prerequisites and install log, and one row per catalog and added model. Read-only: it never provisions.</summary>
 public sealed class GetVllmStatusEndpoint : EndpointWithoutRequest<VllmStatusResponse>
 {
     private readonly VllmLoadTest _loadTest;

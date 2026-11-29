@@ -133,6 +133,7 @@ internal static class GgufStoreTestInfrastructure
         }
 
         discovery.ListRepoFilesAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Detail);
+        discovery.ListRepoFilesAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Detail);
         discovery.InspectRepoAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Detail);
         return discovery;
     }

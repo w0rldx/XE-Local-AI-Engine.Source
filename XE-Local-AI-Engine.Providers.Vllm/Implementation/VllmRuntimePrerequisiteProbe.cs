@@ -10,13 +10,13 @@ using XE_Local_AI_Engine.Providers.Python.Implementation;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>
-///     Reports whether this machine can run the managed vLLM runtime: Linux x64, exactly one NVIDIA GPU (via
-///     <c>nvidia-smi</c>, which works under WSL2), a CUDA-13 driver, free disk, the lockfile and a C compiler. Read-only.
+///     Reports whether this machine can run the managed vLLM runtime: Linux x64, exactly one NVIDIA GPU of compute
+///     capability 8.0+ (via <c>nvidia-smi</c>), a CUDA-13 driver, free disk, the lockfile and a C compiler. Read-only.
 /// </summary>
 /// <remarks>
-///     Platform, GPU count and driver decide <see cref="VllmRuntimePrerequisiteReport.Supported" />; disk, lockfile and
-///     compiler only gate an install now. Two or more GPUs are unsupported: the server binds one UUID and the fit check
-///     reads one device.
+///     Platform, GPU count, compute capability and driver decide <see cref="VllmRuntimePrerequisiteReport.Supported" />;
+///     disk, lockfile and compiler only gate an install now. Two or more GPUs are unsupported: the server binds one UUID
+///     and the fit check reads one device.
 /// </remarks>
 internal sealed class VllmRuntimePrerequisiteProbe : IVllmRuntimePrerequisiteProbe
 {
@@ -25,6 +25,9 @@ internal sealed class VllmRuntimePrerequisiteProbe : IVllmRuntimePrerequisitePro
 
     /// <summary>The CUDA 13.0 driver floor (Linux 580.65.06, Windows and WSL 580.88): the cu130 torch build needs it.</summary>
     internal const int MinimumDriverMajor = 580;
+
+    /// <summary>The runtime floor, Ampere: bf16 needs it, and no model the runtime serves runs below it.</summary>
+    internal static readonly Version MinimumComputeCapability = new(8, 0);
 
     /// <summary>What the runner returns when the program is not on the path: it starts it through <c>setsid -w</c>, which exits 127 on ENOENT.</summary>
     internal const int NvidiaSmiNotFoundExitCode = 127;
@@ -136,9 +139,14 @@ internal sealed class VllmRuntimePrerequisiteProbe : IVllmRuntimePrerequisitePro
         }
 
         var gpu = gpus[0];
+
+        // ParseGpus admits only a parsable capability, so a false TryParse here is a hand-built GPU below any floor.
+        var capabilitySupported = Version.TryParse(gpu.ComputeCapability, out var capability) && capability >= MinimumComputeCapability;
         items.Add(Row(VllmRuntimePrerequisiteKeys.NvidiaGpu,
-            satisfied: true,
-            $"One NVIDIA GPU, compute capability {gpu.ComputeCapability}, {gpu.MemoryTotalMiB.ToString(CultureInfo.InvariantCulture)} MiB."));
+            capabilitySupported,
+            capabilitySupported
+                ? $"One NVIDIA GPU, compute capability {gpu.ComputeCapability}, {gpu.MemoryTotalMiB.ToString(CultureInfo.InvariantCulture)} MiB."
+                : $"vLLM needs an Ampere (compute capability {MinimumComputeCapability}) or newer GPU; this GPU reports {gpu.ComputeCapability}."));
         var driverMajor = DriverMajor(gpu.DriverVersion);
         var driverSupported = driverMajor >= MinimumDriverMajor;
         items.Add(Row(VllmRuntimePrerequisiteKeys.NvidiaDriver,
@@ -146,10 +154,13 @@ internal sealed class VllmRuntimePrerequisiteProbe : IVllmRuntimePrerequisitePro
             driverSupported
                 ? $"NVIDIA driver {gpu.DriverVersion} supports CUDA 13."
                 : $"NVIDIA driver {gpu.DriverVersion} is too old; CUDA 13 needs driver {MinimumDriverMajor.ToString(CultureInfo.InvariantCulture)} or newer."));
-        return driverSupported ? gpu : null;
+        return capabilitySupported && driverSupported ? gpu : null;
     }
 
-    /// <summary>Parses <c>uuid, compute_cap, memory.total, driver_version</c> CSV lines (<c>noheader,nounits</c>); null when a line is malformed.</summary>
+    /// <summary>
+    ///     Parses <c>uuid, compute_cap, memory.total, driver_version</c> CSV lines (<c>noheader,nounits</c>); null when a line is
+    ///     malformed, including a compute capability that is not <c>major.minor</c>: an unreadable answer is a failed query.
+    /// </summary>
     internal static IReadOnlyList<VllmGpu>? ParseGpus(IReadOnlyList<string> lines)
     {
         var gpus = new List<VllmGpu>();
@@ -158,6 +169,7 @@ internal sealed class VllmRuntimePrerequisiteProbe : IVllmRuntimePrerequisitePro
             var fields = line.Split(',', StringSplitOptions.TrimEntries);
             if (fields.Length != 4
                 || !fields[0].StartsWith("GPU-", StringComparison.Ordinal)
+                || !Version.TryParse(fields[1], out _)
                 || !long.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var memory))
             {
                 return null;

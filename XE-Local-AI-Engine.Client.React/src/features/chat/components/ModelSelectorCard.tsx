@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { COMPACT_CONTROLS_BREAKPOINT } from "@/core/layout/constants/LayoutBreakpoints";
 import useWindowDimensions from "@/core/layout/hooks/useWindowDimensions";
 import { groupExternalModelOptions, hasNoLocalChatModels } from "@/core/models/ChatModelOptions";
-import { EXTERNAL_PROVIDER } from "@/core/models/LocalModelProviders";
+import { EXTERNAL_PROVIDER, MANAGED_VLLM_CONNECTION_ID } from "@/core/models/LocalModelProviders";
 import type { ModelOption } from "@/core/models/ModelOption";
 import { CloudModelSection } from "@/features/chat/components/ModelSelectorCard/CloudModelSection";
 import { ModelNameTooltip } from "@/features/chat/components/ModelSelectorCard/ModelNameTooltip";
@@ -267,7 +267,7 @@ export function ModelSelectorCard({
 										{/* One section per external connection, because that — not the shared `external` provider
 										    tag — is what tells the operator where a turn actually goes. The cue follows the
 										    connection's DECLARED trust: a declared-local endpoint stays on the network, a
-										    declared-cloud one leaves it. */}
+										    declared-cloud one leaves it. The node's own managed vLLM server is neither: it runs here. */}
 										{externalGroups.map((group) => (
 											<CloudModelSection
 												key={group.connectionId}
@@ -277,12 +277,14 @@ export function ModelSelectorCard({
 													name: group.connectionName,
 												})}
 												egressCue={
-													group.isDeclaredCloud
-														? t("pages.chat.modelSelector.externalEgressCueCloud", {
-																defaultValue: "Sent to {{name}}",
-																name: group.connectionName,
-															})
-														: t("pages.chat.modelSelector.externalEgressCueLocal", "Local network")
+													group.connectionId === MANAGED_VLLM_CONNECTION_ID
+														? t("pages.chat.modelSelector.externalEgressCueThisNode", "This node")
+														: group.isDeclaredCloud
+															? t("pages.chat.modelSelector.externalEgressCueCloud", {
+																	defaultValue: "Sent to {{name}}",
+																	name: group.connectionName,
+																})
+															: t("pages.chat.modelSelector.externalEgressCueLocal", "Local network")
 												}
 												egressCueColor={group.isDeclaredCloud ? undefined : "dimmed"}
 												icon={<IconPlugConnected size={12} color="var(--mantine-color-dimmed)" />}

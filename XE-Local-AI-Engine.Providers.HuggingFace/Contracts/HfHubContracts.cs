@@ -39,15 +39,31 @@ internal sealed class HubModelSummary
 /// <summary>One repo's inspected detail with per-file blob metadata.</summary>
 internal sealed class HubModelDetail
 {
+    /// <summary>The response's <c>id</c>, else the id that was asked for.</summary>
     public required string RepoId { get; init; }
+
+    /// <summary>The response's own <c>id</c>, or <see langword="null" /> when it carries none.</summary>
+    public string? CanonicalId { get; init; }
+
+    /// <summary>The response's <c>private</c> flag, or <see langword="null" /> when it carries none.</summary>
+    public bool? IsPrivate { get; init; }
 
     public required bool IsGated { get; init; }
 
     public required string? License { get; init; }
 
+    /// <summary>The value of the first <c>license:</c> tag, or <see langword="null" />; a fallback when <c>cardData</c> names no license.</summary>
+    public string? LicenseTag { get; init; }
+
     public required string Revision { get; init; }
 
     public required IReadOnlyList<HubRepoFile> Files { get; init; }
+
+    public long Downloads { get; init; }
+
+    public int Likes { get; init; }
+
+    public DateTimeOffset LastModified { get; init; }
 }
 
 /// <summary>One sibling file's resolved size + optional LFS sha256.</summary>

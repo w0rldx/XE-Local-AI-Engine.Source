@@ -268,7 +268,7 @@ public sealed class GgufStoreTests
         var partPath = dir.FilePath(Infra.FileName) + ".part";
         await File.WriteAllBytesAsync(partPath, ModelBytes[..prefix]);
         await File.WriteAllTextAsync(partPath + ".ranges.part",
-            string.Create(CultureInfo.InvariantCulture, $"2 {ModelBytes.Length} abc123def456 {prefix}"));
+            string.Create(CultureInfo.InvariantCulture, $"3 {ModelBytes.Length} abc123def456 {prefix}"));
 
         using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => PartialDownload(ModelBytes, prefix));
         using var http = new HttpClient(handler);

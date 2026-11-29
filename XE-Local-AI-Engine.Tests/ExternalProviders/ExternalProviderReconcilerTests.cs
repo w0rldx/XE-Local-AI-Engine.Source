@@ -29,6 +29,9 @@ using OS = TUnit.Core.Enums.OS;
 [Category(TestCategories.Unit)]
 public sealed class ExternalProviderReconcilerTests
 {
+    /// <summary>A wire id in the exact custom-model pattern.</summary>
+    private const string CustomWireId = "custom-qwen3-4b-awq-89abcdef";
+
     [Test]
     public async Task ReconcileAsync_WritesAMapRowPerRegisteredModel()
     {
@@ -389,6 +392,54 @@ public sealed class ExternalProviderReconcilerTests
         AssertEx.False(fixture.SettingsStore.Current.ToolCapableModels!.Contains(operatorModel), "The deleted connection's model kept its allow-list entry.");
         AssertEx.True(fixture.MapStore.Mappings.ContainsKey(ManagedExternalTestData.ModelId), "The catalog model's row went.");
         AssertEx.Contains(fixture.SettingsStore.Current.ToolCapableModels!, ManagedExternalTestData.ModelId);
+    }
+
+    /// <summary>
+    ///     A wire id the runtime owns without offering it (a custom model while its records cannot be read) keeps its row, entry and
+    ///     default; an id on the managed connection the runtime does not own, such as <c>custom-demo</c>, loses them.
+    /// </summary>
+    [Test]
+    public async Task ReconcileAsync_KeepsAnOwnedUnofferedManagedId_AndRemovesAnUnownedOne()
+    {
+        var owned = ManagedExternalTestData.ModelIdFor(CustomWireId);
+        var unowned = ManagedExternalTestData.ModelIdFor("custom-demo");
+        var managed = new FakeManagedExternalRegistrations
+        {
+            AlsoOwned = [CustomWireId]
+        };
+        var fixture = new Fixture(existingAllowList: [owned, unowned], defaultModelName: owned, managed: managed);
+        fixture.MapStore.Seed(owned, "external");
+        fixture.MapStore.Seed(unowned, "external");
+
+        var report = await fixture.Reconciler.ReconcileAsync();
+
+        AssertEx.False(report.DefaultModelCleared);
+        AssertEx.Equal(owned, fixture.SettingsStore.Current.DefaultModelName);
+        AssertEx.Equal(owned, string.Join(',', fixture.SettingsStore.Current.ToolCapableModels!));
+        AssertEx.True(fixture.MapStore.Mappings.ContainsKey(owned), "The owned id's row went.");
+        AssertEx.False(fixture.MapStore.Mappings.ContainsKey(unowned), "An unowned id on the managed connection kept its row.");
+    }
+
+    /// <summary>While a stored connection holds the reserved id, ownership keeps nothing: its own models keep their rows, an owned id it does not list goes.</summary>
+    [Test]
+    public async Task ReconcileAsync_WhenAStoredConnectionHoldsTheReservedId_KeepsOnlyItsOwnModels()
+    {
+        var listed = ManagedExternalTestData.ModelIdFor(CustomWireId);
+        var unlisted = ManagedExternalTestData.ModelIdFor("custom-other-0123abcd");
+        var managed = new FakeManagedExternalRegistrations
+        {
+            AlsoOwned = [CustomWireId, "custom-other-0123abcd"]
+        };
+        var fixture = new Fixture(existingAllowList: [listed, unlisted], managed: managed);
+        fixture.Register(ExternalProviderRegistryTests.Connection(ManagedExternalTestData.ConnectionId, models: [CustomWireId], supportsTools: true));
+        fixture.MapStore.Seed(unlisted, "external");
+
+        _ = await fixture.Reconciler.ReconcileAsync();
+
+        AssertEx.Equal("external", fixture.MapStore.Mappings[listed].ProviderName);
+        AssertEx.Contains(fixture.SettingsStore.Current.ToolCapableModels!, listed);
+        AssertEx.False(fixture.MapStore.Mappings.ContainsKey(unlisted), "An owned id the stored connection does not list kept its row.");
+        AssertEx.False(fixture.SettingsStore.Current.ToolCapableModels!.Contains(unlisted), "An owned id the stored connection does not list kept its entry.");
     }
 
     [Test]

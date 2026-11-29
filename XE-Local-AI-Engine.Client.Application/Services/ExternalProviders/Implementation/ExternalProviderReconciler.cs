@@ -104,8 +104,7 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
         var reservedIsStored = ExternalProviderConfigProjection.HoldsReservedId(config);
         // A managed model is unoffered for transient reasons too (unreadable records, files offline, a failed GPU probe), so this pass
         // never removes an id the runtime owns: only the model's delete does (ForgetManagedModelAsync). Any other xe-vllm id is the operator's.
-        var owned = _managed.OwnedWireIds;
-        Func<string, bool> keep = reservedIsStored ? static _ => false : modelId => IsOwnedManagedId(modelId, owned);
+        Func<string, bool> keep = reservedIsStored ? static _ => false : IsOwnedManagedId;
         var touched = new ChangeTracker(keep);
 
         var (written, removed) = await ReconcileProviderMapAsync(registered, registeredSet, keep, touched, cancellationToken);
@@ -420,10 +419,10 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
     }
 
     /// <summary>An id on the reserved managed connection whose wire id the runtime owns; the caller has checked no stored connection claims it.</summary>
-    private static bool IsOwnedManagedId(string modelId, IReadOnlySet<string> owned) =>
+    private bool IsOwnedManagedId(string modelId) =>
         ExternalModelId.TryParse(modelId, out var connectionId, out var wireId)
         && string.Equals(connectionId, ExternalProviderConfigProjection.ManagedConnectionId, StringComparison.Ordinal)
-        && owned.Contains(wireId);
+        && _managed.OwnsWireId(wireId);
 
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct MapRepair(int Written, int Removed);

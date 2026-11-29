@@ -16,7 +16,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 ///     Perf-lane coverage for the HF discovery seam: bounded-concurrency parallel GGUF header reads (a repo can ship
 ///     10-25 quant variants; sequential range reads dominated inspection latency), and TTL caching of search
 ///     listings, repo-blob listings, and GGUF headers (all safe to cache — Hub listings drift slowly, and a header
-///     is immutable for a pinned resolved revision). <see cref="HuggingFaceGgufDiscovery.ListRepoFilesAsync" />
+///     is immutable for a pinned resolved revision). <see cref="HuggingFaceGgufDiscovery.ListRepoFilesAsync(string, CancellationToken)" />
 ///     (the pre-existing header-free selective path backing the quant picker) is covered by
 ///     <c>GgufDiscoveryTests.GgufDiscovery_ListRepoFiles_SkipsHeaderReads_AndExcludesProjectors</c>.
 /// </summary>
@@ -337,6 +337,20 @@ public sealed class GgufDiscoveryPerfTests
     }
 
     [Test]
+    [Arguments("https://hf-mirror.example")]
+    [Arguments("http://huggingface.co")]
+    [Arguments("https://huggingface.co:8443")]
+    public async Task HeaderRead_WithTokenThroughAnyOtherOrigin_SendsNoAuthorization(string downloadBaseUrl)
+    {
+        using var harness = new PerfHarness(tokenStore: GgufStoreTestInfrastructure.TokenStore("hf_test_token"), downloadBaseUrl: downloadBaseUrl);
+
+        await harness.HeaderReader.ReadHeaderAsync(RepoId, FileNameFor(QuantTokens[0]), Commit, CancellationToken.None);
+
+        AssertEx.True(!harness.Handler.RangeAuthorizations.IsEmpty, "The header was range-read.");
+        AssertEx.True(harness.Handler.RangeAuthorizations.All(static authorization => authorization is null), "A mirror never sees the stored token.");
+    }
+
+    [Test]
     public async Task HeaderRead_WithoutToken_SendsNoAuthorization()
     {
         using var harness = new PerfHarness();
@@ -453,7 +467,8 @@ public sealed class GgufDiscoveryPerfTests
             long headerProbeBytes = 4L * 1024 * 1024,
             long? failRangesAbove = null,
             HttpStatusCode? rangeStatus = null,
-            IHfTokenStore? tokenStore = null)
+            IHfTokenStore? tokenStore = null,
+            string? downloadBaseUrl = null)
         {
             Handler = new TrackingStubHandler(listing, repoDetail, headerDelay ?? TimeSpan.Zero, headerBytesFor, failRangesAbove, rangeStatus);
             _hubHttp = new HttpClient(Handler, disposeHandler: false);
@@ -466,6 +481,10 @@ public sealed class GgufDiscoveryPerfTests
                 HubMetadataCacheTtl = TimeSpan.FromHours(6),
                 HeaderProbeBytes = headerProbeBytes
             };
+            if (downloadBaseUrl is not null)
+            {
+                options.DownloadBaseUrl = downloadBaseUrl;
+            }
 
             var clock = timeProvider ?? TimeProvider.System;
             var hubClient = new HfHubClient(_hubHttp, options, NullLogger<HfHubClient>.Instance, clock);

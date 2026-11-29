@@ -15,6 +15,6 @@ public interface IManagedExternalRegistrations
     /// <summary>The models offered now, each with its wire id, declared window, capabilities and request options.</summary>
     IReadOnlyList<ExternalProviderModelDescriptor> Current { get; }
 
-    /// <summary>Every wire id the runtime can offer, offered now or not: the ids whose routing a reconcile keeps while unoffered.</summary>
-    IReadOnlySet<string> OwnedWireIds { get; }
+    /// <summary>Whether the runtime can offer <paramref name="wireId" />, offered now or not: the ids whose routing a reconcile keeps while unoffered.</summary>
+    bool OwnsWireId(string wireId);
 }

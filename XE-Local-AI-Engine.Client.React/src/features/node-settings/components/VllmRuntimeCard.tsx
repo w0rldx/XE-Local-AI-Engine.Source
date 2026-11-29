@@ -14,7 +14,15 @@ import {
 	ThemeIcon,
 	Title,
 } from "@mantine/core";
-import { IconCircleCheck, IconCircleX, IconDownload, IconPlayerStop, IconTrash } from "@tabler/icons-react";
+import {
+	IconAlertTriangle,
+	IconCircleCheck,
+	IconCircleX,
+	IconDownload,
+	IconPlayerStop,
+	IconPlus,
+	IconTrash,
+} from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -28,6 +36,8 @@ import { formatBytes, formatOneDecimal } from "@/core/formatting/BytesFormatting
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { toast } from "@/core/ui/notifications/Toast";
+import { VllmCustomModelPanel } from "@/features/node-settings/components/VllmCustomModelPanel";
+import { VllmCustomModelReport } from "@/features/node-settings/components/VllmCustomModelReport";
 import {
 	useCancelVllmRuntimeInstall,
 	useDeleteVllmModel,
@@ -68,6 +78,7 @@ const knownModelStates = new Set([
 	"Deleting",
 	"Missing",
 	"Superseded",
+	"Invalid",
 ]);
 const knownPrerequisites = new Set(["platform", "nvidia-gpu", "nvidia-driver", "free-disk", "lockfile", "c-compiler"]);
 const installableStates = new Set(["NotInstalled", "Failed", "RepairRequired", "UpdateRequired"]);
@@ -91,6 +102,9 @@ function gpuTooOld(gpu: VllmGpu | null | undefined, model: VllmModel): boolean {
 function isRecorded(model: VllmModel): boolean {
 	return model.state !== "NotDownloaded";
 }
+
+// The row's element id, so the add panel can bring an already-added or catalog model into view.
+const modelRowId = (id: string): string => `vllm-model-row-${id}`;
 
 // Seconds since the server began starting, ticking once a second while it starts: the start can take minutes (a first
 // compile), and a static badge for that long reads as a hang. The interval syncs with the clock, an external system.
@@ -123,6 +137,10 @@ export function VllmRuntimeCard() {
 	// The action survives the dialog closing, so the title does not flip mid close-animation.
 	const [confirmAction, setConfirmAction] = useState<ConfirmAction>({ kind: "remove" });
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [addOpen, setAddOpen] = useState(false);
+	// Like the confirm action, the edited model survives the dialog closing so its form does not vanish mid-animation.
+	const [editModel, setEditModel] = useState<VllmModel | null>(null);
+	const [editOpen, setEditOpen] = useState(false);
 
 	const data = status.data;
 	const server = data?.server;
@@ -313,12 +331,22 @@ export function VllmRuntimeCard() {
 		const tooOld = gpuTooOld(current.gpu, model);
 		const downloaded = model.state === "Downloaded";
 		return (
-			<Stack gap={4} key={model.id} data-testid={`vllm-model-${model.id}`}>
+			<Stack gap={4} key={model.id} id={modelRowId(model.id)} data-testid={`vllm-model-${model.id}`}>
 				<Group gap="sm">
 					<Text fw={500}>{model.displayName}</Text>
-					<Badge variant="light" color="gray">
+					<Badge variant="light" color={model.state === "Invalid" ? "red" : "gray"}>
 						{label("models.states", knownModelStates, model.state)}
 					</Badge>
+					{model.isCustom ? (
+						<Badge variant="outline" color="gray">
+							{t(`${translationPrefix}.custom.badge`)}
+						</Badge>
+					) : null}
+					{model.isCustom && !model.isTrustedPublisher ? (
+						<Badge color="orange" variant="light" leftSection={<IconAlertTriangle size={12} />}>
+							{t(`${translationPrefix}.custom.untrustedPublisher`)}
+						</Badge>
+					) : null}
 					{model.verifying ? (
 						<Badge color="blue">{t(`${translationPrefix}.models.verifying`)}</Badge>
 					) : downloaded && model.verified ? (
@@ -338,12 +366,13 @@ export function VllmRuntimeCard() {
 					{t(`${translationPrefix}.models.facts`, {
 						size: formatBytes(model.approxDownloadBytes),
 						vram: formatOneDecimal(model.gpuMemoryGiB),
-						license: model.license,
+						// A repo that declares no license arrives as null.
+						license: model.license ?? t(`${translationPrefix}.custom.noLicense`),
 					})}
 				</Text>
 				{tooOld ? (
 					<Text size="sm" c="orange">
-						{t(`${translationPrefix}.models.needsBlackwell`)}
+						{t(`${translationPrefix}.models.needsComputeCapability`, { capability: model.minComputeCapability })}
 					</Text>
 				) : null}
 				{model.state === "Downloading" && model.totalBytes ? (
@@ -395,7 +424,20 @@ export function VllmRuntimeCard() {
 							{t(`${translationPrefix}.models.verify`)}
 						</Button>
 					) : null}
-					{downloaded || model.state === "Interrupted" || model.state === "Missing" || model.state === "Superseded" ? (
+					{current.supported && current.gpu && model.isCustom && (downloaded || model.state === "Interrupted") ? (
+						<Button
+							size="xs"
+							variant="light"
+							disabled={model.verifying}
+							onClick={() => {
+								setEditModel(model);
+								setEditOpen(true);
+							}}
+						>
+							{t(`${translationPrefix}.custom.edit`)}
+						</Button>
+					) : null}
+					{downloaded || ["Interrupted", "Missing", "Superseded", "Invalid"].includes(model.state) ? (
 						<Button
 							size="xs"
 							color="red"
@@ -427,9 +469,16 @@ export function VllmRuntimeCard() {
 
 	const renderModels = (current: VllmStatus) => (
 		<Stack gap="sm" data-testid="vllm-models">
-			<Title order={3} size="h5">
-				{t(`${translationPrefix}.models.title`)}
-			</Title>
+			<Group justify="space-between">
+				<Title order={3} size="h5">
+					{t(`${translationPrefix}.models.title`)}
+				</Title>
+				{current.supported ? (
+					<Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => setAddOpen(true)}>
+						{t(`${translationPrefix}.custom.add`)}
+					</Button>
+				) : null}
+			</Group>
 			<Text size="sm" c="dimmed">
 				{t(`${translationPrefix}.models.pickerNote`)}
 			</Text>
@@ -467,6 +516,14 @@ export function VllmRuntimeCard() {
 			: confirmAction.kind === "forceStop"
 				? "server.forceStopConfirm"
 				: "models.deleteConfirm";
+	// An added model's delete also drops its definition, so using it again means adding it again.
+	const confirmBodyKey =
+		confirmAction.kind === "delete" && confirmAction.model.isCustom ? "models.deleteCustomConfirmBody" : `${confirmKey}Body`;
+
+	const showModel = (id: string): void => {
+		setAddOpen(false);
+		document.getElementById(modelRowId(id))?.scrollIntoView({ block: "center" });
+	};
 
 	return (
 		<Card withBorder={true} radius="md" p="lg" data-testid="vllm-runtime-card">
@@ -535,10 +592,36 @@ export function VllmRuntimeCard() {
 				}
 			>
 				<Text size="sm">
-					{t(`${translationPrefix}.${confirmKey}Body`, {
+					{t(`${translationPrefix}.${confirmBodyKey}`, {
 						model: confirmAction.kind === "delete" ? confirmAction.model.displayName : "",
 					})}
 				</Text>
+			</DialogShell>
+
+			<DialogShell
+				opened={addOpen}
+				onClose={() => setAddOpen(false)}
+				title={t(`${translationPrefix}.custom.add`)}
+				size="xl"
+				data-testid="vllm-custom-add"
+			>
+				<VllmCustomModelPanel gpu={data?.gpu} modelName={modelName} onShowModel={showModel} onAdded={() => setAddOpen(false)} />
+			</DialogShell>
+			<DialogShell
+				opened={editOpen}
+				onClose={() => setEditOpen(false)}
+				title={t(`${translationPrefix}.custom.editTitle`, { model: editModel?.displayName ?? "" })}
+				size="lg"
+				data-testid="vllm-custom-edit"
+			>
+				{editModel ? (
+					<VllmCustomModelReport
+						key={editModel.id}
+						model={editModel}
+						gpuTotalMiB={data?.gpu?.memoryTotalMiB ?? 0}
+						onDone={() => setEditOpen(false)}
+					/>
+				) : null}
 			</DialogShell>
 		</Card>
 	);

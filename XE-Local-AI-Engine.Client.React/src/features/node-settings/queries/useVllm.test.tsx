@@ -4,7 +4,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse as VllmStatus } from "@/core/api/generated";
-import { useInstallVllmRuntime, useVllmStatus } from "@/features/node-settings/queries/useVllm";
+import {
+	useAddVllmCustomModel,
+	useInstallVllmRuntime,
+	useSearchVllmCustomModels,
+	useVllmStatus,
+} from "@/features/node-settings/queries/useVllm";
 import { jsonRoute } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { createProvidersWrapper } from "@/test/RenderWithProviders";
@@ -42,6 +47,10 @@ const model = {
 	gpuMemoryGiB: 1,
 	minComputeCapability: "12.0",
 	maxModelLen: 1,
+	maxNumSeqs: 1,
+	capabilities: [],
+	isCustom: false,
+	isTrustedPublisher: true,
 	supportsTools: false,
 	supportsVision: false,
 	supportsReasoning: false,
@@ -49,6 +58,7 @@ const model = {
 	verified: false,
 	verifying: false,
 	budgetSupported: false,
+	gpuMemoryExplicit: false,
 };
 
 setupMswServer();
@@ -116,5 +126,51 @@ describe("useVllm", () => {
 		act(() => result.current.install.mutate({}));
 		await waitFor(() => expect(result.current.status.data).toEqual(answered));
 		expect(reads).toBe(readsBefore);
+	});
+
+	it("writes the status an add answers with into the status cache without reading it again", async () => {
+		const answered = status({ models: [{ ...model, id: "custom-org-m-0123abcd", state: "Downloading", isCustom: true }] });
+		let reads = 0;
+		server.events.on("request:start", ({ request }) => {
+			if (request.method === "GET") {
+				reads += 1;
+			}
+		});
+		server.use(
+			jsonRoute("get", "vllm/status", status()),
+			jsonRoute("post", "vllm/custom", { id: "custom-org-m-0123abcd", status: answered }),
+		);
+		const { wrapper } = createProvidersWrapper();
+		const { result } = renderHook(() => ({ status: useVllmStatus(), add: useAddVllmCustomModel() }), { wrapper });
+		await waitFor(() => expect(result.current.status.data).toBeDefined());
+		const readsBefore = reads;
+
+		act(() =>
+			result.current.add.mutate({
+				body: { repoId: "org/m", revision: "a".repeat(40), manifestDigest: "b".repeat(64), confirmedDownloadBytes: 1 },
+			}),
+		);
+		await waitFor(() => expect(result.current.status.data).toEqual(answered));
+		expect(reads).toBe(readsBefore);
+	});
+
+	it("searches only for a non-empty query", async () => {
+		const searches: string[] = [];
+		server.events.on("request:start", ({ request }) => {
+			if (request.url.includes("/vllm/custom/search")) {
+				searches.push(new URL(request.url).search);
+			}
+		});
+		server.use(jsonRoute("get", "vllm/custom/search", { items: [] }));
+		const { wrapper } = createProvidersWrapper();
+		const { result, rerender } = renderHook(({ query }) => useSearchVllmCustomModels(query), {
+			wrapper,
+			initialProps: { query: "" },
+		});
+		expect(result.current.fetchStatus).toBe("idle");
+
+		rerender({ query: "qwen" });
+		await waitFor(() => expect(result.current.data).toEqual({ items: [] }));
+		expect(searches).toEqual(["?q=qwen&limit=30"]);
 	});
 });

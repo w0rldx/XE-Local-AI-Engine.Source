@@ -11,8 +11,8 @@ using XE_Local_AI_Engine.Tests.Testing;
 using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
-///     The platform and GPU gate of the managed vLLM runtime: Linux x64 with exactly one NVIDIA GPU on a CUDA-13 driver is
-///     supported; anything else is <c>Unsupported</c>; disk, lockfile and compiler only gate an install now.
+///     The platform and GPU gate of the managed vLLM runtime: Linux x64 with one NVIDIA GPU of compute capability 8.0+ on a
+///     CUDA-13 driver is supported; anything else is <c>Unsupported</c>; disk, lockfile and compiler only gate an install.
 /// </summary>
 [Category(TestCategories.Unit)]
 public sealed class VllmRuntimePrerequisiteProbeTests
@@ -55,6 +55,46 @@ public sealed class VllmRuntimePrerequisiteProbeTests
         var driver = Row(report, VllmRuntimePrerequisiteKeys.NvidiaDriver);
         AssertEx.False(driver.Satisfied);
         AssertEx.Contains(driver.Detail, "580");
+    }
+
+    [Test]
+    [Arguments("8.0")]
+    [Arguments("12.0")]
+    public async Task AGpuAtOrAboveTheAmpereFloor_IsSupported(string computeCapability)
+    {
+        using var scripts = new TempDirectory("xe-vllm-probe");
+        var report = await Probe(scripts, [$"GPU-d0000000-0000-0000-0000-000000000001, {computeCapability}, 32607, 580.95.05"]).ProbeAsync(CancellationToken.None);
+
+        AssertEx.True(report.Supported);
+        AssertEx.Equal(computeCapability, AssertEx.NotNull(report.Gpu).ComputeCapability);
+        AssertEx.True(Row(report, VllmRuntimePrerequisiteKeys.NvidiaGpu).Satisfied);
+    }
+
+    [Test]
+    public async Task AGpuBelowTheAmpereFloor_IsUnsupported_AndTheGpuRowSaysWhy()
+    {
+        using var scripts = new TempDirectory("xe-vllm-probe");
+        var report = await Probe(scripts, ["GPU-d0000000-0000-0000-0000-000000000001, 7.5, 15360, 580.95.05"]).ProbeAsync(CancellationToken.None);
+
+        AssertEx.False(report.Supported);
+        AssertEx.False(report.GpuQueryFailed, "A readable capability below the floor is an answer, not a failed query.");
+        AssertEx.Null(report.Gpu);
+        var row = Row(report, VllmRuntimePrerequisiteKeys.NvidiaGpu);
+        AssertEx.False(row.Satisfied);
+        AssertEx.Equal("vLLM needs an Ampere (compute capability 8.0) or newer GPU; this GPU reports 7.5.", row.Detail);
+    }
+
+    // An unreadable capability proves nothing about the GPU: the query failed and is retried, the node is not Unsupported.
+    [Test]
+    public async Task AnUnreadableComputeCapability_IsAFailedQuery()
+    {
+        using var scripts = new TempDirectory("xe-vllm-probe");
+        var report = await Probe(scripts, ["GPU-d0000000-0000-0000-0000-000000000001, [N/A], 32607, 580.95.05"]).ProbeAsync(CancellationToken.None);
+
+        AssertEx.True(report.GpuQueryFailed);
+        AssertEx.True(report.Supported);
+        AssertEx.Null(report.Gpu);
+        AssertEx.Contains(Row(report, VllmRuntimePrerequisiteKeys.NvidiaGpu).Detail, "query (nvidia-smi) failed");
     }
 
     // A failed query is no answer: it is not "no GPU" and not Unsupported, and its row says it failed and is retried.

@@ -10,8 +10,16 @@ public static partial class LocalApiRoutes
         public const string RuntimeCancel = "vllm/runtime/cancel";
         public const string Runtime = "vllm/runtime";
 
-        /// <summary>A catalog model, addressed by its catalog id.</summary>
+        /// <summary>A catalog or added model, addressed by its id; <c>PATCH</c> edits an added model's settings.</summary>
         public const string Model = "vllm/models/{id}";
+
+        /// <summary>Adds a Hugging Face repo the operator confirmed from an inspect.</summary>
+        public const string CustomModels = "vllm/custom";
+
+        public const string CustomModelSearch = "vllm/custom/search";
+
+        /// <summary>The pre-check of a repo before it is added; it never fetches a weight byte.</summary>
+        public const string CustomModelInspect = "vllm/custom/inspect";
 
         public const string ModelDownload = "vllm/models/{id}/download";
 

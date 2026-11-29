@@ -1,9 +1,12 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Image;
 
+using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.Abstractions.Image;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
@@ -239,6 +242,59 @@ public sealed class ImageModelSetDownloadTests
         AssertEx.False(encoderUrl.Contains(RepoId, StringComparison.Ordinal), "A part's own repo must replace the set's, not be appended to it.");
     }
 
+    [Test]
+    public async Task EnsureModel_WhenAnUnsizedPartsResumeEndsShortOfItsContentRange_NeverCommitsIt_AndTheNextAttemptCompletesIt()
+    {
+        // No size and no digest: the 206's own Content-Range total is the only thing that says where the part ends.
+        const int dropAt = 4;
+        const int resumeShortBy = 3;
+        using var models = new TempDirectory("xe-hf-test");
+        var reads = 0;
+
+        void DropAfterFirstRead()
+        {
+            if (++reads == 2)
+            {
+                throw new IOException("Connection reset mid-body.");
+            }
+        }
+
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((request, index) =>
+        {
+            if (request.Headers.Range?.Ranges.Single().From is not { } from)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = SafetensorsHubFake.Chunked(FirstBytes[..dropAt], dropAt, DropAfterFirstRead)
+                };
+            }
+
+            // The first resume promises the rest of the file, but its chunked body ends cleanly early; the next one is whole.
+            var end = index == 1 ? FirstBytes.Length - resumeShortBy : FirstBytes.Length;
+            var rest = SafetensorsHubFake.Chunked(FirstBytes[(int)from..end], FirstBytes.Length);
+            rest.Headers.ContentRange = new ContentRangeHeaderValue(from, FirstBytes.Length - 1, FirstBytes.Length);
+            return new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = rest
+            };
+        });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var store = Store(http, models.Path, registry, maxDownloadRetries: 0);
+        var request = Request(Part(FirstFile, sizeBytes: null));
+        var destination = Path.Combine(models.Path, HuggingFaceImageModelStore.SafeModelDirectorySegment(ModelName), FirstFile);
+
+        _ = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.EnsureModelAsync(request, progress: null, CancellationToken.None));
+        var failure = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.EnsureModelAsync(request, progress: null, CancellationToken.None));
+        AssertEx.Equal(HuggingFaceDownloadFailure.Network, failure.Reason, "A resume that ends short is transient, so the next attempt resumes again.");
+        AssertEx.False(File.Exists(destination), "A part short of its own Content-Range is never committed.");
+
+        var handle = await store.EnsureModelAsync(request, progress: null, CancellationToken.None);
+
+        AssertEx.Equal(string.Create(CultureInfo.InvariantCulture, $"bytes={FirstBytes.Length - resumeShortBy}-"), handler.Requests[2].Range, "The next attempt resumes from the longer prefix.");
+        AssertEx.True((await File.ReadAllBytesAsync(handle.Parts.Single().LocalPath)).SequenceEqual(FirstBytes), "The completed part holds the whole file.");
+    }
+
     // Serves each part's bytes by file name so a test can assert exactly which parts were fetched.
     private static GgufStoreTestInfrastructure.ScriptedHandler FileServingHandler()
     {
@@ -306,12 +362,14 @@ public sealed class ImageModelSetDownloadTests
         };
     }
 
-    private static HuggingFaceImageModelStore Store(HttpClient http, string modelsDirectory, ImageModelRegistry registry)
+    private static HuggingFaceImageModelStore Store(HttpClient http, string modelsDirectory, ImageModelRegistry registry, int maxDownloadRetries = 2)
     {
+        var options = GgufStoreTestInfrastructure.Options(modelsDirectory);
+        options.MaxDownloadRetries = maxDownloadRetries;
         var downloadClient = GgufStoreTestInfrastructure.DownloadClient(http,
             GgufStoreTestInfrastructure.NoTokenStore(),
             GgufStoreTestInfrastructure.AbundantSpace(),
-            GgufStoreTestInfrastructure.Options(modelsDirectory));
+            options);
 
         return new HuggingFaceImageModelStore(downloadClient,
             registry,

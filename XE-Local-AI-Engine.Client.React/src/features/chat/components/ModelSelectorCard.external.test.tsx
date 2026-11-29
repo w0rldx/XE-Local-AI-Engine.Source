@@ -81,6 +81,23 @@ describe("ModelSelectorCard — external-provider sections", () => {
 		expect(screen.getByTestId("chat-model-selector-cloud-egress-ext:gateway/gpt-4o").textContent).toBe("Sent to Gateway");
 	});
 
+	// The managed vLLM server reaches the catalog as the reserved external connection, but it runs on this node.
+	it("says the node's own managed vLLM models run on this node", async () => {
+		renderWithProviders(
+			<ModelSelectorCard
+				modelOptions={[localDefaultOption()]}
+				cloudModelOptions={[externalOption("ext:xe-vllm/qwen3-4b", "xe-vllm", "vLLM (this node)", "local")]}
+				selectedModel={localDefaultModelValue}
+				onModelChange={vi.fn()}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("chat-model-selector-trigger"));
+
+		const cue = await screen.findByTestId("chat-model-selector-cloud-egress-ext:xe-vllm/qwen3-4b");
+		expect(cue.textContent).toBe("This node");
+	});
+
 	it("selects an external model straight from its section", async () => {
 		const onModelChange = vi.fn();
 		renderWithProviders(

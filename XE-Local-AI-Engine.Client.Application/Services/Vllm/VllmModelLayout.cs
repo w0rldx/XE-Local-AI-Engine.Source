@@ -7,7 +7,10 @@ using System.Text.RegularExpressions;
 ///     Where each catalog model lives under <c>&lt;models&gt;/vllm/</c>, and the containment and symbolic-link checks
 ///     every create, reuse, start and delete runs first.
 /// </summary>
-/// <remarks>Every path is composed from catalog constants; none comes from a request.</remarks>
+/// <remarks>
+///     Every path is composed from catalog constants or from an operator-added model's record, whose repo the records file
+///     checked against the custom repo grammar (no <c>--</c>, so two repos never flatten to one directory); none comes from a request.
+/// </remarks>
 internal sealed partial class VllmModelLayout
 {
     public const string PartialSuffix = ".partial";
@@ -29,7 +32,11 @@ internal sealed partial class VllmModelLayout
     public string Root { get; }
 
     public string RepoDirectory(VllmCatalogEntry entry) =>
-        Path.Combine(Root, entry.Repo.Replace("/", "--", StringComparison.Ordinal));
+        Path.Combine(Root, FlattenRepo(entry.Repo));
+
+    /// <summary>The published directory of <paramref name="repo" /> at <paramref name="revision" />, relative to the root and <c>/</c>-separated.</summary>
+    public static string RelativeModelDirectory(string repo, string revision) =>
+        $"{FlattenRepo(repo)}/{revision}";
 
     /// <summary>The published directory, <c>&lt;org&gt;--&lt;repo&gt;/&lt;revision&gt;</c>.</summary>
     public string ModelDirectory(VllmCatalogEntry entry) =>
@@ -54,11 +61,12 @@ internal sealed partial class VllmModelLayout
     ///     Refuses when a path of <paramref name="entry" /> leaves the root, or when the root, the repo directory, the
     ///     published or staged directory, or anything inside them is a symbolic link.
     /// </summary>
-    /// <exception cref="VllmModelRefusedException">A path escapes or crosses a link.</exception>
+    /// <exception cref="VllmModelRefusedException">A path escapes or crosses a link, or a custom entry's repo breaks the custom repo grammar.</exception>
     public void EnsureSafeTree(VllmCatalogEntry entry)
     {
         string[] paths = [RepoDirectory(entry), ModelDirectory(entry), PartialDirectory(entry)];
-        if (!Array.TrueForAll(paths, path => Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+        if ((VllmCustomModelDefinition.IsCustomId(entry.Id) && !VllmCustomModelDefinition.IsValidRepo(entry.Repo))
+            || !Array.TrueForAll(paths, path => Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
         {
             throw new VllmModelRefusedException("A vLLM model path left the models directory.");
         }
@@ -264,6 +272,9 @@ internal sealed partial class VllmModelLayout
         name.Length == DeletingPrefix.Length + 32
         && name.StartsWith(DeletingPrefix, StringComparison.Ordinal)
         && !name.AsSpan(DeletingPrefix.Length).ContainsAnyExcept(LowerHexDigits);
+
+    private static string FlattenRepo(string repo) =>
+        repo.Replace("/", "--", StringComparison.Ordinal);
 
     private VllmModelRefusedException LinkRefused(string path) =>
         new($"{RelativeToModels(path)} is a symbolic link, which the engine refuses.");

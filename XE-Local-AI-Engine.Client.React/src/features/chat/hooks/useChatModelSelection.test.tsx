@@ -18,6 +18,16 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 				items: [
 					{ modelName: "gpt-5.6-sol", provider: "CodexOAuth", isReasoningCapable: true, isToolCapable: true },
 					{ modelName: "my-azure-deployment", provider: "AzureFoundry", isReasoningCapable: false, isToolCapable: true },
+					{
+						modelName: "ext:xe-vllm/qwen3-4b-instruct",
+						provider: "external",
+						kind: "Chat",
+						externalConnectionId: "xe-vllm",
+						declaredLocality: "local",
+						isReasoningCapable: false,
+						isReasoningEffortCapable: false,
+						isToolCapable: true,
+					},
 				],
 			}),
 	}),
@@ -66,5 +76,23 @@ describe("useChatModelSelection context capacity for cloud selections", () => {
 		await waitFor(() => expect(fetchedDetails).toContain("my-azure-deployment"));
 		expect(result.current.selectedModel).toBe("my-azure-deployment");
 		expect(result.current.effectiveMaxContextTokens).toBeUndefined();
+	});
+});
+
+describe("useChatModelSelection reasoning effort", () => {
+	afterEach(() => {
+		useNodeChatPreferencesStore.getState().actions.setSelectedModel(localDefaultModelValue);
+		useNodeChatPreferencesStore.getState().actions.setReasoningEffort("none");
+	});
+
+	// A non-thinking external model offers no reasoning control, so its turns must not go out as "on" either.
+	it("sends none for an external model that declares no reasoning and keeps the stored preference", async () => {
+		useNodeChatPreferencesStore.getState().actions.setReasoningEffort("on");
+
+		const { result } = renderSelection("ext:xe-vllm/qwen3-4b-instruct");
+
+		await waitFor(() => expect(result.current.availableReasoningEfforts).toEqual([]));
+		expect(result.current.reasoningEffort).toBe("none");
+		expect(useNodeChatPreferencesStore.getState().reasoningEffort).toBe("on");
 	});
 });

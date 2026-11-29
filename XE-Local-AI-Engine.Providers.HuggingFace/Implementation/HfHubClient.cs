@@ -23,11 +23,18 @@ using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 /// </remarks>
 internal sealed class HfHubClient
 {
+    /// <summary>The largest Hub JSON answer read; a repo listing with thousands of siblings stays far below it.</summary>
+    internal const long MaxJsonBytes = 32L * 1024 * 1024;
+
+    /// <summary>The longest a Hub JSON body may take to arrive in total, however steadily it trickles; the read-idle bound comes on top.</summary>
+    internal static readonly TimeSpan MaxJsonReadTime = TimeSpan.FromMinutes(2);
+
     private readonly HttpClient _httpClient;
     private readonly ILogger<HfHubClient> _logger;
     private readonly HuggingFaceOptions _options;
     private readonly TtlCache<IReadOnlyList<HubModelSummary>> _searchCache;
     private readonly TtlCache<HubModelDetail?> _repoDetailCache;
+    private readonly TimeProvider _timeProvider;
 
     public HfHubClient(HttpClient httpClient, HuggingFaceOptions options, ILogger<HfHubClient> logger, TimeProvider timeProvider)
     {
@@ -39,6 +46,7 @@ internal sealed class HfHubClient
         _httpClient = httpClient;
         _options = options;
         _logger = logger;
+        _timeProvider = timeProvider;
         _searchCache = new TtlCache<IReadOnlyList<HubModelSummary>>(timeProvider);
         _repoDetailCache = new TtlCache<HubModelDetail?>(timeProvider);
     }
@@ -115,7 +123,8 @@ internal sealed class HfHubClient
                 Downloads = GetInt64(element, "downloads") ?? 0L,
                 Likes = (int)(GetInt64(element, "likes") ?? 0L),
                 LastModified = GetDate(element, "lastModified") ?? DateTimeOffset.MinValue,
-                License = ExtractLicense(element),
+                // A listing carries cardData only when asked for it, but always the tags, so the license tag answers when cardData is absent.
+                License = ExtractLicense(element) ?? ExtractLicenseTag(element),
                 FileNames = ReadSiblingFileNames(element)
             });
         }
@@ -150,12 +159,26 @@ internal sealed class HfHubClient
             return Task.FromResult<HubModelDetail?>(null);
         }
 
-        var repoPath = HuggingFaceRepoId.EscapePath(repoId);
-        var url = string.IsNullOrWhiteSpace(revision)
-            ? $"{TrimBase(_options.HubBaseUrl)}/api/models/{repoPath}?blobs=true"
-            : $"{TrimBase(_options.HubBaseUrl)}/api/models/{repoPath}/revision/{Uri.EscapeDataString(revision)}?blobs=true";
+        var url = BuildRepoUrl(repoId, revision);
         var cacheKey = string.IsNullOrWhiteSpace(revision) ? repoId : $"{repoId}@{revision}";
         return _repoDetailCache.GetOrAddAsync(cacheKey, _options.HubMetadataCacheTtl, token => FetchRepoAsync(url, repoId, token), ct);
+    }
+
+    /// <summary>The default branch's detail read past the cache, so a pin names the commit the branch points at now.</summary>
+    public Task<HubModelDetail?> GetRepoUncachedAsync(string repoId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
+        return HuggingFaceRepoId.IsValid(repoId)
+            ? FetchRepoAsync(BuildRepoUrl(repoId, revision: null), repoId, ct)
+            : Task.FromResult<HubModelDetail?>(null);
+    }
+
+    private string BuildRepoUrl(string repoId, string? revision)
+    {
+        var repoPath = HuggingFaceRepoId.EscapePath(repoId);
+        return string.IsNullOrWhiteSpace(revision)
+            ? $"{TrimBase(_options.HubBaseUrl)}/api/models/{repoPath}?blobs=true"
+            : $"{TrimBase(_options.HubBaseUrl)}/api/models/{repoPath}/revision/{Uri.EscapeDataString(revision)}?blobs=true";
     }
 
     private async Task<HubModelDetail?> FetchRepoAsync(string url, string repoId, CancellationToken ct)
@@ -208,19 +231,32 @@ internal sealed class HfHubClient
             }
         }
 
+        var canonicalId = GetString(root, "id");
         return new HubModelDetail
         {
-            RepoId = GetString(root, "id") ?? repoId,
+            RepoId = canonicalId ?? repoId,
+            CanonicalId = canonicalId,
+            IsPrivate = root.TryGetProperty("private", out var isPrivate) && isPrivate.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? isPrivate.GetBoolean()
+                : null,
             IsGated = ParseGated(root),
             License = ExtractLicense(root),
+            LicenseTag = ExtractLicenseTag(root),
             Revision = GetString(root, "sha") ?? string.Empty,
-            Files = files
+            Files = files,
+            Downloads = GetInt64(root, "downloads") ?? 0L,
+            Likes = (int)(GetInt64(root, "likes") ?? 0L),
+            LastModified = GetDate(root, "lastModified") ?? DateTimeOffset.MinValue
         };
     }
 
+    /// <summary>
+    ///     Reads one Hub JSON document, refusing a body over <see cref="MaxJsonBytes" /> (declared or streamed) as an
+    ///     unreadable answer instead of buffering it.
+    /// </summary>
     private async Task<JsonDocument?> GetJsonAsync(string url, string context, CancellationToken ct)
     {
-        using var response = await _httpClient.GetAsync(url, ct).ConfigureAwait(false);
+        using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             _logger.LogWarning("Hugging Face Hub {Context} returned 404.", context);
@@ -233,15 +269,84 @@ internal sealed class HfHubClient
             return null;
         }
 
+        if (response.Content.Headers.ContentLength > MaxJsonBytes)
+        {
+            _logger.LogWarning("Hugging Face Hub {Context} response declares more than {MaxBytes} bytes and was not read.", context, MaxJsonBytes);
+            return null;
+        }
+
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var body = await ReadAtMostAsync(stream, MaxJsonBytes, TimeSpan.FromSeconds(_options.DownloadReadIdleTimeoutSeconds), _timeProvider, ct).ConfigureAwait(false);
+        if (body is null)
+        {
+            _logger.LogWarning("Hugging Face Hub {Context} response is longer than {MaxBytes} bytes and was dropped.", context, MaxJsonBytes);
+            return null;
+        }
+
         try
         {
-            return await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+            // The document keeps the buffer itself alive; disposing the stream around it does not release the array.
+            return JsonDocument.Parse(body.GetBuffer().AsMemory(start: 0, (int)body.Length));
         }
         catch (JsonException ex)
         {
             _logger.LogWarning(ex, "Failed to parse Hugging Face Hub {Context} response.", context);
             return null;
+        }
+    }
+
+    // The whole body when it is at most limit bytes; null once it passes the limit, so a hostile body never sits in memory.
+    // A body stalled past the read-idle bound (none when <= 0) or still arriving after MaxJsonReadTime fails; the client bounds the headers.
+    private static async Task<MemoryStream?> ReadAtMostAsync(Stream source, long limit, TimeSpan readIdleTimeout, TimeProvider time, CancellationToken ct)
+    {
+        var body = new MemoryStream();
+        var buffer = new byte[81920];
+        var started = time.GetTimestamp();
+        // One source carries both bounds: each read gets the read-idle window or the time left overall, whichever is shorter.
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        while (true)
+        {
+            int read;
+            try
+            {
+                var left = MaxJsonReadTime - time.GetElapsedTime(started);
+                if (left <= TimeSpan.Zero)
+                {
+                    await bound.CancelAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    bound.CancelAfter(readIdleTimeout > TimeSpan.Zero && readIdleTimeout < left ? readIdleTimeout : left);
+                }
+
+                bound.Token.ThrowIfCancellationRequested();
+                read = await source.ReadAsync(buffer, bound.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException exception) when (!ct.IsCancellationRequested)
+            {
+                await body.DisposeAsync().ConfigureAwait(false);
+                throw new HttpRequestException("The Hugging Face Hub answer stalled or took too long to arrive.", exception);
+            }
+            catch (IOException exception)
+            {
+                // A connection dropped after the headers is a request failure the callers already handle, unless the caller gave up.
+                await body.DisposeAsync().ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                throw new HttpRequestException("The connection to the Hugging Face Hub dropped while its answer was read.", exception);
+            }
+
+            if (read == 0)
+            {
+                return body;
+            }
+
+            if (body.Length + read > limit)
+            {
+                await body.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            await body.WriteAsync(buffer.AsMemory(start: 0, read), ct).ConfigureAwait(false);
         }
     }
 
@@ -348,6 +453,21 @@ internal sealed class HfHubClient
         }
 
         return null;
+    }
+
+    private static string? ExtractLicenseTag(JsonElement model)
+    {
+        if (!model.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        return tags.EnumerateArray()
+                   .Where(static tag => tag.ValueKind == JsonValueKind.String)
+                   .Select(static tag => tag.GetString()!)
+                   .Where(static tag => tag.StartsWith("license:", StringComparison.Ordinal) && tag.Length > "license:".Length)
+                   .Select(static tag => tag["license:".Length..])
+                   .FirstOrDefault();
     }
 
     private static string? GetString(JsonElement element, string property)

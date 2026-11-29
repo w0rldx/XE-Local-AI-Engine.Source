@@ -6826,13 +6826,100 @@ export type XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateResponse =
 	entries: Array<XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryResponse>;
 };
 
+export type XeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest = {
+	repoId: string;
+	revision: string;
+	manifestDigest: string;
+	confirmedDownloadBytes: number;
+	confirmUnverifiedPublisher?: boolean;
+	overrides?: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest | null;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest = {
+	repoId: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse = {
+	items: Array<XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse>;
+};
+
 export type XeLocalAiEngineClientEndpointsVllmV1StopVllmServerRequest = {
 	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest = {
+	overrides: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest;
 };
 
 export type XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse = {
 	reason: string;
 	message: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse = {
+	id: string;
+	warning?: string | null;
+	status: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse = {
+	id: string;
+	architecture: string;
+	modelType: string;
+	quantization: string;
+	minComputeCapability: string;
+	nativeMaxContext: number;
+	maxModelLen: number;
+	maxNumSeqs: number;
+	gpuMemoryGiB: number;
+	toolParser?: string | null;
+	reasoningParser?: string | null;
+	capabilities: Array<string>;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse = {
+	code: string;
+	message: string;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest = {
+	maxModelLen: number;
+	maxNumSeqs: number;
+	gpuMemoryGiB?: number | null;
+	toolParser?: string | null;
+	reasoningParser?: string | null;
+	capabilities?: Array<string> | null;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse = {
+	repoId: string;
+	revision?: string | null;
+	license?: string | null;
+	isGated: boolean;
+	isTrustedPublisher: boolean;
+	isAccepted: boolean;
+	refusals: Array<XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse>;
+	warnings: Array<XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse>;
+	downloadBytes: number;
+	manifestDigest?: string | null;
+	gpuTotalMiB: number;
+	alreadyAddedId?: string | null;
+	inCatalogId?: string | null;
+	model?: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse | null;
+};
+
+export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse = {
+	repoId: string;
+	downloads: number;
+	likes: number;
+	lastModified: string;
+	isGated: boolean;
+	license?: string | null;
+	isTrustedPublisher: boolean;
 };
 
 export type XeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse = {
@@ -6859,14 +6946,22 @@ export type XeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = {
 	displayName: string;
 	repo: string;
 	revision: string;
-	license: string;
+	license?: string | null;
 	approxDownloadBytes: number;
 	gpuMemoryGiB: number;
 	minComputeCapability: string;
 	maxModelLen: number;
+	maxNumSeqs: number;
+	toolParser?: string | null;
+	reasoningParser?: string | null;
+	capabilities: Array<string>;
 	supportsTools: boolean;
 	supportsVision: boolean;
 	supportsReasoning: boolean;
+	isCustom: boolean;
+	isTrustedPublisher: boolean;
+	nativeMaxContext?: number | null;
+	gpuMemoryExplicit: boolean;
 	state: string;
 	verified: boolean;
 	verifying: boolean;
@@ -22974,6 +23069,104 @@ export type AcknowledgeAiResponses = {
 
 export type AcknowledgeAiResponse = AcknowledgeAiResponses[keyof AcknowledgeAiResponses];
 
+export type AddVllmCustomModelData = {
+	body: XeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/vllm/custom";
+};
+
+export type AddVllmCustomModelErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type AddVllmCustomModelError = AddVllmCustomModelErrors[keyof AddVllmCustomModelErrors];
+
+export type AddVllmCustomModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
+};
+
+export type AddVllmCustomModelResponse = AddVllmCustomModelResponses[keyof AddVllmCustomModelResponses];
+
+export type InspectVllmCustomModelData = {
+	body: XeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/vllm/custom/inspect";
+};
+
+export type InspectVllmCustomModelErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type InspectVllmCustomModelError = InspectVllmCustomModelErrors[keyof InspectVllmCustomModelErrors];
+
+export type InspectVllmCustomModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse;
+};
+
+export type InspectVllmCustomModelResponse = InspectVllmCustomModelResponses[keyof InspectVllmCustomModelResponses];
+
+export type SearchVllmCustomModelsData = {
+	body?: never;
+	path?: never;
+	query?: {
+		q?: string | null;
+		sort?: string | null;
+		limit?: number | null;
+	};
+	url: "/api/local/v1/vllm/custom/search";
+};
+
+export type SearchVllmCustomModelsErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type SearchVllmCustomModelsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse;
+};
+
+export type SearchVllmCustomModelsResponse = SearchVllmCustomModelsResponses[keyof SearchVllmCustomModelsResponses];
+
 export type DeleteVllmModelData = {
 	body?: never;
 	path: {
@@ -23009,6 +23202,46 @@ export type DeleteVllmModelResponses = {
 };
 
 export type DeleteVllmModelResponse = DeleteVllmModelResponses[keyof DeleteVllmModelResponses];
+
+export type UpdateVllmCustomModelData = {
+	body: XeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: "/api/local/v1/vllm/models/{id}";
+};
+
+export type UpdateVllmCustomModelErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
+};
+
+export type UpdateVllmCustomModelError = UpdateVllmCustomModelErrors[keyof UpdateVllmCustomModelErrors];
+
+export type UpdateVllmCustomModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
+};
+
+export type UpdateVllmCustomModelResponse = UpdateVllmCustomModelResponses[keyof UpdateVllmCustomModelResponses];
 
 export type DownloadVllmModelData = {
 	body?: never;

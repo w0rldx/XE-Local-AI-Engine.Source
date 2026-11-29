@@ -32,6 +32,12 @@ public interface IHuggingFaceGgufDiscovery
     Task<GgufRepoDetail> ListRepoFilesAsync(string repoId, CancellationToken ct);
 
     /// <summary>
+    ///     <see cref="ListRepoFilesAsync(string, CancellationToken)" /> at <paramref name="revision" /> (a branch, tag or commit;
+    ///     <see langword="null" /> = the default branch), so a pinned download is held to the sizes and digests of the commit it fetches.
+    /// </summary>
+    Task<GgufRepoDetail> ListRepoFilesAsync(string repoId, string? revision, CancellationToken ct);
+
+    /// <summary>
     ///     Finds the repo's multimodal projector (<c>mmproj</c>) companion — the vision encoder a vision GGUF needs — or
     ///     <see langword="null" /> when the repo ships none (a text-only model).
     /// </summary>
@@ -41,4 +47,10 @@ public interface IHuggingFaceGgufDiscovery
     ///     highest-precision one is returned.
     /// </remarks>
     Task<GgufProjectorFile?> FindProjectorAsync(string repoId, CancellationToken ct);
+
+    /// <summary>
+    ///     <see cref="FindProjectorAsync(string, CancellationToken)" /> at <paramref name="revision" /> (<see langword="null" /> = the
+    ///     default branch), so a projector paired with pinned weights is the one that commit ships, at its size and digest.
+    /// </summary>
+    Task<GgufProjectorFile?> FindProjectorAsync(string repoId, string? revision, CancellationToken ct);
 }

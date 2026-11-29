@@ -204,6 +204,25 @@ public sealed class VllmModelStoreTests
         AssertEx.Empty(harness.ReadRecords());
     }
 
+    /// <summary>A delete of a <c>Downloading</c> custom record whose staging is not its own drops the record with its definition and leaves the staging.</summary>
+    [Test]
+    public async Task Delete_OfADownloadingCustomRecord_WhoseStagingIsNotItsOwn_DropsTheRecordAndDefinition_AndLeavesTheStaging()
+    {
+        await using var harness = await CreateAsync();
+        var definition = VllmCustomModelTestData.Definition();
+        var staging = VllmCustomModelTestData.SeedTree(VllmCustomModelTestData.ModelDirectory(harness.ModelsDirectory, definition) + ".partial", marker: "another-node");
+        await File.WriteAllTextAsync(harness.RecordsPath, VllmCustomModelTestData.Document(2, VllmCustomModelTestData.Record(definition, "Downloading")));
+        var store = await harness.RestartAsync();
+
+        var refused = await store.DeleteAsync(definition.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Failed, refused.Outcome);
+        AssertEx.Contains(refused.Message, SharedDirectoryRemedy);
+        AssertEx.Empty(harness.ReadRecords());
+        AssertEx.Null(store.FindEntry(definition.Id), "The definition outlived its record.");
+        AssertEx.Equal("another-node", await File.ReadAllTextAsync(Path.Combine(staging, ".xe-owner")));
+    }
+
     [Test]
     public async Task Restart_AfterEachPublishBoundary_ReportsAnUnrecordedDirectory_AndKeepsAMissingOne()
     {
@@ -621,7 +640,7 @@ public sealed class VllmModelStoreTests
     public async Task Delete_StopsTheServingModelFirst_AndIsRefusedWhileATurnHoldsIt()
     {
         var stopper = Substitute.For<IVllmModelServingStopper>();
-        stopper.TryStopServingAsync(Entry.Id, Arg.Any<CancellationToken>()).Returns(false, true);
+        stopper.TryStopServingAsync(Entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false, true);
         await using var harness = await CreateAsync(stopper: stopper);
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync(harness.Store);
@@ -638,7 +657,7 @@ public sealed class VllmModelStoreTests
         AssertEx.Empty(harness.Store.Current);
         AssertEx.Empty(harness.ReadRecords());
         AssertEx.False(Directory.Exists(harness.RepoDirectory));
-        _ = await stopper.Received(2).TryStopServingAsync(Entry.Id, Arg.Any<CancellationToken>());
+        _ = await stopper.Received(2).TryStopServingAsync(Entry.Id, IVllmModelServingStopper.DeleteReason, Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -670,6 +689,51 @@ public sealed class VllmModelStoreTests
         await harness.DownloadToEndAsync(store);
 
         AssertEx.Equal("Downloaded", harness.ReadRecord()["state"]!.GetValue<string>());
+    }
+
+    /// <summary>The downloader keeps its disk margin free while bytes remain, so the request-time check does too, rather than record a download that cannot run.</summary>
+    [Test]
+    public async Task Download_WithFreeDiskForTheBytesButNotTheMargin_IsRefusedBeforeAnyRecordOrTransfer()
+    {
+        // About 1,000,080 bytes remain (a 1 MB shard and the small files): 1,000,500 free covers them, not the 1,000-byte margin on top.
+        await using var harness = await CreateAsync(extraFiles: new Dictionary<string, byte[]>
+            {
+                ["model.safetensors"] = new byte[1_000_000]
+            },
+            freeBytes: 1_000_500,
+            diskMarginBytes: 1_000);
+
+        var result = await harness.Store.StartDownloadAsync(Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.InsufficientDisk, result.Outcome, result.Message);
+        AssertEx.Empty(harness.Requested);
+        AssertEx.False(File.Exists(harness.RecordsPath), "The refused download was recorded.");
+    }
+
+    /// <summary>A crash between the rename and the Downloaded write: the record's own marked tree is hashed against the resolved manifest and promoted, not refused as foreign.</summary>
+    [Test]
+    public async Task ACatalogDownloadingRecord_BesideItsOwnMarkedPublishedTree_IsPromotedByItsNextDownload()
+    {
+        await using var harness = await CreateAsync();
+        await harness.DownloadToEndAsync();
+        var record = harness.ReadRecord();
+        record["state"] = "Downloading";
+        _ = record.Remove("files");
+        _ = record.Remove("artifactDigest");
+        await File.WriteAllTextAsync(harness.RecordsPath, VllmCustomModelTestData.Document(2, record));
+        var store = await harness.RestartAsync();
+        var requested = harness.Requested.Count;
+
+        AssertEx.Empty(store.GetStatus().UnrecordedDirectories);
+        var promoted = await store.StartDownloadAsync(Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Completed, promoted.Outcome, promoted.Message);
+        var written = harness.ReadRecord();
+        AssertEx.Equal("Downloaded", written["state"]!.GetValue<string>());
+        AssertEx.NotNull(written["artifactDigest"]);
+        AssertEx.Equal(requested, harness.Requested.Count);
+        await harness.VerifyAsync(store);
+        AssertEx.Equal(Entry.Id, store.Current.Single().WireId);
     }
 
     [Test]

@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Endpoints.Vllm.V1.Mappers;
 
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 
 internal static class VllmEndpointMapper
 {
@@ -84,14 +85,22 @@ internal static class VllmEndpointMapper
             DisplayName = entry.DisplayName,
             Repo = entry.Repo,
             Revision = entry.Revision,
-            License = entry.License,
+            License = row.Custom is { } custom ? custom.License : entry.License,
             ApproxDownloadBytes = entry.ApproxDownloadBytes,
             GpuMemoryGiB = entry.GpuMemoryGiB,
             MinComputeCapability = entry.MinComputeCapability.ToString(2),
             MaxModelLen = entry.MaxModelLen,
+            MaxNumSeqs = entry.MaxNumSeqs,
+            ToolParser = VllmCatalog.ToolParserName(entry.ToolParser),
+            ReasoningParser = VllmCatalog.ReasoningParserName(entry.ReasoningParser),
+            Capabilities = CapabilityNames(entry.Capabilities),
             SupportsTools = entry.Capabilities.HasFlag(VllmModelCapabilities.Tools),
             SupportsVision = entry.Capabilities.HasFlag(VllmModelCapabilities.Vision),
             SupportsReasoning = entry.Capabilities.HasFlag(VllmModelCapabilities.Reasoning),
+            IsCustom = row.Custom is not null,
+            IsTrustedPublisher = GgufPublisherTrust.IsTrustedPublisher(entry.Repo),
+            NativeMaxContext = row.Custom?.NativeMaxContext,
+            GpuMemoryExplicit = row.Custom is { GpuMemoryExplicit: true },
             State = row.State.ToString(),
             Verified = row.Verified,
             Verifying = verifying,
@@ -102,4 +111,85 @@ internal static class VllmEndpointMapper
             TotalBytes = row.TotalBytes
         };
     }
+
+    public static VllmCustomModelSearchHitResponse ToResponse(this VllmCustomModelSearchHit summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        return new VllmCustomModelSearchHitResponse
+        {
+            RepoId = summary.RepoId,
+            Downloads = summary.Downloads,
+            Likes = summary.Likes,
+            LastModified = summary.LastModified,
+            IsGated = summary.IsGated,
+            License = summary.License,
+            IsTrustedPublisher = summary.IsTrustedPublisher
+        };
+    }
+
+    public static VllmCustomModelReportResponse ToResponse(this VllmCustomModelInspection inspection)
+    {
+        ArgumentNullException.ThrowIfNull(inspection);
+        var report = inspection.Report;
+        var definition = report.Definition;
+        return new VllmCustomModelReportResponse
+        {
+            RepoId = report.RepoId,
+            Revision = report.Revision,
+            License = report.License,
+            IsGated = report.IsGated,
+            IsTrustedPublisher = report.IsTrustedPublisher,
+            IsAccepted = report.IsAccepted,
+            Refusals = [.. report.Refusals.Select(ToResponse)],
+            Warnings = [.. report.Warnings.Select(ToResponse)],
+            DownloadBytes = report.DownloadBytes,
+            ManifestDigest = definition?.ManifestDigest,
+            GpuTotalMiB = report.GpuTotalMiB,
+            AlreadyAddedId = inspection.AlreadyAddedId,
+            InCatalogId = inspection.InCatalogId,
+            Model = definition is null
+                ? null
+                : new VllmCustomModelDetailsResponse
+                {
+                    Id = definition.Id,
+                    Architecture = definition.Architecture,
+                    ModelType = definition.ModelType,
+                    Quantization = definition.Quantization,
+                    MinComputeCapability = definition.MinComputeCapability,
+                    NativeMaxContext = definition.NativeMaxContext,
+                    MaxModelLen = definition.MaxModelLen,
+                    MaxNumSeqs = definition.MaxNumSeqs,
+                    GpuMemoryGiB = definition.GpuMemoryGiB,
+                    ToolParser = definition.ToolParser,
+                    ReasoningParser = definition.ReasoningParser,
+                    Capabilities = definition.Capabilities
+                }
+        };
+    }
+
+    public static VllmModelStore.CustomOverrides ToOverrides(this VllmCustomModelOverridesRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return new VllmModelStore.CustomOverrides
+        {
+            MaxModelLen = request.MaxModelLen,
+            MaxNumSeqs = request.MaxNumSeqs,
+            GpuMemoryGiB = request.GpuMemoryGiB,
+            ToolParser = request.ToolParser,
+            ReasoningParser = request.ReasoningParser,
+            Capabilities = request.Capabilities
+        };
+    }
+
+    private static VllmCustomModelIssueResponse ToResponse(VllmCustomModelReport.Issue issue) =>
+        new()
+        {
+            Code = issue.Code.ToString(),
+            Message = issue.Message
+        };
+
+    private static string[] CapabilityNames(VllmModelCapabilities capabilities) =>
+    [
+        .. Enum.GetValues<VllmModelCapabilities>().Where(capability => capability != VllmModelCapabilities.None && capabilities.HasFlag(capability)).Select(static capability => capability.ToString())
+    ];
 }

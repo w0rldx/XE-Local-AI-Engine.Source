@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 
 import { countVisibleAssistantReplies } from "@/features/onboarding/data/TourAdvanceSignals";
@@ -13,7 +13,10 @@ export function useVisibleAssistantReplyCount(queryClient: QueryClient, active: 
 			if (!active) {
 				return () => undefined;
 			}
-			return queryClient.getQueryCache().subscribe(onStoreChange);
+			// The cache notifies synchronously when another component's useQuery builds a query during ITS render, so the
+			// update is deferred to the batch flush, as TanStack's own hooks do; otherwise React warns about updating this
+			// component while rendering a different one.
+			return queryClient.getQueryCache().subscribe(notifyManager.batchCalls(onStoreChange));
 		},
 		[active, queryClient],
 	);

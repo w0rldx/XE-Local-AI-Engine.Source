@@ -42,6 +42,9 @@ internal static class AddVllmExtensions
         builder.Services.AddSingleton<IVllmModelServingStopper>(static sp => sp.GetRequiredService<VllmServerCoordinator>());
         builder.Services.AddSingleton<IManagedExternalEndpoint, VllmManagedExternalEndpoint>();
         builder.Services.AddSingleton<VllmLoadTest>();
+        // Stateless over the Hugging Face discovery and checkpoint resolve the HF and training modules register.
+        builder.Services.AddSingleton<VllmCustomModelInspector>();
+        builder.Services.AddSingleton<VllmCustomModelFacade>();
         return builder;
     }
 

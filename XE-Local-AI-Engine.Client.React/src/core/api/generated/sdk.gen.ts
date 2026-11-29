@@ -13,6 +13,9 @@ import type {
 	AcknowledgeAiData,
 	AcknowledgeAiErrors,
 	AcknowledgeAiResponses,
+	AddVllmCustomModelData,
+	AddVllmCustomModelErrors,
+	AddVllmCustomModelResponses,
 	AnalyzePlaybookData,
 	AnalyzePlaybookErrors,
 	AnalyzePlaybookResponses,
@@ -799,6 +802,9 @@ import type {
 	InspectImageRepositoryData,
 	InspectImageRepositoryErrors,
 	InspectImageRepositoryResponses,
+	InspectVllmCustomModelData,
+	InspectVllmCustomModelErrors,
+	InspectVllmCustomModelResponses,
 	InstallExternalAppData,
 	InstallExternalAppErrors,
 	InstallExternalAppResponses,
@@ -1246,6 +1252,9 @@ import type {
 	SearchNodeChatConversationsData,
 	SearchNodeChatConversationsErrors,
 	SearchNodeChatConversationsResponses,
+	SearchVllmCustomModelsData,
+	SearchVllmCustomModelsErrors,
+	SearchVllmCustomModelsResponses,
 	SelectLocalModelData,
 	SelectLocalModelErrors,
 	SelectLocalModelResponses,
@@ -1450,6 +1459,9 @@ import type {
 	UpdateTranscriptSegmentData,
 	UpdateTranscriptSegmentErrors,
 	UpdateTranscriptSegmentResponses,
+	UpdateVllmCustomModelData,
+	UpdateVllmCustomModelErrors,
+	UpdateVllmCustomModelResponses,
 	UpdateWorkSessionData,
 	UpdateWorkSessionErrors,
 	UpdateWorkSessionResponses,
@@ -1486,6 +1498,7 @@ import type {
 } from "./types.gen";
 import {
 	zAcknowledgeAiResponse,
+	zAddVllmCustomModelResponse,
 	zAnalyzePlaybookResponse,
 	zAnswerNowNodeChatMessageResponse,
 	zApplyAgentHomePatchResponse,
@@ -1745,6 +1758,7 @@ import {
 	zImportNodeChatConversationsResponse,
 	zInspectGgufRepositoryResponse,
 	zInspectImageRepositoryResponse,
+	zInspectVllmCustomModelResponse,
 	zInstallExternalAppResponse,
 	zInstallVllmRuntimeResponse,
 	zInvalidateInferenceProfileResponse,
@@ -1893,6 +1907,7 @@ import {
 	zScoreBenchmarkRunResponse,
 	zSearchKnowledgeResponse,
 	zSearchNodeChatConversationsResponse,
+	zSearchVllmCustomModelsResponse,
 	zSelectLocalModelResponse,
 	zSelectTranscriptionModelResponse,
 	zSendGraphWorkflowChatMessageResponse,
@@ -1959,6 +1974,7 @@ import {
 	zUpdateSuggestedPlaybookActionResponse,
 	zUpdateTrainingDefinitionResponse,
 	zUpdateTranscriptSegmentResponse,
+	zUpdateVllmCustomModelResponse,
 	zUpdateWorkSessionResponse,
 	zUploadConversationFileResponse,
 	zUploadImageResponse,
@@ -12868,6 +12884,80 @@ export const acknowledgeAi = <ThrowOnError extends boolean = true>(
 		...options,
 	});
 
+export const addVllmCustomModel = <ThrowOnError extends boolean = true>(
+	options: Options<AddVllmCustomModelData, ThrowOnError>,
+): RequestResult<AddVllmCustomModelResponses, AddVllmCustomModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<AddVllmCustomModelResponses, AddVllmCustomModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zAddVllmCustomModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/custom",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const inspectVllmCustomModel = <ThrowOnError extends boolean = true>(
+	options: Options<InspectVllmCustomModelData, ThrowOnError>,
+): RequestResult<InspectVllmCustomModelResponses, InspectVllmCustomModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<InspectVllmCustomModelResponses, InspectVllmCustomModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zInspectVllmCustomModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/custom/inspect",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const searchVllmCustomModels = <ThrowOnError extends boolean = true>(
+	options?: Options<SearchVllmCustomModelsData, ThrowOnError>,
+): RequestResult<SearchVllmCustomModelsResponses, SearchVllmCustomModelsErrors, ThrowOnError> =>
+	(options?.client ?? client).get<SearchVllmCustomModelsResponses, SearchVllmCustomModelsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zSearchVllmCustomModelsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/custom/search",
+		...options,
+	});
+
 export const deleteVllmModel = <ThrowOnError extends boolean = true>(
 	options: Options<DeleteVllmModelData, ThrowOnError>,
 ): RequestResult<DeleteVllmModelResponses, DeleteVllmModelErrors, ThrowOnError> =>
@@ -12888,6 +12978,32 @@ export const deleteVllmModel = <ThrowOnError extends boolean = true>(
 		],
 		url: "/api/local/v1/vllm/models/{id}",
 		...options,
+	});
+
+export const updateVllmCustomModel = <ThrowOnError extends boolean = true>(
+	options: Options<UpdateVllmCustomModelData, ThrowOnError>,
+): RequestResult<UpdateVllmCustomModelResponses, UpdateVllmCustomModelErrors, ThrowOnError> =>
+	(options.client ?? client).patch<UpdateVllmCustomModelResponses, UpdateVllmCustomModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zUpdateVllmCustomModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/vllm/models/{id}",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
 	});
 
 export const downloadVllmModel = <ThrowOnError extends boolean = true>(
