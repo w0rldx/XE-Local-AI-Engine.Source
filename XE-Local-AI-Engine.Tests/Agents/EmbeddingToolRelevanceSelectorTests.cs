@@ -208,19 +208,6 @@ public sealed class EmbeddingToolRelevanceSelectorTests
     }
 
     [Test]
-    public async Task SelectAsync_WhenTheEmbeddingProviderIsUnregistered_FallsBackToLexical()
-    {
-        var provider = new FakeEmbeddingProvider();
-        var (selector, _) = BuildSelector(provider, embeddingProviderName: "not-registered");
-        var candidates = SampleCandidates();
-
-        var selection = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
-
-        await AssertMatchesLexicalAsync(selection, candidates);
-        AssertEx.Equal(expected: 0, provider.CreateGeneratorCallCount, "An unresolved provider never reaches a generator.");
-    }
-
-    [Test]
     public async Task SelectAsync_WhenTheGeneratorReturnsFewerEmbeddingsThanInputs_FallsBackToLexical()
     {
         var provider = new FakeEmbeddingProvider
@@ -427,7 +414,6 @@ public sealed class EmbeddingToolRelevanceSelectorTests
 
     private static (EmbeddingToolRelevanceSelector Selector, RecordingLogger<EmbeddingToolRelevanceSelector> Logger) BuildSelector(FakeEmbeddingProvider provider,
         string? embeddingModel = EmbeddingModel,
-        string embeddingProviderName = FakeEmbeddingProvider.ProviderKey,
         TimeSpan? embeddingTimeout = null)
     {
         // real-timer: the embedding timeout is the selector's own input on a real clock; the timeout tests pass 20 ms
@@ -435,7 +421,6 @@ public sealed class EmbeddingToolRelevanceSelectorTests
         var options = Options.Create(new ToolRelevanceOptions
         {
             EmbeddingModelName = embeddingModel,
-            EmbeddingProviderName = embeddingProviderName,
             EmbeddingTimeout = embeddingTimeout ?? TimeSpan.FromSeconds(2),
             MinimumRankedSlots = MinimumRankedSlots
         });

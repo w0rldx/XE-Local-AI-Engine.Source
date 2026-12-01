@@ -54,10 +54,12 @@ import { testMantineTheme } from "@/test/MantineTestRender";
 
 const models: XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse[] = [
 	{
-		modelName: "qwen3-4b",
+		modelName: "rt:llamacpp/qwen3-4b",
+		artifactKey: "qwen3-4b",
 		kind: "Chat",
 		detectedKind: "Chat",
-		provider: "llamacpp",
+		provider: "engine",
+		runtimeId: "llamacpp",
 		capabilities: [],
 		isSelected: true,
 		isReasoningCapable: false,
@@ -103,7 +105,7 @@ function renderDialog(surface: AssistSurface = "skill", installedModels = models
 					mode={mode}
 					existing={mode === "Improve" ? existingSkill : { name: "", description: "", content: "" }}
 					models={installedModels}
-					loadedModelNames={["qwen3-4b"]}
+					loadedModelNames={["rt:llamacpp/qwen3-4b"]}
 					onApply={onApply}
 					onDiscard={onDiscard}
 					onClose={onClose}
@@ -193,7 +195,7 @@ describe("GenerationAssistDialog", () => {
 		};
 		expect(options.body.mode).toBe("Create");
 		expect(options.body.brief).toBe("Review supplier invoices.");
-		expect(options.body.modelName).toBe("qwen3-4b");
+		expect(options.body.modelName).toBe("rt:llamacpp/qwen3-4b");
 		// Create mode carries no baseline — only Improve sends the form's current content.
 		expect(options.body.existingContent).toBeUndefined();
 		// The Cancel button aborts through this signal, so it must reach the SDK call.
@@ -275,10 +277,12 @@ describe("GenerationAssistDialog", () => {
 	it("sends the model the operator picked, not the default", async () => {
 		draftSkillSpy.mockResolvedValue(draftResponse);
 		const secondModel: XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse = {
-			modelName: "llama-3-8b",
+			modelName: "rt:llamacpp/llama-3-8b",
+			artifactKey: "llama-3-8b",
 			kind: "Chat",
 			detectedKind: "Chat",
-			provider: "llamacpp",
+			provider: "engine",
+			runtimeId: "llamacpp",
 			capabilities: [],
 			isSelected: false,
 			isReasoningCapable: false,
@@ -299,7 +303,23 @@ describe("GenerationAssistDialog", () => {
 		await waitFor(() => expect(draftSkillSpy).toHaveBeenCalled());
 
 		const options = draftSkillSpy.mock.calls[0]?.[0] as { body: XeLocalAiEngineClientEndpointsSkillsV1DraftSkillRequest };
-		expect(options.body.modelName).toBe("llama-3-8b");
+		expect(options.body.modelName).toBe("rt:llamacpp/llama-3-8b");
+	});
+
+	// The loaded names come from AssistActions as routing ids; the default lands on the loaded one, which then needs no
+	// load warning.
+	it("defaults to the loaded runtime model and says nothing about loading it", () => {
+		const coldModel: XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse = {
+			...(models[0] as XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse),
+			modelName: "rt:llamacpp/cold-model",
+			artifactKey: "cold-model",
+			isSelected: false,
+			modifiedAtUtc: 9_000,
+		};
+		renderDialog("skill", [coldModel, ...models]);
+
+		expect((screen.getByTestId("assist-model") as HTMLInputElement).value).toBe("qwen3-4b");
+		expect(screen.queryByText("This model is not loaded — the first generation will load it, which takes longer.")).toBeNull();
 	});
 
 	it("offers no Compare view outside Improve mode", async () => {

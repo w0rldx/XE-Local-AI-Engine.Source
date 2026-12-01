@@ -23,6 +23,10 @@
 - **Amended:** 2026-11-28 (Proposed, with [ADR 0026](0026-operator-added-vllm-models.md)) — §3, §4, Consequences
   and Non-goals: operator-added Hugging Face safetensors models beside the catalog, and a compute capability 8.0
   runtime floor. See [the amendment](#amendment-2026-11-28-operator-added-models-adr-0026).
+- **Amended:** 2026-11-30 (Proposed, with [ADR 0027](0027-unified-model-runtimes.md)) — §1 is superseded: managed
+  models are served by the engine runtime provider as `rt:vllm/<id>`, not through a projected external registration;
+  a serving lease requires the verification match at grant time. See
+  [the amendment](#amendment-2026-11-30-engine-runtime-provider-adr-0027).
 
 ## Context
 
@@ -366,9 +370,11 @@ Rejected alternatives:
   server is starting, or ready with a lease held, fails at once with `ManagedModelBusyException`, so a nested sub-agent
   on another managed model cannot deadlock its parent; a different model on an idle server drains it and starts fresh.
   An idle server stops after 15 minutes (`VllmServerCoordinator.DefaultIdleTimeout`); the operator's Stop is refused
-  while leases are held, during a start too, unless forced. A process that comes up after a Stop (or the last
-  waiter's departure) decided to end its start is drained, never published, and the Stop awaits that verified
-  teardown. At most one server runs.
+  while leases are held, during a start too, unless forced. A cold start's preflight counts as a lease: status reads
+  it as `Starting` with one lease, so a plain Stop during it answers busy. A Stop that acts refuses every request
+  already waiting on a preflight, a drain or a winding-down start ("The vLLM server was stopped before it became
+  ready."). A process that comes up after a Stop (or the last waiter's departure) decided to end its start is
+  drained, never published, and the Stop awaits that verified teardown. At most one server runs.
 - **The turn lease.** `LocalRuntimeWarmer` acquires the lease for an engine-managed model before the stream-idle
   watchdog arms (a cold start takes minutes), and `InvocationRunner` opens `ManagedExternalLeaseScope` with it, an
   `AsyncLocal` keyed by model id that owns the lease to the end of the turn: tools, retries and stream disposal. A send
@@ -501,6 +507,7 @@ free-form flags; LoRA; a remote catalog; an idle-time node setting; restart loop
 - **ADR 0016.** Amended (2026-11-28) to allow a second torch stack as a separate feature environment. §6 holds: no agent
   tool installs packages or names the `vllm` profile.
 - **ADR 0026.** Adds operator-added models and amends this record as below.
+- **ADR 0027.** Supersedes §1: the engine runtime provider serves managed models as `rt:vllm/<id>`, as amended below.
 
 ## Amendment 2026-11-28: operator-added models (ADR 0026)
 
@@ -534,3 +541,39 @@ them on. ADR 0026 records how; this amendment changes the parts of this record t
   node's GPU, Ampere or newer.
 
 §2, §5, §6 and §7 are unchanged; ADR 0026 adds its own untrusted-content residual to §7's posture.
+
+## Amendment 2026-11-30: engine runtime provider (ADR 0027)
+
+**Status:** Proposed, with [ADR 0027](0027-unified-model-runtimes.md).
+
+The operator decided that one engine provider serves every model the node runs on its own runtimes, with one id
+scheme, one runtime contract and one models surface. ADR 0027 records how; this amendment changes the parts of this
+record that it replaces.
+
+- **§1 is superseded.** Managed models are served by `EngineRuntimeModelProvider` through `VllmServing` as
+  `rt:vllm/<id>` (`provider` `engine`, `runtimeId` `vllm`), offered while the runtime is ready, the record is
+  `Downloaded` and its verification matches the current launch key. The projected connection, `EngineManaged`,
+  `IManagedExternalRegistrations`, the reconciler's managed rows and `ForgetManagedModelAsync` are gone; nothing is
+  projected into the external provider, and its health, probe and settings paths have no managed branch. The managed
+  half of the external chat client moved into `ManagedSocketChatClient` with the same socket dial, image guard,
+  generation pinning, lease and request options.
+- **Allow-list and defaults.** The `rt:vllm/` entries of the tool allow-list are a serialized whole-set sync from the
+  offered listing (`ToolCapableModelRegistrar.SyncRuntimeAsync`) on the store's change hook. A delete clears a node
+  default or keep-warm pick equal to the model's routing id (`ModelReferenceCleaner`).
+- **The reserved slug.** `xe-vllm` stays reserved for new connections. An id `ext:xe-vllm/<id>` is a stale reference:
+  refused with the shared re-select text and the suggestion `rt:vllm/<id>`, never routed. A legacy connection stored
+  under the slug no longer routes; the reconciler keeps `ext:xe-vllm/…` ids while no stored connection holds the slug
+  and logs a rename warning while one does.
+- **Admission at the grant (§4 and §5).** `VllmServerCoordinator.AcquireAsync` grants a serving lease only on a
+  generation whose launch key equals the model's stored passed verification at the moment of the grant, for the
+  initiator and every joiner; a target preflight outside the coordinator lock refuses the model's own reasons (not
+  verified, busy, runtime not ready, start refused) before any other model's idle server is drained. Only the load
+  test acquires without the match. `TryAcquireReady` grants a lease on an already Ready, verified generation of the
+  model without starting or draining anything (prompt tokens).
+- **Routes.** The `vllm/*` routes are replaced by the runtimes family (ADR 0027 §11); the runtime card in Settings shows
+  status and management, and models are added on the Models page.
+- **Rejected alternative "A new `ILocalModelProvider` with `vllm:` ids"** is withdrawn: ADR 0027 adds one engine
+  provider for every runtime, and the OpenAI-compatible client is kept as `ManagedSocketChatClient`, not duplicated.
+
+§2, §3, §5, §6 and §7 are unchanged: the node-private socket, the locked environment, one supervised server, the GPU
+device-tenant class and the security posture stand.

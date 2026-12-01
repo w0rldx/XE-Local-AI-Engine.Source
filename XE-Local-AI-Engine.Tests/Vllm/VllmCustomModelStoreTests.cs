@@ -4,9 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmModelStoreHarness;
 using Data = VllmCustomModelTestData;
@@ -270,32 +268,30 @@ public sealed class VllmCustomModelStoreTests
         AssertEx.Equal(8192, store.FindEntry(definition.Id)!.MaxModelLen);
     }
 
-    /// <summary>A then B then A again never revives the first pass: the model stays unoffered through the registry until it is verified again.</summary>
+    /// <summary>A then B then A again never revives the first pass: the model stays unoffered until it is verified again.</summary>
     [Test]
-    public async Task EditAThenBThenA_LeavesTheModelUnverifiedAndUnofferedThroughTheRegistry_UntilANewPass()
+    public async Task EditAThenBThenA_LeavesTheModelUnverifiedAndUnoffered_UntilANewPass()
     {
         await using var harness = await CreateAsync();
         var definition = await AddToEndAsync(harness);
         await VerifyAsync(harness.Store, definition.Id);
-        var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(), harness.Store);
-        harness.Registry = registry;
-        var modelId = ManagedExternalTestData.ModelIdFor(definition.Id);
-        AssertEx.NotNull(await registry.FindRegistrationAsync(modelId, CancellationToken.None), "The verified model is offered first.");
+        bool Offered() => harness.Store.ListOffered().Any(model => model.WireId == definition.Id);
+        AssertEx.True(Offered(), "The verified model is offered first.");
 
         var toB = await harness.Store.UpdateCustomOverridesAsync(definition.Id, Overrides(definition, maxModelLen: 8192), CancellationToken.None);
-        var afterB = await registry.FindRegistrationAsync(modelId, CancellationToken.None);
+        var afterB = Offered();
         var backToA = await harness.Store.UpdateCustomOverridesAsync(definition.Id, Overrides(definition), CancellationToken.None);
-        var afterA = await registry.FindRegistrationAsync(modelId, CancellationToken.None);
+        var afterA = Offered();
 
         AssertEx.Equal(VllmActionOutcome.Completed, toB.Outcome, toB.Message);
         AssertEx.Equal(VllmActionOutcome.Completed, backToA.Outcome, backToA.Message);
-        AssertEx.Null(afterB, "The model stayed offered after its settings changed.");
-        AssertEx.Null(afterA, "Editing back revived the old pass.");
+        AssertEx.False(afterB, "The model stayed offered after its settings changed.");
+        AssertEx.False(afterA, "Editing back revived the old pass.");
         AssertEx.Null(RecordOf(harness, definition.Id)["verification"]);
         AssertEx.False(harness.Store.GetStatus().Rows.Single(row => row.Entry.Id == definition.Id).Verified);
 
         await VerifyAsync(harness.Store, definition.Id);
-        AssertEx.NotNull(await registry.FindRegistrationAsync(modelId, CancellationToken.None), "A new pass did not offer the model.");
+        AssertEx.True(Offered(), "A new pass did not offer the model.");
     }
 
     [Test]
@@ -310,7 +306,7 @@ public sealed class VllmCustomModelStoreTests
 
         AssertEx.Equal(VllmActionOutcome.Completed, edited.Outcome, edited.Message);
         AssertEx.Equal(before, await File.ReadAllTextAsync(harness.RecordsPath));
-        AssertEx.Equal(definition.Id, harness.Store.Current.Single(model => model.WireId == definition.Id).WireId);
+        AssertEx.Equal(definition.Id, harness.Store.ListOffered().Single(model => model.WireId == definition.Id).WireId);
     }
 
     /// <summary>Typing the estimate as an explicit share changes no launch setting: the share is recorded explicit, the pass stands.</summary>

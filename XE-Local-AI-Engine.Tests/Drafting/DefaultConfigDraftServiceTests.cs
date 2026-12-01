@@ -12,6 +12,7 @@ using XE_Local_AI_Engine.Client.Services.Drafting;
 using XE_Local_AI_Engine.Client.Services.Drafting.Implementation;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
@@ -25,7 +26,9 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class DefaultConfigDraftServiceTests
 {
+    // A draft request names its model by routing id; the GGUF store and the classification store use the artifact key.
     private const string LlamaModel = "qwen3-8b:Q4_K_M";
+    private const string LlamaRoutingId = "rt:llamacpp/" + LlamaModel;
     private static readonly DateTimeOffset DraftedAt = new(2026, 8, 15, 12, 0, 0, TimeSpan.Zero);
 
     [Test]
@@ -335,7 +338,7 @@ public sealed class DefaultConfigDraftServiceTests
 
         AssertEx.True(result.Succeeded, "An installed, chat-classified GGUF model is eligible.");
         harness.Provider.Received(1).CreateChatClient(Arg.Is<LocalModelSelection>(selection =>
-            selection.ModelName == LlamaModel && selection.ProviderName == "llamacpp"));
+            selection.ModelName == LlamaRoutingId && selection.ProviderName == EngineRuntimeModelProvider.Name));
     }
 
     [Test]
@@ -391,7 +394,7 @@ public sealed class DefaultConfigDraftServiceTests
         var result = await harness.Service.DraftAgentDefinitionAsync(new ConfigDraftRequest
         {
             Mode = DraftMode.Create,
-            ModelName = modelName,
+            ModelName = "rt:llamacpp/" + modelName,
             Brief = "Draft an agent."
         });
 
@@ -513,7 +516,7 @@ public sealed class DefaultConfigDraftServiceTests
         return new ConfigDraftRequest
         {
             Mode = mode,
-            ModelName = LlamaModel,
+            ModelName = LlamaRoutingId,
             Brief = brief,
             ExistingContent = existingContent
         };
@@ -574,7 +577,7 @@ public sealed class DefaultConfigDraftServiceTests
 
         public EnvelopeChatClient ChatClient { get; private set; } = null!;
 
-        public string ProviderName { get; init; } = "llamacpp";
+        public string ProviderName { get; init; } = EngineRuntimeModelProvider.Name;
 
         public string EnvelopeJson { get; init; } = """
                                                     { "name": "Agent", "description": "Does things.",

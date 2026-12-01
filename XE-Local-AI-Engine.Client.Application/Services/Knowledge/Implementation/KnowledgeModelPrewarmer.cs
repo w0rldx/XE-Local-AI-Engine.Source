@@ -3,7 +3,9 @@ namespace XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -130,20 +132,20 @@ public sealed partial class KnowledgeModelPrewarmer : IKnowledgeModelPrewarmer
         }
     }
 
-    // The embedder warms only on the llama.cpp provider and only under a confidently resolved installed name: the name
+    // The embedder warms only for a llama.cpp model and only under a confidently resolved installed model: the one
     // the search and ingestion lanes embed with, so the warm process is the one they reuse.
     private async Task<string?> ResolveLlamaCppEmbedderOrNullAsync(CancellationToken cancellationToken)
     {
-        if (!string.Equals(_options.EmbeddingProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
-            return resolution.IsConfident ? resolution.Name : null;
+            // Only a llama.cpp embedder has a supervisor process to warm or reserve, known by its artifact key.
+            return resolution.IsConfident
+                   && RuntimeModelId.TryParse(resolution.RoutingModelId, out var runtimeId, out _)
+                   && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+                ? resolution.ArtifactKey
+                : null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

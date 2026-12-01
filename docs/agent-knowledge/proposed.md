@@ -24,9 +24,9 @@ Once the operator approves it, move the entry to its topic file and delete it he
 
 **Rule:** Shared GPU work that needs memory a shared holder keeps (the vLLM server) calls `WaitForReleaseAsync` itself before it loads. **Prevents:** assuming the gate moves the holder: `GpuWorkGate.TryBeginShared` succeeds beside another shared holder and raises demand only on a refusal, so the work is admitted at once and its load fails on memory instead. **Authority:** `GpuWorkGate.TryBeginShared`; `ImageJobCoordinator.RunJobAsync` (the wait when the gate's holders include `VllmServer`) and `ImageJobCoordinatorTests.RunJob_BesideTheVllmServer_YieldsAnIdleOne_AndRefusesBehindABusyOne`.
 
-### ClearClientCache aborts turns; Invalidate does not
+### ClearClientCache aborts turns; a runtime change never calls it
 
-**Rule:** A refresh that only changes what is projected (the engine-managed models) invalidates the registry cache and reconciles, and never calls `ClearClientCache`. **Prevents:** aborting unrelated in-flight turns: `ModelRoutingLocalChatClient.ClearClientCache` disposes every cached chat client, while `IExternalProviderRegistryCache.Invalidate` alone leaves them, and a pinned turn survives the generation bump. **Authority:** `ExternalProviderAdministrationService.RefreshManagedAsync`, `ExternalProviderReconciler` (its managed-only change tracking) and `ExternalProviderReconcilerTests.ReconcileAsync_WritesAndKeepsTheManagedModelsRows_WithoutClearingTheChatClientCache`.
+**Rule:** `ClearClientCache` takes a model-id prefix and disposes only matching clients: llama administration passes `rt:llamacpp/`, external-provider administration `ext:`; a vLLM change (verify, edit, delete, runtime install or remove) only re-syncs the allow-list (`VllmModelStore.RefreshManagedAsync`) and never clears the cache. **Prevents:** aborting unrelated in-flight turns: a clear disposes every matching cached chat client mid-stream. **Authority:** `ModelRoutingLocalChatClient.ClearClientCache`; `ModelRoutingLocalChatClientTests.ClearClientCache_ForTheLlamaPrefix_LeavesAnotherRuntimesCachedClientUndisposed`; `ExternalProviderAdministrationServiceTests`.
 
 ### The engine syncs tools/vllm frozen, never locked
 
@@ -43,3 +43,56 @@ Once the operator approves it, move the entry to its topic file and delete it he
 ### NVFP4 vLLM models need the FlashInfer autotune off
 
 **Rule:** A catalog entry for an NVFP4 model sets `VllmServeSwitches.DisableFlashInferAutotune`, so the server starts with `--disable-flashinfer-autotune`. **Prevents:** a server that never becomes ready: with the autotune on, NVFP4 models did not reach readiness and the process ignored SIGTERM during the autotune (spike, vLLM 0.34.0, 2026-11-28). **Authority:** `VllmCatalog.Entries`, `VllmServerArgumentBuilder.Build` and `VllmServerArgumentBuilderTests`.
+
+### A model id leaves a runtime adapter only as an `rt:` routing id
+
+**Rule:** Outside an adapter (settings, agents, workflows, chat, routing, API, UI) a node-run model is `rt:{runtimeId}/{artifactKey}`; artifact keys stay inside it (GGUF store, supervisor, profiles, fit, vector identity, benchmarks, training, Model Lab). The llama companion settings (draft, reranker) are artifact keys by design. Convert through `InferenceRuntimeRegistry.TryFindForModel`, never by slicing. **Prevents:** a routing id reaching an artifact seam (the capability resolver, `CapacityRequest`, `FindRunningEndpoint`), which reads "not installed" and silently drops a capability, or a bare key stored as a routing setting, which is stale at the next read. **Authority:** ADR 0027 §2; `HuggingFaceGgufStore` (throws on a complete routing id); `RoutingIdChatClient`.
+
+### The knowledge-base vector identity is the artifact key
+
+**Rule:** Compare and stamp stored vectors with `EmbeddingModelResolution.ArtifactKey`; pass `RoutingModelId` only to the generator and the context-window read; pin the routing id. **Prevents:** a full reindex when the same model is re-pinned under its `rt:` id, and a knowledge base that stops embedding because a pin was stored as a bare key and read back as stale. **Authority:** `KnowledgeEmbeddingVectorPolicy`; `EmbeddingModelResolverTests.ResolveAsync_RePinningTheConfiguredModel_KeepsTheVectorIdentity`; `KnowledgeChunkEmbedder`.
+
+### `rt:` is reserved against Azure deployment names at the policy and at the match
+
+**Rule:** `CloudSettingsPolicy` refuses a deployment name starting with `rt:` in any case, and the Azure match in `ActiveCloudChatClientFactory` never matches such a candidate. **Prevents:** a retained or new deployment named like a runtime id turning a local pick or default into a cloud send. **Authority:** `CloudSettingsPolicy`, `ActiveCloudChatClientFactory.BuildSelection`; ADR 0027 §4.
+
+### A breaking round never rewrites ids, never erases a stale value and never deletes model files
+
+**Rule:** A clean break refuses old references with `StaleModelReference.Describe` (and a suggestion when the model is installed); it never rewrites or substitutes them, no hosted service, reconciler or first-run step clears one at startup, and downloaded model files and their records always stay. **Prevents:** a silent switch to another model, the cloud or a download, and re-downloading tens of gigabytes. **Authority:** operator decisions of 2026-11-29 (ADR 0027 §5); `EngineRuntimeKeptDataTests`, `EngineRuntimeEndToEndTests`.
+
+### The vLLM coordinator checks verification at the lease grant, never on a caller's key
+
+**Rule:** A serving lease is granted only on a generation whose launch key equals the stored passed verification at grant time (`MayServe`, for the initiator and every joiner); never compare a key the caller read earlier. **Prevents:** an edit racing a send, or an A → B → A edit joining a verification run, serving an unverified launch. **Authority:** `VllmServerCoordinator.AcquireAsync`; `VllmServerCoordinatorTests.ASendJoiningAVerificationStart_AfterAnEditClearedThePass_IsRefusedAtReady`, `APassClearedWhileAServingStartLoads_RefusesTheInitiatorAndTheJoinerAtReady`.
+
+### Check a model id for staleness before any trust or locality gate, and on a queued row's accepted id
+
+**Rule:** Every reader that gates on trust, locality, unattended grants or capacity runs `StaleModelReference.IsStale` first; a queued MCP run or Development attempt is checked on the id it was accepted with, not one rebuilt from its agent. **Prevents:** a stale value surfacing as a cloud refusal, "not node-local" or "agent config changed" instead of the re-select text, and a terminal reason that names no fix. **Authority:** ADR 0027 §5; `McpAgentRunExecutor.ExecuteAsync`, `DevelopmentCoderAttemptRunner`, `NodeSettingsAdministrationService.ValidateAndSaveAsync`.
+
+### `RuntimeModelId` parses structurally; acceptance stays per surface
+
+**Rule:** Never add a character or length rule to `RuntimeModelId.TryParse`, and never raise a surface's bound for an `rt:` id: `ModelNameValidator` checks the key against the bare-name rule, `ModelNameRules` measures the key after the runtime separator, the proxy checks registry membership. **Prevents:** a registry key (a space, a slashless import, base `rt`) losing its only route, or a key a surface refuses today becoming accepted under its routing id. **Authority:** `RuntimeModelId`; `ModelNameRules`; ADR 0027 §1 (invariant I3).
+
+### A llama verification spawns through the serving launch inputs
+
+**Rule:** The llama load test captures one `LlamaLaunchSnapshot` (variant, executable SHA-256, resolved arguments with thread values, KV verdict, fingerprint) and spawns exactly those arguments with the launch policy applied (`RunExclusiveServingLaunchAsync`); never key on a second resolver read or probe with a policy-free explore launch. **Prevents:** a badge for a launch normal serving never uses. **Authority:** `LlamaCppLoadTest`, `LlamaVerificationKey`; `LlamaCppLoadTestTests`, `SupervisorServingLaunchProbeTests`.
+
+### Per-model llama launch inputs enter only through `ResolvedLaunchArguments` and `LlamaServerThreadResolution`
+
+**Rule:** A per-model llama value is read once by `InferenceProfileResolver` (validated by `LlamaCppLaunchOptions.GetEffectiveThreadsAsync`), stamped on `ResolvedLaunchArguments`, and resolved only by `LlamaServerThreadResolution.Resolve` for both the launch policy and the fingerprint. **Prevents:** the argv, the recorded plan, the fingerprint and the verification key disagreeing about the threads a model launched with. **Authority:** `InferenceProfileResolver`, `LaunchPolicyFingerprintProvider`, `LlamaServerLaunchPolicy`; `LlamaThreadOptionsVerificationTests`.
+
+### A runtime-reserved id never becomes a cloud selection, and the browser never replaces a concrete pick
+
+**Rule:** Classify `rt:` (any case) and the retired `ext:xe-vllm/` slug before any cloud-name match (`StaleModelReference.IsRuntimeReserved` first in `BuildSelection` and `ModelTrustResolver`); in the client, `resolveRequestModel` sends a concrete pick unchanged even when the loaded list lacks it. **Prevents:** a malformed or unlisted runtime pick going to Codex or Azure, or a partial listing turning a local pick into a model-less cloud send. **Authority:** `ActiveCloudChatClientFactory.BuildSelection`; `EngineRuntimeCodexSessionTests`; `ChatTurnResolution.test.ts` ("sends a runtime pick that no loaded list contains").
+
+### A llama badge needs the first launch candidate on the expected binary
+
+**Rule:** Store a llama verification key only when `LlamaServerLoadObservation.ServedFirstCandidate` is true, the served variant and executable SHA-256 match the snapshot and the argv projection and the `--mmproj` companion match it. **Prevents:** a badge after a safe retry, an out-of-memory down-tier or a substituted binary, none of which normal serving would choose. **Authority:** `LlamaCppLoadTest`; `LlamaServerProcessSupervisor` (`SpawnCoreAsync`); `LlamaCppLoadTestTests`.
+
+### A llama badge read compares stamps only
+
+**Rule:** A llama badge read compares the stored launch stamp with a fresh one and nothing else, from one non-repairing manifest read (`IGgufModelRegistry.ReadManifestAsync`) and one verification-document read per listing (`GgufInstalledListingScope.ShareAsync`); never resolve, select a variant, look up a runtime in the release catalog, hash a file or repair the registry on it. **Prevents:** a model list that waits on Verify-time work (a profile resolve, a GPU vendor probe, a runtime lookup or a whole-file hash), or that rescans, adopts a sidecar or rewrites the manifest, for every row it shows. **Authority:** `LlamaCppLoadTest.IsPassCurrentAsync`, `LaunchStampAsync`; `LlamaVerificationBadgeReadTests`.
+
+### A vLLM request that cannot be served never changes process state
+
+**Rule:** Run the target preflight (`PrepareStartAsync`: readiness, entry, model lock, GPU start request, verification) before any drain or start; tokenize takes `TryAcquireReady`, which never starts or drains. **Prevents:** a refused request (not verified, busy, runtime not ready) stopping another model's idle server for nothing. **Authority:** `VllmServerCoordinator.AcquireAsync`, `VllmServerCoordinator.TryAcquireReady`; `VllmServerCoordinatorTests.ARefusalOfTheTargetsOwn_NeverDrainsAnotherModelsIdleServer`.
+

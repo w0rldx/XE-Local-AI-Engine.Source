@@ -1,8 +1,8 @@
 namespace XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
 
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 
 /// <summary>
 ///     Pure mapping from the runtime's own provider names to the canonical usage-ledger provider labels
@@ -11,7 +11,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 /// <remarks>
 ///     A resolved cloud selection wins: a turn that reached a cloud provider is attributed there even if a local model of the
 ///     same name exists. An external OpenAI-compatible model is attributed to its own connection; otherwise a model
-///     served by llama.cpp is <c>local</c>. Anything unrecognized, including a cloud name this
+///     served by the engine's own runtimes is <c>local</c>. Anything unrecognized, including a cloud name this
 ///     build does not know and the "no provider resolved" case, degrades to <see cref="AgentUsageProviders.Unknown" />. No I/O
 ///     and no throwing; the async resolution around it lives in <see cref="UsageProviderResolver" />.
 /// </remarks>
@@ -53,7 +53,7 @@ internal static class UsageProviderClassifier
                 : AgentUsageProviders.Unknown;
         }
 
-        return string.Equals(localProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
+        return string.Equals(localProviderName, EngineRuntimeModelProvider.Name, StringComparison.OrdinalIgnoreCase)
             ? AgentUsageProviders.Local
             : AgentUsageProviders.Unknown;
     }

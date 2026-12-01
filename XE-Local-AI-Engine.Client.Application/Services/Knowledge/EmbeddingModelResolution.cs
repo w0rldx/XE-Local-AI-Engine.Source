@@ -2,16 +2,18 @@ namespace XE_Local_AI_Engine.Client.Services.Knowledge;
 
 /// <summary>The outcome of one <see cref="IEmbeddingModelResolver.ResolveAsync" /> call.</summary>
 /// <remarks>
-///     <see cref="Name" /> is always the model name to embed with; ingestion and search consume only that.
-///     <see cref="IsConfident" /> marks a REAL resolution — an installed model was matched, the pinned or configured name,
-///     or (only while nothing is pinned) a fallback GGUF — against a degrade-to-configured-name outcome, where nothing matched or the provider was
-///     unreachable. A non-confident name must never be treated as a vector identity: comparing stored vectors or
-///     staleness against a mere fallback misclassifies every document as stale during a transient provider outage.
+///     <see cref="IsConfident" /> marks a REAL resolution (an installed model matched the pinned or configured name, or,
+///     only while nothing is pinned, a fallback GGUF) against a degrade-to-configured-name outcome. A non-confident name
+///     is never a vector identity: comparing stored vectors against a mere fallback misclassifies every document as
+///     stale during a transient provider outage.
 /// </remarks>
 public sealed class EmbeddingModelResolution
 {
-    /// <summary>The model name to hand to the embedding generator.</summary>
-    public required string Name { get; init; }
+    /// <summary>The routing id to hand to the embedding generator and the provider.</summary>
+    public required string RoutingModelId { get; init; }
+
+    /// <summary>The model's artifact key: the vector identity stored documents carry (re-pinning the same model never changes it), and the supervisor's key.</summary>
+    public required string ArtifactKey { get; init; }
 
     /// <summary>Whether an installed model was actually matched (as opposed to a bare fallback).</summary>
     public required bool IsConfident { get; init; }
@@ -21,6 +23,12 @@ public sealed class EmbeddingModelResolution
     ///     <see cref="KnowledgeSearchDegradation.EmbedderChanged" /> rather than embedding with another model.
     /// </summary>
     public bool PinnedModelMissing { get; init; }
+
+    /// <summary>
+    ///     Whether the stored embedding-model pin is a stale id (not a routing id this node can route). Never confident; search
+    ///     reports it as its own degradation, asking for the embedding model to be re-selected, and nothing is embedded.
+    /// </summary>
+    public bool PinnedModelStale { get; init; }
 
     /// <summary>
     ///     Whether the provider's installed inventory was read. A non-confident resolution with a read inventory PROVES no

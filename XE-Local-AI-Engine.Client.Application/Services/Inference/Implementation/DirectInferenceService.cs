@@ -11,43 +11,31 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
-using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
-using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
-// Aliased so OpenAI.Chat.ChatMessage never collides with the MEAI ChatMessage this file speaks.
-using ChatTokenLogProbabilityDetails = OpenAI.Chat.ChatTokenLogProbabilityDetails;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>Sends <c>[System?, User]</c> straight to the node's <see cref="IChatClient" /> and relays what comes back.</summary>
 /// <remarks>
 ///     The singleton client is the cloud/local router, so model routing and its egress checks are the chat path's own.
-///     The request takes the node's invocation slot like a chat turn, but writes no conversation and no run row; the
-///     terminal state it reports only closes the slot's live entry. Generation runs under the node's message deadline and,
-///     for an installed llama.cpp model with no limit of its own, a default output cap. Token probabilities are refused,
-///     and a thinking-off request ignored, for any model but an installed llama.cpp one.
+///     The request takes the node's invocation slot like a chat turn but writes no conversation and no run row, under the
+///     node's message deadline. Probabilities, thinking off, a budget and a default cap come from the model's runtime facet:
+///     a missing capability is refused (probabilities) or ignored (thinking); a cloud or external model has none.
 /// </remarks>
 public sealed class DirectInferenceService : IDirectInferenceService
 {
-    /// <summary>The output cap for a llama.cpp request that sets none; thinking counts toward it. A test holds the Direct Inference page's copy to this value.</summary>
-    internal const int DefaultMaxOutputTokens = 16_384;
-
-    /// <summary>The most alternatives one request may ask for per entry. Upstream sets no limit, so this is ours (OpenAI's documented maximum). A test holds the page's copy to it.</summary>
+    /// <summary>The most alternatives one request may ask for per entry, before any runtime's own limit. A test holds the page's copy to it.</summary>
     internal const int MaxTopLogprobs = 20;
 
     private readonly IChatClient _chatClient;
-    private readonly IGgufModelCapabilityResolver _capabilityResolver;
     private readonly IWorkerEventDispatcher _dispatcher;
-    private readonly IGgufModelStore _ggufModelStore;
     private readonly IGpuWorkGate _gpuWorkGate;
     private readonly IGpuIdleHolderPreemption _idlePreemption;
-    private readonly ILocalModelProviderResolver _localModelProviderResolver;
-    private readonly IModelTrustResolver _modelTrustResolver;
     private readonly INodeSettingsStore _nodeSettingsStore;
+    private readonly InferenceRuntimeRegistry _runtimes;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<DirectInferenceService> _logger;
 
@@ -56,33 +44,24 @@ public sealed class DirectInferenceService : IDirectInferenceService
         IGpuWorkGate gpuWorkGate,
         IGpuIdleHolderPreemption idlePreemption,
         INodeSettingsStore nodeSettingsStore,
-        IGgufModelStore ggufModelStore,
-        IModelTrustResolver modelTrustResolver,
-        ILocalModelProviderResolver localModelProviderResolver,
-        IGgufModelCapabilityResolver capabilityResolver,
+        InferenceRuntimeRegistry runtimes,
         TimeProvider timeProvider,
         ILogger<DirectInferenceService> logger)
     {
         ArgumentNullException.ThrowIfNull(chatClient);
-        ArgumentNullException.ThrowIfNull(capabilityResolver);
-        _capabilityResolver = capabilityResolver;
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(gpuWorkGate);
         ArgumentNullException.ThrowIfNull(idlePreemption);
-        _idlePreemption = idlePreemption;
         ArgumentNullException.ThrowIfNull(nodeSettingsStore);
-        ArgumentNullException.ThrowIfNull(ggufModelStore);
-        ArgumentNullException.ThrowIfNull(modelTrustResolver);
-        ArgumentNullException.ThrowIfNull(localModelProviderResolver);
+        ArgumentNullException.ThrowIfNull(runtimes);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _chatClient = chatClient;
         _dispatcher = dispatcher;
         _gpuWorkGate = gpuWorkGate;
+        _idlePreemption = idlePreemption;
         _nodeSettingsStore = nodeSettingsStore;
-        _ggufModelStore = ggufModelStore;
-        _modelTrustResolver = modelTrustResolver;
-        _localModelProviderResolver = localModelProviderResolver;
+        _runtimes = runtimes;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -109,7 +88,7 @@ public sealed class DirectInferenceService : IDirectInferenceService
             AdditionalProperties = additionalProperties
         };
         InvocationSamplingRules.Apply(options, additionalProperties, sampling);
-        return StreamCoreAsync(modelId, messages, options, additionalProperties, request.TopLogprobs, request.DisableThinking == true, sampling?.ReasoningBudgetTokens, cancellationToken);
+        return StreamCoreAsync(modelId, messages, options, request.TopLogprobs, request.DisableThinking == true, sampling?.ReasoningBudgetTokens, cancellationToken);
     }
 
     private static InvocationSamplingOptions? ValidateAndMapSampling(DirectInferenceRequest request)
@@ -147,7 +126,6 @@ public sealed class DirectInferenceService : IDirectInferenceService
     private async IAsyncEnumerable<DirectInferenceEvent> StreamCoreAsync(string modelId,
         List<ChatMessage> messages,
         ChatOptions options,
-        AdditionalPropertiesDictionary additionalProperties,
         int? topLogprobs,
         bool disableThinking,
         int? reasoningBudgetTokens,
@@ -172,16 +150,29 @@ public sealed class DirectInferenceService : IDirectInferenceService
         // Read before admission: past it, a failed read would leave the live entry open.
         var nodeSettings = await _nodeSettingsStore.LoadAsync(cancellationToken);
 
-        // An unknown id takes no default either: it is not installed, so the provider refuses it before generating anything.
-        if (await NodeLocalModelGate.IsInstalledNodeLocalLlamaModelAsync(modelId, _ggufModelStore, _modelTrustResolver, _localModelProviderResolver, cancellationToken))
+        // The model's runtime says what it may ask; a model on none (cloud, external, unknown) has no direct-inference facet.
+        IRuntimeDirectInference? facet = null;
+        DirectInferenceCapabilities? capabilities = null;
+        if (_runtimes.TryFindForModel(modelId, out var runtime, out var artifactKey) && runtime.TryGet(out facet))
         {
-            // Before the cap, which adds the budget to the answer cap. The chat path's rule: thinking on, and a template
-            // llama.cpp can enforce a budget on; anything else is reported once and sent without one.
+            capabilities = await facet.GetCapabilitiesAsync(artifactKey, cancellationToken);
+        }
+
+        if (topLogprobs is { } count && (capabilities is null || capabilities.Logprobs == DirectInferenceLogprobs.None || count > capabilities.MaxTopLogprobs))
+        {
+            yield return ErrorEvent(DirectInferenceErrorCodes.CapabilityUnsupported, "This model's runtime does not return token probabilities for this request.");
+            yield break;
+        }
+
+        if (facet is not null && capabilities is not null)
+        {
+            // The chat path's rule: a budget needs thinking on and a runtime that can enforce it; anything else is reported once and sent without one.
+            int? budget = null;
             if (reasoningBudgetTokens is { } budgetTokens && !disableThinking)
             {
-                if (await _capabilityResolver.ResolveOrNullAsync(modelId, cancellationToken) is { SupportsThinking: true, ReasoningBudgetEnforceable: true })
+                if (capabilities.ReasoningBudget)
                 {
-                    additionalProperties[ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = budgetTokens;
+                    budget = budgetTokens;
                 }
                 else
                 {
@@ -189,21 +180,12 @@ public sealed class DirectInferenceService : IDirectInferenceService
                 }
             }
 
-            ReasoningOptionsResolver.ApplyDefaultOutputCap(options, additionalProperties, DefaultMaxOutputTokens);
-            if (disableThinking)
+            options = facet.Shape(options, new DirectInferenceShaping
             {
-                additionalProperties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey] = true;
-            }
-
-            if (topLogprobs is { } count)
-            {
-                options = LlamaServerLogprobs.Request(options, count);
-            }
-        }
-        else if (topLogprobs is not null)
-        {
-            yield return ErrorEvent(DirectInferenceErrorCodes.LogprobsLocalOnly, "Token probabilities are available for installed llama.cpp models only.");
-            yield break;
+                TopLogprobs = topLogprobs,
+                DisableThinking = disableThinking && capabilities.ThinkingSwitch,
+                ReasoningBudgetTokens = budget
+            });
         }
 
         await using var lease = await InvocationSlotAdmission.AcquireAsync(_dispatcher, AdmissionPackage(invocationId, modelId, messages), cancellationToken);
@@ -297,7 +279,8 @@ public sealed class DirectInferenceService : IDirectInferenceService
                         };
                     }
 
-                    if (topLogprobs is not null && LlamaServerLogprobs.Read(update.RawRepresentation) is { Count: > 0 } entries)
+                    var signals = facet?.Read(update);
+                    if (topLogprobs is not null && signals is { Logprobs: { Count: > 0 } entries })
                     {
                         yield return new DirectInferenceEvent
                         {
@@ -306,7 +289,7 @@ public sealed class DirectInferenceService : IDirectInferenceService
                         };
                     }
 
-                    if (LlamaServerGenerationTimings.ReadOrNull(update.RawRepresentation) is { } timings)
+                    if (signals?.Timings is { } timings)
                     {
                         yield return new DirectInferenceEvent
                         {
@@ -417,19 +400,19 @@ public sealed class DirectInferenceService : IDirectInferenceService
             CachedInputTokens = details.CachedInputTokenCount
         };
 
-    private static DirectInferenceLogprobEntry[] ToLogprobEntries(IReadOnlyList<ChatTokenLogProbabilityDetails> entries, bool isReasoning) =>
+    private static DirectInferenceLogprobEntry[] ToLogprobEntries(IReadOnlyList<TokenLogprob> entries, bool isReasoning) =>
     [
         .. entries.Select(entry => new DirectInferenceLogprobEntry
         {
             Text = entry.Token,
-            Logprob = entry.LogProbability,
+            Logprob = (float)entry.Logprob,
             IsReasoning = isReasoning,
             Alternatives =
             [
-                .. entry.TopLogProbabilities.Select(static alternative => new DirectInferenceLogprobAlternative
+                .. entry.Alternatives.Select(static alternative => new DirectInferenceLogprobAlternative
                 {
                     Text = alternative.Token,
-                    Logprob = alternative.LogProbability
+                    Logprob = (float)alternative.Logprob
                 })
             ]
         })

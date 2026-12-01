@@ -91,4 +91,7 @@ public sealed record VllmCatalogEntry
 
     /// <summary>The model card's recommended sampling, filled into a request only where the turn left a value unset.</summary>
     public ExternalProviderSamplingDefaults? Sampling { get; init; }
+
+    /// <summary>The curated model catalog's id of the model this entry serves; <see langword="null" /> for an operator-added model. Never a launch value.</summary>
+    public string? CatalogModelId { get; init; }
 }

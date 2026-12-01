@@ -117,10 +117,10 @@ So if you're used to hand-tuning `-ngl`, `-c`, `--tensor-split` or flash-attenti
 change what the frozen profile decided. Two levers exist around it:
 
 - `XE_LLAMACPP_SERVER_PATH`, which swaps the whole binary rather than the arguments.
-- A per-model **extra arguments** override — space-separated raw flags appended when that model loads.
-  It lives on an Advanced tab in the model details dialog, and that tab only renders in **developer
-  mode** and only for llama.cpp models. The model path, host and port stay app-managed. An invalid flag
-  stops that one model from starting; clearing the override restores the defaults.
+- Per-model **launch options** in the model details dialog on **Models**. A llama.cpp model has two:
+  `threads` and `threads-batch` (automatic, or 1 to your logical core count), applied on every build,
+  GPU included. Setting one on a model with a tuned GPU profile makes that profile stale once; the model
+  auto-fits until you profile it again. There is no free-form argument input: raw flags are not applied.
 
 If that's still a dealbreaker, say so — it's exactly the kind of feedback that decides what gets built next.
 

@@ -17,7 +17,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
 
         var transformed = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = NomicV15,
+                RoutingModelId = $"rt:llamacpp/{NomicV15}",
+                ArtifactKey = NomicV15,
                 IsConfident = true
             },
             native,
@@ -38,7 +39,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
 
         var transformed = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = NomicV15,
+                RoutingModelId = $"rt:llamacpp/{NomicV15}",
+                ArtifactKey = NomicV15,
                 IsConfident = true
             },
             native,
@@ -53,7 +55,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
         var native = Enumerable.Range(0, 768).Select(static value => (float)Math.Sin(value)).ToArray();
         var resolution = new EmbeddingModelResolution
         {
-            Name = NomicV15,
+            RoutingModelId = $"rt:llamacpp/{NomicV15}",
+            ArtifactKey = NomicV15,
             IsConfident = true
         };
 
@@ -72,7 +75,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
         var native = Enumerable.Range(0, 768).Select(static value => value / 100f).ToArray();
         var original = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = NomicV15,
+                RoutingModelId = $"rt:llamacpp/{NomicV15}",
+                ArtifactKey = NomicV15,
                 IsConfident = true,
                 RevisionFingerprint = "inventory-v1:original"
             },
@@ -80,7 +84,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
             KnowledgeEmbeddingVectorMode.Matryoshka512);
         var replacementResolution = new EmbeddingModelResolution
         {
-            Name = NomicV15,
+            RoutingModelId = $"rt:llamacpp/{NomicV15}",
+            ArtifactKey = NomicV15,
             IsConfident = true,
             RevisionFingerprint = "inventory-v1:replacement"
         };
@@ -103,21 +108,24 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
         var native = Enumerable.Range(0, 768).Select(static value => value / 100f).ToArray();
         var nonNomic = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = "bge-m3",
+                RoutingModelId = "rt:llamacpp/bge-m3",
+                ArtifactKey = "bge-m3",
                 IsConfident = true
             },
             native,
             KnowledgeEmbeddingVectorMode.Matryoshka512);
         var rollback = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = NomicV15,
+                RoutingModelId = $"rt:llamacpp/{NomicV15}",
+                ArtifactKey = NomicV15,
                 IsConfident = true
             },
             native,
             KnowledgeEmbeddingVectorMode.Native);
         var matryoshka = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = NomicV15,
+                RoutingModelId = $"rt:llamacpp/{NomicV15}",
+                ArtifactKey = NomicV15,
                 IsConfident = true
             },
             native,
@@ -138,7 +146,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
 
         var transformed = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = NomicV15,
+                RoutingModelId = $"rt:llamacpp/{NomicV15}",
+                ArtifactKey = NomicV15,
                 IsConfident = false
             },
             native,
@@ -153,7 +162,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
     {
         var resolution = new EmbeddingModelResolution
         {
-            Name = NomicV15,
+            RoutingModelId = $"rt:llamacpp/{NomicV15}",
+            ArtifactKey = NomicV15,
             IsConfident = true
         };
 
@@ -171,7 +181,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
         // Literals captured before embedding profiles existed: a nomic identity change would stale every nomic corpus.
         var resolution = new EmbeddingModelResolution
         {
-            Name = NomicV15,
+            RoutingModelId = $"rt:llamacpp/{NomicV15}",
+            ArtifactKey = NomicV15,
             IsConfident = true,
             RevisionFingerprint = Revision
         };
@@ -198,7 +209,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
     {
         var resolution = new EmbeddingModelResolution
         {
-            Name = modelName,
+            RoutingModelId = $"rt:llamacpp/{modelName}",
+            ArtifactKey = modelName,
             IsConfident = true,
             RevisionFingerprint = Revision
         };
@@ -217,13 +229,15 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
         const string Gemma = "ggml-org/embeddinggemma-2-GGUF:Q8_0";
         var gemma = new EmbeddingModelResolution
         {
-            Name = Gemma,
+            RoutingModelId = $"rt:llamacpp/{Gemma}",
+            ArtifactKey = Gemma,
             IsConfident = true,
             RevisionFingerprint = Revision
         };
         var nomic = new EmbeddingModelResolution
         {
-            Name = NomicV15,
+            RoutingModelId = $"rt:llamacpp/{NomicV15}",
+            ArtifactKey = NomicV15,
             IsConfident = true,
             RevisionFingerprint = Revision
         };
@@ -252,7 +266,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
 
         var transformed = KnowledgeEmbeddingVectorPolicy.Transform(new EmbeddingModelResolution
             {
-                Name = modelName,
+                RoutingModelId = $"rt:llamacpp/{modelName}",
+                ArtifactKey = modelName,
                 IsConfident = true
             },
             native,
@@ -266,7 +281,8 @@ public sealed class KnowledgeEmbeddingVectorPolicyTests
     {
         var resolution = new EmbeddingModelResolution
         {
-            Name = NomicV15,
+            RoutingModelId = $"rt:llamacpp/{NomicV15}",
+            ArtifactKey = NomicV15,
             IsConfident = true
         };
 

@@ -1,8 +1,8 @@
-import { Button, Group, Loader, Text } from "@mantine/core";
+import { Alert, Button, Group, List, Loader, Text } from "@mantine/core";
 import { IconBoxMultiple, IconFileImport, IconRefresh, IconRobot } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useCallback, useMemo } from "react";
+import { Fragment, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { nodeCapabilities } from "@/capabilities/NodeCapabilities";
@@ -10,30 +10,37 @@ import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
 import {
 	deleteLocalModelMutation,
 	deleteModelKindMutation,
+	downloadRuntimeModelMutation,
 	getLocalModelDetailsQueryKey,
 	listLocalModelsOptions,
 	listLocalModelsQueryKey,
+	listRuntimeModelsQueryKey,
 	putModelKindMutation,
 	selectLocalModelMutation,
+	verifyRuntimeModelMutation,
 } from "@/core/api/generated/@tanstack/react-query.gen";
+import { useUiMode } from "@/core/layout/hooks/useUiMode";
+import { DownloadProgressPanel } from "@/core/model-downloads/components/DownloadProgressPanel/DownloadProgressPanel";
 import { useTestedCatalogModels } from "@/core/model-downloads/queries/useGgufDownload";
-import { modelRepoId } from "@/core/models/ModelVariants";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
+import { runtimeAvailability } from "@/core/runtimes/models/RuntimeAvailability";
+import { useRuntimeModels, useRuntimes } from "@/core/runtimes/queries/useRuntimes";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { PageHeader } from "@/core/ui/components/PageHeader/PageHeader";
 import { PageShell } from "@/core/ui/components/PageShell/PageShell";
 import { SectionCard } from "@/core/ui/components/SectionCard/SectionCard";
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { toast } from "@/core/ui/notifications/Toast";
-import { DownloadProgressPanel } from "@/core/model-downloads/components/DownloadProgressPanel/DownloadProgressPanel";
-import { GgufBrowsePanel } from "@/features/models/components/GgufBrowsePanel";
-import { GgufDownloadDialog } from "@/features/models/components/GgufDownloadDialog";
 import { GgufImportDialog } from "@/features/models/components/GgufImportDialog";
 import { ImportProgressPanel } from "@/features/models/components/ImportProgressPanel";
 import { InstalledModelsTable } from "@/features/models/components/InstalledModelsTable";
 import { ModelDetailsDialog } from "@/features/models/components/ModelDetailsDialog";
+import { RuntimeInspectDialog } from "@/features/models/components/RuntimeInspectDialog";
+import { RuntimeModelSearch } from "@/features/models/components/RuntimeModelSearch";
 import { useGgufAcquisitionFlow } from "@/features/models/hooks/useGgufAcquisitionFlow";
 import { useModelDetailsDialog } from "@/features/models/hooks/useModelDetailsDialog";
-import { isInstalledLocalModel, toLocalModelViewModel } from "@/features/models/models/LocalModelMappers";
+import { useRuntimeAcquisition } from "@/features/models/hooks/useRuntimeAcquisition";
+import { toInstalledModelRows } from "@/features/models/models/LocalModelMappers";
 
 /* eslint-disable react-doctor/no-event-handler, react-doctor/no-chain-state-updates -- Model mutations intentionally coordinate selection, dialogs, and result notifications in their user-event callbacks. */
 
@@ -57,39 +64,66 @@ export function ModelManagement() {
 		refetch: modelsRefetch,
 		isFetching: modelsIsFetching,
 	} = useQuery(listLocalModelsOptions());
-	// External-provider registrations ride the same list so the chat picker can offer them, but this page is the model
-	// STORE: its table hands out Set default / Delete / Reset, none of which mean anything for a remote endpoint (the
-	// delete endpoint answers 409, and their whole lifecycle lives on the External providers page). Filtered out
-	// before the view-models are built, so no action on this page can address one.
-	const modelItems = useMemo(() => (modelsResponse?.items ?? []).filter(isInstalledLocalModel), [modelsResponse]);
-	const modelViewModels = useMemo(() => modelItems.map(toLocalModelViewModel), [modelItems]);
-	const installedRepoIds = useMemo(
-		() => new Set(modelViewModels.map((model) => modelRepoId(model.modelName)).filter((repo) => repo !== null)),
-		[modelViewModels],
+	const runtimesQuery = useRuntimes();
+	const runtimeModelsQuery = useRuntimeModels();
+	const simple = useUiMode() === "simple";
+	const runtimes = useMemo(() => runtimesQuery.data?.runtimes ?? [], [runtimesQuery.data]);
+	// One list over every runtime. External-provider registrations ride the model list so the chat picker can offer
+	// them, but this page is the model STORE: Set default / Delete / Reset mean nothing for a remote endpoint, so the
+	// mapper leaves them out and no action here can address one. Simple mode lists only models of ready runtimes.
+	const modelViewModels = useMemo(() => {
+		const rows = toInstalledModelRows(modelsResponse?.items ?? [], runtimeModelsQuery.data?.models ?? [], runtimes);
+		if (!simple) {
+			return rows;
+		}
+		return rows.filter((row) => {
+			const runtime = runtimes.find((candidate) => candidate.runtimeId === row.runtimeId);
+			return runtime === undefined || runtimeAvailability(runtime) === "ready";
+		});
+	}, [modelsResponse, runtimeModelsQuery.data, runtimes, simple]);
+	const installedStates = useMemo(
+		() => new Map((runtimeModelsQuery.data?.models ?? []).map((model) => [model.routingModelId, model.state])),
+		[runtimeModelsQuery.data],
 	);
 
-	const detailsDialog = useModelDetailsDialog(modelsResponse !== undefined);
+	const detailsDialog = useModelDetailsDialog((name) =>
+		modelViewModels.some((model) => model.modelName === name && model.offered),
+	);
 	const acquisition = useGgufAcquisitionFlow();
-	// The tested catalog picks the browse panel offers before any search. A loading or failed read shows no block.
+	const runtimeAcquisition = useRuntimeAcquisition();
+	// The tested GGUF's fit on this machine, shown on its catalog row. A loading or failed read shows no badge.
 	const testedModelsQuery = useTestedCatalogModels(nodeCapabilities.modelFit);
+	const testedFit = useMemo(
+		() => new Map((testedModelsQuery.data ?? []).map((model) => [model.id, model.fitVerdict])),
+		[testedModelsQuery.data],
+	);
+	const inspectRuntimeName =
+		runtimes.find((runtime) => runtime.runtimeId === runtimeAcquisition.target?.runtimeId)?.displayName ??
+		runtimeAcquisition.target?.runtimeId ??
+		"";
 
 	const detailsModelName = detailsDialog.modelName;
 	const invalidateList = useCallback(() => queryClient.invalidateQueries({ queryKey: listLocalModelsQueryKey() }), [queryClient]);
+	const invalidateRuntimeModels = useCallback(
+		() => queryClient.invalidateQueries({ queryKey: listRuntimeModelsQueryKey() }),
+		[queryClient],
+	);
 	const invalidateListAndDetails = useCallback(
 		() =>
 			Promise.all([
 				invalidateList(),
+				invalidateRuntimeModels(),
 				queryClient.invalidateQueries({
 					queryKey: getLocalModelDetailsQueryKey({ path: { modelName: detailsModelName ?? "" } }),
 				}),
 			]).then(() => undefined),
-		[invalidateList, queryClient, detailsModelName],
+		[invalidateList, invalidateRuntimeModels, queryClient, detailsModelName],
 	);
 
 	const selectMutation = useMutation({
 		...selectLocalModelMutation(),
 		onSuccess: async (selection) => {
-			toast.success(t("pages.models.local.setDefaultSuccess", { name: selection.selectedModelName ?? "" }));
+			toast.success(t("pages.models.local.setDefaultSuccess", { name: withoutRuntimeScheme(selection.selectedModelName ?? "") }));
 			await invalidateListAndDetails();
 		},
 		onError: (error) => toast.error(localModelErrorMessage(error, t)),
@@ -98,7 +132,7 @@ export function ModelManagement() {
 	const deleteMutation = useMutation({
 		...deleteLocalModelMutation(),
 		onSuccess: async (response) => {
-			toast.success(t("pages.models.local.deleteSuccess", { name: response.modelName ?? "" }));
+			toast.success(t("pages.models.local.deleteSuccess", { name: withoutRuntimeScheme(response.modelName ?? "") }));
 			detailsDialog.clear();
 			await invalidateListAndDetails();
 		},
@@ -122,9 +156,33 @@ export function ModelManagement() {
 		onError: (error) => toast.error(localModelErrorMessage(error, t)),
 	});
 
+	// The load test runs in the background; the list polls until its row settles.
+	const verifyMutation = useMutation({
+		...verifyRuntimeModelMutation(),
+		onSuccess: async () => {
+			toast.success(t("pages.models.local.verifyStarted"));
+			await invalidateRuntimeModels();
+		},
+		onError: (error) => toast.error(apiErrorMessage(error, t("pages.models.local.verifyError"))),
+	});
+
+	const resumeMutation = useMutation({
+		...downloadRuntimeModelMutation(),
+		onSuccess: async (response) => {
+			toast.success(response.message?.trim() || t("pages.models.local.resumeStarted"));
+			await invalidateRuntimeModels();
+		},
+		onError: (error) => toast.error(apiErrorMessage(error, t("pages.models.local.resumeError"))),
+	});
+
 	// Action errors surface via each mutation's onError toast above (no inline banner).
 	const isActionPending =
-		selectMutation.isPending || deleteMutation.isPending || setKindMutation.isPending || resetKindMutation.isPending;
+		selectMutation.isPending ||
+		deleteMutation.isPending ||
+		setKindMutation.isPending ||
+		resetKindMutation.isPending ||
+		verifyMutation.isPending ||
+		resumeMutation.isPending;
 	const detailsModel = modelViewModels.find((model) => model.modelName === detailsModelName);
 
 	const confirmDelete = useCallback(
@@ -134,7 +192,7 @@ export function ModelManagement() {
 				description: t(
 					"pages.models.local.delete.description",
 					"Delete '{{name}}' from the local model store? This cannot be undone.",
-					{ name: modelName },
+					{ name: withoutRuntimeScheme(modelName) },
 				),
 				confirmationText: t("common.delete", "Delete"),
 				cancellationText: t("common.cancel", "Cancel"),
@@ -164,7 +222,7 @@ export function ModelManagement() {
 						<Button
 							variant="subtle"
 							leftSection={<IconRefresh size={16} />}
-							onClick={() => modelsRefetch()}
+							onClick={() => Promise.all([modelsRefetch(), runtimeModelsQuery.refetch()])}
 							disabled={modelsIsFetching}
 						>
 							{t("common.refresh", "Refresh")}
@@ -181,6 +239,31 @@ export function ModelManagement() {
 			) : null}
 
 			{modelsError ? <InlineErrorAlert message={localModelErrorMessage(modelsError, t)} /> : null}
+			{runtimeModelsQuery.error ? <InlineErrorAlert message={localModelErrorMessage(runtimeModelsQuery.error, t)} /> : null}
+			{(runtimeModelsQuery.data?.runtimes ?? []).map((problem) => (
+				<Fragment key={problem.runtimeId}>
+					{problem.listError ? <InlineErrorAlert message={problem.listError} /> : null}
+					{problem.recordsError ? <InlineErrorAlert message={problem.recordsError} /> : null}
+					{problem.unrecordedDirectories.length > 0 ? (
+						<Alert
+							color="yellow"
+							title={t("pages.models.local.unrecorded.title")}
+							data-testid={`runtime-unrecorded-${problem.runtimeId}`}
+						>
+							<Text size="sm">{t("pages.models.local.unrecorded.remedy")}</Text>
+							<List size="sm">
+								{problem.unrecordedDirectories.map((directory) => (
+									<List.Item key={directory}>
+										<Text size="sm" ff="monospace">
+											{directory}
+										</Text>
+									</List.Item>
+								))}
+							</List>
+						</Alert>
+					) : null}
+				</Fragment>
+			))}
 
 			{/* A failed first read says nothing about what is installed, so it must not render as the empty list. */}
 			{modelsError && !modelsResponse ? null : (
@@ -188,10 +271,13 @@ export function ModelManagement() {
 					<InstalledModelsTable
 						models={modelViewModels}
 						isActionPending={isActionPending}
+						runtimeStatesLoading={runtimeModelsQuery.isPending}
 						onOpenDetails={detailsDialog.open}
 						onSetDefault={(modelName) => selectMutation.mutate({ body: { modelName } })}
 						onDelete={confirmDelete}
 						onResetKind={(modelName) => resetKindMutation.mutate({ path: { modelName } })}
+						onVerify={(modelId) => verifyMutation.mutate({ body: { modelId } })}
+						onResumeDownload={(modelId) => resumeMutation.mutate({ body: { modelId } })}
 					/>
 				</SectionCard>
 			)}
@@ -209,16 +295,19 @@ export function ModelManagement() {
 				cancellingOperationId={acquisition.cancellingOperationId}
 			/>
 
-			<GgufBrowsePanel
-				repositories={acquisition.browseQueryResult.data ?? []}
-				isLoading={acquisition.browseQueryResult.isLoading && acquisition.browseQuery.trim().length > 0}
-				error={acquisition.browseQueryResult.error}
-				hasSearched={acquisition.browseQuery.trim().length > 0}
-				onSearch={acquisition.setBrowseQuery}
-				onDownload={acquisition.handleBrowseDownload}
-				downloadingRepoId={acquisition.downloadingRepoId}
-				testedModels={testedModelsQuery.data ?? []}
-				installedRepoIds={installedRepoIds}
+			<RuntimeModelSearch
+				runtimes={runtimes}
+				simple={simple}
+				result={runtimeAcquisition.search.data}
+				isSearching={runtimeAcquisition.search.isFetching}
+				error={runtimeAcquisition.search.error}
+				query={runtimeAcquisition.query}
+				onSearch={runtimeAcquisition.setQuery}
+				installedStates={installedStates}
+				testedFit={testedFit}
+				addingCatalogId={runtimeAcquisition.addingCatalogId}
+				onInspect={runtimeAcquisition.openInspect}
+				onAddCurated={runtimeAcquisition.addCurated}
 			/>
 
 			<ModelDetailsDialog
@@ -228,18 +317,25 @@ export function ModelManagement() {
 				installedModels={modelViewModels}
 				details={detailsDialog.details}
 				detailsLoading={detailsDialog.isFetching}
+				detailsError={detailsDialog.error}
+				showLaunchOptions={detailsModel?.runtime != null}
+				offered={detailsModel?.offered ?? true}
 				isActionPending={isActionPending}
 				modelFitEnabled={nodeCapabilities.modelFit}
 				onSetKind={(modelName, kind) => setKindMutation.mutate({ path: { modelName }, body: { kind } })}
 				onResetKind={(modelName) => resetKindMutation.mutate({ path: { modelName } })}
 			/>
 
-			<GgufDownloadDialog
-				repository={acquisition.downloadRepo}
-				onClose={acquisition.closeQuantPicker}
-				onConfirm={acquisition.handleConfirmQuantDownload}
-				onConfirmDefault={acquisition.handleConfirmDefaultDownload}
-				isDownloading={acquisition.isDownloadStarting}
+			<RuntimeInspectDialog
+				opened={runtimeAcquisition.target !== null}
+				onClose={runtimeAcquisition.closeInspect}
+				runtimeName={inspectRuntimeName}
+				repo={runtimeAcquisition.target?.repo ?? ""}
+				inspection={runtimeAcquisition.inspection}
+				error={runtimeAcquisition.inspectError}
+				preferredLabel={runtimeAcquisition.target?.preferredLabel}
+				isAdding={runtimeAcquisition.isAdding}
+				onConfirm={runtimeAcquisition.confirmAdd}
 			/>
 
 			<GgufImportDialog

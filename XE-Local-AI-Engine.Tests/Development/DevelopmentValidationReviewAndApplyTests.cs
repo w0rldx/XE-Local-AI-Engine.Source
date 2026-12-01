@@ -31,6 +31,9 @@ using static DevelopmentTestDoubles;
 [Category(TestCategories.Integration)]
 public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
 {
+    // A routing id: a bare one is stale and refused before any of the gates these tests exercise.
+    private const string LocalReviewerModel = "rt:llamacpp/reviewer-local";
+
     private static readonly Guid SelectedFolderId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
     /// <summary>
@@ -52,7 +55,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             new FakeModelTrustResolver(),
             NullLogger<DevelopmentReviewerModel>.Instance);
 
-        _ = await model.RunAsync("reviewer-local", "review", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
+        _ = await model.RunAsync(LocalReviewerModel, "review", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
 
         var options = AssertEx.NotNull(chat.Options);
         AssertEx.True(AssertEx.NotNull(options.AdditionalProperties).TryGetValue<int>(SamplingOptionKeys.NumCtx, out var numCtx),
@@ -79,7 +82,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
         var logger = new RecordingLogger<DevelopmentReviewerModel>();
         var model = new DevelopmentReviewerModel(chat, cloud, LocalModelResolver(ReviewerLocalModel()), new FakeModelTrustResolver(), logger);
 
-        _ = await model.RunAsync("reviewer-local", "review", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
+        _ = await model.RunAsync(LocalReviewerModel, "review", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
 
         var budget = AssertEx.NotNull(chat.Budget);
         AssertEx.Equal(MaxOutput * 2, budget.DefaultContextTokens, "the fallback is the pre-existing synthetic window, unchanged.");
@@ -107,7 +110,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             new FakeModelTrustResolver(),
             NullLogger<DevelopmentReviewerModel>.Instance);
 
-        var result = await model.RunAsync("reviewer-local", "review", new NullWorkspaceTools(), maxOutputTokens: 64, maxToolCalls: 8);
+        var result = await model.RunAsync(LocalReviewerModel, "review", new NullWorkspaceTools(), maxOutputTokens: 64, maxToolCalls: 8);
 
         AssertEx.Equal(DevelopmentReviewDisposition.Approved, result.Submission.Disposition, "the corrected second call is the round's verdict.");
         AssertEx.Contains(AssertEx.NotNull(chat.FirstAnswer), "Approved", message: "the tool result names the two values that are accepted.");
@@ -118,7 +121,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
     private static LocalModelDescriptor ReviewerLocalModel() =>
         new()
         {
-            ModelName = "reviewer-local",
+            ModelName = LocalReviewerModel,
             ProviderName = "local",
             IsAvailable = true,
             SizeBytes = null,
@@ -233,7 +236,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             AttemptId = reviewerAttemptId,
             OperationId = Guid.NewGuid(),
             Role = DevelopmentAttemptRole.Reviewer,
-            ModelId = "reviewer-local",
+            ModelId = LocalReviewerModel,
             Provider = "local",
             ExpectedTaskVersion = inReview.Version
         });
@@ -480,7 +483,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             AttemptId = reviewerAttemptId,
             OperationId = Guid.NewGuid(),
             Role = DevelopmentAttemptRole.Reviewer,
-            ModelId = "reviewer-local",
+            ModelId = LocalReviewerModel,
             Provider = "local",
             ExpectedTaskVersion = (await store.GetTaskAsync(seed.TaskId)).Version
         });
@@ -544,7 +547,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             AttemptId = Guid.NewGuid(),
             OperationId = Guid.NewGuid(),
             Role = DevelopmentAttemptRole.Reviewer,
-            ModelId = "reviewer-local",
+            ModelId = LocalReviewerModel,
             Provider = "local",
             ExpectedTaskVersion = task.Version
         }));
@@ -669,7 +672,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             cloud,
             LocalModelResolver(new LocalModelDescriptor
             {
-                ModelName = "reviewer-local",
+                ModelName = LocalReviewerModel,
                 ProviderName = "local",
                 IsAvailable = true,
                 SizeBytes = null,
@@ -680,7 +683,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             new FakeModelTrustResolver(),
             NullLogger<DevelopmentReviewerModel>.Instance);
 
-        var result = await model.RunAsync("reviewer-local",
+        var result = await model.RunAsync(LocalReviewerModel,
             "review exact subject",
             new NullWorkspaceTools(),
             maxOutputTokens: 64,
@@ -928,7 +931,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
         cloud.IsCloudProviderSelected(Arg.Any<string>()).Returns(false);
         var resolver = LocalModelResolver(new LocalModelDescriptor
         {
-            ModelName = "reviewer-local",
+            ModelName = LocalReviewerModel,
             ProviderName = "local",
             IsAvailable = true,
             SizeBytes = null,
@@ -941,7 +944,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             cloud,
             resolver, new FakeModelTrustResolver(), NullLogger<DevelopmentReviewerModel>.Instance);
 
-        var result = await exact.RunAsync("reviewer-local",
+        var result = await exact.RunAsync(LocalReviewerModel,
             "review exact subject",
             new NullWorkspaceTools(),
             maxOutputTokens: 64,
@@ -953,7 +956,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
         // More than one call's budget across the loop is normal, and must be accepted.
         using var multiRoundChat = new CapturingReviewerChatClient(inputTokens: 40_000, outputTokens: 65);
         var multiRound = new DevelopmentReviewerModel(multiRoundChat, cloud, resolver, new FakeModelTrustResolver(), NullLogger<DevelopmentReviewerModel>.Instance);
-        var accepted = await multiRound.RunAsync("reviewer-local",
+        var accepted = await multiRound.RunAsync(LocalReviewerModel,
             "review exact subject",
             new NullWorkspaceTools(),
             maxOutputTokens: 64,
@@ -964,7 +967,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
         const int Ceiling = 9 * 64;
         using var overChat = new CapturingReviewerChatClient(inputTokens: 40_000, outputTokens: Ceiling + 1);
         var over = new DevelopmentReviewerModel(overChat, cloud, resolver, new FakeModelTrustResolver(), NullLogger<DevelopmentReviewerModel>.Instance);
-        var failure = await AssertEx.ThrowsAsync<DevelopmentAttemptEvidenceException>(() => over.RunAsync("reviewer-local",
+        var failure = await AssertEx.ThrowsAsync<DevelopmentAttemptEvidenceException>(() => over.RunAsync(LocalReviewerModel,
             "review exact subject",
             new NullWorkspaceTools(),
             maxOutputTokens: 64,
@@ -1482,6 +1485,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             services.GetRequiredService<IDevelopmentApplyService>(),
             services.GetRequiredService<IDevelopmentRepositoryBindingService>(),
             Substitute.For<IActiveCloudChatClientFactory>(),
+            Substitute.For<ILocalModelProviderResolver>(),
             new FakeModelTrustResolver(),
             Substitute.For<IDevelopmentCommandProfileDetector>(),
             Substitute.For<IDevelopmentTemplateStore>(),
@@ -1664,7 +1668,7 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             AttemptId = reviewerAttemptId,
             OperationId = Guid.NewGuid(),
             Role = DevelopmentAttemptRole.Reviewer,
-            ModelId = "reviewer-local",
+            ModelId = LocalReviewerModel,
             Provider = "local",
             ExpectedTaskVersion = inReview.Version
         });
@@ -1784,8 +1788,8 @@ public sealed class DevelopmentValidationReviewAndApplyTests : IDisposable
             Requirements = "Create feature.txt.",
             AcceptanceCriteriaJson = "[\"feature.txt exists\"]",
             EgressPolicy = DevelopmentEgressPolicy.LocalOnly,
-            CoderModelId = "coder-local",
-            ReviewerModelId = "reviewer-local",
+            CoderModelId = "rt:llamacpp/coder-local",
+            ReviewerModelId = LocalReviewerModel,
             TrustedRepositoryAcknowledged = true,
             TrustedRepositoryPolicyVersion = DevelopmentTrustPolicy.CurrentVersion,
             TrustedRepositoryAcknowledgedAtUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),

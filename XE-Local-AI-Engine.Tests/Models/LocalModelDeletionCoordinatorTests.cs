@@ -1,16 +1,11 @@
 namespace XE_Local_AI_Engine.Tests.Models;
 
 using System.Security.Cryptography;
-using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Persistence.Stores;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
-using XE_Local_AI_Engine.Client.Services.Models.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer;
-using XE_Local_AI_Engine.Tests.Providers.HuggingFace;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -19,7 +14,7 @@ public sealed class LocalModelDeletionCoordinatorTests
     [Test]
     public async Task CommitThenPurge_RemovesRegistryMapAndOperationArtifacts()
     {
-        await using var context = await CreateContextAsync();
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
 
         var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
 
@@ -33,21 +28,98 @@ public sealed class LocalModelDeletionCoordinatorTests
 
         AssertEx.False(File.Exists(journal));
         AssertEx.False(File.Exists(Path.Combine(context.Directory.Path, committed.StageReceipt.StagedMembers.Single().QuarantineRelativePath)));
-        context.ProviderResolver.Received().InvalidateModelProviderMap();
     }
 
     [Test]
-    public async Task CacheInvalidationFailure_RestoresRegistryMapAndMember()
+    public async Task Purge_ForgetsTheDeletedModelsLaunchOptionsAndVerification()
     {
-        await using var context = await CreateContextAsync();
-        var calls = 0;
-        context.ProviderResolver.When(static resolver => resolver.InvalidateModelProviderMap()).Do(_ =>
+        // A model added again under the same name must not inherit the old threads or badge.
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
+        await context.Verifications.RecordPassAsync(new LlamaVerificationStore.Entry
         {
-            if (Interlocked.Increment(ref calls) == 1)
-            {
-                throw new InvalidOperationException("injected cache failure");
-            }
-        });
+            ArtifactKey = context.ModelName,
+            Role = ModelRole.Chat,
+            Key = "key"
+        }, CancellationToken.None);
+
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        await context.Coordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None);
+
+        AssertEx.Null(await context.Verifications.GetAsync(context.ModelName, CancellationToken.None));
+        await context.LaunchOptionsStore.Received(1).DeleteAsync(context.ModelName, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task AnAddOfTheSameNameBeforeThePurge_KeepsTheNewModelsOptionsAndVerification()
+    {
+        // The delete's lease has ended: a re-add of the same key and its options land before the old operation purges.
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
+        var entry = AssertEx.NotNull(await context.Registry.FindAsync(context.ModelName, CancellationToken.None));
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        context.LaunchOptionsStore.ClearReceivedCalls();
+        await File.WriteAllBytesAsync(context.WeightPath, [1, 3, 3, 7]);
+        await context.Registry.UpsertAsync(entry, CancellationToken.None);
+        AssertEx.Empty((await context.LaunchOptions.SetAsync(context.ModelName, LocalModelDeletionTestFixture.Threads(4), CancellationToken.None)).Errors);
+        await context.Verifications.RecordPassAsync(new LlamaVerificationStore.Entry
+        {
+            ArtifactKey = context.ModelName,
+            Role = ModelRole.Chat,
+            Key = "new-key"
+        }, CancellationToken.None);
+
+        await context.Coordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None);
+
+        await context.LaunchOptionsStore.Received(1).UpsertAsync(context.ModelName, 4, null, Arg.Any<CancellationToken>());
+        await context.LaunchOptionsStore.DidNotReceive().DeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        AssertEx.Equal("new-key", (await context.Verifications.GetAsync(context.ModelName, CancellationToken.None))?.Key);
+    }
+
+    [Test]
+    public async Task OptionsForADeletedModel_AreRefused()
+    {
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
+        _ = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+
+        var refusal = await AssertEx.ThrowsAsync<ArgumentException>(() => context.LaunchOptions.SetAsync(context.ModelName, LocalModelDeletionTestFixture.Threads(4), CancellationToken.None));
+
+        AssertEx.Equal("artifactKey", refusal.ParamName);
+        await context.LaunchOptionsStore.DidNotReceiveWithAnyArgs().UpsertAsync(default!, default, default, default);
+    }
+
+    [Test]
+    public async Task AnInterruptedCleanup_KeepsTheJournal_AndStartupReconcileFinishesIt()
+    {
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
+        await context.Verifications.RecordPassAsync(new LlamaVerificationStore.Entry
+        {
+            ArtifactKey = context.ModelName,
+            Role = ModelRole.Chat,
+            Key = "key"
+        }, CancellationToken.None);
+        context.LaunchOptionsStore.DeleteAsync(context.ModelName, Arg.Any<CancellationToken>())
+               .Returns(_ => Task.FromException<bool>(new IOException("database is locked")), _ => Task.FromResult(true));
+
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        await context.Coordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None);
+
+        var journal = Path.Combine(context.Directory.Path, ".operations", "delete", committed.OperationId.ToString("N"), "journal.json");
+        AssertEx.True(File.Exists(journal), "a cleanup that failed keeps the journal, so the next start retries it.");
+        AssertEx.NotNull(await context.Verifications.GetAsync(context.ModelName, CancellationToken.None));
+
+        await ((ILocalModelDeletionJournalReconciler)context.Coordinator).ReconcileAsync(CancellationToken.None);
+
+        AssertEx.False(File.Exists(journal));
+        await context.LaunchOptionsStore.Received(2).DeleteAsync(context.ModelName, Arg.Any<CancellationToken>());
+        AssertEx.Null(await context.Verifications.GetAsync(context.ModelName, CancellationToken.None));
+    }
+
+    [Test]
+    public async Task MapRemovalFailure_RestoresRegistryMapAndMember()
+    {
+        // The provider-map cache invalidation this test used to break is gone (routing reads no map); the map removal is
+        // the step that now fails after the aliases are removed.
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
+        context.MapStore.FailRemovalOnCall = 1;
 
         _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() =>
             context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None));
@@ -62,33 +134,28 @@ public sealed class LocalModelDeletionCoordinatorTests
     [Test]
     public async Task RollbackFailure_SurfacesTheOriginalFailureAndRetainsTheJournal()
     {
-        await using var context = await CreateContextAsync();
-        var calls = 0;
-        context.ProviderResolver.When(static resolver => resolver.InvalidateModelProviderMap()).Do(_ =>
-        {
-            if (Interlocked.Increment(ref calls) == 1)
-            {
-                throw new InvalidOperationException("injected cache failure");
-            }
-
-            throw new IOException("injected rollback failure");
-        });
+        // The map removal fails after the weight was staged, and a file raced into the weight's original path meanwhile,
+        // so the rollback cannot move the staged member back.
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
+        context.MapStore.FailRemovalOnCall = 1;
+        context.MapStore.BeforeRemovalFails = () => File.WriteAllBytes(context.WeightPath, [8, 8, 8]);
 
         // The compensation failure must not become the caller's exception: the endpoint discriminates on the
         // ORIGINAL type to answer its 409, and the journal left behind is what startup recovery replays.
         var thrown = await AssertEx.ThrowsAsync<InvalidOperationException>(() =>
             context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None));
 
-        AssertEx.Equal("injected cache failure", thrown.Message);
+        AssertEx.Equal("injected removal failure", thrown.Message);
         var deleteRoot = Path.Combine(context.Directory.Path, ".operations", "delete");
         AssertEx.True(Directory.Exists(deleteRoot) && Directory.EnumerateFiles(deleteRoot, "journal.json", SearchOption.AllDirectories).Any(),
             "A failed rollback must retain the journal for startup recovery.");
+        AssertEx.Equal("080808", Convert.ToHexString(await File.ReadAllBytesAsync(context.WeightPath)), "The rollback must not overwrite the raced-in file.");
     }
 
     [Test]
     public async Task ReconcileCommittedJournal_PurgesAfterSimulatedResponseCrash()
     {
-        await using var context = await CreateContextAsync();
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
         var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
         var quarantine = Path.Combine(context.Directory.Path, committed.StageReceipt.StagedMembers.Single().QuarantineRelativePath);
         AssertEx.True(File.Exists(quarantine));
@@ -104,7 +171,7 @@ public sealed class LocalModelDeletionCoordinatorTests
     [Test]
     public async Task CommitDelete_WhenAnAdapterAppliesToTheModel_IsRefusedWithoutMutation()
     {
-        await using var context = await CreateContextAsync();
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
 
         // An adapter carries no weights of its own, so deleting its base would strand it permanently.
         var adapterPath = Path.Combine(context.Directory.Path, "tuned-adapter-Q4_K_M.gguf");
@@ -141,7 +208,7 @@ public sealed class LocalModelDeletionCoordinatorTests
     [Test]
     public async Task CommitDelete_WhenTheAdapterItselfIsDeleted_Succeeds()
     {
-        await using var context = await CreateContextAsync();
+        await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
         var adapterPath = Path.Combine(context.Directory.Path, "tuned-adapter-Q4_K_M.gguf");
         await File.WriteAllBytesAsync(adapterPath, [9, 9, 9, 9]);
         const string adapterName = "local/tuned:Q4_K_M";
@@ -166,174 +233,5 @@ public sealed class LocalModelDeletionCoordinatorTests
 
         AssertEx.False(File.Exists(adapterPath));
         AssertEx.True(File.Exists(context.WeightPath), "Deleting an adapter must leave its base installed.");
-    }
-
-    private static async Task<TestContext> CreateContextAsync()
-    {
-#pragma warning disable CA2000 // Ownership of both fixtures is transferred to the returned async-disposable TestContext.
-        var directory = new TempDirectory("xe-hf-test");
-#pragma warning restore CA2000
-        try
-        {
-            var options = GgufStoreTestInfrastructure.Options(directory.Path);
-#pragma warning disable CA2000 // Ownership is transferred to the returned async-disposable TestContext.
-            var registry = GgufStoreTestInfrastructure.Registry(options);
-#pragma warning restore CA2000
-            var weightPath = Path.Combine(directory.Path, "coordinator-Q4_K_M.gguf");
-            var bytes = new byte[]
-            {
-                1,
-                3,
-                3,
-                7
-            };
-            await File.WriteAllBytesAsync(weightPath, bytes);
-            var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            const string modelName = "local/coordinator:Q4_K_M";
-            await registry.UpsertAsync(new GgufModelRegistryEntry
-            {
-                ModelName = modelName,
-                RepoId = "local/coordinator",
-                FileName = Path.GetFileName(weightPath),
-                Quant = "Q4_K_M",
-                LocalPath = weightPath,
-                SizeBytes = bytes.Length,
-                Sha256 = hash,
-                SourceRevision = "revision",
-                DownloadedAtUtc = DateTimeOffset.UnixEpoch,
-                Role = GgufRole.Chat
-            }, CancellationToken.None);
-            var mapStore = new TestProviderMapStore();
-            mapStore.Seed(modelName);
-            var snapshotStore = new InstalledGgufSnapshotStore(registry, options);
-            var snapshotCoordinator = new InstalledModelSnapshotCoordinator(new KeyedCompositeLockDomain(), snapshotStore, mapStore);
-            var providerResolver = Substitute.For<ILocalModelProviderResolver>();
-            var coordinator = new LocalModelDeletionCoordinator(snapshotCoordinator,
-                new InstalledGgufDeletionStore(registry, options),
-                mapStore,
-                providerResolver,
-                registry,
-                options,
-                NullLogger<LocalModelDeletionCoordinator>.Instance);
-            return new TestContext
-            {
-                Directory = directory,
-                Registry = registry,
-                MapStore = mapStore,
-                ProviderResolver = providerResolver,
-                Coordinator = coordinator,
-                ModelName = modelName,
-                WeightPath = weightPath
-            };
-        }
-        catch
-        {
-            directory.Dispose();
-            throw;
-        }
-    }
-
-    private sealed class TestProviderMapStore : ICoordinatedModelProviderMapStore
-    {
-        // Not a reconciliation fixture: only the external-provider pass enumerates the whole map, and this double
-        // exists to drive a single model's leased path.
-        public Task<IReadOnlyList<ModelProviderMapRecord>> ListAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("This test double does not enumerate the provider map.");
-
-        private readonly Dictionary<string, ModelProviderMapRecord> _rows = new(StringComparer.OrdinalIgnoreCase);
-
-        public void Seed(string modelName) =>
-            _rows[modelName] = new ModelProviderMapRecord(modelName, LlamaServerProviderConstants.ProviderName, 1, "revision-1");
-
-        public bool HasMapping(string modelName) =>
-            _rows.ContainsKey(modelName);
-
-        public Task<ModelProviderMapRecord?> ReadWithRevisionAsync(IModelProviderMapReadLease lease,
-            string modelName,
-            CancellationToken cancellationToken = default)
-        {
-            Validate(lease, modelName, mutation: false);
-            return Task.FromResult(_rows.GetValueOrDefault(modelName));
-        }
-
-        public Task<ProviderMapClaimResult> TryClaimLlamaCppAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<ProviderMapMutationResult> TryUpsertAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            string providerName,
-            string? expectedRevision = null,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<ProviderMapRestoreResult> TryRestoreAsync(IModelProviderMapMutationLease lease,
-            ProviderMapMutationReceipt receipt,
-            CancellationToken cancellationToken = default)
-        {
-            Validate(lease, receipt.ModelName, mutation: true);
-            if (_rows.ContainsKey(receipt.ModelName) || receipt.Prior is null)
-            {
-                return Task.FromResult(ProviderMapRestoreResult.Superseded);
-            }
-
-            _rows[receipt.ModelName] = receipt.Prior;
-            return Task.FromResult(ProviderMapRestoreResult.Restored);
-        }
-
-        public Task<ProviderMapRemovalResult> TryRemoveIfMatchAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            string expectedProvider,
-            string expectedRevision,
-            CancellationToken cancellationToken = default)
-        {
-            Validate(lease, modelName, mutation: true);
-            if (!_rows.TryGetValue(modelName, out var current))
-            {
-                return Task.FromResult<ProviderMapRemovalResult>(new ProviderMapRemovalResult.Absent());
-            }
-
-            if (!string.Equals(current.ProviderName, expectedProvider, StringComparison.Ordinal)
-                || !string.Equals(current.Revision, expectedRevision, StringComparison.Ordinal))
-            {
-                return Task.FromResult<ProviderMapRemovalResult>(new ProviderMapRemovalResult.Superseded(current));
-            }
-
-            _rows.Remove(modelName);
-            return Task.FromResult<ProviderMapRemovalResult>(new ProviderMapRemovalResult.Removed(new ProviderMapMutationReceipt(modelName, current, Mutation: null, WasRemoval: true)));
-        }
-
-        private static void Validate(IModelProviderMapReadLease lease, string modelName, bool mutation)
-        {
-            if (lease.IsDisposed || !lease.ContainsModel(modelName) || mutation && !lease.IsMutation)
-            {
-                throw new InvalidOperationException("A matching live coordination lease is required.");
-            }
-        }
-    }
-
-    private sealed record TestContext : IAsyncDisposable
-    {
-        public required TempDirectory Directory { get; init; }
-
-        public required GgufModelRegistry Registry { get; init; }
-
-        public required TestProviderMapStore MapStore { get; init; }
-
-        public required ILocalModelProviderResolver ProviderResolver { get; init; }
-
-        public required LocalModelDeletionCoordinator Coordinator { get; init; }
-
-        public required string ModelName { get; init; }
-
-        public required string WeightPath { get; init; }
-
-        public ValueTask DisposeAsync()
-        {
-            Registry.Dispose();
-            Directory.Dispose();
-            return ValueTask.CompletedTask;
-        }
     }
 }

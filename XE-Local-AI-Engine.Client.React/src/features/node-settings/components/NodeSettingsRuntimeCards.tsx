@@ -3,6 +3,7 @@ import { IconClockHour4, IconCpu, IconFlame, IconGauge, IconRocket } from "@tabl
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import {
 	nodeSettingsAllowedRange,
 	nodeSettingsFieldError,
@@ -281,7 +282,7 @@ export function NodeSettingsKeepWarmCard({
 						? t(
 								"pages.nodeSettings.fields.errors.unavailableKeepWarmModel",
 								"The selected model {{model}} is no longer installed.",
-								{ model: form.keepModelWarmModelName },
+								{ model: withoutRuntimeScheme(form.keepModelWarmModelName) },
 							)
 						: nodeSettingsFieldError(t, errors, "keepModelWarmModelName")
 				}

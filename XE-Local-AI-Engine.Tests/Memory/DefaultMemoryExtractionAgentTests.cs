@@ -42,11 +42,11 @@ public sealed class DefaultMemoryExtractionAgentTests
                                                      """);
 #pragma warning restore CA2000
         provider.CreateChatClient(Arg.Any<LocalModelSelection>()).Returns(nodeLocalClient);
-        resolver.ResolveProviderForModelAsync("qwen3:8b", Arg.Any<CancellationToken>()).Returns(Task.FromResult(provider));
+        resolver.ResolveProviderForModelAsync("rt:llamacpp/qwen3:8b", Arg.Any<CancellationToken>()).Returns(Task.FromResult(provider));
 
         var agent = new DefaultMemoryExtractionAgent(resolver,
             Options.Create(new MemoryExtractionOptions()),
-            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("qwen3:8b").Build(),
+            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("rt:llamacpp/qwen3:8b").Build(),
             Substitute.For<IModelTrustResolver>(),
             Scopes(Substitute.For<IModelCapabilityResolver>()),
             new TokenEstimatorCalibrationStore(),
@@ -55,9 +55,9 @@ public sealed class DefaultMemoryExtractionAgentTests
         var proposals = await agent.ProposeAsync(Run());
 
         // Routed through the node-local resolver, and the model ran on the node-local provider's client.
-        await resolver.Received(1).ResolveProviderForModelAsync("qwen3:8b", Arg.Any<CancellationToken>());
+        await resolver.Received(1).ResolveProviderForModelAsync("rt:llamacpp/qwen3:8b", Arg.Any<CancellationToken>());
         provider.Received(1).CreateChatClient(Arg.Is<LocalModelSelection>(selection =>
-            selection.ModelName == "qwen3:8b" && selection.ProviderName == "llamacpp"));
+            selection.ModelName == "rt:llamacpp/qwen3:8b" && selection.ProviderName == "llamacpp"));
         AssertEx.True(nodeLocalClient.WasCalled, "The extraction model must run on the node-local provider's client.");
         AssertEx.True(nodeLocalClient.IsDisposed, "The per-run node-local chat client must be disposed.");
         AssertEx.Equal(expected: 1, proposals.Count);
@@ -73,10 +73,10 @@ public sealed class DefaultMemoryExtractionAgentTests
 #pragma warning disable CA2000 // Ownership transfers to the agent, which disposes it via `using`.
         provider.CreateChatClient(Arg.Any<LocalModelSelection>()).Returns(new EnvelopeChatClient("""{ "memories": [] }"""));
 #pragma warning restore CA2000
-        resolver.ResolveProviderForModelAsync("qwen3:8b", Arg.Any<CancellationToken>()).Returns(Task.FromResult(provider));
+        resolver.ResolveProviderForModelAsync("rt:llamacpp/qwen3:8b", Arg.Any<CancellationToken>()).Returns(Task.FromResult(provider));
         var agent = new DefaultMemoryExtractionAgent(resolver,
             Options.Create(new MemoryExtractionOptions()),
-            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("qwen3:8b").Build(),
+            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("rt:llamacpp/qwen3:8b").Build(),
             Substitute.For<IModelTrustResolver>(),
             Scopes(Substitute.For<IModelCapabilityResolver>()),
             new TokenEstimatorCalibrationStore(),
@@ -144,7 +144,7 @@ public sealed class DefaultMemoryExtractionAgentTests
 
         var agent = new DefaultMemoryExtractionAgent(resolver,
             Options.Create(new MemoryExtractionOptions()),
-            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("qwen3:8b").Build(),
+            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("rt:llamacpp/qwen3:8b").Build(),
             Substitute.For<IModelTrustResolver>(),
             Scopes(Substitute.For<IModelCapabilityResolver>()),
             new TokenEstimatorCalibrationStore(),
@@ -170,12 +170,12 @@ public sealed class DefaultMemoryExtractionAgentTests
         provider.CreateChatClient(Arg.Any<LocalModelSelection>()).Returns(nodeLocalClient);
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(provider));
         var capabilities = Substitute.For<IModelCapabilityResolver>();
-        capabilities.ResolveAsync("qwen3:8b", Arg.Any<CancellationToken>())
+        capabilities.ResolveAsync("rt:llamacpp/qwen3:8b", Arg.Any<CancellationToken>())
                     .Returns(new ModelCapabilitySnapshot(supportsThinking, SupportsTools: false, IsCloud: false));
 
         var agent = new DefaultMemoryExtractionAgent(resolver,
             Options.Create(new MemoryExtractionOptions()),
-            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("qwen3:8b").Build(),
+            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("rt:llamacpp/qwen3:8b").Build(),
             Substitute.For<IModelTrustResolver>(),
             Scopes(capabilities),
             new TokenEstimatorCalibrationStore(),
@@ -201,10 +201,10 @@ public sealed class DefaultMemoryExtractionAgentTests
         provider.CreateChatClient(Arg.Any<LocalModelSelection>()).Returns(nodeLocalClient);
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(provider));
         var calibration = new TokenEstimatorCalibrationStore();
-        calibration.SetDivisor("qwen3:8b", 1);
+        calibration.SetDivisor("rt:llamacpp/qwen3:8b", 1);
         var agent = new DefaultMemoryExtractionAgent(resolver,
             Options.Create(new MemoryExtractionOptions()),
-            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("qwen3:8b").Build(),
+            StubNodeRuntimeSettings.Create().WithMemoryExtractionModelName("rt:llamacpp/qwen3:8b").Build(),
             Substitute.For<IModelTrustResolver>(),
             Scopes(Substitute.For<IModelCapabilityResolver>()),
             calibration,

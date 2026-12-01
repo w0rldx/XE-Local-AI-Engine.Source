@@ -304,8 +304,6 @@ public sealed class SupervisorPooledAdmissionTests
 
     private static CapacityService CapacityOver(ILlamaServerProcessSupervisor supervisor, ProcessLaunchAdmissionRegistry registry, PendingFootprintLedger ledger)
     {
-        var resolver = Substitute.For<ILocalModelProviderResolver>();
-        resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
         var audit = Substitute.For<IRuntimeDeviceAudit>();
         audit.GetAuditAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>())
              .Returns(Task.FromResult(new RuntimeDeviceAuditState
@@ -315,7 +313,7 @@ public sealed class SupervisorPooledAdmissionTests
                  CpuFallback = false
              }));
         return new CapacityService(Substitute.For<IActiveCloudChatClientFactory>(),
-            resolver,
+            FakeInferenceRuntime.Registry(),
             audit,
             supervisor,
             Substitute.For<IModelFootprintProvider>(),

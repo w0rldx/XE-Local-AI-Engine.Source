@@ -3,7 +3,7 @@ namespace XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Validation;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 
 internal sealed class LocalModelAdministrationService : ILocalModelAdministrationService
@@ -46,13 +46,12 @@ internal sealed class LocalModelAdministrationService : ILocalModelAdministratio
         }
 
         var canonicalName = modelName!.Trim();
-        var providerName = await _providerResolver.ResolveProviderNameForModelAsync(canonicalName, cancellationToken);
-        if (string.Equals(providerName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase))
+        if (RuntimeModelId.TryParse(canonicalName, out var runtimeId, out var artifactKey) && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal))
         {
             CommittedModelDeletion committed;
             try
             {
-                committed = await _deletionCoordinator.CommitDeleteAsync(canonicalName, cancellationToken);
+                committed = await _deletionCoordinator.CommitDeleteAsync(artifactKey, cancellationToken);
             }
             catch (KeyNotFoundException)
             {
@@ -83,6 +82,8 @@ internal sealed class LocalModelAdministrationService : ILocalModelAdministratio
             };
         }
 
+        // Any other id goes to the provider that serves it: another runtime through the engine, an ext: id to its connection; a stale id is refused there.
+        var providerName = await _providerResolver.ResolveProviderNameForModelAsync(canonicalName, cancellationToken);
         try
         {
             await _providerResolver.ResolveProvider(providerName).DeleteModelAsync(canonicalName, cancellationToken);
@@ -93,8 +94,17 @@ internal sealed class LocalModelAdministrationService : ILocalModelAdministratio
             // would render as a removal. Translated in this layer, which may reference the provider, so the host maps a 409 without one.
             throw new ModelOperationNotSupportedByProviderException(exception.Message, exception);
         }
+        catch (KeyNotFoundException)
+        {
+            // The runtime does not hold the model: nothing was deleted, as for a GGUF the registry lacks.
+            return new LocalModelDeletionResult
+            {
+                Succeeded = true,
+                ModelName = canonicalName,
+                Deleted = false
+            };
+        }
 
-        _providerResolver.InvalidateModelProviderMap();
         return new LocalModelDeletionResult
         {
             Succeeded = true,

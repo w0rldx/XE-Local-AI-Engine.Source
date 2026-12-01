@@ -30,6 +30,11 @@ function externalOption(value: string, connectionId: string, connectionName: str
 	};
 }
 
+function runtimeOption(runtimeId: string, artifactKey: string): ModelOption {
+	const value = `rt:${runtimeId}/${artifactKey}`;
+	return { value, label: value, provider: "engine", runtimeId, artifactKey };
+}
+
 function codexOption(value: string): ModelOption {
 	return { value, label: value, displayName: value, isCloud: true, provider: "CodexOAuth" };
 }
@@ -81,12 +86,17 @@ describe("ModelSelectorCard — external-provider sections", () => {
 		expect(screen.getByTestId("chat-model-selector-cloud-egress-ext:gateway/gpt-4o").textContent).toBe("Sent to Gateway");
 	});
 
-	// The managed vLLM server reaches the catalog as the reserved external connection, but it runs on this node.
-	it("says the node's own managed vLLM models run on this node", async () => {
+	// The node's own runtimes are listed by the engine, one section each: llama.cpp beside the local default, vLLM
+	// under its own heading, never among the external connections.
+	it("groups the node's own models by runtime", async () => {
 		renderWithProviders(
 			<ModelSelectorCard
-				modelOptions={[localDefaultOption()]}
-				cloudModelOptions={[externalOption("ext:xe-vllm/qwen3-4b", "xe-vllm", "vLLM (this node)", "local")]}
+				modelOptions={[
+					localDefaultOption(),
+					runtimeOption("llamacpp", "org/Model-GGUF:Q4_K_M"),
+					runtimeOption("vllm", "qwen3-4b"),
+					runtimeOption("vllm", "qwen3-8b"),
+				]}
 				selectedModel={localDefaultModelValue}
 				onModelChange={vi.fn()}
 			/>,
@@ -94,8 +104,10 @@ describe("ModelSelectorCard — external-provider sections", () => {
 
 		fireEvent.click(screen.getByTestId("chat-model-selector-trigger"));
 
-		const cue = await screen.findByTestId("chat-model-selector-cloud-egress-ext:xe-vllm/qwen3-4b");
-		expect(cue.textContent).toBe("This node");
+		expect(await screen.findByText("Available models (2)")).toBeTruthy();
+		expect(screen.getByText("vLLM (this node) (2)")).toBeTruthy();
+		expect(screen.getByTestId("chat-model-selector-option-rt:vllm/qwen3-4b")).toBeTruthy();
+		expect(screen.queryByText(/^External/)).toBeNull();
 	});
 
 	it("selects an external model straight from its section", async () => {

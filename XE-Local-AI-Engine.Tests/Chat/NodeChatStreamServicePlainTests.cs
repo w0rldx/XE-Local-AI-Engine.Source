@@ -16,8 +16,8 @@ using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Memory;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using static NodeChatStreamServiceTestSupport;
@@ -264,7 +264,7 @@ public sealed class NodeChatStreamServicePlainTests
                    .Returns(new LocalModelDetailsResolution.Gguf(new LocalModelDescriptor
                    {
                        ModelName = model,
-                       ProviderName = LlamaServerProviderConstants.ProviderName,
+                       ProviderName = EngineRuntimeModelProvider.Name,
                        IsAvailable = true,
                        SizeBytes = null,
                        ModifiedAt = null,

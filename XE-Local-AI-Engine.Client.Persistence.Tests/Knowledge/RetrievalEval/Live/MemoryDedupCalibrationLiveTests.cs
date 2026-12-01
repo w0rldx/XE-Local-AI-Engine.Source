@@ -11,6 +11,7 @@ using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Memory.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
@@ -172,7 +173,7 @@ public sealed class MemoryDedupCalibrationLiveTests
         using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
         {
             ModelName = name,
-            ProviderName = LlamaServerProviderConstants.ProviderName
+            ProviderName = RuntimeIds.LlamaCpp
         });
 
         // Raw behaviour text, exactly what MemorySemanticDeduplicator embeds: no profile prefix.

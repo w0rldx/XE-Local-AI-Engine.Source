@@ -16,6 +16,18 @@ public sealed record LocalModelDescriptor
     [JsonRequired]
     public required string ProviderName { get; init; }
 
+    /// <summary>The runtime serving the model when it is one of the node's own runtimes (<see cref="ModelName" /> is then its routing id), else null.</summary>
+    public string? RuntimeId { get; init; }
+
+    /// <summary>The runtime's own key for the model (GGUF registry key, vLLM record id) when <see cref="RuntimeId" /> is set, else null.</summary>
+    public string? ArtifactKey { get; init; }
+
+    /// <summary>The runtime's human name for the model (a vLLM catalog name), or null when the model name is all there is.</summary>
+    public string? DisplayName { get; init; }
+
+    /// <summary>Whether the model serves embeddings; embedding pickers offer only such models.</summary>
+    public bool ServesEmbeddings { get; init; }
+
     [JsonRequired]
     public required bool IsAvailable { get; init; }
 

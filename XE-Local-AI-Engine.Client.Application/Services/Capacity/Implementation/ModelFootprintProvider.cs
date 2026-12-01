@@ -28,12 +28,18 @@ public sealed class ModelFootprintProvider : IModelFootprintProvider
         _variantSelector = variantSelector;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    ///     The estimate a read asks for (the companion reserve under model-fit recommendations): it resolves like a verification, so a read never
+    ///     demotes a drifted frozen profile and never follows a pressure bypass. The capacity gate calls the context-aware overload, which resolves
+    ///     exactly as the spawn will.
+    /// </remarks>
     public async Task<ModelFootprint> ResolveFootprintAsync(string modelName,
         ModelRole role,
         HardwareProfile profile,
         CancellationToken ct)
     {
-        return await ResolveFootprintAsync(modelName, role, profile, requiredContextTokens: null, kvCacheType: null, ct);
+        return await ResolveFootprintCoreAsync(modelName, role, profile, requiredContextTokens: null, kvCacheType: null, forRead: true, ct);
     }
 
     public async Task<ModelFootprint> ResolveFootprintAsync(string modelName,
@@ -43,11 +49,27 @@ public sealed class ModelFootprintProvider : IModelFootprintProvider
         string? kvCacheType,
         CancellationToken ct)
     {
+        return await ResolveFootprintCoreAsync(modelName, role, profile, requiredContextTokens, kvCacheType, forRead: false, ct);
+    }
+
+    private async Task<ModelFootprint> ResolveFootprintCoreAsync(string modelName,
+        ModelRole role,
+        HardwareProfile profile,
+        int? requiredContextTokens,
+        string? kvCacheType,
+        bool forRead,
+        CancellationToken ct)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
         ArgumentNullException.ThrowIfNull(profile);
 
         var variant = await _variantSelector.SelectVariantAsync(ct);
-        var resolved = await _profileResolver.ResolveAsync(modelName, role, variant, ct);
+        // A replay or a read is pressure-free already; only a serving explore may be standing in for a frozen profile. The gate takes both from one
+        // profile read, so a profile replaced while the allocation is awaited below cannot pass for the one this decision was made under.
+        var arguments = forRead
+            ? AdmissionLaunchArguments.Unpressured(await _profileResolver.ResolveForVerificationAsync(modelName, role, variant, ct))
+            : await _profileResolver.ResolveForAdmissionAsync(modelName, role, variant, ct);
+        var resolved = arguments.Serving;
         var allocation = await _allocationResolver.ResolveAsync(modelName, role, variant, resolved, kvCacheType, ct);
         if (allocation is null)
         {
@@ -73,6 +95,7 @@ public sealed class ModelFootprintProvider : IModelFootprintProvider
             Role = role,
             Variant = variant,
             ResolvedArguments = resolved,
+            PressureFreeArguments = arguments.PressureFree,
             Allocation = allocation,
             GlobalFreeVramBytesAtAdmission = profile.AvailableVramBytes
         });

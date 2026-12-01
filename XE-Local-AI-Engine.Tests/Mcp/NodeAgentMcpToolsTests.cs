@@ -85,7 +85,8 @@ public sealed class NodeAgentMcpToolsTests
         ]);
         harness.NodeSettingsAdministration.GetAgenticViewAsync(Arg.Any<CancellationToken>()).Returns(new NodeSettingsAgenticView
         {
-            DefaultModelName = "zeta-embed",
+            // The stored default is a routing id; the store lists artifact keys and the tool names each model by routing id.
+            DefaultModelName = "rt:llamacpp/zeta-embed",
             EnableTools = null,
             ToolCapableModels = null,
             HuggingFaceDefaultQuant = null,
@@ -109,11 +110,11 @@ public sealed class NodeAgentMcpToolsTests
         var models = await harness.Tools.ListModelsAsync(CancellationToken.None);
 
         AssertEx.Equal(2, models.Count);
-        AssertEx.Equal("alpha-chat", models[0].Name);
+        AssertEx.Equal("rt:llamacpp/alpha-chat", models[0].Name);
         AssertEx.Equal(10L, models[0].SizeBytes!.Value);
         AssertEx.Equal("chat", models[0].Kind);
         AssertEx.False(models[0].IsDefault);
-        AssertEx.Equal("zeta-embed", models[1].Name);
+        AssertEx.Equal("rt:llamacpp/zeta-embed", models[1].Name);
         AssertEx.Equal("embedding", models[1].Kind);
         AssertEx.True(models[1].IsDefault);
     }

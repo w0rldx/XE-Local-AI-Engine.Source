@@ -5,6 +5,7 @@ using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
@@ -284,7 +285,7 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
                 pinVariant: variant is not null,
                 lease,
                 cancellationToken);
-            _localChatClientCacheInvalidator.ClearClientCache();
+            _localChatClientCacheInvalidator.ClearClientCache(EngineRuntimeModelProvider.LlamaCppIdPrefix);
             await RefreshSnapshotAsync(canonicalTag, cancellationToken);
             var recommendedTag = await _nodeRuntimeSettings.GetRecommendedLlamaCppTagAsync(cancellationToken);
             return new LlamaCppRuntimeMutationResult.Succeeded

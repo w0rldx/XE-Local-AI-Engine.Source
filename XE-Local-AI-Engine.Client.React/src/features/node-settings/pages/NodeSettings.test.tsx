@@ -173,8 +173,8 @@ vi.mock("@/features/node-settings/components/ManagedPythonCard", () => ({
 	ManagedPythonCard: () => null,
 }));
 
-vi.mock("@/features/node-settings/components/VllmRuntimeCard", () => ({
-	VllmRuntimeCard: () => null,
+vi.mock("@/features/node-settings/components/RuntimeCard", () => ({
+	RuntimeCards: () => null,
 }));
 
 // The runtime card renders a TanStack Router <Link> (eject-first notice) and the change-password card calls
@@ -988,8 +988,23 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 			queryFn: async () => ({
 				items: [
 					{
-						modelName: "llama-chat",
-						provider: "LLaMaCpP",
+						modelName: "rt:llamacpp/llama-chat",
+						provider: "engine",
+						runtimeId: "llamacpp",
+						artifactKey: "llama-chat",
+						isSelected: false,
+						kind: "Chat",
+						detectedKind: "Chat",
+						capabilities: [],
+						isReasoningCapable: false,
+						isToolCapable: false,
+						isOverridden: false,
+					},
+					{
+						modelName: "rt:vllm/vllm-chat",
+						provider: "engine",
+						runtimeId: "vllm",
+						artifactKey: "vllm-chat",
 						isSelected: false,
 						kind: "Chat",
 						detectedKind: "Chat",
@@ -1010,8 +1025,10 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 						isOverridden: false,
 					},
 					{
-						modelName: "llama-embedding",
-						provider: "llamacpp",
+						modelName: "rt:llamacpp/llama-embedding",
+						provider: "engine",
+						runtimeId: "llamacpp",
+						artifactKey: "llama-embedding",
 						isSelected: false,
 						kind: "Embedding",
 						detectedKind: "Embedding",
@@ -1031,7 +1048,9 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 
 		// Mantine keeps Select options mounted in a hidden portal until the dropdown opens; hidden-role queries let this
 		// assert the actual option data without coupling the filter test to Popover positioning behavior in jsdom.
+		// Labelled by artifact key: no picker shows the routing id's `rt:` scheme.
 		expect(within(listbox).getByRole("option", { name: "llama-chat", hidden: true })).toBeTruthy();
+		expect(within(listbox).queryByRole("option", { name: "vllm-chat", hidden: true })).toBeNull();
 		expect(within(listbox).queryByRole("option", { name: "codex-chat", hidden: true })).toBeNull();
 		expect(within(listbox).queryByRole("option", { name: "llama-embedding", hidden: true })).toBeNull();
 	});
@@ -1042,7 +1061,7 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 			queryFn: async () => ({
 				...settingsResponse,
 				keepModelWarmEnabled: true,
-				keepModelWarmModelName: "deleted-model",
+				keepModelWarmModelName: "rt:llamacpp/deleted-model",
 				keepModelWarmIntervalSeconds: 120,
 				llamaMaxLoadedProcesses: 3,
 				llamaIdleTimeToLiveSeconds: 900,
@@ -1067,13 +1086,49 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 		expect(generatedMock.saveFn).not.toHaveBeenCalled();
 	});
 
+	// A bare key is a stale value the node flags: the page's re-select notice names it with its suggestion, the field adds
+	// neither the llama.cpp-only marker nor the not-installed block, and an unrelated edit still saves.
+	it("leaves a stale bare keep-warm key to the re-select notice and saves an unrelated edit", async () => {
+		generatedMock.getNodeSettingsOptions.mockReturnValue({
+			queryKey: ["getNodeSettings"],
+			queryFn: async () => ({
+				...settingsResponse,
+				keepModelWarmEnabled: true,
+				keepModelWarmModelName: "deleted-model",
+				keepModelWarmIntervalSeconds: 120,
+				llamaMaxLoadedProcesses: 3,
+				llamaIdleTimeToLiveSeconds: 900,
+				staleModelSettings: [
+					{ field: "keepModelWarmModelName", value: "deleted-model", suggestion: "rt:llamacpp/deleted-model" },
+				],
+			}),
+		});
+		generatedMock.listLocalModelsOptions.mockReturnValue({
+			queryKey: fakeQueryKey("listLocalModels"),
+			queryFn: async () => ({ items: [] }),
+		});
+
+		renderPage("runtime");
+
+		expect((await screen.findByTestId("node-settings-stale-model-keepModelWarmModelName")).textContent).toBe(
+			"Model to keep warm: deleted-model can no longer be used. Re-select it, for example rt:llamacpp/deleted-model.",
+		);
+		// No field error of any kind: this suite's t() renders the llama.cpp-only marker as "Invalid value.".
+		expect(screen.getByTestId("node-settings-keep-model-warm-model").getAttribute("aria-invalid")).not.toBe("true");
+		expect(screen.queryByText("The selected model deleted-model is no longer installed.")).toBeNull();
+
+		fireEvent.change(screen.getByTestId("node-settings-chat-cache-reuse"), { target: { value: "300" } });
+		fireEvent.click(screen.getByTestId("node-settings-save-button"));
+		await waitFor(() => expect(generatedMock.saveFn).toHaveBeenCalled());
+	});
+
 	it("flags a keep-warm model whose stored casing does not match the installed model id", async () => {
 		generatedMock.getNodeSettingsOptions.mockReturnValue({
 			queryKey: ["getNodeSettings"],
 			queryFn: async () => ({
 				...settingsResponse,
 				keepModelWarmEnabled: true,
-				keepModelWarmModelName: "MODEL-A",
+				keepModelWarmModelName: "rt:llamacpp/MODEL-A",
 				keepModelWarmIntervalSeconds: 120,
 				llamaMaxLoadedProcesses: 3,
 				llamaIdleTimeToLiveSeconds: 900,
@@ -1084,8 +1139,10 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 			queryFn: async () => ({
 				items: [
 					{
-						modelName: "model-a",
-						provider: "llamacpp",
+						modelName: "rt:llamacpp/model-a",
+						provider: "engine",
+						runtimeId: "llamacpp",
+						artifactKey: "model-a",
 						isSelected: false,
 						kind: "Chat",
 						detectedKind: "Chat",
@@ -1103,6 +1160,40 @@ describe("NodeSettings (generated hey-api data layer)", () => {
 		expect(await screen.findByText("The selected model MODEL-A is no longer installed.")).toBeTruthy();
 		const listbox = screen.getByRole("listbox", { name: "Model to keep warm", hidden: true });
 		expect(within(listbox).getByRole("option", { name: "MODEL-A (not installed)", hidden: true })).toBeTruthy();
+	});
+
+	// The node flags stored model ids it can no longer route; the page names each field for re-selection and shows the
+	// suggestion without applying it.
+	it("marks every stale model setting for re-selection, with its suggestion when the node has one", async () => {
+		generatedMock.getNodeSettingsOptions.mockReturnValue({
+			queryKey: ["getNodeSettings"],
+			queryFn: async () => ({
+				...settingsResponse,
+				defaultModelName: "org/Model-GGUF:Q4_K_M",
+				staleModelSettings: [
+					{ field: "defaultModelName", value: "org/Model-GGUF:Q4_K_M", suggestion: "rt:llamacpp/org/Model-GGUF:Q4_K_M" },
+					{ field: "keepModelWarmModelName", value: "gone-model", suggestion: null },
+				],
+			}),
+		});
+
+		renderPage("chat");
+
+		// This suite's t() returns the in-code default, which for a field label read by wire name is the wire name.
+		expect((await screen.findByTestId("node-settings-stale-model-defaultModelName")).textContent).toBe(
+			"defaultModelName: org/Model-GGUF:Q4_K_M can no longer be used. Re-select it, for example rt:llamacpp/org/Model-GGUF:Q4_K_M.",
+		);
+		expect(screen.getByTestId("node-settings-stale-model-keepModelWarmModelName").textContent).toBe(
+			"Model to keep warm: gone-model can no longer be used. Re-select it.",
+		);
+		expect(screen.getByTestId("node-settings-default-model")).toHaveProperty("value", "org/Model-GGUF:Q4_K_M");
+	});
+
+	it("shows no re-select notice when nothing is stale", async () => {
+		renderPage("chat");
+
+		await screen.findByTestId("node-settings-default-model");
+		expect(screen.queryByTestId("node-settings-stale-models")).toBeNull();
 	});
 
 	// Restart-gated knobs (seeded once at DI composition) must say so on save; live knobs must not.

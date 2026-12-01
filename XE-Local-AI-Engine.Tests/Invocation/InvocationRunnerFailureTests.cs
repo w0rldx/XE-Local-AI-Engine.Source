@@ -1,6 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Invocation;
 
 using System.Net;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
@@ -9,8 +11,11 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using static InvocationRunnerTestSupport;
@@ -33,6 +38,77 @@ public sealed class InvocationRunnerFailureTests
         await RunAsync(runner, RuntimePackageBuilder.Valid().Build());
 
         await dispatcher.Received(1).ReportInvocationFailedAsync(Arg.Any<Guid>(), Arg.Is<string>(message => message == expectedError), FailureCategory.ModelCapabilityUnsupported);
+    }
+
+    // A refused model id is an expected outcome: the shared text, no stack trace, never Unexpected. A case variant of rt: passes
+    // validation and is refused by routing like any other id the node cannot route.
+    [Test]
+    [Arguments("RT:llamacpp/org/model-GGUF:Q4_K_M")]
+    [Arguments("rt:LlamaCpp/org/model-GGUF:Q4_K_M")]
+    [Arguments("rt:unknown/x")]
+    public async Task RunAsync_WhenTheTurnNamesAModelIdTheNodeCannotRoute_ReportsTheSharedTextWithoutAStackTrace(string modelId)
+    {
+        var refusal = new StaleModelReferenceException("this request", modelId);
+        var factory = Substitute.For<IInvocationAgentFactory>();
+        factory.CreateAsync(Arg.Any<InvocationAgentDefinition>(), Arg.Any<CancellationToken>())
+               .Returns(_ => Task.FromException<InvocationAgentContext>(refusal));
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var logger = new RecordingLogger<InvocationRunner>();
+        var runner = CreateRunner(factory, eventDispatcher: dispatcher, logger: logger);
+
+        await RunAsync(runner, RuntimePackageBuilder.Valid().WithModel(modelId).Build());
+
+        await dispatcher.Received(1).ReportInvocationFailedAsync(Arg.Any<Guid>(), refusal.Message, FailureCategory.ModelNotInstalled);
+        AssertEx.Empty(logger.Entries.Where(static entry => entry.Exception is not null || entry.Level >= LogLevel.Error));
+    }
+
+    /// <summary>A refused managed or external model is an expected outcome: one Warning line with its reason, never an Error with a stack trace.</summary>
+    [Test]
+    [Arguments("unavailable")]
+    [Arguments("busy")]
+    public async Task RunAsync_WhenTheModelIsRefused_LogsAWarningWithoutAStackTrace(string kind)
+    {
+        Exception refusal = kind == "busy"
+            ? new ManagedModelBusyException()
+            : new ExternalProviderModelUnavailableException("Verify this model on the Models page first.");
+        var factory = Substitute.For<IInvocationAgentFactory>();
+        factory.CreateAsync(Arg.Any<InvocationAgentDefinition>(), Arg.Any<CancellationToken>())
+               .Returns(_ => Task.FromException<InvocationAgentContext>(refusal));
+        var logger = new RecordingLogger<InvocationRunner>();
+        var runner = CreateRunner(factory, logger: logger);
+
+        await RunAsync(runner, RuntimePackageBuilder.Valid().Build());
+
+        AssertEx.Empty(logger.Entries.Where(static entry => entry.Exception is not null || entry.Level >= LogLevel.Error));
+        AssertEx.Contains(logger.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains(refusal.Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     A managed server stopped mid-stream (a vLLM force stop) ends the turn Cancelled as ModelEjected with its reason shown, after the
+    ///     streamed text, which is never retracted; one Information line, no Warning or stack trace.
+    /// </summary>
+    [Test]
+    public async Task RunAsync_WhenTheManagedServerIsStoppedMidStream_EndsCancelledAfterTheStreamedText()
+    {
+        var stopped = new ManagedModelStoppedException();
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var logger = new RecordingLogger<InvocationRunner>();
+        var runner = CreateRunner(eventDispatcher: dispatcher, agentUpdates: TokenThenThrowing(stopped), providerStreamResilience: NoRetryResilience(), logger: logger);
+
+        await RunAsync(runner, RuntimePackageBuilder.Valid().Build());
+
+        await dispatcher.Received(1).ReportInvocationStreamChunkAsync(Arg.Any<Guid>(), "partial");
+        await dispatcher.DidNotReceiveWithAnyArgs().ReportInvocationTextReclassifiedAsync(Guid.Empty, default!, default!);
+        await dispatcher.Received(1).ReportInvocationFailedAsync(Arg.Any<Guid>(), stopped.Message, FailureCategory.ModelEjected, showCancelReason: true);
+        AssertEx.False(logger.Entries.Any(static entry => entry.Level >= LogLevel.Warning), logger.AllText);
+        AssertEx.Contains(logger.Entries, entry => entry.Level == LogLevel.Information && entry.Message.Contains(stopped.Message, StringComparison.Ordinal));
+    }
+
+    private static async IAsyncEnumerable<AgentResponseUpdate> TokenThenThrowing(Exception failure)
+    {
+        yield return new AgentResponseUpdate(ChatRole.Assistant, "partial");
+        await Task.Yield();
+        throw failure;
     }
 
     [Test]

@@ -1,6 +1,7 @@
-import { Box, Grid, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import { Alert, Box, Grid, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { IconSettings } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -20,17 +21,16 @@ import { useDeveloperModeStore } from "@/core/dev-tools/stores/DeveloperModeStor
 import { isCompactViewport } from "@/core/layout/constants/LayoutBreakpoints";
 import { useUiMode } from "@/core/layout/hooks/useUiMode";
 import useWindowDimensions from "@/core/layout/hooks/useWindowDimensions";
+import { DownloadProgressPanel } from "@/core/model-downloads/components/DownloadProgressPanel/DownloadProgressPanel";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { PageHeader } from "@/core/ui/components/PageHeader/PageHeader";
 import { PageShell } from "@/core/ui/components/PageShell/PageShell";
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { useUnsavedChangesGuard } from "@/core/ui/hooks/useUnsavedChangesGuard";
 import { toast } from "@/core/ui/notifications/Toast";
-import { DownloadProgressPanel } from "@/core/model-downloads/components/DownloadProgressPanel/DownloadProgressPanel";
 import { ImageRuntimeSourceBuildCard } from "@/features/node-settings/components/ImageRuntimeSourceBuildCard";
 import { LlamaCppUpdaterPanel } from "@/features/node-settings/components/LlamaCppUpdaterPanel";
 import { ManagedPythonCard } from "@/features/node-settings/components/ManagedPythonCard";
-import { VllmRuntimeCard } from "@/features/node-settings/components/VllmRuntimeCard";
 import { NodeChangePasswordCard } from "@/features/node-settings/components/NodeChangePasswordCard";
 import { NodeSessionsCard } from "@/features/node-settings/components/NodeSessionsCard";
 import {
@@ -39,6 +39,7 @@ import {
 } from "@/features/node-settings/components/NodeSettingsAuxiliaryPanels";
 import { NodeSettingsBrowserOnlyBadge } from "@/features/node-settings/components/NodeSettingsBrowserOnlyBadge";
 import { NodeSettingsChatTimeoutCard } from "@/features/node-settings/components/NodeSettingsChatTimeoutCard";
+import { nodeSettingsFieldLabelText } from "@/features/node-settings/components/NodeSettingsFieldPresentation";
 import { NodeSettingsFieldsCard } from "@/features/node-settings/components/NodeSettingsFieldsCard";
 import { NodeSettingsHfTokenCard } from "@/features/node-settings/components/NodeSettingsHfTokenCard";
 import { confirmRiskySave } from "@/features/node-settings/components/NodeSettingsRiskySaveConfirm";
@@ -46,6 +47,7 @@ import { NodeSettingsSandboxProfileCard } from "@/features/node-settings/compone
 import { NodeSettingsSaveBar } from "@/features/node-settings/components/NodeSettingsSaveBar";
 import { NodeSettingsSearch } from "@/features/node-settings/components/NodeSettingsSearch";
 import { NodeSettingsSectionNav } from "@/features/node-settings/components/NodeSettingsSectionNav";
+import { RuntimeCards } from "@/features/node-settings/components/RuntimeCard";
 import { SourceBuildCard } from "@/features/node-settings/components/SourceBuildCard";
 import { WhisperRuntimeSourceBuildCard } from "@/features/node-settings/components/WhisperRuntimeSourceBuildCard";
 import { useNodeSettingsModelOptions } from "@/features/node-settings/hooks/useNodeSettingsModelOptions";
@@ -59,15 +61,15 @@ import {
 	toNodeSettingsFieldsForm,
 } from "@/features/node-settings/models/NodeSettingsFieldsModel";
 import {
-	buildNodeSettingsRequest,
-	summarizePendingChanges,
-	touchesRestartGatedField,
-} from "@/features/node-settings/models/NodeSettingsSaveRequest";
-import {
 	type NodeSettingsTimeoutInput,
 	nodeSettingsDefaults,
 	toValidNodeSettingsTimeoutSeconds,
 } from "@/features/node-settings/models/NodeSettingsModel";
+import {
+	buildNodeSettingsRequest,
+	summarizePendingChanges,
+	touchesRestartGatedField,
+} from "@/features/node-settings/models/NodeSettingsSaveRequest";
 import {
 	defaultNodeSettingsSection,
 	isAdvancedNodeSettingsSection,
@@ -84,6 +86,20 @@ import { VoiceSettingsCard } from "@/features/voice/components/VoiceSettingsCard
 // One id for every save outcome (validation error, save error, saved), so a corrected save replaces the earlier error
 // toast instead of stacking beside it.
 const SAVE_TOAST_ID = "node-settings-save";
+
+// The form's label for a flagged model setting. Three of them are labeled under keys of their own card.
+function staleModelFieldLabel(t: TFunction, field: string): string {
+	switch (field) {
+		case "keepModelWarmModelName":
+			return t("pages.nodeSettings.fields.keepModelWarm.modelLabel", "Model to keep warm");
+		case "autoEffortFastModelName":
+			return t("pages.nodeSettings.fields.autoEffortFastModel.label", "Fast model for automatic reasoning effort");
+		case "knowledgeEmbeddingModelName":
+			return t("pages.nodeSettings.fields.embeddingModel.label", "Embedding model");
+		default:
+			return nodeSettingsFieldLabelText(t, field);
+	}
+}
 
 interface NodeSettingsProps {
 	// The active section, from the route's `?section=` search param. Absent means the page keeps its own selection,
@@ -385,12 +401,12 @@ export function NodeSettings({ section, onSectionChange, updateChannelSelector, 
 			case "runtimes":
 				return (
 					<>
+						<RuntimeCards />
 						<LlamaCppUpdaterPanel />
 						<SourceBuildCard />
 						<ImageRuntimeSourceBuildCard />
 						<WhisperRuntimeSourceBuildCard />
 						<ManagedPythonCard />
-						<VllmRuntimeCard />
 						{fields}
 					</>
 				);
@@ -463,6 +479,34 @@ export function NodeSettings({ section, onSectionChange, updateChannelSelector, 
 				) : null}
 
 				{settingsError ? <InlineErrorAlert message={nodeSettingsErrorMessage(settingsError)} /> : null}
+
+				{/* Stored model ids this node can no longer route (an older id format). Nothing rewrites them: the operator
+				    picks each model again; the node's suggestion is only shown, never applied. */}
+				{(settings?.staleModelSettings ?? []).length > 0 ? (
+					<Alert
+						color="orange"
+						variant="light"
+						title={t("pages.nodeSettings.staleModels.title", "Re-select these models")}
+						data-testid="node-settings-stale-models"
+					>
+						<Stack gap={4}>
+							{(settings?.staleModelSettings ?? []).map((stale) => (
+								<Text key={stale.field} size="sm" data-testid={`node-settings-stale-model-${stale.field}`}>
+									{stale.suggestion
+										? t(
+												"pages.nodeSettings.staleModels.rowWithSuggestion",
+												"{{field}}: {{value}} can no longer be used. Re-select it, for example {{suggestion}}.",
+												{ field: staleModelFieldLabel(t, stale.field), value: stale.value, suggestion: stale.suggestion },
+											)
+										: t("pages.nodeSettings.staleModels.row", "{{field}}: {{value}} can no longer be used. Re-select it.", {
+												field: staleModelFieldLabel(t, stale.field),
+												value: stale.value,
+											})}
+								</Text>
+							))}
+						</Stack>
+					</Alert>
+				) : null}
 
 				<Grid gap="lg">
 					{/* xl, not md, for the narrow column: from lg the desktop sidebar takes 220px, so md's quarter left the

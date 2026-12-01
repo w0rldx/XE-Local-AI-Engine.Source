@@ -439,6 +439,45 @@ public sealed class OpenApiDocumentTests
             "A conditional minimum length must not reach the schema either — it fails the same requests client-side.");
     }
 
+    /// <summary>The runtimes routes publish what their validators require, so the generated client cannot type-check a request the node always refuses.</summary>
+    [Test]
+    public async Task LocalOpenApiDocument_RuntimesRoutesDeclareWhatTheyRequire()
+    {
+        using var client = Factory.CreateClient();
+        using var response = await client.GetAsync("/openapi/local/v1/v1.json");
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
+        await using var responseStream = await response.Content.ReadAsStreamAsync();
+        using var document = await JsonDocument.ParseAsync(responseStream);
+        var paths = document.RootElement.GetProperty("paths");
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+
+        AssertRequired(schemas, "V1AddRuntimeModelRequest", ["runtimeId"], ["catalogModelId", "repo", "revision"]);
+        AssertRequired(schemas, "V1InspectRuntimeArtifactRequest", ["runtimeId", "repo"], []);
+        foreach (var verb in new[] { "get", "delete" })
+        {
+            var modelId = Parameter(paths, "/api/local/v1/runtimes/models/options", verb, "modelId");
+            AssertEx.Equal("query", modelId.GetProperty("in").GetString());
+            AssertEx.True(modelId.TryGetProperty("required", out var required) && required.GetBoolean(), $"{verb} runtimes/models/options must require modelId.");
+        }
+
+        // NSwag wraps a referenced parameter schema in a one-element allOf.
+        var action = Parameter(paths, "/api/local/v1/runtimes/{runtimeId}/{action}", "post", "action").GetProperty("schema");
+        if (action.TryGetProperty("allOf", out var allOf))
+        {
+            action = allOf[0];
+        }
+
+        var actionSchema = action.TryGetProperty("$ref", out var reference)
+            ? schemas.GetProperty(reference.GetString()!["#/components/schemas/".Length..])
+            : action;
+        var values = actionSchema.GetProperty("enum").EnumerateArray().Select(static value => value.GetString()).ToArray();
+        AssertEx.Equal("install|remove|cancel|stop", string.Join('|', values));
+
+        static JsonElement Parameter(JsonElement paths, string path, string verb, string name) =>
+            paths.GetProperty(path).GetProperty(verb).GetProperty("parameters").EnumerateArray()
+                 .Single(parameter => parameter.GetProperty("name").GetString() == name);
+    }
+
     [Test]
     public async Task LocalOpenApiDocument_DescribesImageRuntimeSourceBuildSurface()
     {

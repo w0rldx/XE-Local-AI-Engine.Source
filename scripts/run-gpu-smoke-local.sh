@@ -80,7 +80,8 @@
 #                         the skip is reported loudly in the summary.
 #   --keep-running        Do not stop the AppHost at the end (for follow-up debugging by hand).
 #                         Step 7 still runs; you are then responsible for scripts/dev-stop.sh.
-#   --model <name>        Force a specific chat model instead of auto-picking the smallest one.
+#   --model <name>        Force a specific chat model instead of auto-picking the smallest one: an installed
+#                         GGUF's artifact key (the smoke sends rt:llamacpp/<name>) or a full rt: routing id.
 #   --help                Show this message.
 #
 # Prerequisites (all checked up front, each with an actionable failure message):
@@ -351,25 +352,28 @@ device_audit_reread() {
 # merely the first row, so the choice does not depend on the API's ordering and the smoke stays
 # fast enough to actually get run. A 27B where a 0.5B would do also risks VRAM pressure that
 # would distort step 4's measurement.
-LOCAL_MODEL_PROVIDER="llamacpp"
+LOCAL_MODEL_PROVIDER="engine"
+LOCAL_MODEL_RUNTIME="llamacpp"
 
 pick_chat_model() {
   local records="$1" forced="${2:-}"
-  local line name kind capable provider size
+  local line name kind capable provider size runtime
   local best_name="" best_size=""
   if [[ -n "${forced}" ]]; then
+    # The node refuses a bare GGUF name as stale; an artifact key becomes its llama.cpp routing id.
+    [[ "${forced}" == rt:* ]] || forced="rt:${LOCAL_MODEL_RUNTIME}/${forced}"
     printf '%s\n' "${forced}"
     return 0
   fi
   while IFS= read -r line; do
     [[ -n "${line}" ]] || continue
-    IFS='|' read -r name kind capable provider size <<<"${line}"
+    IFS='|' read -r name kind capable provider size runtime <<<"${line}"
     [[ "${kind}" == "Chat" ]] || continue
-    # The provider filter is what keeps this smoke honest. `/models` merges the cloud providers into
-    # the same list, so without it a node with a cloud connection could run the chat turn on a cloud
-    # model while steps 1-2 audited llama.cpp, and steps 3 and 4 could both pass without the runtime
-    # under test ever being exercised.
-    [[ "${provider}" == "${LOCAL_MODEL_PROVIDER}" ]] || continue
+    # The provider and runtime filter is what keeps this smoke honest. `/models` merges the cloud
+    # providers and every engine runtime (llama.cpp, vLLM) into the same list, so without it the chat
+    # turn could run on a cloud model or another runtime while steps 1-2 audited llama.cpp, and steps 3
+    # and 4 could both pass without the runtime under test ever being exercised.
+    [[ "${provider}" == "${LOCAL_MODEL_PROVIDER}" && "${runtime}" == "${LOCAL_MODEL_RUNTIME}" ]] || continue
     size="$(as_int "${size:-0}")"
     # A missing/zero size must not win the comparison and silently become "smallest".
     if [[ -z "${best_name}" ]] || { [[ "${size}" -gt 0 ]] && { [[ "${best_size}" -eq 0 ]] || [[ "${size}" -lt "${best_size}" ]]; }; }; then

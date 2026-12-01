@@ -12,8 +12,8 @@ import {
 import { NodeSettingsNumberField } from "@/features/node-settings/components/NodeSettingsNumberField";
 import { toNodeSettingsFieldBounds } from "@/features/node-settings/models/NodeSettingsFieldBounds";
 import { type NodeSettingsFieldsForm, toNodeSettingsFieldsForm } from "@/features/node-settings/models/NodeSettingsFieldsModel";
-import type { UsageRateRow } from "@/features/node-settings/models/NodeSettingsUsageRateModel";
 import type { NodeSettingsSectionId } from "@/features/node-settings/models/NodeSettingsSections";
+import type { UsageRateRow } from "@/features/node-settings/models/NodeSettingsUsageRateModel";
 import { RestartRequiredFieldsContext } from "@/features/node-settings/models/RestartRequiredFieldsContext";
 import { nonEnglishLocales } from "@/test/Locales";
 import { installJsdomEnvironmentMocks, testMantineTheme } from "@/test/MantineTestRender";
@@ -260,15 +260,15 @@ describe("NodeSettingsFieldsCard — keep model warm", () => {
 			form: {
 				...toNodeSettingsFieldsForm(undefined),
 				keepModelWarmEnabled: true,
-				keepModelWarmModelName: "deleted-model",
+				keepModelWarmModelName: "rt:llamacpp/org/Gone:Q4_K_M",
 			},
-			keepWarmModelOptions: [{ value: "deleted-model", label: "deleted-model (not installed)" }],
+			keepWarmModelOptions: [{ value: "rt:llamacpp/org/Gone:Q4_K_M", label: "org/Gone:Q4_K_M (not installed)" }],
 			errors: { keepModelWarmModelName: "unavailableKeepWarmModel" },
 		});
 
-		expect(screen.getByText("The selected model deleted-model is no longer installed.")).toBeTruthy();
+		expect(screen.getByText("The selected model org/Gone:Q4_K_M is no longer installed.")).toBeTruthy();
 		const listbox = screen.getByRole("listbox", { name: "Model to keep warm", hidden: true });
-		expect(screen.getByRole("option", { name: "deleted-model (not installed)", hidden: true })).toBeTruthy();
+		expect(screen.getByRole("option", { name: "org/Gone:Q4_K_M (not installed)", hidden: true })).toBeTruthy();
 		expect(listbox).toBeTruthy();
 	});
 });

@@ -1,3 +1,4 @@
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import type { ContextWindowSnapshot, ContextWindowTool } from "@/features/chat/models/ContextWindowModels";
 
 export type ContextSectionKey =
@@ -48,9 +49,10 @@ export function remainingTokens(snapshot: ContextWindowSnapshot): number | undef
 // A provider prefix ("ext:") is stripped only when a connection/model path follows it, so "qwen3:4b" keeps its tag.
 const providerPrefix = /^[a-z][a-z0-9_-]*:(?=.*\/)/i;
 
+// A node-run model is compared by its artifact key, so a round reported under the routing id or the key matches either.
 function sameModel(a: string, b: string): boolean {
-	const left = a.toLowerCase().replace(providerPrefix, "");
-	const right = b.toLowerCase().replace(providerPrefix, "");
+	const left = withoutRuntimeScheme(a).toLowerCase().replace(providerPrefix, "");
+	const right = withoutRuntimeScheme(b).toLowerCase().replace(providerPrefix, "");
 	return left === right || left.endsWith(`/${right}`) || right.endsWith(`/${left}`);
 }
 

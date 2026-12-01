@@ -24,11 +24,19 @@ vi.mock("@/core/loaded-models/queries/useRunningModels", () => ({
 import { AssistActions } from "@/core/assist/components/AssistActions/AssistActions";
 import { renderWithProviders } from "@/test/RenderWithProviders";
 
-const chatModel = { modelName: "qwen3-4b", kind: "Chat", provider: "llamacpp" };
-const embeddingModel = { modelName: "nomic-embed", kind: "Embedding", provider: "llamacpp" };
+// Node-run models as the list names them; a running process carries the artifact key.
+const engine = { provider: "engine", runtimeId: "llamacpp" };
+const chatModel = { ...engine, modelName: "rt:llamacpp/qwen3-4b", artifactKey: "qwen3-4b", kind: "Chat" };
+const embeddingModel = { ...engine, modelName: "rt:llamacpp/nomic-embed", artifactKey: "nomic-embed", kind: "Embedding" };
 const cloudModel = { modelName: "gpt-5", kind: "Chat", provider: "CodexOAuth" };
 // Newest first wins the fallback default, so without a warm match the picker lands on this one, not on qwen3-4b.
-const newerChatModel = { modelName: "llama-3b", kind: "Chat", provider: "llamacpp", modifiedAtUtc: 2_000 };
+const newerChatModel = {
+	...engine,
+	modelName: "rt:llamacpp/llama-3b",
+	artifactKey: "llama-3b",
+	kind: "Chat",
+	modifiedAtUtc: 2_000,
+};
 
 const notLoadedNote = "This model is not loaded — the first generation will load it, which takes longer.";
 
@@ -101,6 +109,7 @@ describe("AssistActions", () => {
 		await waitFor(() => expect(screen.getByTestId("assist-open-improve")).toBeTruthy());
 	});
 
+	// The resident is named by its artifact key and the list entry by its routing id; the two must still match.
 	it("defaults to a warm llama.cpp chat resident and drops the not-loaded note", async () => {
 		listLocalModelsSpy.mockResolvedValue({ items: [chatModel, newerChatModel] });
 		runningModelsState.data = [resident()];

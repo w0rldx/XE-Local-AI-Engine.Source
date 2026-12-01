@@ -85,7 +85,7 @@ public sealed class GraphWorkflowAgentRepositoryTests
             {
                 UnattendedRuns = true
             })
-            : $"graph-repository-{reason}";
+            : $"rt:llamacpp/graph-repository-{reason}";
         await using var harness = new GraphWorkflowHarness(Host);
         var agentDefinitionId = await SeedAgentAsync(harness, reason == "no-repository-tool" ? [] : ["read_file"]);
         var input = reason switch

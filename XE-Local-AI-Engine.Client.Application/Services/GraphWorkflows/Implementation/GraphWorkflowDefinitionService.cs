@@ -8,9 +8,10 @@ using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Decisions;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Tools;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Validation and the store, in that order. The parse it runs is the RUNTIME's own, so a definition accepted here
@@ -202,8 +203,8 @@ internal sealed class GraphWorkflowDefinitionService : IGraphWorkflowDefinitionS
     ///     That warning is about the <c>Microsoft.Extensions.AI.OpenAI</c> strict-schema rewrite, which the llama.cpp
     ///     lane does not suffer: <c>DeferredLlamaServerChatClient.ApplyResponseSchemaPassthrough</c> writes the schema
     ///     onto the request body as authored, and telling an author their bounds are dropped when the runtime enforces
-    ///     them is worse than saying nothing. Here because only this seam reaches the model-to-provider map. A node
-    ///     with no pin keeps its warning, and so does one mapping to another provider: the cheap error direction.
+    ///     them is worse than saying nothing. A node with no pin keeps its warning, and so does one naming another
+    ///     runtime or provider: the cheap error direction.
     /// </remarks>
     private async Task<IReadOnlyList<GraphWorkflowValidationError>> WarningsForRuntimeAsync(GraphWorkflowGraph graph, CancellationToken cancellationToken)
     {
@@ -226,7 +227,7 @@ internal sealed class GraphWorkflowDefinitionService : IGraphWorkflowDefinitionS
                 continue;
             }
 
-            if (await ServedByLlamaServerAsync(model, cancellationToken))
+            if (IsLlamaCppId(model))
             {
                 suppressed.Add(warning);
             }
@@ -296,6 +297,21 @@ internal sealed class GraphWorkflowDefinitionService : IGraphWorkflowDefinitionS
         var warnings = new List<GraphWorkflowValidationError>();
         foreach (var node in graph.Nodes.Values.OrderBy(static node => node.NodeKey, StringComparer.Ordinal))
         {
+            // A stale pin is reported in the shared words and nothing else is asked of it.
+            if (node.Config switch
+                {
+                    GraphWorkflowAgentConfig { Model: { } pinned } => pinned,
+                    GraphWorkflowLlmCallConfig { Model: { } pinned } => pinned,
+                    GraphWorkflowDecisionModelConfig { Model: { } pinned } => pinned,
+                    _ => null
+                } is { } stale
+                && StaleModelReference.IsStale(stale.Trim(), _trust))
+            {
+                warnings.Add(new GraphWorkflowValidationError(node.NodeKey,
+                    await StaleModelReference.DescribeAsync($"node '{node.NodeKey}'", stale.Trim(), _providers.DefaultProvider, cancellationToken)));
+                continue;
+            }
+
             if (node.Config is GraphWorkflowAgentConfig { Model: { } agentModel } && !string.IsNullOrWhiteSpace(agentModel))
             {
                 if (await IsLocalAsync(agentModel, cancellationToken) && await IsMissingLlamaServerModelAsync(agentModel, cancellationToken))
@@ -344,21 +360,21 @@ internal sealed class GraphWorkflowDefinitionService : IGraphWorkflowDefinitionS
     private static bool IsNativeDecisionNode(GraphWorkflowNodeConfig config) =>
         config is GraphWorkflowDecisionModelConfig { Provider: SystemOneDecisionProvider.ProviderName };
 
-    /// <summary>Whether <paramref name="model" /> routes to llama-server with no GGUF installed under its name, answering <see langword="false" /> when a lookup cannot say.</summary>
+    /// <summary>Whether <paramref name="model" /> names a llama.cpp model with no GGUF installed under its key, answering <see langword="false" /> when a lookup cannot say.</summary>
     private async Task<bool> IsMissingLlamaServerModelAsync(string model, CancellationToken cancellationToken)
     {
-        if (!await ServedByLlamaServerAsync(model, cancellationToken))
+        if (!RuntimeModelId.TryParse(model.Trim(), out var runtimeId, out var artifactKey) || !string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal))
         {
             return false;
         }
 
         try
         {
-            return !await _ggufModels.ExistsAsync(model.Trim(), cancellationToken);
+            return !await _ggufModels.ExistsAsync(artifactKey, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Same contract as ServedByLlamaServerAsync: a warning is never worth failing a validation over.
+            // A warning is never worth failing a validation over.
             return false;
         }
     }
@@ -372,7 +388,7 @@ internal sealed class GraphWorkflowDefinitionService : IGraphWorkflowDefinitionS
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Same contract as ServedByLlamaServerAsync: a warning is never worth failing a validation over.
+            // A warning is never worth failing a validation over.
             return true;
         }
     }
@@ -386,33 +402,12 @@ internal sealed class GraphWorkflowDefinitionService : IGraphWorkflowDefinitionS
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Same contract as ServedByLlamaServerAsync: a warning is never worth failing a validation over.
+            // A warning is never worth failing a validation over.
             return false;
         }
     }
 
-    /// <summary>
-    ///     Whether llama-server serves <paramref name="model" />, answering <see langword="false" /> when the lookup
-    ///     cannot say.
-    /// </summary>
-    /// <remarks>
-    ///     The resolver opens a scope, takes a map read lease and reads the store, so it can fail for reasons that
-    ///     have nothing to do with the graph being validated — and validation is a warning-only, never-blocking path.
-    ///     Letting a store fault escape would turn an editor's probe into a 500, while answering
-    ///     <see langword="false" /> keeps the warning, the same cheap-error direction an unpinned node already takes.
-    /// </remarks>
-    private async Task<bool> ServedByLlamaServerAsync(string model, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var provider = await _providers.ResolveProviderNameForModelAsync(model, cancellationToken);
-            return string.Equals(provider, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // Broad by intent: every failure mode of the lookup has the same right answer here, and the caller's
-            // contract is that a warning is never worth failing a validation over. Cancellation still propagates.
-            return false;
-        }
-    }
+    /// <summary>Whether <paramref name="model" /> is a llama.cpp routing id, so llama-server serves it; decided from the id alone.</summary>
+    private static bool IsLlamaCppId(string model) =>
+        RuntimeModelId.TryParse(model.Trim(), out var runtimeId, out _) && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal);
 }

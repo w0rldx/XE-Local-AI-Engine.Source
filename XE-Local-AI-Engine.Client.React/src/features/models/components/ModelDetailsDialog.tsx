@@ -3,13 +3,15 @@ import { IconArrowBackUp } from "@tabler/icons-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
 import type { XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelDetailsResponse } from "@/core/api/generated";
-import { useDeveloperModeStore } from "@/core/dev-tools/stores/DeveloperModeStore";
 import { formatCount } from "@/core/formatting/NumberFormatting";
+import { LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import { sameRepoVariants } from "@/core/models/ModelVariants";
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
+import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { ModelFitPanel } from "@/features/model-fit/components/ModelFitPanel";
-import { ModelLaunchArgumentsPanel } from "@/features/models/components/ModelLaunchArgumentsPanel";
+import { LaunchOptionsPanel } from "@/features/models/components/LaunchOptionsPanel";
 import type { LocalModelViewModel } from "@/features/models/models/LocalModelModel";
 import { buildKindOptions, capabilityLabel, kindBadgeColor, kindLabel } from "@/features/models/models/ModelKindFormatters";
 
@@ -27,6 +29,13 @@ interface ModelDetailsDialogProps {
 	installedModels: LocalModelViewModel[];
 	details: LocalModelDetails | undefined;
 	detailsLoading: boolean;
+	// The details read's failure, shown as the server's own message rather than as Unknown fields.
+	detailsError: unknown;
+	// The model has a runtime row, so its runtime's typed launch options apply.
+	showLaunchOptions: boolean;
+	// The model list offers the model. One still downloading or awaiting its verification has no details, kind or fit
+	// yet, so only its launch options show.
+	offered: boolean;
 	isActionPending: boolean;
 	modelFitEnabled: boolean;
 	onSetKind: (modelName: string, kind: string) => void;
@@ -38,6 +47,11 @@ interface ModelDetailsBodyProps {
 	installedModels: LocalModelViewModel[];
 	details: LocalModelDetails | undefined;
 	detailsLoading: boolean;
+	// The details read's failure, shown as the server's own message rather than as Unknown fields.
+	detailsError: unknown;
+	// The model has a runtime row, so its runtime's typed launch options apply.
+	showLaunchOptions: boolean;
+	offered: boolean;
 	isActionPending: boolean;
 	modelFitEnabled: boolean;
 	onSetKind: (modelName: string, kind: string) => void;
@@ -52,21 +66,21 @@ function ModelDetailsBody({
 	installedModels,
 	details,
 	detailsLoading,
+	detailsError,
+	showLaunchOptions,
+	offered,
 	isActionPending,
 	modelFitEnabled,
 	onSetKind,
 	onResetKind,
 }: ModelDetailsBodyProps) {
 	const { t } = useTranslation();
-	const developerMode = useDeveloperModeStore((state) => state.developerMode);
-	const [tab, setTab] = useState<string | null>("overview");
+	const [tab, setTab] = useState<string | null>(offered ? "overview" : "options");
 	const hasLicenseOrTemplate = Boolean(details?.template || details?.license);
-	// The launch-argument override is only read by the llama.cpp supervisor, so the Advanced tab is shown only for
-	// llamacpp models — a Codex/Azure entry would report success but the override would be silently ineffective
-	// (and could bleed onto a same-named GGUF). Gated behind developer mode too.
-	const showLaunchArgs = developerMode && model.provider === "llamacpp";
-	// The GGUF inspector reads the registered file, which only a llama.cpp-served model has.
-	const showInspect = model.provider === "llamacpp";
+	// The GGUF inspector reads the registered file, which only an offered llama.cpp-served model has.
+	const showInspect = offered && model.runtimeId === LLAMACPP_RUNTIME_ID;
+	// The kind override is stored for a llama.cpp model (or a bare name) only; the node refuses another runtime's id.
+	const canOverrideKind = model.runtimeId === null || model.runtimeId === LLAMACPP_RUNTIME_ID;
 
 	// Fit content is computed here (not as a chained JSX ternary) to keep the panel readable: when model-fit is off
 	// show a disabled note; otherwise mount the cache-only llmfit query only while the Fit tab is the active one.
@@ -74,24 +88,25 @@ function ModelDetailsBody({
 		<Text c="dimmed">{t("pages.models.details.fitDisabled", "Model-fit recommendations are disabled on this node.")}</Text>
 	);
 	if (modelFitEnabled) {
-		fitContent = tab === "fit" ? <ModelFitPanel modelName={model.modelName} /> : <span />;
+		// Recommendations name a model by its artifact key.
+		fitContent = tab === "fit" ? <ModelFitPanel modelName={model.artifactKey} /> : <span />;
 	}
 
 	return (
 		<Tabs value={tab} onChange={setTab} keepMounted={false}>
 			<Tabs.List>
-				<Tabs.Tab value="overview">{t("pages.models.details.tabs.overview", "Overview")}</Tabs.Tab>
-				<Tabs.Tab value="type">{t("pages.models.type.columnHeader", "Type")}</Tabs.Tab>
-				<Tabs.Tab value="license">{t("pages.models.details.tabs.license", "License & template")}</Tabs.Tab>
-				<Tabs.Tab value="fit">{t("pages.models.details.tabs.fit", "Fit")}</Tabs.Tab>
+				{offered ? (
+					<>
+						<Tabs.Tab value="overview">{t("pages.models.details.tabs.overview", "Overview")}</Tabs.Tab>
+						<Tabs.Tab value="type">{t("pages.models.type.columnHeader", "Type")}</Tabs.Tab>
+						<Tabs.Tab value="license">{t("pages.models.details.tabs.license", "License & template")}</Tabs.Tab>
+						<Tabs.Tab value="fit">{t("pages.models.details.tabs.fit", "Fit")}</Tabs.Tab>
+					</>
+				) : null}
+				{showLaunchOptions ? <Tabs.Tab value="options">{t("pages.models.details.tabs.options")}</Tabs.Tab> : null}
 				{showInspect ? (
 					<Tabs.Tab value="inspect" data-testid="model-inspect-tab">
 						{t("pages.models.inspect.tab", "Inspect")}
-					</Tabs.Tab>
-				) : null}
-				{showLaunchArgs ? (
-					<Tabs.Tab value="advanced" data-testid="model-advanced-tab">
-						{t("pages.models.launchArgs.tab", "Advanced")}
 					</Tabs.Tab>
 				) : null}
 			</Tabs.List>
@@ -99,6 +114,9 @@ function ModelDetailsBody({
 			<Tabs.Panel value="overview" pt="md">
 				<Stack gap="sm">
 					{detailsLoading ? <Loader size="sm" /> : null}
+					{detailsError ? (
+						<InlineErrorAlert message={apiErrorMessage(detailsError, t("pages.models.details.loadError"))} />
+					) : null}
 					<Text>{t("pages.models.details.parameterSize", "Parameter size: {{value}}", { value: model.parameterSizeLabel })}</Text>
 					<Text>{t("pages.models.details.family", "Family: {{value}}", { value: model.familyLabel })}</Text>
 					<Text>{t("pages.models.details.quantization", "Quantization: {{value}}", { value: model.quantizationLabel })}</Text>
@@ -146,7 +164,7 @@ function ModelDetailsBody({
 									color="gray"
 									leftSection={<IconArrowBackUp size={14} />}
 									disabled={isActionPending}
-									aria-label={t("pages.models.type.resetAria", "Reset {{name}} type to detected", { name: model.modelName })}
+									aria-label={t("pages.models.type.resetAria", "Reset {{name}} type to detected", { name: model.displayName })}
 									onClick={() => onResetKind(model.modelName)}
 								>
 									{t("pages.models.type.reset", "Reset to detected")}
@@ -165,20 +183,22 @@ function ModelDetailsBody({
 						</Group>
 					) : null}
 
-					<Select
-						label={t("pages.models.type.overrideLabel", "Override type")}
-						aria-label={t("pages.models.type.overrideAria", "Override type for {{name}}", { name: model.modelName })}
-						data={buildKindOptions(t, model.kind)}
-						value={model.kind}
-						allowDeselect={false}
-						disabled={isActionPending}
-						w={220}
-						onChange={(value) => {
-							if (value && value !== model.kind) {
-								onSetKind(model.modelName, value);
-							}
-						}}
-					/>
+					{canOverrideKind ? (
+						<Select
+							label={t("pages.models.type.overrideLabel", "Override type")}
+							aria-label={t("pages.models.type.overrideAria", "Override type for {{name}}", { name: model.displayName })}
+							data={buildKindOptions(t, model.kind)}
+							value={model.kind}
+							allowDeselect={false}
+							disabled={isActionPending}
+							w={220}
+							onChange={(value) => {
+								if (value && value !== model.kind) {
+									onSetKind(model.modelName, value);
+								}
+							}}
+						/>
+					) : null}
 				</Stack>
 			</Tabs.Panel>
 
@@ -214,6 +234,12 @@ function ModelDetailsBody({
 				{fitContent}
 			</Tabs.Panel>
 
+			{showLaunchOptions ? (
+				<Tabs.Panel value="options" pt="md">
+					{tab === "options" ? <LaunchOptionsPanel modelId={model.modelName} /> : <span />}
+				</Tabs.Panel>
+			) : null}
+
 			{showInspect ? (
 				<Tabs.Panel value="inspect" pt="md">
 					{tab === "inspect" ? (
@@ -226,13 +252,6 @@ function ModelDetailsBody({
 					) : (
 						<span />
 					)}
-				</Tabs.Panel>
-			) : null}
-
-			{showLaunchArgs ? (
-				<Tabs.Panel value="advanced" pt="md">
-					{/* Mount the panel only while the Advanced tab is active so its override query fires on demand, mirroring Fit. */}
-					{tab === "advanced" ? <ModelLaunchArgumentsPanel modelName={model.modelName} /> : <span />}
 				</Tabs.Panel>
 			) : null}
 		</Tabs>
@@ -248,6 +267,9 @@ export function ModelDetailsDialog({
 	installedModels,
 	details,
 	detailsLoading,
+	detailsError,
+	showLaunchOptions,
+	offered,
 	isActionPending,
 	modelFitEnabled,
 	onSetKind,
@@ -259,7 +281,7 @@ export function ModelDetailsDialog({
 		<DialogShell
 			opened={opened}
 			onClose={onClose}
-			title={model?.modelName ?? t("pages.models.details.title", "Model details")}
+			title={model?.displayName ?? t("pages.models.details.title", "Model details")}
 			size="lg"
 		>
 			{model ? (
@@ -269,6 +291,9 @@ export function ModelDetailsDialog({
 					installedModels={installedModels}
 					details={details}
 					detailsLoading={detailsLoading}
+					detailsError={detailsError}
+					showLaunchOptions={showLaunchOptions}
+					offered={offered}
 					isActionPending={isActionPending}
 					modelFitEnabled={modelFitEnabled}
 					onSetKind={onSetKind}

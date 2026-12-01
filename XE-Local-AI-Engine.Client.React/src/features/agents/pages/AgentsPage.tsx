@@ -21,6 +21,7 @@ import {
 } from "@/core/agents/queries/useAgentDefinitions";
 import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
 import { getNodeSettingsOptions, listLocalModelsOptions } from "@/core/api/generated/@tanstack/react-query.gen";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { PageHeader } from "@/core/ui/components/PageHeader/PageHeader";
@@ -114,7 +115,11 @@ export function AgentsPage() {
 	} = useAgentEditorDialog(definitions);
 
 	const modelOptions = useMemo<AgentModelOption[]>(
-		() => (modelsData?.items ?? []).map((model) => ({ value: model.modelName ?? "", label: model.modelName ?? "" })),
+		() =>
+			(modelsData?.items ?? []).map((model) => ({
+				value: model.modelName ?? "",
+				label: model.displayLabel ?? withoutRuntimeScheme(model.modelName ?? ""),
+			})),
 		[modelsData],
 	);
 

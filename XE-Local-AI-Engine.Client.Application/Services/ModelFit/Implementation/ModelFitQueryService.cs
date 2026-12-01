@@ -4,8 +4,9 @@ using System.Text.Json;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Read-only cache reader composing the sanitized snapshot-summary store and the normalized recommendation store.
@@ -142,8 +143,10 @@ public sealed class ModelFitQueryService
         HashSet<string> installedNames;
         try
         {
-            var installed = await _providerResolver.ResolveProvider(LlamaServerProviderConstants.ProviderName).ListModelsAsync(cancellationToken);
-            installedNames = installed.Select(static model => model.ModelName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var installed = await _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name).ListModelsAsync(cancellationToken);
+            installedNames = installed.Where(static model => string.Equals(model.RuntimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal) && model.ArtifactKey is not null)
+                                      .Select(static model => model.ArtifactKey!)
+                                      .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception exception)
         {

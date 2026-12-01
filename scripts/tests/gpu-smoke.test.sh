@@ -494,41 +494,71 @@ echo "== model selection =="
 pick_chat_model "$(records 'count\t0\n')" "" >/dev/null 2>&1
 check "no models fails model selection" "1" "$?"
 
-embedding_only="$(records 'model\tnomic-embed|Embedding|false|llamacpp|100\nmodel\tdraft-model|Draft|false|llamacpp|100\n')"
+embedding_only="$(records 'model\trt:llamacpp/nomic-embed|Embedding|false|engine|100|llamacpp\nmodel\trt:llamacpp/draft-model|Draft|false|engine|100|llamacpp\n')"
 pick_chat_model "${embedding_only}" "" >/dev/null 2>&1
 check "embedding/draft-only list fails model selection" "1" "$?"
 
-mixed="$(records 'model\tnomic-embed|Embedding|false|llamacpp|100\nmodel\tqwen-chat|Chat|true|llamacpp|400\n')"
-check "picks the chat model" "qwen-chat" "$(pick_chat_model "${mixed}" "")"
-check "an explicit --model wins" "forced-model" "$(pick_chat_model "${mixed}" "forced-model")"
+mixed="$(records 'model\trt:llamacpp/nomic-embed|Embedding|false|engine|100|llamacpp\nmodel\trt:llamacpp/qwen-chat|Chat|true|engine|400|llamacpp\n')"
+check "picks the chat model by its routing id" "rt:llamacpp/qwen-chat" "$(pick_chat_model "${mixed}" "")"
+# The node refuses a bare GGUF name as stale, so a forced artifact key is sent as its llama.cpp routing id.
+check "an explicit --model wins as its routing id" "rt:llamacpp/org/Forced-GGUF:Q4_K_M" \
+  "$(pick_chat_model "${mixed}" "org/Forced-GGUF:Q4_K_M")"
+check "an explicit --model routing id is sent as given" "rt:llamacpp/forced-model" \
+  "$(pick_chat_model "${mixed}" "rt:llamacpp/forced-model")"
 
-model_is_tool_capable "${mixed}" "qwen-chat"
+model_is_tool_capable "${mixed}" "rt:llamacpp/qwen-chat"
 check "tool-capable model detected" "0" "$?"
-model_is_tool_capable "${mixed}" "nomic-embed"
+model_is_tool_capable "${mixed}" "rt:llamacpp/nomic-embed"
 check "non-tool-capable model detected" "1" "$?"
 
 # "smallest" must mean smallest by sizeBytes, not "whatever the API listed first" — otherwise the
 # smoke's runtime depends on API ordering, and a 27B gets picked where a 0.5B would do.
-by_size="$(records 'model\tbig-27b|Chat|true|llamacpp|17000000000\nmodel\tsmall-05b|Chat|true|llamacpp|400000000\nmodel\tmid-9b|Chat|true|llamacpp|6500000000\n')"
+by_size="$(records 'model\tbig-27b|Chat|true|engine|17000000000|llamacpp\nmodel\tsmall-05b|Chat|true|engine|400000000|llamacpp\nmodel\tmid-9b|Chat|true|engine|6500000000|llamacpp\n')"
 check "picks the smallest by size, not the first listed" "small-05b" "$(pick_chat_model "${by_size}" "")"
 
 # A missing/zero size must not win the comparison and become "smallest" by accident.
-zero_size="$(records 'model\tunknown-size|Chat|true|llamacpp|0\nmodel\tknown-small|Chat|true|llamacpp|400\n')"
+zero_size="$(records 'model\tunknown-size|Chat|true|engine|0|llamacpp\nmodel\tknown-small|Chat|true|engine|400|llamacpp\n')"
 check "a zero size does not masquerade as smallest" "known-small" "$(pick_chat_model "${zero_size}" "")"
 
 # /models merges providers into ONE list. Picking a cloud model would run the chat turn on a runtime
 # steps 1-2 never audited, and steps 3-4 could still pass — certifying "the GPU did the work" without
 # touching the llama.cpp runtime under test.
-cloud_first="$(records 'model\tgpt-5-codex|Chat|true|CodexOAuth|100\nmodel\tqwen-chat|Chat|true|llamacpp|400\n')"
+cloud_first="$(records 'model\tgpt-5-codex|Chat|true|CodexOAuth|100|\nmodel\tqwen-chat|Chat|true|engine|400|llamacpp\n')"
 check "skips a smaller cloud model listed first" "qwen-chat" "$(pick_chat_model "${cloud_first}" "")"
 
-cloud_only="$(records 'model\tgpt-5-codex|Chat|true|CodexOAuth|100\nmodel\tfoundry-model|Chat|true|AzureFoundry|100\n')"
+# Every engine runtime shares provider "engine": a smaller vLLM model must not stand in for llama.cpp.
+vllm_first="$(records 'model\trt:vllm/org/Tiny|Chat|true|engine|100|vllm\nmodel\trt:llamacpp/qwen-chat|Chat|true|engine|400|llamacpp\n')"
+check "skips a smaller model of another engine runtime" "rt:llamacpp/qwen-chat" "$(pick_chat_model "${vllm_first}" "")"
+
+# The provider name the node used before routing ids is no longer a local provider.
+legacy_provider="$(records 'model\tqwen-chat|Chat|true|llamacpp|400|\n')"
+pick_chat_model "${legacy_provider}" "" >/dev/null 2>&1
+check "a row with the retired llamacpp provider is not selected" "1" "$?"
+
+cloud_only="$(records 'model\tgpt-5-codex|Chat|true|CodexOAuth|100|\nmodel\tfoundry-model|Chat|true|AzureFoundry|100|\n')"
 pick_chat_model "${cloud_only}" "" >/dev/null 2>&1
 check "a cloud-only list fails model selection" "1" "$?"
 
-no_provider="$(records 'model\tmystery|Chat|true||100\n')"
+no_provider="$(records 'model\tmystery|Chat|true||100|\n')"
 pick_chat_model "${no_provider}" "" >/dev/null 2>&1
 check "a row with no provider is not selected" "1" "$?"
+
+# The driver's own `models` records, from a listing shaped like GET models, feed the same picker.
+driver_records="$(python3 -c '
+import importlib.util, sys, types
+spec = importlib.util.spec_from_file_location("gpu_smoke_driver", sys.argv[1])
+driver = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(driver)
+listing = {"items": [
+    {"modelName": "rt:vllm/org/Tiny", "kind": "Chat", "provider": "engine", "runtimeId": "vllm", "sizeBytes": 1},
+    {"modelName": "rt:llamacpp/org/Small-GGUF:Q4_K_M", "kind": "Chat", "provider": "engine",
+     "runtimeId": "llamacpp", "artifactKey": "org/Small-GGUF:Q4_K_M", "sizeBytes": 2},
+]}
+driver.NodeClient.get_json = lambda self, path: listing
+driver.command_models(types.SimpleNamespace(base_url="http://127.0.0.1:1", token="t", timeout=1.0))
+' "${SCRIPT_DIR}/gpu-smoke-driver.py" 2>&1)"
+check "the driver's records pick the llama.cpp routing id" "rt:llamacpp/org/Small-GGUF:Q4_K_M" \
+  "$(pick_chat_model "${driver_records}" "")"
 
 echo "== sample-file peak extraction =="
 

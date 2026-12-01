@@ -20,13 +20,15 @@ public sealed class PutModelKindEndpoint : Endpoint<SetModelKindRequest, ModelKi
     {
         Put(LocalApiRoutes.LocalModels.ModelKind);
         Policies(NodeAuthorizationPolicies.Operator);
+        // A llama.cpp-only route: another runtime's id or a malformed reserved id is a 409 (ModelRouteName.DecodeArtifactKey).
+        Description(static builder => builder.ProducesConflictProblemDetails());
     }
 
     public override async Task HandleAsync(SetModelKindRequest req, CancellationToken ct)
     {
         // Decode again here: SetModelKindRequestValidator already ran the grammar over the decoded name, and the
         // name that is stored must be that same decoded one. See ModelRouteName.
-        var decodedModelName = ModelRouteName.Decode(req.ModelName);
+        var decodedModelName = ModelRouteName.DecodeArtifactKey(req.ModelName);
 
         // SetModelKindRequestValidator already refused an undefined kind, so this parse cannot fail — it reads the
         // same helper the validator read, which is what makes "the accepted kind is the stored kind" provable.

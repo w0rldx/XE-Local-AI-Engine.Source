@@ -15,6 +15,9 @@ public sealed record ResolvedGgufDownload
 
     public required string SourceDisplayName { get; init; }
 
+    /// <summary>The repository-relative path the bytes are fetched from, such as <c>MTP/model.gguf</c>; <see langword="null" /> = <see cref="SourceDisplayName" /> at the root.</summary>
+    public string? SourcePath { get; init; }
+
     public required long SourceSizeBytes { get; init; }
 
     public required string SourceSha256 { get; init; }
@@ -28,6 +31,9 @@ public sealed record ResolvedGgufDownload
 public sealed record ResolvedGgufProjectorDownload
 {
     public required string SourceDisplayName { get; init; }
+
+    /// <summary>The repository-relative path the bytes are fetched from; <see langword="null" /> = <see cref="SourceDisplayName" /> at the root.</summary>
+    public string? SourcePath { get; init; }
 
     public required long SourceSizeBytes { get; init; }
 

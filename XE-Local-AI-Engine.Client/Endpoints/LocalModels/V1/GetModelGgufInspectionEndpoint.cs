@@ -21,12 +21,14 @@ public sealed class GetModelGgufInspectionEndpoint : Endpoint<GetModelGgufInspec
     {
         Get(LocalApiRoutes.LocalModels.GgufInspection);
         Policies(NodeAuthorizationPolicies.Operator);
+        // A llama.cpp-only route: another runtime's id or a malformed reserved id is a 409 (ModelRouteName.DecodeArtifactKey).
+        Description(static builder => builder.ProducesConflictProblemDetails());
     }
 
     public override async Task HandleAsync(GetModelGgufInspectionRequest req, CancellationToken ct)
     {
         // The validator ran the grammar over the decoded name; inspect that same decoded name. See ModelRouteName.
-        var modelName = ModelRouteName.Decode(req.ModelName)!.Trim();
+        var modelName = ModelRouteName.DecodeArtifactKey(req.ModelName)!.Trim();
         var inspection = await _inspectionService.InspectAsync(modelName, ct);
         await Send.OkAsync(inspection.ToResponse(modelName), ct);
     }

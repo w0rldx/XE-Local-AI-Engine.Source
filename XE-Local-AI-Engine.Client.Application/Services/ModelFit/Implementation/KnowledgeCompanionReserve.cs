@@ -1,11 +1,12 @@
 namespace XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 
-using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -23,7 +24,6 @@ public sealed class KnowledgeCompanionReserve : IKnowledgeCompanionReserve
     private readonly ILlamaServerProcessSupervisor _supervisor;
     private readonly ILocalModelProviderResolver _providerResolver;
     private readonly IEmbeddingModelResolver _embeddingModelResolver;
-    private readonly KnowledgeBaseOptions _options;
     private readonly INodeRuntimeSettings _runtimeSettings;
     private readonly ILogger<KnowledgeCompanionReserve> _logger;
 
@@ -31,7 +31,6 @@ public sealed class KnowledgeCompanionReserve : IKnowledgeCompanionReserve
         ILlamaServerProcessSupervisor supervisor,
         ILocalModelProviderResolver providerResolver,
         IEmbeddingModelResolver embeddingModelResolver,
-        IOptions<KnowledgeBaseOptions> options,
         INodeRuntimeSettings runtimeSettings,
         ILogger<KnowledgeCompanionReserve> logger)
     {
@@ -43,8 +42,6 @@ public sealed class KnowledgeCompanionReserve : IKnowledgeCompanionReserve
         _providerResolver = providerResolver;
         ArgumentNullException.ThrowIfNull(embeddingModelResolver);
         _embeddingModelResolver = embeddingModelResolver;
-        ArgumentNullException.ThrowIfNull(options);
-        _options = options.Value;
         ArgumentNullException.ThrowIfNull(runtimeSettings);
         _runtimeSettings = runtimeSettings;
         ArgumentNullException.ThrowIfNull(logger);
@@ -99,16 +96,16 @@ public sealed class KnowledgeCompanionReserve : IKnowledgeCompanionReserve
 
     private async Task<string?> ResolveLlamaCppEmbedderOrNullAsync(CancellationToken ct)
     {
-        if (!string.Equals(_options.EmbeddingProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             var resolution = await _embeddingModelResolver.ResolveAsync(provider, ct);
-            return resolution.IsConfident ? resolution.Name : null;
+            // Only a llama.cpp embedder has a supervisor process to warm or reserve, known by its artifact key.
+            return resolution.IsConfident
+                   && RuntimeModelId.TryParse(resolution.RoutingModelId, out var runtimeId, out _)
+                   && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+                ? resolution.ArtifactKey
+                : null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

@@ -35,6 +35,26 @@ public sealed record GgufModelRequest
     ///     There is no in-place "add the projector later" path: delete the model and download it again.
     /// </remarks>
     public bool IncludeProjector { get; init; } = true;
+
+    /// <summary>
+    ///     The weight an operator approved from an inspection at <see cref="Revision" />, or <see langword="null" /> for a caller that
+    ///     inspected nothing. When set, a resolve requires the Hub's own id to equal <see cref="RepoId" /> and fetches exactly the approved
+    ///     members, else it refuses before any byte moves.
+    /// </summary>
+    public GgufApprovedMember? ApprovedWeight { get; init; }
+
+    /// <summary>The projector approved with <see cref="ApprovedWeight" />; <see langword="null" /> approves none.</summary>
+    public GgufApprovedMember? ApprovedProjector { get; init; }
+}
+
+/// <summary>One repository member an operator approved: its repository-relative path, size and SHA-256.</summary>
+public sealed record GgufApprovedMember
+{
+    public required string Path { get; init; }
+
+    public required long SizeBytes { get; init; }
+
+    public required string? Sha256 { get; init; }
 }
 
 /// <summary>
@@ -236,6 +256,9 @@ public sealed class GgufRepoSummary
 
     public required bool HasUsableGguf { get; init; }
 
+    /// <summary>Every usable GGUF is one part of a split (multi-file) GGUF, which the node cannot install.</summary>
+    public bool IsSplitOnly { get; init; }
+
     public required bool IsTrustedPublisher { get; init; }
 }
 
@@ -260,6 +283,9 @@ public sealed class GgufRepoFile
     public required string? Sha256 { get; init; }
 
     public required string Revision { get; init; }
+
+    /// <summary>The first part of a split GGUF standing for the whole group (<see cref="SizeBytes" /> is the group's sum): fit analysis only, never installable.</summary>
+    public bool IsSplit { get; init; }
 
     public required string? Architecture { get; init; }
 
@@ -343,6 +369,9 @@ public sealed class GgufRepoFile
 public sealed class GgufRepoDetail
 {
     public required string RepoId { get; init; }
+
+    /// <summary>The repository id the Hub answered with, or <see langword="null" /> when the Hub sent none or the repository was not read.</summary>
+    public string? CanonicalId { get; init; }
 
     public required bool IsGated { get; init; }
 

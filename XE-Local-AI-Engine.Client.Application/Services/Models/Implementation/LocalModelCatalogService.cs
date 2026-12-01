@@ -5,9 +5,11 @@ using XE_Local_AI_Engine.AI.Agent.Configuration;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Contracts;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Options;
 
@@ -26,6 +28,7 @@ public sealed class LocalModelCatalogService : ILocalModelCatalogService
     private readonly IGgufModelStore _ggufModelStore;
     private readonly IOptions<LocalChatAgentOptions> _localChatOptions;
     private readonly ILogger<LocalModelCatalogService> _logger;
+    private readonly InferenceRuntimeRegistry _runtimes;
     private readonly INodeRuntimeSettings _runtimeSettings;
     private readonly TimeProvider _timeProvider;
 
@@ -37,9 +40,12 @@ public sealed class LocalModelCatalogService : ILocalModelCatalogService
         IOptions<CodexOptions> codexOptions,
         ICloudModelResolver cloudModelResolver,
         IExternalProviderRegistry externalProviderRegistry,
+        InferenceRuntimeRegistry runtimes,
         TimeProvider timeProvider,
         ILogger<LocalModelCatalogService> logger)
     {
+        ArgumentNullException.ThrowIfNull(runtimes);
+        _runtimes = runtimes;
         ArgumentNullException.ThrowIfNull(classificationStore);
         _classificationStore = classificationStore;
         ArgumentNullException.ThrowIfNull(cloudModelResolver);
@@ -80,6 +86,7 @@ public sealed class LocalModelCatalogService : ILocalModelCatalogService
             ConfiguredDefaultModelName = _localChatOptions.Value.DefaultModel,
             Classifications = classifications,
             InstalledGgufModels = ggufModels,
+            RuntimeModels = await ResolveRuntimeModelsAsync(cancellationToken),
             HasUsableCodexSession = hasCodexSession,
             AzureFoundryConnection = azureConnection,
             ExternalModels = externalModels
@@ -125,6 +132,29 @@ public sealed class LocalModelCatalogService : ILocalModelCatalogService
             _logger.LogWarning(exception, "Model classifications could not be read.");
             return new Dictionary<string, ModelClassificationRecord>(StringComparer.OrdinalIgnoreCase);
         }
+    }
+
+    /// <summary>Enumerates what every runtime other than llama.cpp offers now; a runtime whose listing fails contributes nothing.</summary>
+    private async Task<IReadOnlyList<LocalModelDescriptor>> ResolveRuntimeModelsAsync(CancellationToken cancellationToken)
+    {
+        List<LocalModelDescriptor> models = [];
+        foreach (var runtime in _runtimes.All.Where(static runtime => runtime.RuntimeId != RuntimeIds.LlamaCpp))
+        {
+            try
+            {
+                models.AddRange(await runtime.Get<IRuntimeServing>().ListOfferableAsync(cancellationToken));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "The {RuntimeId} model list could not be resolved.", runtime.RuntimeId);
+            }
+        }
+
+        return models;
     }
 
     /// <summary>Enumerates the installed GGUF models, served by the bundled llama.cpp runtime.</summary>

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { COMPACT_CONTROLS_BREAKPOINT } from "@/core/layout/constants/LayoutBreakpoints";
 import useWindowDimensions from "@/core/layout/hooks/useWindowDimensions";
 import { groupExternalModelOptions, hasNoLocalChatModels } from "@/core/models/ChatModelOptions";
-import { EXTERNAL_PROVIDER, MANAGED_VLLM_CONNECTION_ID } from "@/core/models/LocalModelProviders";
+import { EXTERNAL_PROVIDER, LLAMACPP_RUNTIME_ID, runtimeDisplayName } from "@/core/models/LocalModelProviders";
 import type { ModelOption } from "@/core/models/ModelOption";
 import { CloudModelSection } from "@/features/chat/components/ModelSelectorCard/CloudModelSection";
 import { ModelNameTooltip } from "@/features/chat/components/ModelSelectorCard/ModelNameTooltip";
@@ -83,6 +83,17 @@ export function ModelSelectorCard({
 				option.displayName?.toLowerCase().includes(query),
 		);
 	}, [modelOptions, searchQuery]);
+
+	// The node's own models, one section per runtime. llama.cpp models share the first section with the local default
+	// and a pick missing from the list (neither names a runtime); every other runtime gets a section of its own.
+	const runtimeSections = useMemo(() => {
+		const sections = new Map<string, ModelOption[]>();
+		for (const option of filtered) {
+			const runtimeId = option.runtimeId === undefined || option.runtimeId === LLAMACPP_RUNTIME_ID ? "" : option.runtimeId;
+			sections.set(runtimeId, [...(sections.get(runtimeId) ?? []), option]);
+		}
+		return [...sections.entries()];
+	}, [filtered]);
 
 	// Cloud options are also filtered by the search query so a user typing "codex" or a model name
 	// narrows both sections simultaneously.
@@ -226,15 +237,25 @@ export function ModelSelectorCard({
 						) : null}
 						<ScrollArea.Autosize mah={320} type="auto" offsetScrollbars={true}>
 							<Stack gap={2}>
-								<ModelSelectorSection
-									items={filtered}
-									title={t("pages.chat.modelSelector.availableModels", "Available models")}
-									reasoningLabel={reasoningLabel}
-									nativeReasoningLabel={nativeReasoningLabel}
-									selectedModel={selectedModel}
-									statusFallback={statusFallback}
-									onSelect={select}
-								/>
+								{runtimeSections.map(([runtimeId, items]) => (
+									<ModelSelectorSection
+										key={runtimeId}
+										items={items}
+										title={
+											runtimeId === ""
+												? t("pages.chat.modelSelector.availableModels", "Available models")
+												: t("pages.chat.modelSelector.runtimeGroup", {
+														defaultValue: "{{name}} (this node)",
+														name: runtimeDisplayName(runtimeId),
+													})
+										}
+										reasoningLabel={reasoningLabel}
+										nativeReasoningLabel={nativeReasoningLabel}
+										selectedModel={selectedModel}
+										statusFallback={statusFallback}
+										onSelect={select}
+									/>
+								))}
 								{filtered.length === 0 && filteredCloud.length === 0 ? (
 									<Text size="sm" c="dimmed" px="sm" py="xs" ta="center">
 										{t("pages.chat.modelSelector.noResults", "No models found")}
@@ -267,7 +288,7 @@ export function ModelSelectorCard({
 										{/* One section per external connection, because that — not the shared `external` provider
 										    tag — is what tells the operator where a turn actually goes. The cue follows the
 										    connection's DECLARED trust: a declared-local endpoint stays on the network, a
-										    declared-cloud one leaves it. The node's own managed vLLM server is neither: it runs here. */}
+										    declared-cloud one leaves it. */}
 										{externalGroups.map((group) => (
 											<CloudModelSection
 												key={group.connectionId}
@@ -277,14 +298,12 @@ export function ModelSelectorCard({
 													name: group.connectionName,
 												})}
 												egressCue={
-													group.connectionId === MANAGED_VLLM_CONNECTION_ID
-														? t("pages.chat.modelSelector.externalEgressCueThisNode", "This node")
-														: group.isDeclaredCloud
-															? t("pages.chat.modelSelector.externalEgressCueCloud", {
-																	defaultValue: "Sent to {{name}}",
-																	name: group.connectionName,
-																})
-															: t("pages.chat.modelSelector.externalEgressCueLocal", "Local network")
+													group.isDeclaredCloud
+														? t("pages.chat.modelSelector.externalEgressCueCloud", {
+																defaultValue: "Sent to {{name}}",
+																name: group.connectionName,
+															})
+														: t("pages.chat.modelSelector.externalEgressCueLocal", "Local network")
 												}
 												egressCueColor={group.isDeclaredCloud ? undefined : "dimmed"}
 												icon={<IconPlugConnected size={12} color="var(--mantine-color-dimmed)" />}

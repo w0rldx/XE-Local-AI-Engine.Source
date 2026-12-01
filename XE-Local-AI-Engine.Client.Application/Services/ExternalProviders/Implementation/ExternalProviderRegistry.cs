@@ -17,7 +17,6 @@ using XE_Local_AI_Engine.Providers.Abstractions.External;
 /// </remarks>
 public sealed class ExternalProviderRegistry : IExternalProviderRegistry, IExternalProviderRegistryCache
 {
-    private readonly IManagedExternalRegistrations _managed;
     private readonly Lock _publishGate = new();
     private readonly IExternalProviderStore _store;
 
@@ -29,12 +28,10 @@ public sealed class ExternalProviderRegistry : IExternalProviderRegistry, IExter
     private volatile ExternalProviderSnapshot? _snapshot;
 
     /// <param name="store">The encrypted operator store.</param>
-    /// <param name="managed">The engine-managed models projected beside the stored connections; none when null.</param>
-    public ExternalProviderRegistry(IExternalProviderStore store, IManagedExternalRegistrations? managed = null)
+    public ExternalProviderRegistry(IExternalProviderStore store)
     {
         ArgumentNullException.ThrowIfNull(store);
         _store = store;
-        _managed = managed ?? new EmptyManagedExternalRegistrations();
     }
 
     /// <inheritdoc />
@@ -151,10 +148,9 @@ public sealed class ExternalProviderRegistry : IExternalProviderRegistry, IExter
             observedEpoch = _epoch;
         }
 
-        // Typed: an unreadable or newer-schema store cannot say whether the reserved managed id is the operator's, so it projects
-        // no managed model (which could bind the operator's id to the local server) and is never cached, so the next read retries.
+        // Typed: an unreadable or newer-schema store projects nothing and is never cached, so the next read retries.
         var config = (await _store.ReadForWriteAsync(cancellationToken)).AuthoritativeConfigOrNull();
-        var loaded = ExternalProviderSnapshot.Build(observedEpoch, config ?? new StoredExternalProviderConfig(), config is null ? [] : _managed.Current);
+        var loaded = ExternalProviderSnapshot.Build(observedEpoch, config ?? new StoredExternalProviderConfig());
 
         lock (_publishGate)
         {
@@ -192,13 +188,11 @@ public sealed class ExternalProviderRegistry : IExternalProviderRegistry, IExter
 
         public required FrozenDictionary<string, string> KeysByConnectionId { get; init; }
 
-        public static ExternalProviderSnapshot Build(long generation,
-            StoredExternalProviderConfig config,
-            IReadOnlyList<ExternalProviderModelDescriptor> managed)
+        public static ExternalProviderSnapshot Build(long generation, StoredExternalProviderConfig config)
         {
             // Shared with the reconciler (see ExternalProviderConfigProjection): the pass that DELETES drift derives its
             // registration set from the same projection this cache is built from, or the two would disagree about what is registered.
-            var projection = ExternalProviderConfigProjection.Project(config, managed);
+            var projection = ExternalProviderConfigProjection.Project(config);
             var registrations = projection.Registrations;
             var keys = projection.KeysByConnectionId;
 

@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -178,6 +179,12 @@ public sealed class KeepModelWarmBackgroundService : BackgroundService
                 // at Debug to avoid duplicating the same warning every time the background policy calls through it.
                 _lastFailure = failure;
                 _logger.LogDebug(exception, "Keep model warm could not refresh the llama.cpp model; the service will retry at the configured cadence.");
+            }
+            else if (exception is StaleModelReferenceException)
+            {
+                // An expected outcome: the startup review already logged the stale setting once, so no warning or stack trace here.
+                _lastFailure = failure;
+                _logger.LogDebug("Keep model warm skipped the stored model: {StaleReason}", exception.Message);
             }
             else if (_lastFailure == failure)
             {

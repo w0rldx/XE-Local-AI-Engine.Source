@@ -192,6 +192,18 @@ public sealed class InvocationFailureClassifierTests
         AssertEx.Equal(DeferredLlamaServerChatClient.ModelEjectedMessage, classification.Message);
     }
 
+    // A managed model's server stopped under the request (a vLLM force stop): an outcome like a llama force eject, with its own message.
+    [Test]
+    public void MapFailure_ManagedModelStopped_IsModelEjectedWithItsMessage()
+    {
+        var stopped = new ManagedModelStoppedException();
+
+        var classification = InvocationFailureClassifier.MapFailure(stopped);
+
+        AssertEx.Equal(FailureCategory.ModelEjected, classification.Category);
+        AssertEx.Equal(stopped.Message, classification.Message);
+    }
+
     // A launch naming a missing model is not a capacity problem: it gets the not-installed category and the shared fixed sentence.
     [Test]
     public void MapFailure_ModelNotInstalled_IsModelNotInstalledWithTheSharedSentence()

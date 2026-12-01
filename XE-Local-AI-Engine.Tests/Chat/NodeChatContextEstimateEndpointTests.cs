@@ -7,8 +7,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 
@@ -254,7 +254,7 @@ public sealed class NodeChatContextEstimateEndpointTests
                 ? new LocalModelDetailsResolution.Gguf(new LocalModelDescriptor
                 {
                     ModelName = KnownModel,
-                    ProviderName = LlamaServerProviderConstants.ProviderName,
+                    ProviderName = EngineRuntimeModelProvider.Name,
                     IsAvailable = true,
                     SizeBytes = null,
                     ModifiedAt = null,

@@ -32,7 +32,9 @@
 # Options:
 #   --profile NAME   scripts/lab/profiles/NAME.json (default `default`).
 #   --model NAME     Override the profile's `model`; substituted for `<model>` in the profile's settings.
-#                    A model switch on a live host is `--until model --model <other>`.
+#                    A model switch on a live host is `--until model --model <other>`. NAME is the GGUF artifact
+#                    key (as in scripts/model-matrix/models.json); the node names it `rt:llamacpp/NAME`, so a profile
+#                    setting that names a model writes `rt:llamacpp/<model>`.
 #   --until PHASE    data|host|auth|settings|runtime|model|first-turn (default: the profile's `stop`).
 #   --fresh          Start from a clean node: delete this checkout's node state (refused while its host runs).
 #   --snapshot       After settings: stop the host, save the node state to .tmp/lab/<profile>/snapshot, restart.
@@ -242,6 +244,8 @@ PY
 )" || die 2 "the profile could not be read (see above)."
 
 MODEL="$(record_value model "${PROFILE_RECORDS}")"
+# The routing id the node reports for MODEL as its default (lab-driver.py model-ensure selects it).
+MODEL_ID="rt:llamacpp/${MODEL}"
 PROFILE_MODEL="$(record_value profileModel "${PROFILE_RECORDS}")"
 UNTIL="${UNTIL:-$(record_value stop "${PROFILE_RECORDS}")}"
 MODELS_DIR="$(record_value modelsDir "${PROFILE_RECORDS}")"
@@ -602,10 +606,10 @@ phase_model() {
   [[ -z "${eject_failed}" ]] \
     || die 1 "could not eject ${eject_failed}: the previous model is still serving a turn; let it finish or stop it, then re-run."
   ejected="$(record_values ejected "${records}" | paste -sd, -)"
-  [[ "$(record_value selected "${records}")" == "${MODEL}" ]] \
-    || die 1 "models/select answered '$(record_value selected "${records}")', not ${MODEL}."
+  [[ "$(record_value selected "${records}")" == "${MODEL_ID}" ]] \
+    || die 1 "models/select answered '$(record_value selected "${records}")', not ${MODEL_ID}."
   local changes=()
-  [[ "$(record_value previouslySelected "${records}")" == "${MODEL}" ]] || changes+=(selected)
+  [[ "$(record_value previouslySelected "${records}")" == "${MODEL_ID}" ]] || changes+=(selected)
   [[ "${downloaded}" == "false" ]] || changes+=(downloaded)
   [[ "${linked}" == "false" ]] || changes+=("linked from ${MODEL_SOURCE_DIR}")
   [[ -z "${ejected}" ]] || changes+=("ejected=${ejected}")

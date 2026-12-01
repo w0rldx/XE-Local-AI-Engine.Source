@@ -5466,17 +5466,20 @@ namespace XE_Local_AI_Engine.Client.Persistence.Migrations.NodeChatDb
                     b.ToTable("model_lab_playground_runs", (string)null);
                 });
 
-            modelBuilder.Entity("XE_Local_AI_Engine.Client.Persistence.Entities.ModelLaunchArguments", b =>
+            modelBuilder.Entity("XE_Local_AI_Engine.Client.Persistence.Entities.ModelLaunchOptions", b =>
                 {
                     b.Property<string>("ModelName")
                         .HasColumnType("TEXT")
                         .HasColumnName("model_name")
                         .UseCollation("NOCASE");
 
-                    b.Property<string>("RawArguments")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("raw_arguments");
+                    b.Property<int?>("Threads")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("threads");
+
+                    b.Property<int?>("ThreadsBatch")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("threads_batch");
 
                     b.Property<long>("UpdatedAtUtc")
                         .HasColumnType("INTEGER")
@@ -5484,7 +5487,7 @@ namespace XE_Local_AI_Engine.Client.Persistence.Migrations.NodeChatDb
 
                     b.HasKey("ModelName");
 
-                    b.ToTable("model_launch_arguments", (string)null);
+                    b.ToTable("model_launch_options", (string)null);
                 });
 
             modelBuilder.Entity("XE_Local_AI_Engine.Client.Persistence.Entities.ModelProviderMap", b =>

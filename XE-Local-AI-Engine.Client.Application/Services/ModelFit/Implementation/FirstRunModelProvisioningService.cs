@@ -4,6 +4,7 @@ using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -256,7 +257,7 @@ public sealed class FirstRunModelProvisioningService : BackgroundService
 
             return latest with
             {
-                DefaultModelName = ticket.ModelName
+                DefaultModelName = RuntimeModelId.Format(RuntimeIds.LlamaCpp, ticket.ModelName)
             };
         }, ct);
 
@@ -275,12 +276,13 @@ public sealed class FirstRunModelProvisioningService : BackgroundService
     ///     the configured fallback this service exists to replace.
     /// </summary>
     /// <remarks>
-    ///     Anything else is an operator's own pick and must survive. Shared by the pre-download skip and the
-    ///     post-download write so the two cannot drift.
+    ///     Anything else is an operator's own pick and must survive, a stale id included: only a well-formed routing id equal
+    ///     ordinally to the configured default is replaced, so a retained bare or case-variant value never starts a download.
+    ///     Shared by the pre-download skip and the post-download write so the two cannot drift.
     /// </remarks>
     private static bool MayAutoSelectDefaultModel(string? selected, string? configuredDefault) =>
         string.IsNullOrWhiteSpace(selected)
-        || string.Equals(selected, configuredDefault, StringComparison.OrdinalIgnoreCase);
+        || (RuntimeModelId.TryParse(selected, out _, out _) && string.Equals(selected, configuredDefault, StringComparison.Ordinal));
 
     /// <summary>
     ///     Reduces a GPU-probe failure to operator-safe text for the acquisition banner.

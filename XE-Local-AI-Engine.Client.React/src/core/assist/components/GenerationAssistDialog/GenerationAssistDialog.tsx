@@ -88,7 +88,8 @@ export function GenerationAssistDialog({
 	const modelSelectData = useMemo(
 		() =>
 			models
-				.map((model) => ({ value: model.modelName ?? "", label: model.modelName ?? "" }))
+				// A node-run model is labelled by its artifact key; the request carries its routing id.
+				.map((model) => ({ value: model.modelName ?? "", label: model.artifactKey ?? model.modelName ?? "" }))
 				.filter((option) => option.value.length > 0),
 		[models],
 	);

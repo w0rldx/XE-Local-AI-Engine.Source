@@ -578,6 +578,78 @@ public sealed class LlamaTokenEstimatorCalibrationServiceTests
         lease.Received(1).Dispose();
     }
 
+    [Test]
+    public async Task Schedule_WhenTheModelMovedSinceScheduling_ProbesTheGrantedEndpoint()
+    {
+        // The probe runs long after the chat that scheduled it: by now the scheduled port may serve another model, whose tokenizer would be
+        // stored as this one's. The granted lease names where this model's process is now.
+        var probed = new ConcurrentQueue<Uri>();
+        using var handler = new DelegateHandler((request, _) =>
+        {
+            probed.Enqueue(request.RequestUri!);
+            return Task.FromResult(JsonResponse(TokenArray(CalibrationTextTokenCount(divisor: 5))));
+        });
+        using var client = new HttpClient(handler);
+        var store = new RecordingCalibrationStore();
+        var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
+        supervisor.TryAcquireInferenceLease(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<ModelResidencyIntent>())
+                  .Returns(LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>(), new LlamaServerEndpoint
+                  {
+                      ModelName = "model-a",
+                      Role = ModelRole.Chat,
+                      BaseAddress = new Uri("http://127.0.0.1:18124")
+                  }));
+        using var service = CreateService(client, store, supervisor: supervisor);
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            service.Schedule("model-a", new Uri("http://127.0.0.1:18123"));
+            await store.WaitForWriteAsync("model-a", 5).WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
+
+        AssertEx.ContainsSingle(probed, uri => uri.AbsoluteUri == "http://127.0.0.1:18124/tokenize", "The probe must go to the granted endpoint.");
+        AssertEx.Equal(expected: 1, probed.Count);
+    }
+
+    [Test]
+    [Arguments(false, 0)]
+    [Arguments(true, 1)]
+    public async Task Schedule_WhenNoProcessBacksTheModel_ProbesOnlyAConfiguredExternalAttachment(bool externallyAttached, int expectedProbes)
+    {
+        var contacted = 0;
+        using var handler = new DelegateHandler((_, _) =>
+        {
+            Interlocked.Increment(ref contacted);
+            return Task.FromResult(JsonResponse(TokenArray(CalibrationTextTokenCount(divisor: 5))));
+        });
+        using var client = new HttpClient(handler);
+        var store = new RecordingCalibrationStore();
+        var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
+        supervisor.TryAcquireInferenceLease("model-a", ModelRole.Chat, Arg.Any<ModelResidencyIntent>()).Returns(LlamaServerLeaseAcquisition.NotRunning);
+        supervisor.TryAcquireInferenceLease("barrier-model", ModelRole.Chat, Arg.Any<ModelResidencyIntent>())
+                  .Returns(LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>()));
+        supervisor.IsExternallyAttached("model-a", ModelRole.Chat).Returns(externallyAttached);
+        using var service = CreateService(client, store, supervisor: supervisor);
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            // The worker takes work in order, so once the barrier's probe is stored, model-a's round has been probed or skipped.
+            service.Schedule("model-a", new Uri("http://127.0.0.1:18123"));
+            service.Schedule("barrier-model", new Uri("http://127.0.0.1:18125"));
+            await store.WaitForWriteAsync("barrier-model", 5).WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
+
+        AssertEx.Equal(expectedProbes + 1, Volatile.Read(ref contacted), "Only a configured external attachment is probed without a lease.");
+    }
+
     private static LlamaTokenEstimatorCalibrationService CreateService(HttpClient client,
         ITokenEstimatorCalibrationStore store,
         TimeSpan? interval = null,

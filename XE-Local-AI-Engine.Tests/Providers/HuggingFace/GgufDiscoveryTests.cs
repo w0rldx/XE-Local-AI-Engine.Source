@@ -341,6 +341,114 @@ public sealed class GgufDiscoveryTests
         AssertEx.Null(file.ContextLength);
     }
 
+    /// <summary>The listing carries the id the Hub answered with, and none when the Hub sent none, so a caller can fail closed.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task GgufDiscovery_ListRepoFiles_CarriesTheHubsCanonicalId(bool hubSendsId)
+    {
+        var id = hubSendsId ? $"\"id\": \"{RepoId}\"," : string.Empty;
+        var detail = $$"""
+                       {
+                         {{id}}
+                         "sha": "{{Commit}}",
+                         "gated": false,
+                         "siblings": [
+                           { "rfilename": "model-Q4_K_M.gguf", "size": 2048, "lfs": { "sha256": "aaaa", "size": 2048 } }
+                         ]
+                       }
+                       """;
+        using var harness = BuildHarness(repoDetail: detail, headerBytes: MinimalHeaderBytes());
+
+        var result = await harness.Discovery.ListRepoFilesAsync(RepoId, CancellationToken.None);
+
+        AssertEx.Equal(hubSendsId ? RepoId : "(none)", result.CanonicalId ?? "(none)");
+        AssertEx.Equal(RepoId, result.RepoId);
+    }
+
+    /// <summary>
+    ///     An inspection's pinned projector lookup caches the commit's detail; a transfer later answers that commit under a new owner. The
+    ///     pinned listing an add or retry authorises with reads the owner past the cache.
+    /// </summary>
+    [Test]
+    public async Task GgufDiscovery_PinnedListing_ReadsTheOwnerPastTheCache()
+    {
+        static string Owner(string id) => $$"""
+                                             {
+                                               "id": "{{id}}",
+                                               "sha": "{{Commit}}",
+                                               "siblings": [
+                                                 { "rfilename": "model-Q4_K_M.gguf", "size": 2048, "lfs": { "sha256": "aaaa", "size": 2048 } },
+                                                 { "rfilename": "mmproj-F16.gguf", "size": 512, "lfs": { "sha256": "bbbb", "size": 512 } }
+                                               ]
+                                             }
+                                             """;
+        using var harness = BuildHarness(repoDetail: Owner(RepoId));
+        _ = await harness.Discovery.FindProjectorAsync(RepoId, Commit, CancellationToken.None);
+        harness.Handler.RepoDetail = Owner("someone/Llama-3.2-3B-Instruct-GGUF");
+
+        var pinned = await harness.Discovery.ListRepoFilesAsync(RepoId, Commit, CancellationToken.None);
+
+        AssertEx.Equal("someone/Llama-3.2-3B-Instruct-GGUF", pinned.CanonicalId);
+    }
+
+    /// <summary>Two projectors that tie on precision and size: the pick is by path, so a reordered listing of the same commit picks the same file.</summary>
+    [Test]
+    public async Task GgufDiscovery_FindProjector_TiedProjectors_PickTheSameFileInEitherOrder()
+    {
+        const string a = """{ "rfilename": "mmproj-a-F16.gguf", "size": 512, "lfs": { "sha256": "aaaa", "size": 512 } }""";
+        const string b = """{ "rfilename": "mmproj-b-F16.gguf", "size": 512, "lfs": { "sha256": "bbbb", "size": 512 } }""";
+        var picks = new List<string?>();
+        foreach (var siblings in new[] { $"{a}, {b}", $"{b}, {a}" })
+        {
+            using var harness = BuildHarness(repoDetail: $$"""{ "id": "{{RepoId}}", "sha": "{{Commit}}", "siblings": [ {{siblings}} ] }""");
+            picks.Add((await harness.Discovery.FindProjectorAsync(RepoId, Commit, CancellationToken.None))?.FileName);
+        }
+
+        AssertEx.Equal("mmproj-a-F16.gguf|mmproj-a-F16.gguf", string.Join('|', picks));
+    }
+
+    /// <summary>One part of a split projector is never offered as the projector: a plain one wins, and with none the weight installs alone.</summary>
+    [Test]
+    public async Task GgufDiscovery_FindProjector_SkipsSplitProjectorParts()
+    {
+        const string weight = """{ "rfilename": "model-Q4_K_M.gguf", "size": 4096, "lfs": { "sha256": "cccc", "size": 4096 } }""";
+        const string parts = """
+                             { "rfilename": "mmproj-F32-00001-of-00002.gguf", "size": 2048, "lfs": { "sha256": "aaaa", "size": 2048 } },
+                             { "rfilename": "mmproj-F32-00002-of-00002.gguf", "size": 1024, "lfs": { "sha256": "bbbb", "size": 1024 } }
+                             """;
+        const string plain = """{ "rfilename": "mmproj-F16.gguf", "size": 512, "lfs": { "sha256": "dddd", "size": 512 } }""";
+        using var splitOnly = BuildHarness(repoDetail: $$"""{ "id": "{{RepoId}}", "sha": "{{Commit}}", "siblings": [ {{weight}}, {{parts}} ] }""");
+        using var mixed = BuildHarness(repoDetail: $$"""{ "id": "{{RepoId}}", "sha": "{{Commit}}", "siblings": [ {{weight}}, {{parts}}, {{plain}} ] }""");
+
+        var none = await splitOnly.Discovery.FindProjectorAsync(RepoId, Commit, CancellationToken.None);
+        var files = await splitOnly.Discovery.ListRepoFilesAsync(RepoId, Commit, CancellationToken.None);
+        var picked = await mixed.Discovery.FindProjectorAsync(RepoId, Commit, CancellationToken.None);
+
+        AssertEx.Null(none);
+        AssertEx.Equal("model-Q4_K_M.gguf:False", string.Join('|', files.Files.Select(static file => $"{file.FileName}:{file.IsSplit}")));
+        AssertEx.Equal("mmproj-F16.gguf", picked?.FileName);
+    }
+
+    /// <summary>A repo whose every usable GGUF is a split part is listed for fit analysis but flagged as not installable.</summary>
+    [Test]
+    public async Task GgufDiscovery_Search_FlagsASplitOnlyRepo()
+    {
+        var listing = """
+                      [
+                        { "id": "owner/Split-Only", "gated": false, "downloads": 1, "likes": 1, "lastModified": "2026-01-01T00:00:00.000Z",
+                          "siblings": [ { "rfilename": "model-Q4_K_M-00001-of-00002.gguf" }, { "rfilename": "model-Q4_K_M-00002-of-00002.gguf" } ] },
+                        { "id": "owner/Mixed", "gated": false, "downloads": 1, "likes": 1, "lastModified": "2026-01-01T00:00:00.000Z",
+                          "siblings": [ { "rfilename": "model-Q8_0-00001-of-00002.gguf" }, { "rfilename": "model-Q4_K_M.gguf" } ] }
+                      ]
+                      """;
+        using var harness = BuildHarness(listing);
+
+        var results = await harness.Discovery.SearchAsync(new GgufSearchQuery(), CancellationToken.None);
+
+        AssertEx.Equal("owner/Split-Only:True|owner/Mixed:False", string.Join('|', results.Select(static repo => $"{repo.RepoId}:{repo.IsSplitOnly}")));
+    }
+
     [Test]
     public async Task GgufDiscovery_InspectsRepo_ReturnsGgufHeaderMetadata_ViaRangeRead()
     {
@@ -486,19 +594,21 @@ public sealed class GgufDiscoveryTests
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly string? _listing;
-        private readonly string? _repoDetail;
         private readonly byte[]? _headerBytes;
         private readonly HttpStatusCode? _rangeStatus;
 
         public StubHandler(string? listing = null, string? repoDetail = null, byte[]? headerBytes = null, HttpStatusCode? rangeStatus = null)
         {
             _listing = listing;
-            _repoDetail = repoDetail;
+            RepoDetail = repoDetail;
             _headerBytes = headerBytes;
             _rangeStatus = rangeStatus;
         }
 
         public string LastListUrl { get; private set; } = string.Empty;
+
+        /// <summary>The Hub's repo detail answer; a test swaps it to model a repository changing between reads.</summary>
+        public string? RepoDetail { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -515,7 +625,7 @@ public sealed class GgufDiscoveryTests
 
             if (url.Contains("/api/models/", StringComparison.Ordinal))
             {
-                return Task.FromResult(Json(_repoDetail ?? "{}"));
+                return Task.FromResult(Json(RepoDetail ?? "{}"));
             }
 
             if (url.Contains("/api/models?", StringComparison.Ordinal))

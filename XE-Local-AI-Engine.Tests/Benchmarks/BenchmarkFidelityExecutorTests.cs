@@ -155,8 +155,9 @@ public sealed class BenchmarkFidelityExecutorTests : IDisposable
         await harness.Executor().ExecuteAsync(harness.Work(), CancellationToken.None);
 
         AssertEx.Equal(expected: 2, harness.CapacityRequests.Count, "One reservation per phase, taken and released in turn.");
-        AssertEx.Equal(Harness.BaseModelName, harness.CapacityRequests[0].ModelName, "The base-logit phase is admitted against the BASE model's footprint.");
-        AssertEx.Equal("quant.gguf", harness.CapacityRequests[1].ModelName, "And the quant pass against the quant's, after the base has been released.");
+        // Capacity takes the llama routing id of each registry key.
+        AssertEx.Equal("rt:llamacpp/" + Harness.BaseModelName, harness.CapacityRequests[0].ModelName, "The base-logit phase is admitted against the BASE model's footprint.");
+        AssertEx.Equal("rt:llamacpp/quant.gguf", harness.CapacityRequests[1].ModelName, "And the quant pass against the quant's, after the base has been released.");
         AssertEx.True(harness.CapacityRequests.All(static request => !request.PublishLaunchAdmission),
             "Neither phase launches a server, so neither publishes a launch admission.");
         AssertEx.Equal<double?>(0.030165, AssertEx.NotNull(command).KldMean, "And the measurement itself still lands.");
@@ -176,7 +177,7 @@ public sealed class BenchmarkFidelityExecutorTests : IDisposable
         await second.Executor().ExecuteAsync(second.Work(), CancellationToken.None);
 
         AssertEx.Equal(expected: 1, second.CapacityRequests.Count);
-        AssertEx.Equal("quant.gguf", second.CapacityRequests[0].ModelName);
+        AssertEx.Equal("rt:llamacpp/quant.gguf", second.CapacityRequests[0].ModelName);
     }
 
     [Test]

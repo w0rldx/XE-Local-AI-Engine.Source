@@ -38,6 +38,13 @@ public interface ILlamaServerLaunchPolicy
     LlamaServerLaunchPlan ResolveCpuReplayPlan(ResolvedLaunchArguments resolved);
 
     /// <summary>
+    ///     The KV-cache type a GPU explore spawn on <paramref name="variant" /> would quantize to, or
+    ///     <see langword="null" /> when quantization is off or a fallback verdict was recorded for that backend and type.
+    /// </summary>
+    /// <remarks>The one copy of that decision: <see cref="ResolveAsync" />'s GPU explore branch calls it too.</remarks>
+    Task<string?> ResolveExploreKvCacheTypeAsync(GpuVariant variant, CancellationToken ct);
+
+    /// <summary>
     ///     Records that the optimized KV-quant and flash-attention config could not reach readiness on
     ///     <paramref name="variant" /> at <paramref name="kvCacheType" />, so later <see cref="ResolveAsync" /> calls
     ///     emit the safe config for that pair.

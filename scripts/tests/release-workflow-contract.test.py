@@ -366,7 +366,46 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 self.assertEqual(1, leaked.returncode, leaked.stdout)
                 self.assertIn(planted.split("/")[0], leaked.stderr)
 
-    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not on PATH; the Windows packager guard cannot run here")
+    def test_stage_guard_refuses_each_runtime_state_file_and_passes_a_hashed_spa_chunk(self) -> None:
+        guard = re.search(
+            r"^assert_no_runtime_state\(\) \{\n.*?^\}\n",
+            PACKAGE_RC.read_text(encoding="utf-8"),
+            re.DOTALL | re.MULTILINE,
+        )
+        self.assertIsNotNone(guard)
+
+        def run_guard(stage: Path) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "-c", guard.group(0) + 'assert_no_runtime_state "$1"\n', "guard", str(stage)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+        for planted in (
+            "node-settings.json",
+            "vllm-models.json",
+            "llama-verifications.json",
+            "secrets/hf.enc",
+            "cert.pin",
+        ):
+            with self.subTest(planted=planted), tempfile.TemporaryDirectory() as root:
+                stage = Path(root)
+                chunk = stage / "wwwroot" / "assets" / "node-settings-3f2a.js"
+                chunk.parent.mkdir(parents=True)
+                chunk.write_text("asset", encoding="utf-8")
+                clean = run_guard(stage)
+                self.assertEqual(0, clean.returncode, clean.stderr)
+
+                state_file = stage / planted
+                state_file.parent.mkdir(parents=True, exist_ok=True)
+                state_file.write_text("{}", encoding="utf-8")
+                leaked = run_guard(stage)
+                self.assertEqual(1, leaked.returncode, leaked.stdout)
+                self.assertIn(planted, leaked.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh"),"pwsh is not on PATH; the Windows packager guard cannot run here")
     def test_windows_publish_output_guard_refuses_training_tests_and_requires_train_py(self) -> None:
         guard = re.search(
             r"^\$forbiddenPublishArtifacts = @\(\n.*?^Write-Host \">> Publish output carries[^\n]*\n",

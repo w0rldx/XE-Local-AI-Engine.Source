@@ -6,7 +6,7 @@
   },
   "settings": {
     "externalAccessProfile": "offline",
-    "defaultModelName": "<model>",
+    "defaultModelName": "rt:llamacpp/<model>",
     "maxMessageRequestTimeoutSeconds": 1800
   },
   "env": {

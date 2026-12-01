@@ -62,6 +62,26 @@ public sealed partial class LlamaServerProcessSupervisor
             : null;
     }
 
+    /// <inheritdoc />
+    public bool IsGrantedProcessServing(LlamaServerEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+
+        // The same instance still registered (no replacement), not exited (no crash) and not marked by a force eject, which marks
+        // before it kills; an ordinary eject's evicting mark is ignored, since its drain waits for the caller's lease.
+        return _processes.TryGetValue(new ProcessKey(endpoint.ModelName, endpoint.Role), out var running)
+               && ReferenceEquals(running.Endpoint, endpoint)
+               && !running.Handle.HasExited
+               && !running.WasEjected;
+    }
+
+    /// <inheritdoc />
+    public bool IsExternallyAttached(string modelName, ModelRole role)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        return _externalEndpoints.Resolve(modelName, role) is not null;
+    }
+
     /// <summary>Runs one idle-reaper pass now. Test seam, so reaping is asserted without waiting on the reaper's real-time cadence.</summary>
     internal Task ReapIdleOnceAsync() =>
         _reaper.ReapIdleOnceAsync();

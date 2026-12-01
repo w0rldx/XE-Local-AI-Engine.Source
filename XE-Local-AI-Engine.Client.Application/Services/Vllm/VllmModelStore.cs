@@ -2,9 +2,11 @@ namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
 using System.Collections.Concurrent;
 using System.Globalization;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
@@ -12,7 +14,7 @@ using static VllmActionRefusal;
 
 /// <summary>
 ///     The managed vLLM models on this node (ADR 0025 §4): staged, hashed downloads of the catalog entries and the operator-added
-///     models, their records in <c>vllm-models.json</c>, and the projection of every verified model as an external registration.
+///     models, their records in <c>vllm-models.json</c>, and which of them are offered now.
 /// </summary>
 /// <remarks>
 ///     A download stages under <c>.partial/</c>, hashes every file, renames, then writes the record: a crash before the
@@ -20,7 +22,7 @@ using static VllmActionRefusal;
 ///     <see cref="VllmModelLayout.EnsureSafeTree" /> first. One lock per model serializes download, verify, start and
 ///     delete (<see cref="AcquireModelLockOrNullAsync" />). An unreadable records file offers and deletes nothing.
 /// </remarks>
-public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVllmRuntimePrerequisiteProbe, IHostedService, IDisposable
+public sealed partial class VllmModelStore : IVllmRuntimePrerequisiteProbe, IHostedService, IDisposable
 {
     public const string RecordsFileName = "vllm-models.json";
 
@@ -99,7 +101,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     }
 
     /// <summary>Test seam: an explicit catalog, so a changed launch spec can be shown to reset verification.</summary>
-    /// <param name="scopes">Resolves the external administration service a managed refresh runs through; null refreshes nothing.</param>
+    /// <param name="scopes">Resolves the tool allow-list sync and the reference cleaner a change or delete runs; null runs neither.</param>
     internal VllmModelStore(IReadOnlyList<VllmCatalogEntry> catalog,
         HuggingFaceOptions huggingFace,
         INodeDataDirectory dataDirectory,
@@ -139,36 +141,17 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         _modelLocks = new VllmModelLocks(_layout);
         _file = new VllmModelRecordsFile(Path.Combine(dataDirectory.Root, RecordsFileName));
 
-        // A runtime install, update or remove changes what is offered (Current), so the registry re-projects it.
+        // A runtime install, update or remove changes what is offered (ListOffered), so the tool allow-list is synced.
         _runtime.StateChanged += OnRuntimeStateChanged;
     }
 
-    /// <inheritdoc />
+    /// <summary>The models offered now, each with its wire id, declared window, capabilities and request options.</summary>
     /// <remarks>
     ///     A model is offered only while the runtime is ready with this build's lockfile, its record is downloaded, and
     ///     its stored verification key equals the key of the current launch spec, artifact, lockfile and GPU.
     /// </remarks>
-    public IReadOnlyList<ExternalProviderModelDescriptor> Current
-    {
-        get
-        {
-            var descriptors = new List<ExternalProviderModelDescriptor>();
-            foreach (var entry in AllEntries())
-            {
-                if (MatchingVerification(entry) is { } verification)
-                {
-                    descriptors.Add(ToDescriptor(entry, verification));
-                }
-            }
-
-            return descriptors;
-        }
-    }
-
-    /// <inheritdoc />
-    /// <remarks>A catalog id or exactly the custom id pattern, recorded or not: a custom model's routing outlives an unreadable records file.</remarks>
-    public bool OwnsWireId(string wireId) =>
-        _catalog.Any(entry => string.Equals(entry.Id, wireId, StringComparison.Ordinal)) || VllmCustomModelDefinition.IsCustomId(wireId);
+    public IReadOnlyList<ExternalProviderModelDescriptor> ListOffered() =>
+        [.. AllEntries().Select(entry => MatchingVerification(entry) is { } verification ? ToDescriptor(entry, verification) : null).OfType<ExternalProviderModelDescriptor>()];
 
     /// <summary>The vLLM models root, <c>&lt;models&gt;/vllm</c>.</summary>
     public string Root => _layout.Root;
@@ -183,6 +166,8 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         {
             _logger.LogError(exception, "The vLLM model reconcile failed at startup; no vLLM model is offered until it succeeds.");
         }
+
+        await RefreshManagedAsync(cancellationToken);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -240,9 +225,9 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         await _reconcileGate.WaitAsync(ct);
         _reconcileGate.Release();
 
-        var offered = Current.Select(static model => model.WireId).ToArray();
+        var offered = ListOffered().Select(static model => model.WireId).ToArray();
         var report = await ProbeGpuAsync(ct);
-        if (!await RescanMissingAsync(ct) && !offered.SequenceEqual(Current.Select(static model => model.WireId), StringComparer.Ordinal))
+        if (!await RescanMissingAsync(ct) && !offered.SequenceEqual(ListOffered().Select(static model => model.WireId), StringComparer.Ordinal))
         {
             await RefreshManagedAsync(ct);
         }
@@ -494,21 +479,6 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
     }
 
     /// <summary>
-    ///     The verification key for <paramref name="modelId" /> as it would be checked now, after a fresh GPU probe;
-    ///     <see langword="null" /> unless the model is downloaded and the runtime is ready with this build's lockfile.
-    /// </summary>
-    public async Task<string?> CurrentVerificationKeyAsync(string modelId, CancellationToken ct)
-    {
-        if (FindEntry(modelId) is not { } entry || RecordOf(entry.Id) is not { } record)
-        {
-            return null;
-        }
-
-        _ = await RefreshGpuAsync(ct);
-        return CurrentKeyOrNull(entry, record);
-    }
-
-    /// <summary>
     ///     Why the bound GPU cannot hold <paramref name="modelId" />'s memory share, after a fresh GPU probe;
     ///     <see langword="null" /> when it fits, when no GPU is bound, for an unknown id, or for an invalid row (it has no share to fit).
     /// </summary>
@@ -603,45 +573,6 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
             : throw new InvalidOperationException("The model's files changed since they were downloaded. Delete and download it again, then verify.");
     }
 
-    /// <summary>
-    ///     The start request for <paramref name="modelId" /> on the bound GPU, after a fresh GPU probe and the start check
-    ///     (<see cref="ResolveServingDirectory" />). The caller holds the model lock.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The model is not downloaded, its files changed, or no supported GPU is bound; the message is user-safe.</exception>
-    /// <exception cref="VllmServerStartException">The GPU query failed or the model's files are missing: <see cref="VllmServerStartFailure.Busy" />, retried like a busy GPU.</exception>
-    public async Task<VllmServerStartRequest> CreateStartRequestAsync(string modelId, long generation, CancellationToken ct)
-    {
-        var entry = FindEntry(modelId) ?? throw new InvalidOperationException("Not a vLLM catalog model.");
-        var report = await RefreshGpuAsync(ct);
-
-        // Retried like a busy GPU: absent files may be an offline volume, so a verify keeps its earlier pass.
-        if (MissingReasonOrNull(entry.Id) is { } missing)
-        {
-            throw new VllmServerStartException(missing)
-            {
-                Failure = VllmServerStartFailure.Busy
-            };
-        }
-
-        if (InvalidReasonOrNull(entry.Id) is { } invalid)
-        {
-            throw new InvalidOperationException(invalid);
-        }
-
-        if (VllmLaunchIdentity.UnsupportedReason(entry, report) is { } unsupported)
-        {
-            // A failed query proves nothing: retried like a busy GPU, so a verify keeps an earlier pass.
-            throw report.GpuQueryFailed
-                ? new VllmServerStartException(unsupported)
-                {
-                    Failure = VllmServerStartFailure.Busy
-                }
-                : new InvalidOperationException(unsupported);
-        }
-
-        return VllmLaunchIdentity.StartRequest(entry, ResolveServingDirectory(modelId), report.Gpu!, generation);
-    }
-
     /// <summary>Ready with this build's lockfile and an interpreter, and no install or remove running: the only runtime a model is offered or started on.</summary>
     internal static bool IsRuntimeReady(VllmRuntimeStatus runtime) =>
         runtime is { Installed: not null, InterpreterPresent: true, IsRunning: false, Mismatches.Count: 0 }
@@ -675,9 +606,9 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
     /// <summary>Forgets the <c>Deleting</c> model, deletes its files, and drops the record once both finished; otherwise says why the record stays.</summary>
     /// <remarks>
-    ///     The forget (routing, allow-list entry, default) comes before the files go, once the delete's checks passed. The files are the
-    ///     one directory the record owns (<see cref="VllmModelLayout.DeleteOwnedDirectoryAsync" />). A kept record is retried by a
-    ///     repeated delete or the next start.
+    ///     The forget (the default and keep-warm settings naming it) comes before the files go, once the delete's checks passed; the
+    ///     allow-list sync after the record goes drops its entry. The files are the one directory the record owns
+    ///     (<see cref="VllmModelLayout.DeleteOwnedDirectoryAsync" />). A kept record is retried by a repeated delete or the next start.
     /// </remarks>
     private async Task<string?> FinishDeleteAsync(VllmCatalogEntry entry, VllmModelRecord record, bool replay, CancellationToken ct)
     {
@@ -704,10 +635,11 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
 
         if (!forgotten)
         {
-            return "The model's routing, tool allow-list entry or default could not be removed. Delete it again, or restart the node, to finish.";
+            return "The node default or keep-warm setting naming the model could not be cleared. Delete it again, or restart the node, to finish.";
         }
 
         await WriteRecordAsync(entry.Id, null, ct);
+        await RefreshManagedAsync(ct);
         return null;
     }
 
@@ -817,6 +749,15 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         return FindEntry(modelId) is { } entry && RecordOf(modelId) is { } record && VllmModelLayout.IsSuperseded(entry, record) ? SupersededOnDisk : FilesMissing;
     }
 
+    /// <summary>Why nothing is offered: the records file or the models directory could not be read; else <see langword="null" />.</summary>
+    internal string? RecordsErrorOrNull()
+    {
+        lock (_state)
+        {
+            return _recordsError;
+        }
+    }
+
     /// <summary>Why this build cannot serve the custom model <paramref name="modelId" /> (its row is invalid), or <see langword="null" />.</summary>
     internal string? InvalidReasonOrNull(string modelId)
     {
@@ -833,38 +774,6 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         return record?.Verification is { } verification && string.Equals(verification.Key, CurrentKeyOrNull(entry, record), StringComparison.Ordinal)
             ? verification
             : null;
-    }
-
-    private string? CurrentKeyOrNull(VllmCatalogEntry entry, VllmModelRecord record)
-    {
-        VllmGpu? gpu;
-        bool usable;
-        lock (_state)
-        {
-            gpu = _gpu;
-            usable = _loaded && _recordsError is null && !_missing.Contains(entry.Id) && !_invalid.ContainsKey(entry.Id);
-        }
-
-        if (!usable || gpu is null || record.State != VllmModelState.Downloaded || record.ArtifactDigest is null)
-        {
-            return null;
-        }
-
-        // The launch description refuses a share the GPU cannot give; such a model has no key and is not offered.
-        if (!VllmLaunchIdentity.FitsGpu(entry, gpu))
-        {
-            return null;
-        }
-
-        var runtime = _runtime.GetStatus();
-        if (!IsRuntimeReady(runtime))
-        {
-            return null;
-        }
-
-        // The generation only names the socket, which the description replaces by a placeholder, as it does the model directory.
-        var launch = _supervisor.DescribeLaunch(VllmLaunchIdentity.StartRequest(entry, _layout.ModelDirectory(entry), gpu, generation: 0));
-        return VllmLaunchIdentity.ComputeVerificationKey(entry, launch, record.ArtifactDigest, runtime.Installed!.LockfileSha256, gpu.Uuid);
     }
 
     private VllmModelRecord DownloadedRecordOrThrow(string modelId)
@@ -905,7 +814,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         }
     }
 
-    /// <summary>Forgets a deleted model's routing, allow-list entry and default; true once done, or when the reserved id is the operator's.</summary>
+    /// <summary>Clears the node default and keep-warm model when they name the deleted model; true once done.</summary>
     private async Task<bool> ForgetAsync(string modelId, CancellationToken ct)
     {
         if (_scopes is null)
@@ -916,8 +825,8 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         try
         {
             await using var scope = _scopes.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<IExternalProviderAdministrationService>().ForgetManagedModelAsync(modelId, ct)
-                   != ManagedModelForgetOutcome.Failed;
+            await scope.ServiceProvider.GetRequiredService<ModelReferenceCleaner>().ClearAsync(RuntimeModelId.Format(RuntimeIds.Vllm, modelId), ct);
+            return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -930,10 +839,14 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         }
     }
 
-    /// <summary>Re-projects <see cref="Current" /> into the external registry; a failure is logged and left to the next refresh or restart.</summary>
+    /// <summary>
+    ///     The one change hook: syncs the tool allow-list with <see cref="ListOffered" />; a failure is logged and left to the next change
+    ///     or restart.
+    /// </summary>
     private async Task RefreshManagedAsync(CancellationToken ct)
     {
-        if (_scopes is null)
+        // Records that could not be read are unknown, not empty: a sync on the empty view would drop every vLLM allow-list entry.
+        if (_scopes is null || RecordsErrorOrNull() is not null)
         {
             return;
         }
@@ -941,7 +854,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         try
         {
             await using var scope = _scopes.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<IExternalProviderAdministrationService>().RefreshManagedAsync(ct);
+            await scope.ServiceProvider.GetRequiredService<IToolCapableModelRegistrar>().SyncRuntimeAsync(RuntimeIds.Vllm, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -949,7 +862,7 @@ public sealed partial class VllmModelStore : IManagedExternalRegistrations, IVll
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "Re-projecting the vLLM models into the external registry failed; the next refresh or restart retries it.");
+            _logger.LogWarning(exception, "Syncing the tool allow-list with the vLLM models failed; the next change or restart retries it.");
         }
     }
 

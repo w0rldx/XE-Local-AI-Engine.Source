@@ -44,7 +44,7 @@ public sealed partial class LlamaCppBinaryManager
     private async Task<LlamaBinary?> ServeManagedSourceBinaryOrNullAsync(InstalledRuntimeState installed, bool discardInvalidRecord, CancellationToken ct)
     {
         var buildBinDir = installed.SourceBuildPath!;
-        var serverPath = Path.Combine(buildBinDir, ManagedCudaServerFileName);
+        var serverPath = ManagedSourceServerPath(installed);
 
         try
         {
@@ -85,6 +85,9 @@ public sealed partial class LlamaCppBinaryManager
             return null;
         }
     }
+
+    // The executable a recorded source build serves: the record keeps the build's bin directory.
+    private static string ManagedSourceServerPath(InstalledRuntimeState installed) => Path.Combine(installed.SourceBuildPath!, ManagedCudaServerFileName);
 
     // The self-heal write, applied only when the caller allows one. The read-only FindInstalledBinaryAsync lookup
     // passes false so a diagnostics read never mutates installed-runtime.json; the next ensure does the discard.

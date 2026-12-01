@@ -557,8 +557,6 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
                 "XE-Local-AI-Engine.Providers.Training",
-                // The vLLM endpoint mapper reads the provider's status and prerequisite types; transitive through Client.Application.
-                "XE-Local-AI-Engine.Providers.Vllm",
                 // The Client ASSEMBLY acquires this reference because its transcription endpoints bind the provider's
                 // contracts, even though the Client csproj does not reference the project (references are transitive
                 // through Client.Application) — the same position StableDiffusionCpp already holds.

@@ -80,7 +80,7 @@ public sealed class NodeChatDbContext : DbContext
 
     internal DbSet<ModelProviderMap> ModelProviderMaps => Set<ModelProviderMap>();
 
-    internal DbSet<ModelLaunchArguments> ModelLaunchArguments => Set<ModelLaunchArguments>();
+    internal DbSet<ModelLaunchOptions> ModelLaunchOptions => Set<ModelLaunchOptions>();
 
     internal DbSet<ScheduledJobDefinition> ScheduledJobDefinitions => Set<ScheduledJobDefinition>();
 
@@ -639,7 +639,7 @@ public sealed class NodeChatDbContext : DbContext
         modelBuilder.ApplyConfiguration(new McpAgentRunLedgerConfiguration());
         modelBuilder.ApplyConfiguration(new ModelClassificationConfiguration());
         modelBuilder.ApplyConfiguration(new ModelProviderMapConfiguration());
-        modelBuilder.ApplyConfiguration(new ModelLaunchArgumentsConfiguration());
+        modelBuilder.ApplyConfiguration(new ModelLaunchOptionsConfiguration());
         modelBuilder.ApplyConfiguration(new ScheduledJobDefinitionConfiguration());
         modelBuilder.ApplyConfiguration(new ScheduledJobRunConfiguration());
         modelBuilder.ApplyConfiguration(new ScheduledJobRunEventConfiguration());

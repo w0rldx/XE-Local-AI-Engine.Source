@@ -12,7 +12,7 @@ import type { AxiosError } from "axios";
 import { client } from "../client.gen";
 import {
 	acknowledgeAi,
-	addVllmCustomModel,
+	addRuntimeModel,
 	analyzePlaybook,
 	answerNowNodeChatMessage,
 	applyAgentHomePatch,
@@ -40,13 +40,13 @@ import {
 	cancelLlamaCppSourceBuild,
 	cancelModelLabExperiment,
 	cancelNodeChatMessage,
+	cancelRuntimeModelDownload,
 	cancelScheduledJobRun,
 	cancelStableDiffusionCppSourceBuild,
 	cancelTrainingDataset,
 	cancelTrainingRun,
 	cancelTranscriptionModelDownload,
 	cancelTranscriptionSession,
-	cancelVllmRuntimeInstall,
 	cancelWhisperCppSourceBuild,
 	cancelWorkSession,
 	clearBenchmarkFidelityCache,
@@ -110,7 +110,6 @@ import {
 	deleteModelKind,
 	deleteModelLabExperiment,
 	deleteModelLabPlaygroundRun,
-	deleteModelLaunchArguments,
 	deleteNodeChatConversation,
 	deletePlaybookAction,
 	deleteScheduledJob,
@@ -121,7 +120,6 @@ import {
 	deleteTrainingDefinition,
 	deleteTranscriptionSession,
 	deleteUploadedImage,
-	deleteVllmModel,
 	deleteWorkSession,
 	deleteWorkspace,
 	detectDevelopmentRepositoryProfile,
@@ -129,7 +127,7 @@ import {
 	discardTrainingArtifactQuality,
 	downloadRecommendedEmbedding,
 	downloadRecommendedReranker,
-	downloadVllmModel,
+	downloadRuntimeModel,
 	draftAgentDefinition,
 	draftImagePrompt,
 	draftSkill,
@@ -143,6 +141,7 @@ import {
 	entraAuthCodeStatus,
 	entraDeviceCodeSignIn,
 	entraDeviceCodeStatus,
+	estimateRuntimeFit,
 	exploreInferenceProfile,
 	exportBenchmarkProject,
 	exportBenchmarkProjectCsv,
@@ -230,7 +229,6 @@ import {
 	getModelLabPlaygroundRun,
 	getModelLabPyTorchIndex,
 	getModelLabPyTorchSource,
-	getModelLaunchArguments,
 	getNodeChatContextEstimate,
 	getNodeChatConversation,
 	getNodeChatConversationContextState,
@@ -238,6 +236,7 @@ import {
 	getNodeInfo,
 	getNodeSettings,
 	getRuntimeAcquisitionStatus,
+	getRuntimeModelOptions,
 	getRuntimeResidents,
 	getRuntimeResources,
 	getScheduledJob,
@@ -262,7 +261,6 @@ import {
 	getTranscriptionRuntimeStatus,
 	getTranscriptionSession,
 	getTutorialState,
-	getVllmStatus,
 	getWhisperCppSourceBuildPrerequisites,
 	getWhisperCppSourceBuildStatus,
 	getWorkSession,
@@ -275,9 +273,8 @@ import {
 	importNodeChatConversations,
 	inspectGgufRepository,
 	inspectImageRepository,
-	inspectVllmCustomModel,
+	inspectRuntimeArtifact,
 	installExternalApp,
-	installVllmRuntime,
 	invalidateInferenceProfile,
 	invokeGraphWorkflowIntent,
 	listAgentDefinitions,
@@ -334,6 +331,8 @@ import {
 	listNodeChatMessageRevisions,
 	listRunEnvelopes,
 	listRunningModels,
+	listRuntimeModels,
+	listRuntimes,
 	listScheduledJobRuns,
 	listScheduledJobs,
 	listScheduledJobTemplates,
@@ -378,7 +377,6 @@ import {
 	promoteSuggestedPlaybookAction,
 	promoteTrainingArtifact,
 	putModelKind,
-	putModelLaunchArguments,
 	reconnectDevelopmentRepository,
 	refreshExternalAppCatalog,
 	refreshExternalAppRuntime,
@@ -396,12 +394,12 @@ import {
 	removeLlamaCppSourceBuild,
 	removeStableDiffusionCppSourceBuild,
 	removeTrainingRuntime,
-	removeVllmRuntime,
 	removeWhisperCppSourceBuild,
 	renameNodeChatConversation,
 	reorderBenchmarkTaskItems,
 	repairComputePythonEnvironment,
 	resetExternalApp,
+	resetRuntimeModelOptions,
 	resolveToolApproval,
 	resolveUserQuestion,
 	restartExternalApp,
@@ -418,6 +416,7 @@ import {
 	revokeNodeAuthSession,
 	runGraphWorkflowDesignerTurn,
 	runPlaybookActionEval,
+	runRuntimeAction,
 	runTrainingArtifactSmoke,
 	saveCloudSettings,
 	saveExternalProviderConnection,
@@ -426,7 +425,7 @@ import {
 	scoreBenchmarkRun,
 	searchKnowledge,
 	searchNodeChatConversations,
-	searchVllmCustomModels,
+	searchRuntimes,
 	selectLocalModel,
 	selectTranscriptionModel,
 	sendGraphWorkflowChatMessage,
@@ -441,6 +440,7 @@ import {
 	setNodeChatConversationSamplingOptions,
 	setNodeChatMessageFeedback,
 	setNodeChatSelectedPath,
+	setRuntimeModelOptions,
 	startBenchmarkRun,
 	startBenchmarkRunBatch,
 	startBenchmarkRunFidelity,
@@ -468,7 +468,6 @@ import {
 	stopExternalApp,
 	stopNodeChatToolCommand,
 	stopProcessCapture,
-	stopVllmServer,
 	submitBenchmarkRunReview,
 	suggestComparison,
 	tokenizeModelLabPrompt,
@@ -495,7 +494,6 @@ import {
 	updateSuggestedPlaybookAction,
 	updateTrainingDefinition,
 	updateTranscriptSegment,
-	updateVllmCustomModel,
 	updateWorkSession,
 	uploadConversationFile,
 	uploadImage,
@@ -505,16 +503,16 @@ import {
 	validateExecutable,
 	validateGraphWorkflowDefinition,
 	validationProblemProbe,
+	verifyRuntimeModel,
 	verifyToolMock,
-	verifyVllmModel,
 } from "../sdk.gen";
 import type {
 	AcknowledgeAiData,
 	AcknowledgeAiError,
 	AcknowledgeAiResponse,
-	AddVllmCustomModelData,
-	AddVllmCustomModelError,
-	AddVllmCustomModelResponse,
+	AddRuntimeModelData,
+	AddRuntimeModelError,
+	AddRuntimeModelResponse,
 	AnalyzePlaybookData,
 	AnalyzePlaybookResponse,
 	AnswerNowNodeChatMessageData,
@@ -583,6 +581,9 @@ import type {
 	CancelNodeChatMessageData,
 	CancelNodeChatMessageError,
 	CancelNodeChatMessageResponse,
+	CancelRuntimeModelDownloadData,
+	CancelRuntimeModelDownloadError,
+	CancelRuntimeModelDownloadResponse,
 	CancelScheduledJobRunData,
 	CancelScheduledJobRunError,
 	CancelScheduledJobRunResponse,
@@ -600,9 +601,6 @@ import type {
 	CancelTranscriptionSessionData,
 	CancelTranscriptionSessionError,
 	CancelTranscriptionSessionResponse,
-	CancelVllmRuntimeInstallData,
-	CancelVllmRuntimeInstallError,
-	CancelVllmRuntimeInstallResponse,
 	CancelWhisperCppSourceBuildData,
 	CancelWhisperCppSourceBuildResponse,
 	CancelWorkSessionData,
@@ -771,9 +769,6 @@ import type {
 	DeleteModelLabExperimentResponse,
 	DeleteModelLabPlaygroundRunData,
 	DeleteModelLabPlaygroundRunResponse,
-	DeleteModelLaunchArgumentsData,
-	DeleteModelLaunchArgumentsError,
-	DeleteModelLaunchArgumentsResponse,
 	DeleteNodeChatConversationData,
 	DeleteNodeChatConversationError,
 	DeleteNodeChatConversationResponse,
@@ -799,9 +794,6 @@ import type {
 	DeleteUploadedImageData,
 	DeleteUploadedImageError,
 	DeleteUploadedImageResponse,
-	DeleteVllmModelData,
-	DeleteVllmModelError,
-	DeleteVllmModelResponse,
 	DeleteWorkSessionData,
 	DeleteWorkSessionError,
 	DeleteWorkSessionResponse,
@@ -822,9 +814,9 @@ import type {
 	DownloadRecommendedRerankerData,
 	DownloadRecommendedRerankerError,
 	DownloadRecommendedRerankerResponse,
-	DownloadVllmModelData,
-	DownloadVllmModelError,
-	DownloadVllmModelResponse,
+	DownloadRuntimeModelData,
+	DownloadRuntimeModelError,
+	DownloadRuntimeModelResponse,
 	DraftAgentDefinitionData,
 	DraftAgentDefinitionError,
 	DraftAgentDefinitionResponse,
@@ -858,6 +850,9 @@ import type {
 	EntraDeviceCodeSignInResponse,
 	EntraDeviceCodeStatusData,
 	EntraDeviceCodeStatusResponse,
+	EstimateRuntimeFitData,
+	EstimateRuntimeFitError,
+	EstimateRuntimeFitResponse,
 	ExploreInferenceProfileData,
 	ExploreInferenceProfileResponse,
 	ExportBenchmarkProjectCsvData,
@@ -967,6 +962,7 @@ import type {
 	GetGgufDownloadsData,
 	GetGgufDownloadsResponse,
 	GetGgufDownloadStatusData,
+	GetGgufDownloadStatusError,
 	GetGgufDownloadStatusResponse,
 	GetGgufImportCapabilityData,
 	GetGgufImportCapabilityResponse,
@@ -1061,9 +1057,6 @@ import type {
 	GetModelLabPyTorchSourceData,
 	GetModelLabPyTorchSourceError,
 	GetModelLabPyTorchSourceResponse,
-	GetModelLaunchArgumentsData,
-	GetModelLaunchArgumentsError,
-	GetModelLaunchArgumentsResponse,
 	GetNodeChatContextEstimateData,
 	GetNodeChatContextEstimateResponse,
 	GetNodeChatConversationContextStateData,
@@ -1079,6 +1072,9 @@ import type {
 	GetNodeSettingsResponse,
 	GetRuntimeAcquisitionStatusData,
 	GetRuntimeAcquisitionStatusResponse,
+	GetRuntimeModelOptionsData,
+	GetRuntimeModelOptionsError,
+	GetRuntimeModelOptionsResponse,
 	GetRuntimeResidentsData,
 	GetRuntimeResidentsResponse,
 	GetRuntimeResourcesData,
@@ -1130,8 +1126,6 @@ import type {
 	GetTranscriptionSessionResponse,
 	GetTutorialStateData,
 	GetTutorialStateResponse,
-	GetVllmStatusData,
-	GetVllmStatusResponse,
 	GetWhisperCppSourceBuildPrerequisitesData,
 	GetWhisperCppSourceBuildPrerequisitesError,
 	GetWhisperCppSourceBuildPrerequisitesResponse,
@@ -1162,15 +1156,12 @@ import type {
 	InspectImageRepositoryData,
 	InspectImageRepositoryError,
 	InspectImageRepositoryResponse,
-	InspectVllmCustomModelData,
-	InspectVllmCustomModelError,
-	InspectVllmCustomModelResponse,
+	InspectRuntimeArtifactData,
+	InspectRuntimeArtifactError,
+	InspectRuntimeArtifactResponse,
 	InstallExternalAppData,
 	InstallExternalAppError,
 	InstallExternalAppResponse,
-	InstallVllmRuntimeData,
-	InstallVllmRuntimeError,
-	InstallVllmRuntimeResponse,
 	InvalidateInferenceProfileData,
 	InvalidateInferenceProfileResponse,
 	InvokeGraphWorkflowIntentData,
@@ -1301,6 +1292,10 @@ import type {
 	ListRunEnvelopesResponse,
 	ListRunningModelsData,
 	ListRunningModelsResponse,
+	ListRuntimeModelsData,
+	ListRuntimeModelsResponse,
+	ListRuntimesData,
+	ListRuntimesResponse,
 	ListScheduledJobRunsData,
 	ListScheduledJobRunsError,
 	ListScheduledJobRunsResponse,
@@ -1410,9 +1405,6 @@ import type {
 	PutModelKindData,
 	PutModelKindError,
 	PutModelKindResponse,
-	PutModelLaunchArgumentsData,
-	PutModelLaunchArgumentsError,
-	PutModelLaunchArgumentsResponse,
 	ReconnectDevelopmentRepositoryData,
 	ReconnectDevelopmentRepositoryError,
 	ReconnectDevelopmentRepositoryResponse,
@@ -1457,9 +1449,6 @@ import type {
 	RemoveTrainingRuntimeData,
 	RemoveTrainingRuntimeError,
 	RemoveTrainingRuntimeResponse,
-	RemoveVllmRuntimeData,
-	RemoveVllmRuntimeError,
-	RemoveVllmRuntimeResponse,
 	RemoveWhisperCppSourceBuildData,
 	RemoveWhisperCppSourceBuildError,
 	RemoveWhisperCppSourceBuildResponse,
@@ -1475,6 +1464,9 @@ import type {
 	ResetExternalAppData,
 	ResetExternalAppError,
 	ResetExternalAppResponse,
+	ResetRuntimeModelOptionsData,
+	ResetRuntimeModelOptionsError,
+	ResetRuntimeModelOptionsResponse,
 	ResolveToolApprovalData,
 	ResolveToolApprovalError,
 	ResolveToolApprovalResponse,
@@ -1514,6 +1506,9 @@ import type {
 	RunPlaybookActionEvalData,
 	RunPlaybookActionEvalError,
 	RunPlaybookActionEvalResponse,
+	RunRuntimeActionData,
+	RunRuntimeActionError,
+	RunRuntimeActionResponse,
 	RunTrainingArtifactSmokeData,
 	RunTrainingArtifactSmokeError,
 	RunTrainingArtifactSmokeResponse,
@@ -1538,8 +1533,9 @@ import type {
 	SearchNodeChatConversationsData,
 	SearchNodeChatConversationsError,
 	SearchNodeChatConversationsResponse,
-	SearchVllmCustomModelsData,
-	SearchVllmCustomModelsResponse,
+	SearchRuntimesData,
+	SearchRuntimesError,
+	SearchRuntimesResponse,
 	SelectLocalModelData,
 	SelectLocalModelError,
 	SelectLocalModelResponse,
@@ -1579,6 +1575,9 @@ import type {
 	SetNodeChatSelectedPathData,
 	SetNodeChatSelectedPathError,
 	SetNodeChatSelectedPathResponse,
+	SetRuntimeModelOptionsData,
+	SetRuntimeModelOptionsError,
+	SetRuntimeModelOptionsResponse,
 	StartBenchmarkRunBatchData,
 	StartBenchmarkRunBatchError,
 	StartBenchmarkRunBatchResponse,
@@ -1655,9 +1654,6 @@ import type {
 	StopNodeChatToolCommandError,
 	StopProcessCaptureData,
 	StopProcessCaptureResponse,
-	StopVllmServerData,
-	StopVllmServerError,
-	StopVllmServerResponse,
 	SubmitBenchmarkRunReviewData,
 	SubmitBenchmarkRunReviewError,
 	SubmitBenchmarkRunReviewResponse,
@@ -1731,9 +1727,6 @@ import type {
 	UpdateTranscriptSegmentData,
 	UpdateTranscriptSegmentError,
 	UpdateTranscriptSegmentResponse,
-	UpdateVllmCustomModelData,
-	UpdateVllmCustomModelError,
-	UpdateVllmCustomModelResponse,
 	UpdateWorkSessionData,
 	UpdateWorkSessionError,
 	UpdateWorkSessionResponse,
@@ -1760,12 +1753,12 @@ import type {
 	ValidationProblemProbeData,
 	ValidationProblemProbeError,
 	ValidationProblemProbeResponse,
+	VerifyRuntimeModelData,
+	VerifyRuntimeModelError,
+	VerifyRuntimeModelResponse,
 	VerifyToolMockData,
 	VerifyToolMockError,
 	VerifyToolMockResponse,
-	VerifyVllmModelData,
-	VerifyVllmModelError,
-	VerifyVllmModelResponse,
 } from "../types.gen";
 
 export type QueryKey<TOptions extends Options> = [
@@ -8457,7 +8450,7 @@ export const getGgufDownloadStatusQueryKey = (options: Options<GetGgufDownloadSt
 export const getGgufDownloadStatusOptions = (options: Options<GetGgufDownloadStatusData>) =>
 	queryOptions<
 		GetGgufDownloadStatusResponse,
-		AxiosError<DefaultError>,
+		AxiosError<GetGgufDownloadStatusError>,
 		GetGgufDownloadStatusResponse,
 		ReturnType<typeof getGgufDownloadStatusQueryKey>
 	>({
@@ -9791,76 +9784,6 @@ export const putModelKindMutation = (
 	return mutationOptions;
 };
 
-export const deleteModelLaunchArgumentsMutation = (
-	options?: Partial<Options<DeleteModelLaunchArgumentsData>>,
-): UseMutationOptions<
-	DeleteModelLaunchArgumentsResponse,
-	AxiosError<DeleteModelLaunchArgumentsError>,
-	Options<DeleteModelLaunchArgumentsData>
-> => {
-	const mutationOptions: UseMutationOptions<
-		DeleteModelLaunchArgumentsResponse,
-		AxiosError<DeleteModelLaunchArgumentsError>,
-		Options<DeleteModelLaunchArgumentsData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await deleteModelLaunchArguments({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const getModelLaunchArgumentsQueryKey = (options: Options<GetModelLaunchArgumentsData>) =>
-	createQueryKey("getModelLaunchArguments", options, false, ["Models"]);
-
-export const getModelLaunchArgumentsOptions = (options: Options<GetModelLaunchArgumentsData>) =>
-	queryOptions<
-		GetModelLaunchArgumentsResponse,
-		AxiosError<GetModelLaunchArgumentsError>,
-		GetModelLaunchArgumentsResponse,
-		ReturnType<typeof getModelLaunchArgumentsQueryKey>
-	>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await getModelLaunchArguments({
-				...options,
-				...queryKey[0],
-				signal,
-				throwOnError: true,
-			});
-			return data;
-		},
-		queryKey: getModelLaunchArgumentsQueryKey(options),
-	});
-
-export const putModelLaunchArgumentsMutation = (
-	options?: Partial<Options<PutModelLaunchArgumentsData>>,
-): UseMutationOptions<
-	PutModelLaunchArgumentsResponse,
-	AxiosError<PutModelLaunchArgumentsError>,
-	Options<PutModelLaunchArgumentsData>
-> => {
-	const mutationOptions: UseMutationOptions<
-		PutModelLaunchArgumentsResponse,
-		AxiosError<PutModelLaunchArgumentsError>,
-		Options<PutModelLaunchArgumentsData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await putModelLaunchArguments({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
 export const unloadLocalModelMutation = (
 	options?: Partial<Options<UnloadLocalModelData>>,
 ): UseMutationOptions<UnloadLocalModelResponse, AxiosError<UnloadLocalModelError>, Options<UnloadLocalModelData>> => {
@@ -10140,6 +10063,285 @@ export const getManagedPythonStatusOptions = (options?: Options<GetManagedPython
 		},
 		queryKey: getManagedPythonStatusQueryKey(options),
 	});
+
+export const listRuntimesQueryKey = (options?: Options<ListRuntimesData>) =>
+	createQueryKey("listRuntimes", options, false, ["Runtimes"]);
+
+export const listRuntimesOptions = (options?: Options<ListRuntimesData>) =>
+	queryOptions<ListRuntimesResponse, AxiosError<DefaultError>, ListRuntimesResponse, ReturnType<typeof listRuntimesQueryKey>>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await listRuntimes({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: listRuntimesQueryKey(options),
+	});
+
+export const estimateRuntimeFitMutation = (
+	options?: Partial<Options<EstimateRuntimeFitData>>,
+): UseMutationOptions<EstimateRuntimeFitResponse, AxiosError<EstimateRuntimeFitError>, Options<EstimateRuntimeFitData>> => {
+	const mutationOptions: UseMutationOptions<
+		EstimateRuntimeFitResponse,
+		AxiosError<EstimateRuntimeFitError>,
+		Options<EstimateRuntimeFitData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await estimateRuntimeFit({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const inspectRuntimeArtifactMutation = (
+	options?: Partial<Options<InspectRuntimeArtifactData>>,
+): UseMutationOptions<
+	InspectRuntimeArtifactResponse,
+	AxiosError<InspectRuntimeArtifactError>,
+	Options<InspectRuntimeArtifactData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		InspectRuntimeArtifactResponse,
+		AxiosError<InspectRuntimeArtifactError>,
+		Options<InspectRuntimeArtifactData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await inspectRuntimeArtifact({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const listRuntimeModelsQueryKey = (options?: Options<ListRuntimeModelsData>) =>
+	createQueryKey("listRuntimeModels", options, false, ["Runtimes"]);
+
+export const listRuntimeModelsOptions = (options?: Options<ListRuntimeModelsData>) =>
+	queryOptions<
+		ListRuntimeModelsResponse,
+		AxiosError<DefaultError>,
+		ListRuntimeModelsResponse,
+		ReturnType<typeof listRuntimeModelsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await listRuntimeModels({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: listRuntimeModelsQueryKey(options),
+	});
+
+export const addRuntimeModelMutation = (
+	options?: Partial<Options<AddRuntimeModelData>>,
+): UseMutationOptions<AddRuntimeModelResponse, AxiosError<AddRuntimeModelError>, Options<AddRuntimeModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		AddRuntimeModelResponse,
+		AxiosError<AddRuntimeModelError>,
+		Options<AddRuntimeModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await addRuntimeModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const cancelRuntimeModelDownloadMutation = (
+	options?: Partial<Options<CancelRuntimeModelDownloadData>>,
+): UseMutationOptions<
+	CancelRuntimeModelDownloadResponse,
+	AxiosError<CancelRuntimeModelDownloadError>,
+	Options<CancelRuntimeModelDownloadData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		CancelRuntimeModelDownloadResponse,
+		AxiosError<CancelRuntimeModelDownloadError>,
+		Options<CancelRuntimeModelDownloadData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await cancelRuntimeModelDownload({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const downloadRuntimeModelMutation = (
+	options?: Partial<Options<DownloadRuntimeModelData>>,
+): UseMutationOptions<DownloadRuntimeModelResponse, AxiosError<DownloadRuntimeModelError>, Options<DownloadRuntimeModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		DownloadRuntimeModelResponse,
+		AxiosError<DownloadRuntimeModelError>,
+		Options<DownloadRuntimeModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await downloadRuntimeModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const resetRuntimeModelOptionsMutation = (
+	options?: Partial<Options<ResetRuntimeModelOptionsData>>,
+): UseMutationOptions<
+	ResetRuntimeModelOptionsResponse,
+	AxiosError<ResetRuntimeModelOptionsError>,
+	Options<ResetRuntimeModelOptionsData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		ResetRuntimeModelOptionsResponse,
+		AxiosError<ResetRuntimeModelOptionsError>,
+		Options<ResetRuntimeModelOptionsData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await resetRuntimeModelOptions({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const getRuntimeModelOptionsQueryKey = (options: Options<GetRuntimeModelOptionsData>) =>
+	createQueryKey("getRuntimeModelOptions", options, false, ["Runtimes"]);
+
+export const getRuntimeModelOptionsOptions = (options: Options<GetRuntimeModelOptionsData>) =>
+	queryOptions<
+		GetRuntimeModelOptionsResponse,
+		AxiosError<GetRuntimeModelOptionsError>,
+		GetRuntimeModelOptionsResponse,
+		ReturnType<typeof getRuntimeModelOptionsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getRuntimeModelOptions({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getRuntimeModelOptionsQueryKey(options),
+	});
+
+export const setRuntimeModelOptionsMutation = (
+	options?: Partial<Options<SetRuntimeModelOptionsData>>,
+): UseMutationOptions<
+	SetRuntimeModelOptionsResponse,
+	AxiosError<SetRuntimeModelOptionsError>,
+	Options<SetRuntimeModelOptionsData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		SetRuntimeModelOptionsResponse,
+		AxiosError<SetRuntimeModelOptionsError>,
+		Options<SetRuntimeModelOptionsData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await setRuntimeModelOptions({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const verifyRuntimeModelMutation = (
+	options?: Partial<Options<VerifyRuntimeModelData>>,
+): UseMutationOptions<VerifyRuntimeModelResponse, AxiosError<VerifyRuntimeModelError>, Options<VerifyRuntimeModelData>> => {
+	const mutationOptions: UseMutationOptions<
+		VerifyRuntimeModelResponse,
+		AxiosError<VerifyRuntimeModelError>,
+		Options<VerifyRuntimeModelData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await verifyRuntimeModel({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const searchRuntimesQueryKey = (options?: Options<SearchRuntimesData>) =>
+	createQueryKey("searchRuntimes", options, false, ["Runtimes"]);
+
+export const searchRuntimesOptions = (options?: Options<SearchRuntimesData>) =>
+	queryOptions<
+		SearchRuntimesResponse,
+		AxiosError<SearchRuntimesError>,
+		SearchRuntimesResponse,
+		ReturnType<typeof searchRuntimesQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await searchRuntimes({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: searchRuntimesQueryKey(options),
+	});
+
+export const runRuntimeActionMutation = (
+	options?: Partial<Options<RunRuntimeActionData>>,
+): UseMutationOptions<RunRuntimeActionResponse, AxiosError<RunRuntimeActionError>, Options<RunRuntimeActionData>> => {
+	const mutationOptions: UseMutationOptions<
+		RunRuntimeActionResponse,
+		AxiosError<RunRuntimeActionError>,
+		Options<RunRuntimeActionData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await runRuntimeAction({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
 
 export const listScheduledJobsQueryKey = (options: Options<ListScheduledJobsData>) =>
 	createQueryKey("listScheduledJobs", options, false, ["Scheduler"]);
@@ -12529,257 +12731,6 @@ export const acknowledgeAiMutation = (
 	};
 	return mutationOptions;
 };
-
-export const addVllmCustomModelMutation = (
-	options?: Partial<Options<AddVllmCustomModelData>>,
-): UseMutationOptions<AddVllmCustomModelResponse, AxiosError<AddVllmCustomModelError>, Options<AddVllmCustomModelData>> => {
-	const mutationOptions: UseMutationOptions<
-		AddVllmCustomModelResponse,
-		AxiosError<AddVllmCustomModelError>,
-		Options<AddVllmCustomModelData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await addVllmCustomModel({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const inspectVllmCustomModelMutation = (
-	options?: Partial<Options<InspectVllmCustomModelData>>,
-): UseMutationOptions<
-	InspectVllmCustomModelResponse,
-	AxiosError<InspectVllmCustomModelError>,
-	Options<InspectVllmCustomModelData>
-> => {
-	const mutationOptions: UseMutationOptions<
-		InspectVllmCustomModelResponse,
-		AxiosError<InspectVllmCustomModelError>,
-		Options<InspectVllmCustomModelData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await inspectVllmCustomModel({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const searchVllmCustomModelsQueryKey = (options?: Options<SearchVllmCustomModelsData>) =>
-	createQueryKey("searchVllmCustomModels", options, false, ["Vllm"]);
-
-export const searchVllmCustomModelsOptions = (options?: Options<SearchVllmCustomModelsData>) =>
-	queryOptions<
-		SearchVllmCustomModelsResponse,
-		AxiosError<DefaultError>,
-		SearchVllmCustomModelsResponse,
-		ReturnType<typeof searchVllmCustomModelsQueryKey>
-	>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await searchVllmCustomModels({
-				...options,
-				...queryKey[0],
-				signal,
-				throwOnError: true,
-			});
-			return data;
-		},
-		queryKey: searchVllmCustomModelsQueryKey(options),
-	});
-
-export const deleteVllmModelMutation = (
-	options?: Partial<Options<DeleteVllmModelData>>,
-): UseMutationOptions<DeleteVllmModelResponse, AxiosError<DeleteVllmModelError>, Options<DeleteVllmModelData>> => {
-	const mutationOptions: UseMutationOptions<
-		DeleteVllmModelResponse,
-		AxiosError<DeleteVllmModelError>,
-		Options<DeleteVllmModelData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await deleteVllmModel({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const updateVllmCustomModelMutation = (
-	options?: Partial<Options<UpdateVllmCustomModelData>>,
-): UseMutationOptions<
-	UpdateVllmCustomModelResponse,
-	AxiosError<UpdateVllmCustomModelError>,
-	Options<UpdateVllmCustomModelData>
-> => {
-	const mutationOptions: UseMutationOptions<
-		UpdateVllmCustomModelResponse,
-		AxiosError<UpdateVllmCustomModelError>,
-		Options<UpdateVllmCustomModelData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await updateVllmCustomModel({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const downloadVllmModelMutation = (
-	options?: Partial<Options<DownloadVllmModelData>>,
-): UseMutationOptions<DownloadVllmModelResponse, AxiosError<DownloadVllmModelError>, Options<DownloadVllmModelData>> => {
-	const mutationOptions: UseMutationOptions<
-		DownloadVllmModelResponse,
-		AxiosError<DownloadVllmModelError>,
-		Options<DownloadVllmModelData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await downloadVllmModel({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const verifyVllmModelMutation = (
-	options?: Partial<Options<VerifyVllmModelData>>,
-): UseMutationOptions<VerifyVllmModelResponse, AxiosError<VerifyVllmModelError>, Options<VerifyVllmModelData>> => {
-	const mutationOptions: UseMutationOptions<
-		VerifyVllmModelResponse,
-		AxiosError<VerifyVllmModelError>,
-		Options<VerifyVllmModelData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await verifyVllmModel({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const removeVllmRuntimeMutation = (
-	options?: Partial<Options<RemoveVllmRuntimeData>>,
-): UseMutationOptions<RemoveVllmRuntimeResponse, AxiosError<RemoveVllmRuntimeError>, Options<RemoveVllmRuntimeData>> => {
-	const mutationOptions: UseMutationOptions<
-		RemoveVllmRuntimeResponse,
-		AxiosError<RemoveVllmRuntimeError>,
-		Options<RemoveVllmRuntimeData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await removeVllmRuntime({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const cancelVllmRuntimeInstallMutation = (
-	options?: Partial<Options<CancelVllmRuntimeInstallData>>,
-): UseMutationOptions<
-	CancelVllmRuntimeInstallResponse,
-	AxiosError<CancelVllmRuntimeInstallError>,
-	Options<CancelVllmRuntimeInstallData>
-> => {
-	const mutationOptions: UseMutationOptions<
-		CancelVllmRuntimeInstallResponse,
-		AxiosError<CancelVllmRuntimeInstallError>,
-		Options<CancelVllmRuntimeInstallData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await cancelVllmRuntimeInstall({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const installVllmRuntimeMutation = (
-	options?: Partial<Options<InstallVllmRuntimeData>>,
-): UseMutationOptions<InstallVllmRuntimeResponse, AxiosError<InstallVllmRuntimeError>, Options<InstallVllmRuntimeData>> => {
-	const mutationOptions: UseMutationOptions<
-		InstallVllmRuntimeResponse,
-		AxiosError<InstallVllmRuntimeError>,
-		Options<InstallVllmRuntimeData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await installVllmRuntime({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const stopVllmServerMutation = (
-	options?: Partial<Options<StopVllmServerData>>,
-): UseMutationOptions<StopVllmServerResponse, AxiosError<StopVllmServerError>, Options<StopVllmServerData>> => {
-	const mutationOptions: UseMutationOptions<
-		StopVllmServerResponse,
-		AxiosError<StopVllmServerError>,
-		Options<StopVllmServerData>
-	> = {
-		mutationFn: async (fnOptions) => {
-			const { data } = await stopVllmServer({
-				...options,
-				...fnOptions,
-				throwOnError: true,
-			});
-			return data;
-		},
-	};
-	return mutationOptions;
-};
-
-export const getVllmStatusQueryKey = (options?: Options<GetVllmStatusData>) =>
-	createQueryKey("getVllmStatus", options, false, ["Vllm"]);
-
-export const getVllmStatusOptions = (options?: Options<GetVllmStatusData>) =>
-	queryOptions<GetVllmStatusResponse, AxiosError<DefaultError>, GetVllmStatusResponse, ReturnType<typeof getVllmStatusQueryKey>>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await getVllmStatus({
-				...options,
-				...queryKey[0],
-				signal,
-				throwOnError: true,
-			});
-			return data;
-		},
-		queryKey: getVllmStatusQueryKey(options),
-	});
 
 export const listWorkSessionsQueryKey = (options?: Options<ListWorkSessionsData>) =>
 	createQueryKey("listWorkSessions", options, false, ["Work-Sessions"]);

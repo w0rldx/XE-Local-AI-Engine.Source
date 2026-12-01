@@ -2,7 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.Models;
 
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public interface IInstalledModelSnapshotCoordinator
 {
@@ -137,11 +137,10 @@ public sealed class InstalledModelSnapshotCoordinator : IInstalledModelSnapshotC
         }
 
         await using var inner = await _lockDomain.AcquireReadAsync(BuildExistingKeys(candidate), cancellationToken);
-        var mapping = await ReadMappingAsync(inner, isMutation: false, candidate.ModelName, cancellationToken);
         return new InstalledModelFacts
         {
             ModelName = candidate.ModelName,
-            ProviderName = ResolveProviderName(mapping),
+            ProviderName = RuntimeIds.LlamaCpp,
             Role = alias.RegistryValue.Role,
             Origin = alias.RegistryValue.Origin,
             ModelContentFingerprint = alias.RegistryValue.ModelContentFingerprint
@@ -230,7 +229,7 @@ public sealed class InstalledModelSnapshotCoordinator : IInstalledModelSnapshotC
             Array.AsReadOnly(members),
             snapshot.PhysicalMemberSetHash,
             snapshot.Origin,
-            ResolveProviderName(mapping),
+            RuntimeIds.LlamaCpp,
             mapping?.Revision,
             snapshot.RepoId,
             snapshot.SourceRevision,
@@ -238,17 +237,6 @@ public sealed class InstalledModelSnapshotCoordinator : IInstalledModelSnapshotC
             snapshot.Role,
             snapshot.ModelContentFingerprint);
     }
-
-    /// <summary>The provider serving an installed GGUF.</summary>
-    /// <remarks>
-    ///     The <c>model_provider_map</c> is an OVERRIDE map, not a census: only a model acquired THROUGH this node
-    ///     ever gets a row, so a GGUF this node merely found on disk — after a reinstall, a node reset, a
-    ///     moved data directory or a restored models folder — has none. Chat reads that as llama.cpp (the resolver's documented
-    ///     "unmapped → default provider = llamacpp" rule), so returning null here would make every such model permanently
-    ///     benchmark-ineligible while it stays perfectly chattable. A row naming another provider is still returned verbatim.
-    /// </remarks>
-    private static string ResolveProviderName(ModelProviderMapRecord? mapping) =>
-        mapping?.ProviderName ?? LlamaServerProviderConstants.ProviderName;
 
     private static bool IsOptimisticConflict(InstalledGgufSnapshotException exception) =>
         exception.Code is "InstalledModelSnapshotUnstable" or "InstalledModelNotFound";

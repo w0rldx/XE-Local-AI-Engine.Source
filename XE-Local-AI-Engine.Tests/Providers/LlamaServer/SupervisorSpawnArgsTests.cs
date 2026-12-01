@@ -1,12 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 
 using System.Globalization;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Persistence.Stores;
-using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
@@ -367,7 +362,8 @@ public sealed class SupervisorSpawnArgsTests
         AssertEx.True(launchAdmissions.TryAcquire(admission, out var consumer));
         await using var supervisor = SupervisorFactory.Create(launcher,
             variantSelector: new FakeVariantSelector(GpuVariant.Cuda),
-            profileResolver: new FakeInferenceProfileResolver(ResolvedLaunchArguments.Replay(ctxSize: 4096, nGpuLayers: 8)),
+            // The resolver still answers the ticket's Explore: a ticket whose arguments changed since is refused (SupervisorServingLaunchProbeTests).
+            profileResolver: new FakeInferenceProfileResolver(ResolvedLaunchArguments.Explore()),
             allocationResolver: allocationResolver,
             launchAdmissions: launchAdmissions);
 
@@ -376,7 +372,7 @@ public sealed class SupervisorSpawnArgsTests
         AssertEx.True(launcher.Launches.TryDequeue(out var spec));
         AssertEx.Equal("12288", spec!.Arguments[IndexOf(spec.Arguments, "--kv-unified-per-slot") + 1]);
         AssertEx.Contains(spec.Arguments, "--fit");
-        AssertEx.False(spec.Arguments.Contains("--n-gpu-layers"), "the post-admission frozen profile must not replace admitted Explore args");
+        AssertEx.False(spec.Arguments.Contains("--n-gpu-layers"), "an admitted Explore launch carries no replay placement");
         consumer!.Dispose();
     }
 
@@ -664,92 +660,6 @@ public sealed class SupervisorSpawnArgsTests
         AssertEx.Equal("0", spec!.Arguments[IndexOf(spec.Arguments, "--cache-ram") + 1]);
     }
 
-    [Test]
-    public async Task EnsureRunning_WithPerModelExtraArgs_AppendsThemAfterTheBuiltSpec()
-    {
-        // The per-model developer override: whatever the resolver returns (already stripped of reserved flags) is
-        // appended AFTER the built spec, so a later scalar flag overrides a bundled tuning default (llama.cpp last-wins).
-        var launcher = new FakeProcessLauncher();
-        var extraArgs = Substitute.For<ILlamaServerExtraLaunchArgumentsResolver>();
-        extraArgs.ResolveAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>())
-                 .Returns(Task.FromResult<IReadOnlyList<string>>(["--top-k", "40", "--repeat-penalty", "1.1"]));
-        await using var supervisor = SupervisorFactory.Create(launcher, extraArgumentsResolver: extraArgs);
-
-        await supervisor.EnsureRunningAsync("llama3", ModelRole.Chat, CancellationToken.None);
-
-        AssertEx.True(launcher.Launches.TryDequeue(out var spec));
-        AssertEx.Contains(spec!.Arguments, "--top-k");
-        AssertEx.Equal("40", spec.Arguments[IndexOf(spec.Arguments, "--top-k") + 1]);
-        AssertEx.Equal("1.1", spec.Arguments[IndexOf(spec.Arguments, "--repeat-penalty") + 1]);
-        AssertEx.True(IndexOf(spec.Arguments, "--top-k") > IndexOf(spec.Arguments, "--jinja"),
-            "Operator extra args must be appended after the built spec so they override policy defaults.");
-    }
-
-    /// <summary>A vector stored as a per-model override, past the write-side refusal, through the real resolver to a chat spawn.</summary>
-    [Test]
-    public async Task ChatLaunch_NoStoredOverrideCanCarryAControlVector()
-    {
-        var store = Substitute.For<IModelLaunchArgumentsStore>();
-        store.GetRawArgumentsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-             .Returns("--top-k 40 --control-vector /v.gguf --control-vector-scaled=/v.gguf:2 --control-vector-scaled /v.gguf:3 --control-vector-layer-range 1 5");
-        await using var services = new ServiceCollection().AddScoped(_ => store).BuildServiceProvider();
-        var resolver = new LlamaServerExtraLaunchArgumentsResolver(services.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<LlamaServerExtraLaunchArgumentsResolver>.Instance);
-        var launcher = new FakeProcessLauncher();
-        await using var supervisor = SupervisorFactory.Create(launcher, extraArgumentsResolver: resolver);
-
-        await supervisor.EnsureRunningAsync("llama3", ModelRole.Chat, CancellationToken.None);
-
-        AssertEx.True(launcher.Launches.TryDequeue(out var spec));
-        AssertEx.Equal("40", spec!.Arguments[IndexOf(spec.Arguments, "--top-k") + 1], "The override itself must still apply.");
-        AssertEx.False(spec.Arguments.Any(static argument => argument.Contains("control-vector", StringComparison.Ordinal) || argument.Contains("v.gguf", StringComparison.Ordinal)),
-            "A chat launch must never carry a control vector or its file.");
-    }
-
-    /// <summary>Every auto-fit alias stored as a per-model override, past the write-side refusal, through the real resolver to a GPU explore spawn.</summary>
-    [Test]
-    public async Task OperatorFitOffOverride_IsStrippedFromTheFinalArgv()
-    {
-        var store = Substitute.For<IModelLaunchArgumentsStore>();
-        store.GetRawArgumentsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-             .Returns("--fit off -fit off --fit=off --fit-target 100 -fitt 100 --fit-ctx 4096 -fitc 4096 --top-k 40");
-        await using var services = new ServiceCollection().AddScoped(_ => store).BuildServiceProvider();
-        var resolver = new LlamaServerExtraLaunchArgumentsResolver(services.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<LlamaServerExtraLaunchArgumentsResolver>.Instance);
-        var launcher = new FakeProcessLauncher();
-        await using var supervisor = SupervisorFactory.Create(launcher,
-            variantSelector: new FakeVariantSelector(GpuVariant.Cuda),
-            extraArgumentsResolver: resolver);
-
-        await supervisor.EnsureRunningAsync("llama3", ModelRole.Chat, CancellationToken.None);
-
-        AssertEx.True(launcher.Launches.TryDequeue(out var spec));
-        AssertEx.Equal("40", spec!.Arguments[IndexOf(spec.Arguments, "--top-k") + 1], "The rest of the override must still apply.");
-        AssertEx.Equal(expected: 1, CountOf(spec.Arguments, "--fit"));
-        AssertEx.Equal("on", spec.Arguments[IndexOf(spec.Arguments, "--fit") + 1]);
-        AssertEx.False(spec.Arguments.Any(static argument => argument is "-fit" or "-fitt" or "--fit-target" or "-fitc" or "--fit-ctx" or "off" or "100"
-                                                             || argument.StartsWith("--fit=", StringComparison.Ordinal)),
-            $"An operator override must not reach llama.cpp's auto-fit: {string.Join(' ', spec.Arguments)}");
-    }
-
-    [Test]
-    [Arguments("--top-k 40 --pooling cls", true)]
-    [Arguments("--top-k 40", false)]
-    public async Task ResolveAsync_StoredOverrideWithManagedFlag_LogsTheRemovalOnce(string stored, bool expectLogged)
-    {
-        var store = Substitute.For<IModelLaunchArgumentsStore>();
-        store.GetRawArgumentsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(stored);
-        await using var services = new ServiceCollection().AddScoped(_ => store).BuildServiceProvider();
-        var logger = new MessageCapturingLogger();
-        var resolver = new LlamaServerExtraLaunchArgumentsResolver(services.GetRequiredService<IServiceScopeFactory>(), logger);
-
-        var resolved = await resolver.ResolveAsync("nomic-embed", ModelRole.Embedding, CancellationToken.None);
-
-        AssertEx.Equal("--top-k 40", string.Join(' ', resolved));
-        AssertEx.Equal(expectLogged ? 1 : 0, logger.Messages.Count(static message => message.StartsWith("Removed app-managed flag(s)", StringComparison.Ordinal)));
-        AssertEx.False(logger.Messages.Any(static message => message.Contains("cls", StringComparison.Ordinal)), "The override text must never reach the log.");
-    }
-
     private static void AssertChatBindsLocalhost(LlamaServerLaunchSpec spec)
     {
         var hostIndex = IndexOf(spec.Arguments, "--host");
@@ -779,20 +689,5 @@ public sealed class SupervisorSpawnArgsTests
     private static LlamaServerProcessSupervisor NewSupervisor(FakeProcessLauncher launcher)
     {
         return SupervisorFactory.Create(launcher);
-    }
-
-    private sealed class MessageCapturingLogger : ILogger<LlamaServerExtraLaunchArgumentsResolver>
-    {
-        public List<string> Messages { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull =>
-            null;
-
-        public bool IsEnabled(LogLevel logLevel) =>
-            true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Messages.Add(formatter(state, exception));
     }
 }

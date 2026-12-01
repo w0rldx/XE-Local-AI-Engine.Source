@@ -8,6 +8,7 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.DocumentIngestion;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 
 /// <inheritdoc />
 public sealed class ChatTurnContextBuilder : IChatTurnContextBuilder
@@ -55,7 +56,7 @@ public sealed class ChatTurnContextBuilder : IChatTurnContextBuilder
 
         try
         {
-            var provider = _providerResolver.ResolveProvider(_knowledgeOptions.Value.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             return (await _embeddingModelResolver.ResolveAsync(provider, cancellationToken)).IsConfident;
         }
         catch (InvalidOperationException)

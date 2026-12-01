@@ -84,3 +84,31 @@ describe("deriveChatMessageDisplay agent name", () => {
 		expect(agentNameFor(undefined, false)).toBe("Default Assistant");
 	});
 });
+
+describe("deriveChatMessageDisplay model label", () => {
+	function modelLabelFor(model: string): string | undefined {
+		return deriveChatMessageDisplay({
+			message: {
+				id: "m1",
+				conversationId: "c1",
+				role: "assistant",
+				content: "hello",
+				status: "completed",
+				createdAt: "2026-09-24T10:00:00Z",
+				sortOrder: 0,
+				model,
+			},
+			isStreaming: false,
+			showFeedbackControls: false,
+			isWorkSessionConversation: false,
+			t: i18next.t,
+		}).modelLabel;
+	}
+
+	// The turn stores the routing id it ran on; the reader sees the model's name, not the runtime scheme that routed it.
+	it("names a node-run model without its runtime scheme and any other model verbatim", () => {
+		expect(modelLabelFor("rt:llamacpp/unsloth/Qwen3.5-9B-GGUF:Q4_K_M")).toBe("Model: unsloth/Qwen3.5-9B-GGUF:Q4_K_M");
+		expect(modelLabelFor("rt:vllm/qwen3.5-9b-nvfp4")).toBe("Model: qwen3.5-9b-nvfp4");
+		expect(modelLabelFor("gpt-5.6-sol")).toBe("Model: gpt-5.6-sol");
+	});
+});

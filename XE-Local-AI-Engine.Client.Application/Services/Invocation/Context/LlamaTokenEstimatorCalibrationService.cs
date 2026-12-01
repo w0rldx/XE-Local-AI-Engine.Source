@@ -224,10 +224,11 @@ internal sealed class LlamaTokenEstimatorCalibrationService : BackgroundService,
             }
         }
 
-        // The probe is a real request against the model's process, dispatched long after the chat that scheduled it. Unleased, profiling's pre-spawn claim wins
-        // and this POST lands on whatever now answers that port. A refused lease skips the round: calibration is opportunistic and the next request reschedules it.
+        // Dispatched long after the scheduling chat, so the scheduled port may be another model's: probe the granted endpoint. No lease skips the round
+        // (the next request reschedules it), except for a configured external attachment, which has no process to lease.
         var acquisition = _supervisor.TryAcquireInferenceLease(work.ModelName, ModelRole.Chat, HousekeepingIntent);
-        if (acquisition.ProcessEvicting || acquisition.ProcessProfiling)
+        if (acquisition.Lease is null
+            && (acquisition.ProcessEvicting || acquisition.ProcessProfiling || !_supervisor.IsExternallyAttached(work.ModelName, ModelRole.Chat)))
         {
             lock (_sync)
             {
@@ -247,7 +248,7 @@ internal sealed class LlamaTokenEstimatorCalibrationService : BackgroundService,
         CalibrationResult result;
         using (acquisition.Lease)
         {
-            result = await TryMeasureAsync(work.BaseAddress, cancellationToken);
+            result = await TryMeasureAsync(acquisition.Endpoint?.BaseAddress ?? work.BaseAddress, cancellationToken);
         }
 
         lock (_sync)

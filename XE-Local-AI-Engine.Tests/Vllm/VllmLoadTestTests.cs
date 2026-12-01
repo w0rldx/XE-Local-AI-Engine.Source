@@ -39,7 +39,7 @@ public sealed class VllmLoadTestTests
         var row = rig.Vllm.Store.GetStatus().Rows.Single();
         AssertEx.True(row.Verified, "A pass records the verification under the current key.");
         AssertEx.False(row.BudgetSupported);
-        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.Current.Single().WireId);
+        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.ListOffered().Single().WireId);
         AssertEx.Equal(1, rig.Gateway.RecordedRequests.Count);
         using var body = JsonDocument.Parse(rig.Gateway.RecordedRequests[0].Body!);
         AssertEx.Equal(0, body.RootElement.GetProperty("temperature").GetInt32());
@@ -109,7 +109,7 @@ public sealed class VllmLoadTestTests
         var row = rig.Vllm.Store.GetStatus().Rows.Single();
         AssertEx.False(row.Verified);
         AssertEx.Contains(row.LastFailure, "system prompt");
-        AssertEx.Empty(rig.Vllm.Store.Current);
+        AssertEx.Empty(rig.Vllm.Store.ListOffered());
     }
 
     [Test]
@@ -124,7 +124,7 @@ public sealed class VllmLoadTestTests
         var row = rig.Vllm.Store.GetStatus().Rows.Single();
         AssertEx.False(row.Verified);
         AssertEx.Contains(row.LastFailure, "Tool call");
-        AssertEx.Empty(rig.Vllm.Store.Current);
+        AssertEx.Empty(rig.Vllm.Store.ListOffered());
         using var tool = JsonDocument.Parse(rig.Gateway.RecordedRequests[1].Body!);
         AssertEx.Equal("required", tool.RootElement.GetProperty("tool_choice").GetString());
     }
@@ -150,10 +150,13 @@ public sealed class VllmLoadTestTests
         AssertEx.True(rig.Vllm.Store.GetStatus().Rows.Single().Verified);
     }
 
-    /// <summary>An edit between the run's lookup and its lease is what the run tests: the tool step it enabled runs before the pass.</summary>
-    /// <remarks>The edit lands while the start is held, the last point before the lease; this harness's store has no serving stopper.</remarks>
+    /// <summary>
+    ///     An edit while the run's server starts is not certified by that run, whose server runs the old launch: it fails without a
+    ///     pass, and the next run, on a fresh server, tests the edited setting.
+    /// </summary>
+    /// <remarks>The edit lands while the start is held; this harness's store has no serving stopper, which would refuse it.</remarks>
     [Test]
-    public async Task AnEditBeforeTheLease_IsTheSettingTheRunTests()
+    public async Task AnEditWhileTheServerStarts_FailsTheRun_AndTheNextRunTestsTheEditedSetting()
     {
         await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
         var definition = await SeedCustomAsync(rig);
@@ -181,14 +184,22 @@ public sealed class VllmLoadTestTests
             Capabilities = ["Tools"]
         }, CancellationToken.None);
         start.SetResult();
-        var result = await run;
+        var stale = await run;
 
         AssertEx.Equal(VllmActionOutcome.Completed, edited.Outcome, edited.Message);
+        AssertEx.Equal(VllmActionOutcome.Failed, stale.Outcome);
+        AssertEx.Contains(stale.Message, "changed while the server started");
+        AssertEx.Empty(rig.Gateway.RecordedRequests, "The run probed a launch it would not record.");
+        AssertEx.Empty(rig.Vllm.Store.ListOffered());
+
+        AssertEx.Equal(VllmActionOutcome.Completed, (await rig.Vllm.Coordinator.StopAsync(force: false, CancellationToken.None)).Outcome);
+        var result = await rig.LoadTest.RunAsync(definition.Id, CancellationToken.None);
+
         AssertEx.Equal(VllmActionOutcome.Completed, result.Outcome, result.Message);
         AssertEx.Equal(2, rig.Gateway.RecordedRequests.Count, "The run skipped the tool step the edit enabled.");
         using var tool = JsonDocument.Parse(rig.Gateway.RecordedRequests[1].Body!);
         AssertEx.Equal("required", tool.RootElement.GetProperty("tool_choice").GetString());
-        AssertEx.True(rig.Vllm.Store.Current.Single(model => model.WireId == definition.Id).SupportsTools);
+        AssertEx.True(rig.Vllm.Store.ListOffered().Single(model => model.WireId == definition.Id).SupportsTools);
     }
 
     [Test]
@@ -228,7 +239,7 @@ public sealed class VllmLoadTestTests
         var row = rig.Vllm.Store.GetStatus().Rows.Single();
         AssertEx.True(row.Verified);
         AssertEx.Equal(supported, row.BudgetSupported);
-        AssertEx.Equal(supported, rig.Vllm.Store.Current.Single().ThinkingBudget, "Only a proven bound is offered.");
+        AssertEx.Equal(supported, rig.Vllm.Store.ListOffered().Single().ThinkingBudget, "Only a proven bound is offered.");
         var bodies = rig.Gateway.RecordedRequests.Select(static request => request.Body!).ToArray();
         AssertEx.Equal(4, bodies.Length);
         AssertEx.Contains(bodies[1], "\"enable_thinking\":false");
@@ -262,7 +273,7 @@ public sealed class VllmLoadTestTests
         AssertEx.True(row.Verified);
         AssertEx.False(row.BudgetSupported);
         AssertEx.Null(row.LastFailure);
-        AssertEx.False(rig.Vllm.Store.Current.Single().ThinkingBudget);
+        AssertEx.False(rig.Vllm.Store.ListOffered().Single().ThinkingBudget);
         AssertEx.Equal(4, rig.Gateway.RecordedRequests.Count);
     }
 
@@ -333,7 +344,7 @@ public sealed class VllmLoadTestTests
         AssertEx.True(row.Verified, "The blocked verify revoked the previous pass.");
         AssertEx.Equal(passedAt, row.VerifiedAtUtc);
         AssertEx.Contains(row.LastFailure, "training run");
-        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.Current.Single().WireId);
+        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.ListOffered().Single().WireId);
         AssertEx.Equal(requests, rig.Gateway.RecordedRequests.Count, "A request ran.");
     }
 
@@ -380,7 +391,7 @@ public sealed class VllmLoadTestTests
         rig.Vllm.Runtime.Report = supported;
         _ = await rig.Vllm.Store.RefreshGpuAsync(CancellationToken.None);
 
-        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.Current.Single().WireId);
+        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.ListOffered().Single().WireId);
     }
 
     /// <summary>
@@ -402,7 +413,7 @@ public sealed class VllmLoadTestTests
 
         _ = await rig.Vllm.Store.RefreshGpuAsync(CancellationToken.None);
         var polled = rig.Vllm.Store.GetStatus().Rows.Single();
-        var offeredWhileEmpty = rig.Vllm.Store.Current.Count;
+        var offeredWhileEmpty = rig.Vllm.Store.ListOffered().Count;
         var result = await rig.LoadTest.RunAsync(rig.Entry.Id, CancellationToken.None);
         Directory.Delete(directory);
         Directory.Move(directory + ".away", directory);
@@ -415,7 +426,7 @@ public sealed class VllmLoadTestTests
         var row = rig.Vllm.Store.GetStatus().Rows.Single();
         AssertEx.True(row.Verified, "The refused verify revoked the previous pass.");
         AssertEx.Equal(passedAt, row.VerifiedAtUtc);
-        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.Current.Single().WireId, "The restored files were not offered again.");
+        AssertEx.Equal(rig.Entry.Id, rig.Vllm.Store.ListOffered().Single().WireId, "The restored files were not offered again.");
     }
 
     [Test]
@@ -432,7 +443,8 @@ public sealed class VllmLoadTestTests
         AssertEx.Equal(rig.Entry.Id, rig.LoadTest.Verifying.Single());
         rig.Vllm.Supervisor.StartGate.SetResult();
         await AssertEx.EventuallyAsync(() => rig.LoadTest.Verifying.Count == 0, TestBudgets.Contended, "The detached run never ended.");
-        AssertEx.True(rig.Vllm.Store.GetStatus().Rows.Single().Verified);
+        var row = rig.Vllm.Store.GetStatus().Rows.Single();
+        AssertEx.True(row.Verified, row.LastFailure);
     }
 
     /// <summary>A detached run whose model was deleted after its admission ends at its first lookup, with nothing started or thrown.</summary>
@@ -489,7 +501,7 @@ public sealed class VllmLoadTestTests
         AssertEx.True(row.Verified);
         AssertEx.False(row.BudgetSupported);
         AssertEx.Null(row.LastFailure);
-        AssertEx.False(rig.Vllm.Store.Current.Single().ThinkingBudget);
+        AssertEx.False(rig.Vllm.Store.ListOffered().Single().ThinkingBudget);
         AssertEx.Equal(4, rig.Gateway.RecordedRequests.Count);
     }
 
@@ -567,7 +579,7 @@ public sealed class VllmLoadTestTests
             {
                 Capabilities = capabilities
             };
-            var vllm = await VllmCoordinatorHarness.CreateAsync(catalog: [entry], socketPath: socket);
+            var vllm = await VllmCoordinatorHarness.CreateAsync(catalog: [entry], socketPath: socket, verified: false);
             return new Rig(socketRoot, gateway, vllm, entry);
         }
 

@@ -260,7 +260,8 @@ public sealed class NodeSettingsEndpointTests
         request.Content = NodeSettingsRequestContent.Create(new SaveNodeSettingsRequest
             {
                 KeepModelWarmEnabled = true,
-                KeepModelWarmModelName = "model-a",
+                // A changed model field must be a well-formed id: a bare name is stale and refused before the cap rule runs.
+                KeepModelWarmModelName = "rt:llamacpp/model-a",
                 KeepModelWarmIntervalSeconds = 300
             },
             nameof(SaveNodeSettingsRequest.LlamaMaxLoadedProcesses));
@@ -478,7 +479,7 @@ public sealed class NodeSettingsEndpointTests
             LlamaMaxLoadedProcesses = 5,
             LlamaIdleTimeToLiveSeconds = 1200,
             KeepModelWarmEnabled = true,
-            KeepModelWarmModelName = "repo/model:Q4_K_M",
+            KeepModelWarmModelName = "rt:llamacpp/repo/model:Q4_K_M",
             KeepModelWarmIntervalSeconds = 300,
             MaxResponseSizeMb = 25,
             RecommendedLlamaCppTag = "b9700",
@@ -499,7 +500,7 @@ public sealed class NodeSettingsEndpointTests
         AssertEx.Equal(expected: 5, settings.LlamaMaxLoadedProcesses);
         AssertEx.Equal(expected: 1200, settings.LlamaIdleTimeToLiveSeconds);
         AssertEx.Equal(expected: true, settings.KeepModelWarmEnabled);
-        AssertEx.Equal("repo/model:Q4_K_M", settings.KeepModelWarmModelName);
+        AssertEx.Equal("rt:llamacpp/repo/model:Q4_K_M", settings.KeepModelWarmModelName);
         AssertEx.Equal(expected: 300, settings.KeepModelWarmIntervalSeconds);
         AssertEx.Equal(expected: 25, settings.MaxResponseSizeMb);
         AssertEx.Equal("b9700", settings.RecommendedLlamaCppTag);
@@ -765,9 +766,9 @@ public sealed class NodeSettingsEndpointTests
         AssertEx.Equal(onAgenticAllowlist, patchHasField);
     }
 
-    /// <summary>Shape only: a model that is not installed yet is accepted, in both the <c>repo:quant</c> and the <c>ext:</c> form.</summary>
+    /// <summary>Shape only: a model that is not installed yet is accepted, in both the routing-id and the <c>ext:</c> form.</summary>
     [Test]
-    [Arguments("q4_k_m", "unsloth/granite-4.1-3b-GGUF:Q4_K_M")]
+    [Arguments("q4_k_m", "rt:llamacpp/unsloth/granite-4.1-3b-GGUF:Q4_K_M")]
     [Arguments("ud-q4_k_xl", "ext:r8cloud/bartowski/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M")]
     public async Task SaveNodeSettings_WithAKnownQuantInOddCasingAndAWellFormedDefaultModel_IsAccepted(string quant, string modelName)
     {

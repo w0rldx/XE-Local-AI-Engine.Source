@@ -5,8 +5,12 @@ using XE_Local_AI_Engine.Client.Endpoints.LocalModels.V1.Mappers;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -28,7 +32,7 @@ public sealed class LocalDefaultChatModelResolverTests
     {
         var resolver = CreateResolver();
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "qwen3.5:0.8b");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("qwen3.5:0.8b"));
 
         AssertEx.Null(resolved);
     }
@@ -41,22 +45,58 @@ public sealed class LocalDefaultChatModelResolverTests
         var resolver = CreateResolver(Gguf("alpha:Q4_K_M", DateTimeOffset.UnixEpoch),
             Gguf("BravO:Q8_0", DateTimeOffset.UnixEpoch.AddDays(5)));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "bravo:Q8_0");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("bravo:Q8_0"));
 
-        AssertEx.Equal("BravO:Q8_0", resolved);
+        AssertEx.Equal(Rt("BravO:Q8_0"), resolved);
     }
 
     [Test]
     public async Task ResolveAsync_WhenPersistedDefaultNotInstalled_FallsBackToMostRecentlyModified()
     {
-        // A stale persisted default (not an installed GGUF — e.g. a removed model) is ignored; the fallback is the
+        // A well-formed llama default that is no longer installed (a removed model) is ignored; the fallback is the
         // most-recently-modified installed GGUF chat model.
         var resolver = CreateResolver(Gguf("older:Q4_K_M", DateTimeOffset.UnixEpoch.AddDays(1)),
             Gguf("newer:Q4_K_M", DateTimeOffset.UnixEpoch.AddDays(9)));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "qwen3.5:0.8b");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("qwen3.5:0.8b"));
 
-        AssertEx.Equal("newer:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("newer:Q4_K_M"), resolved);
+    }
+
+    [Test]
+    [Arguments("rt:vllm/org/model")]
+    [Arguments("ext:lab/served-model")]
+    public async Task ResolveAsync_WhenThePersistedDefaultIsAValidNonLlamaId_KeepsTheGgufFallback(string persistedDefault)
+    {
+        var resolver = CreateResolver(Gguf("only:Q4_K_M", DateTimeOffset.UnixEpoch));
+
+        var resolved = await resolver.ResolveAsync(persistedDefault);
+
+        AssertEx.Equal(Rt("only:Q4_K_M"), resolved);
+    }
+
+    [Test]
+    public async Task ResolveAsync_WhenThePersistedDefaultIsABareInstalledName_ThrowsStaleWithTheSuggestionInsteadOfFallingBack()
+    {
+        // D5: a bare stored default is stale; it is refused with the shared text, never replaced by a resident or recent GGUF.
+        var resolver = CreateResolver([], [Gguf("qwen:Q4_K_M", DateTimeOffset.UnixEpoch), Gguf("other:Q4_K_M", DateTimeOffset.UnixEpoch.AddDays(9))],
+            Resident("other:Q4_K_M", ModelRole.Chat, minutesAgo: 1));
+
+        var exception = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() => resolver.ResolveAsync(persistedDefault: "qwen:Q4_K_M"));
+
+        AssertEx.Equal("the node default", exception.Surface);
+        AssertEx.Equal("qwen:Q4_K_M", exception.Value);
+        AssertEx.Equal(Rt("qwen:Q4_K_M"), exception.Suggestion);
+    }
+
+    [Test]
+    public async Task ResolveAsync_WhenThePersistedDefaultIsStaleAndNotInstalled_ThrowsWithoutASuggestion()
+    {
+        var resolver = CreateResolver(Gguf("other:Q4_K_M", DateTimeOffset.UnixEpoch));
+
+        var exception = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() => resolver.ResolveAsync(persistedDefault: "RT:llamacpp"));
+
+        AssertEx.Null(exception.Suggestion);
     }
 
     [Test]
@@ -68,7 +108,7 @@ public sealed class LocalDefaultChatModelResolverTests
 
         var resolved = await resolver.ResolveAsync(persistedDefault: null);
 
-        AssertEx.Equal("alpha:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("alpha:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -82,7 +122,7 @@ public sealed class LocalDefaultChatModelResolverTests
 
         var resolved = await resolver.ResolveAsync(persistedDefault: null);
 
-        AssertEx.Equal("phi-4:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("phi-4:Q4_K_M"), resolved);
     }
 
     /// <summary>
@@ -107,7 +147,7 @@ public sealed class LocalDefaultChatModelResolverTests
             }).Single();
 
         AssertEx.Equal(isChat, string.Equals(listed.Kind, nameof(ModelKind.Chat), StringComparison.Ordinal));
-        AssertEx.Equal(isChat, string.Equals(resolved, modelName, StringComparison.Ordinal));
+        AssertEx.Equal(isChat, string.Equals(resolved, Rt(modelName), StringComparison.Ordinal));
     }
 
     [Test]
@@ -139,7 +179,7 @@ public sealed class LocalDefaultChatModelResolverTests
 
         var resolved = await resolver.ResolveAsync(persistedDefault: null);
 
-        AssertEx.Equal("corrected:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("corrected:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -155,7 +195,7 @@ public sealed class LocalDefaultChatModelResolverTests
 
         var resolved = await resolver.ResolveAsync(persistedDefault: null);
 
-        AssertEx.Equal("qwen2.5:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("qwen2.5:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -183,7 +223,7 @@ public sealed class LocalDefaultChatModelResolverTests
 
         var resolved = await resolver.ResolveAsync(persistedDefault: null);
 
-        AssertEx.Equal("qwen2.5:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("qwen2.5:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -210,7 +250,7 @@ public sealed class LocalDefaultChatModelResolverTests
 
         var resolved = await resolver.ResolveAsync(persistedDefault: null);
 
-        AssertEx.Equal("nomic-embed-chat:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("nomic-embed-chat:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -225,9 +265,9 @@ public sealed class LocalDefaultChatModelResolverTests
         ];
         var resolver = CreateResolver([], installed, Resident("UNSLOTH/big-GGUF:UD-Q2_K_XL", ModelRole.Chat, minutesAgo: 1));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "bartowski/Small-GGUF:Q4_K_M");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("bartowski/Small-GGUF:Q4_K_M"));
 
-        AssertEx.Equal("unsloth/Big-GGUF:UD-Q2_K_XL", resolved);
+        AssertEx.Equal(Rt("unsloth/Big-GGUF:UD-Q2_K_XL"), resolved);
     }
 
     [Test]
@@ -241,9 +281,9 @@ public sealed class LocalDefaultChatModelResolverTests
         ];
         var resolver = CreateResolver([], installed, Resident("other:Q4_K_M", ModelRole.Embedding, minutesAgo: 1));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "default:Q4_K_M");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("default:Q4_K_M"));
 
-        AssertEx.Equal("default:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("default:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -252,9 +292,9 @@ public sealed class LocalDefaultChatModelResolverTests
         var resolver = CreateResolver([], [Gguf("default:Q4_K_M", DateTimeOffset.UnixEpoch)],
             Resident("deleted:Q4_K_M", ModelRole.Chat, minutesAgo: 1));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "default:Q4_K_M");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("default:Q4_K_M"));
 
-        AssertEx.Equal("default:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("default:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -269,9 +309,9 @@ public sealed class LocalDefaultChatModelResolverTests
         ];
         var resolver = CreateResolver(classifications, installed, Resident("overridden:Q4_K_M", ModelRole.Chat, minutesAgo: 1));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "default:Q4_K_M");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("default:Q4_K_M"));
 
-        AssertEx.Equal("default:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("default:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -286,9 +326,9 @@ public sealed class LocalDefaultChatModelResolverTests
             Resident("default:Q4_K_M", ModelRole.Chat, minutesAgo: 30),
             Resident("recent:Q4_K_M", ModelRole.Chat, minutesAgo: 1));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "default:Q4_K_M");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("default:Q4_K_M"));
 
-        AssertEx.Equal("default:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("default:Q4_K_M"), resolved);
     }
 
     [Test]
@@ -304,9 +344,9 @@ public sealed class LocalDefaultChatModelResolverTests
             Resident("alpha:Q4_K_M", ModelRole.Chat, minutesAgo: 30),
             Resident("zeta:Q4_K_M", ModelRole.Chat, minutesAgo: 1));
 
-        var resolved = await resolver.ResolveAsync(persistedDefault: "default:Q4_K_M");
+        var resolved = await resolver.ResolveAsync(persistedDefault: Rt("default:Q4_K_M"));
 
-        AssertEx.Equal("zeta:Q4_K_M", resolved);
+        AssertEx.Equal(Rt("zeta:Q4_K_M"), resolved);
     }
 
     private static LocalDefaultChatModelResolver CreateResolver(params LocalModelDescriptor[] installed)
@@ -329,7 +369,27 @@ public sealed class LocalDefaultChatModelResolverTests
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.ListRunningProcesses().Returns(resident);
 
-        return new LocalDefaultChatModelResolver(ggufStore, classificationStore, supervisor);
+        // The engine lists the same GGUFs by routing id: the stale suggestion is read from that listing.
+        var engine = Substitute.For<ILocalModelProvider>();
+        engine.ListModelsAsync(Arg.Any<CancellationToken>())
+              .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
+              [
+                  .. installed.Select(static model => model with
+                  {
+                      ModelName = Rt(model.ModelName),
+                      RuntimeId = RuntimeIds.LlamaCpp,
+                      ArtifactKey = model.ModelName
+                  })
+              ]));
+        var providers = Substitute.For<ILocalModelProviderResolver>();
+        providers.DefaultProvider.Returns(engine);
+
+        return new LocalDefaultChatModelResolver(ggufStore, classificationStore, supervisor, new FakeModelTrustResolver(), providers);
+    }
+
+    private static string Rt(string artifactKey)
+    {
+        return RuntimeModelId.Format(RuntimeIds.LlamaCpp, artifactKey);
     }
 
     private static LlamaServerRunningProcess Resident(string modelName, ModelRole role, int minutesAgo)

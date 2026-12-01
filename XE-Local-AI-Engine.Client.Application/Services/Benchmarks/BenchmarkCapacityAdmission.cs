@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.Benchmarks;
 
 using XE_Local_AI_Engine.Client.Common;
 using XE_Local_AI_Engine.Client.Services.Capacity;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 
 /// <summary>How long a benchmark phase waits for local capacity before it gives up.</summary>
@@ -102,6 +103,11 @@ internal static class BenchmarkCapacityAdmission
         ArgumentNullException.ThrowIfNull(budget);
         ArgumentNullException.ThrowIfNull(logger);
 
+        // A benchmark names its GGUF by registry key; capacity takes the routing id, so a cloud deployment of that name never exempts the run.
+        var routed = request with
+        {
+            ModelName = RuntimeModelId.Format(RuntimeIds.LlamaCpp, request.ModelName)
+        };
         var attempt = 0;
         while (true)
         {
@@ -113,7 +119,7 @@ internal static class BenchmarkCapacityAdmission
                 await Task.Delay(budget.Interval, ct);
             }
 
-            var decision = await capacity.DecideAsync(request, ct);
+            var decision = await capacity.DecideAsync(routed, ct);
             logger.LogInformation("Benchmark capacity admission: run {RunId} phase {Phase} model {ModelName}, requested context {RequestedContextTokens}, "
                                   + "frozen runtime context {FrozenContextTokens}, KV cache {KvCacheType}, attempt {Attempt} of {TotalAttempts} -> {Verdict} ({Reason}).",
                 context.RunId,

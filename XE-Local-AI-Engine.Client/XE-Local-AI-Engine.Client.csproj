@@ -35,6 +35,9 @@
     <!-- So do the managed vLLM model records (VllmModelStore). -->
     <Content Remove="vllm-models.json"/>
     <None Remove="vllm-models.json"/>
+    <!-- So do the llama.cpp verification records (LlamaVerificationStore). -->
+    <Content Remove="llama-verifications.json"/>
+    <None Remove="llama-verifications.json"/>
     <!-- Repository scaffolding keeps wwwroot tracked but is not part of the executable web payload. -->
     <Content Update="wwwroot/.gitignore" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never"/>
   </ItemGroup>

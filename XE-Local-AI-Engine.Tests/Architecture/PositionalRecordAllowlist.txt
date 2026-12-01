@@ -256,9 +256,6 @@ XE-Local-AI-Engine.Client.Application/Services/GraphWorkflows/GraphWorkflowGraph
 XE-Local-AI-Engine.Client.Application/Services/GraphWorkflows/GraphWorkflowGraphModels.cs|GraphWorkflowToolConfig
 XE-Local-AI-Engine.Client.Application/Services/Mcp/Server/McpAdminToolResponses.cs|McpWorkflowRunDetail
 XE-Local-AI-Engine.Client.Application/Services/Mcp/Server/McpAdminToolResponses.cs|McpWorkflowRunSummary
-XE-Local-AI-Engine.Client.Application/Services/Models/ICoordinatedModelProviderMapStore.cs|CompatibleExisting
-XE-Local-AI-Engine.Client.Application/Services/Models/ICoordinatedModelProviderMapStore.cs|Conflict
-XE-Local-AI-Engine.Client.Application/Services/Models/ICoordinatedModelProviderMapStore.cs|Created
 XE-Local-AI-Engine.Client.Application/Services/Models/ICoordinatedModelProviderMapStore.cs|Mutated
 XE-Local-AI-Engine.Client.Application/Services/Models/ICoordinatedModelProviderMapStore.cs|Removed
 XE-Local-AI-Engine.Client.Application/Services/Models/ICoordinatedModelProviderMapStore.cs|Superseded

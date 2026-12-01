@@ -2,7 +2,10 @@ namespace XE_Local_AI_Engine.Client.Services.Mcp.Runs;
 
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 
 /// <summary>
 ///     Seeds the root spawn budget missing from a detached worker before invoking the execution boundary.
@@ -16,10 +19,18 @@ internal sealed class McpAgentRunExecutor : IMcpAgentRunExecutor
 {
     private readonly IMcpAgentExecutionService _executionService;
     private readonly INodeRuntimeSettings _runtimeSettings;
+    private readonly IModelTrustResolver _trust;
+    private readonly ILocalModelProviderResolver _providers;
 
     public McpAgentRunExecutor(IMcpAgentExecutionService executionService,
-        INodeRuntimeSettings runtimeSettings)
+        INodeRuntimeSettings runtimeSettings,
+        IModelTrustResolver trust,
+        ILocalModelProviderResolver providers)
     {
+        ArgumentNullException.ThrowIfNull(providers);
+        _providers = providers;
+        ArgumentNullException.ThrowIfNull(trust);
+        _trust = trust;
         ArgumentNullException.ThrowIfNull(executionService);
         _executionService = executionService;
         ArgumentNullException.ThrowIfNull(runtimeSettings);
@@ -36,6 +47,13 @@ internal sealed class McpAgentRunExecutor : IMcpAgentRunExecutor
         {
             return SpawnOutcome.Failed(McpExecutionFailureCodes.AgentConfigChanged,
                 "Cannot run: the accepted execution payload is unavailable or invalid.");
+        }
+
+        // The accepted ids are checked, not the agent's current model: a request rebuilt from the agent would hide a stale accepted id.
+        if (new[] { run.ModelId, run.ModelOverrideId }.FirstOrDefault(id => StaleModelReference.IsStale(id, _trust)) is { } stale)
+        {
+            return SpawnOutcome.Failed(McpExecutionFailureCodes.ModelNotAvailable,
+                await StaleModelReference.DescribeAsync("this queued MCP run", stale, _providers.DefaultProvider, cancellationToken));
         }
 
         var bindingRequest = run.AgentDefinitionId is { } agentDefinitionId

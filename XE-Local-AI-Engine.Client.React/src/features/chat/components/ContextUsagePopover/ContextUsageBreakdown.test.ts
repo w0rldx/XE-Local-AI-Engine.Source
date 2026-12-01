@@ -116,5 +116,9 @@ describe("context usage breakdown", () => {
 		expect(isSnapshotForModel(served("qwen3-4b"), "llama-3-8b")).toBe(false);
 		expect(isSnapshotForModel(served("qwen3:4b"), "llama:4b")).toBe(false);
 		expect(isSnapshotForModel(served("27b"), "ext:workstation/qwen3-27b")).toBe(false);
+		// A node-run model matches under its routing id or its artifact key, never another runtime's model of that key.
+		expect(isSnapshotForModel(served("my-model:Q4_K_M"), "rt:llamacpp/my-model:Q4_K_M")).toBe(true);
+		expect(isSnapshotForModel(served("rt:llamacpp/org/Model-GGUF:Q4_K_M"), "org/Model-GGUF:Q4_K_M")).toBe(true);
+		expect(isSnapshotForModel(served("rt:vllm/qwen3-4b"), "rt:llamacpp/qwen3-4b:Q4_K_M")).toBe(false);
 	});
 });

@@ -1,12 +1,15 @@
 namespace XE_Local_AI_Engine.Tests.Knowledge;
 
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -22,7 +25,8 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class EmbeddingModelResolverTests
 {
-    private const string ConfiguredName = "nomic-embed-text";
+    private const string ConfiguredKey = "nomic-embed-text";
+    private const string ConfiguredName = "rt:llamacpp/" + ConfiguredKey;
 
     [Test]
     public async Task ResolveAsync_WhenExactConfiguredNameInstalled_ReturnsConfiguredName()
@@ -32,7 +36,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, resolution.Name);
+        AssertEx.Equal(ConfiguredKey, resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident, "An exact configured-name match is a confident resolution.");
         AssertEx.True(resolution.InventoryRead);
         AssertEx.True(resolution.RevisionFingerprint.StartsWith("inventory-v1:", StringComparison.Ordinal));
@@ -47,7 +51,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal("nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M", resolution.Name);
+        AssertEx.Equal("nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M", resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident, "A matched embedding GGUF fallback is still a confident resolution.");
     }
 
@@ -61,7 +65,7 @@ public sealed class EmbeddingModelResolverTests
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
         // Deterministic ordinal-ignore-case order: "bge-small:Q4" sorts before "mxbai-embed-large:Q8_0".
-        AssertEx.Equal("bge-small:Q4", resolution.Name);
+        AssertEx.Equal("bge-small:Q4", resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident);
     }
 
@@ -74,7 +78,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal("ggml-org/embeddinggemma-2-GGUF:Q8_0", resolution.Name);
+        AssertEx.Equal("ggml-org/embeddinggemma-2-GGUF:Q8_0", resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident);
     }
 
@@ -87,7 +91,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal("CompendiumLabs/bge-m3-gguf:F16", resolution.Name);
+        AssertEx.Equal("CompendiumLabs/bge-m3-gguf:F16", resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident);
     }
 
@@ -99,7 +103,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, resolution.Name);
+        AssertEx.Equal(ConfiguredKey, resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident);
     }
 
@@ -113,7 +117,7 @@ public sealed class EmbeddingModelResolverTests
         var first = await resolver.ResolveAsync(original, CancellationToken.None);
         var second = await resolver.ResolveAsync(replacement, CancellationToken.None);
 
-        AssertEx.Equal(first.Name, second.Name, "The installed model name intentionally remains stable.");
+        AssertEx.Equal(first.ArtifactKey, second.ArtifactKey, "The installed model name intentionally remains stable.");
         AssertEx.NotEqual(first.RevisionFingerprint, second.RevisionFingerprint,
             "A same-name replacement must invalidate vector, staleness, and cache identities.");
     }
@@ -146,7 +150,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, resolution.Name);
+        AssertEx.Equal(ConfiguredKey, resolution.ArtifactKey);
         AssertEx.False(resolution.IsConfident, "Nothing installed matched, so this is a bare fallback, not a real resolution.");
         AssertEx.False(resolution.PinnedModelMissing, "Nothing is pinned, so nothing pinned can be missing.");
         AssertEx.True(resolution.InventoryRead, "The inventory answered, so the missing embedder is proven, not assumed.");
@@ -159,11 +163,11 @@ public sealed class EmbeddingModelResolverTests
         var provider = ProviderWithModels(Descriptor(RecommendedEmbeddingModel.CanonicalModelName),
             Descriptor("nomic-embed-text"),
             Descriptor("nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0"));
-        var resolver = CreateResolver(pin: "nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0");
+        var resolver = CreateResolver(pin: "rt:llamacpp/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0");
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal("nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", resolution.Name);
+        AssertEx.Equal("nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", resolution.ArtifactKey);
         AssertEx.True(resolution.IsConfident);
         AssertEx.False(resolution.PinnedModelMissing);
     }
@@ -173,11 +177,11 @@ public sealed class EmbeddingModelResolverTests
     {
         // The silent switch this pin exists to stop: another embedder installed, the pinned one gone.
         var provider = ProviderWithModels(Descriptor(RecommendedEmbeddingModel.CanonicalModelName), Descriptor("nomic-embed-text"));
-        var resolver = CreateResolver(pin: "nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0");
+        var resolver = CreateResolver(pin: "rt:llamacpp/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0");
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal("nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", resolution.Name);
+        AssertEx.Equal("nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", resolution.ArtifactKey);
         AssertEx.False(resolution.IsConfident, "A missing pin is never a vector identity.");
         AssertEx.True(resolution.PinnedModelMissing);
         AssertEx.True(resolution.InventoryRead);
@@ -191,7 +195,7 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, resolution.Name);
+        AssertEx.Equal(ConfiguredKey, resolution.ArtifactKey);
         AssertEx.False(resolution.IsConfident);
     }
 
@@ -205,9 +209,29 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, resolution.Name);
+        AssertEx.Equal(ConfiguredKey, resolution.ArtifactKey);
         AssertEx.False(resolution.IsConfident, "A transport failure is a degrade, not a real resolution.");
         AssertEx.False(resolution.InventoryRead, "A failed inventory read proves nothing about what is installed.");
+    }
+
+    // The engine drops a runtime whose listing failed, so through it alone a pinned embedder would read as removed instead of unknown.
+    [Test]
+    public async Task ResolveAsync_WhenTheEnginesLlamaListingFails_IsAnUnreadInventory_NotAMissingPin()
+    {
+        var registry = new InferenceRuntimeRegistry([new FakeInferenceRuntime(RuntimeIds.LlamaCpp) { ListingFailure = new IOException("registry unreadable") }]);
+        var engine = new EngineRuntimeModelProvider(registry, TimeProvider.System, NullLogger<EngineRuntimeModelProvider>.Instance);
+        var resolver = new EmbeddingModelResolver(Options.Create(new KnowledgeBaseOptions()),
+            new FakeNodeSettingsStore(new StoredNodeSettings
+            {
+                KnowledgeEmbeddingModelName = ConfiguredName
+            }),
+            registry);
+
+        var resolution = await resolver.ResolveAsync(engine, CancellationToken.None);
+
+        AssertEx.False(resolution.IsConfident);
+        AssertEx.False(resolution.InventoryRead, "A failed llama.cpp listing proves nothing about what is installed.");
+        AssertEx.False(resolution.PinnedModelMissing, "An unread inventory must not report the pinned embedder as removed.");
     }
 
     [Test]
@@ -238,9 +262,52 @@ public sealed class EmbeddingModelResolverTests
 
         var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, resolution.Name);
+        AssertEx.Equal(ConfiguredKey, resolution.ArtifactKey);
         AssertEx.False(resolution.IsConfident, "A request timeout is a degrade, not a real resolution.");
         AssertEx.False(resolution.InventoryRead);
+    }
+
+    [Test]
+    public async Task ResolveAsync_WhenThePinIsABareName_IsStaleNotConfidentAndListsNothing()
+    {
+        // A pin from before routing ids: flagged stale, never matched against the inventory, never a vector identity.
+        var provider = ProviderWithModels(Descriptor("nomic-embed-text"));
+        var resolver = CreateResolver(pin: "nomic-embed-text");
+
+        var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
+
+        AssertEx.True(resolution.PinnedModelStale);
+        AssertEx.False(resolution.IsConfident);
+        AssertEx.Equal("nomic-embed-text", resolution.RoutingModelId);
+        _ = provider.DidNotReceive().ListModelsAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ResolveAsync_SkipsModelsWhoseRuntimeServesNoEmbeddings()
+    {
+        // The configured name is listed but its runtime serves no embeddings (a vLLM model): it is not an embedder.
+        var provider = ProviderWithModels(Descriptor("nomic-embed-text", servesEmbeddings: false));
+        var resolver = CreateResolver();
+
+        var resolution = await resolver.ResolveAsync(provider, CancellationToken.None);
+
+        AssertEx.False(resolution.IsConfident);
+        AssertEx.True(resolution.InventoryRead);
+    }
+
+    [Test]
+    public async Task ResolveAsync_RePinningTheConfiguredModel_KeepsTheVectorIdentity()
+    {
+        // Re-selecting the same model as an rt: pin must not change the identity kept vectors are compared with.
+        var provider = ProviderWithModels(Descriptor("nomic-embed-text"));
+
+        var configured = await CreateResolver().ResolveAsync(provider, CancellationToken.None);
+        var pinned = await CreateResolver(pin: ConfiguredName).ResolveAsync(provider, CancellationToken.None);
+
+        AssertEx.True(configured.IsConfident && pinned.IsConfident);
+        AssertEx.Equal(configured.ArtifactKey, pinned.ArtifactKey);
+        AssertEx.Equal(configured.RevisionFingerprint, pinned.RevisionFingerprint);
+        AssertEx.Equal(ConfiguredName, pinned.RoutingModelId);
     }
 
     private static EmbeddingModelResolver CreateResolver(string? pin = null)
@@ -265,12 +332,16 @@ public sealed class EmbeddingModelResolverTests
     private static LocalModelDescriptor Descriptor(string modelName,
         long sizeBytes = 1024,
         DateTimeOffset? modifiedAt = null,
-        string? revisionFingerprint = "sha256:test-fixture")
+        string? revisionFingerprint = "sha256:test-fixture",
+        bool servesEmbeddings = true)
     {
         return new LocalModelDescriptor
         {
-            ModelName = modelName,
-            ProviderName = "llamacpp",
+            ModelName = "rt:llamacpp/" + modelName,
+            ProviderName = "engine",
+            RuntimeId = "llamacpp",
+            ArtifactKey = modelName,
+            ServesEmbeddings = servesEmbeddings,
             IsAvailable = true,
             SizeBytes = sizeBytes,
             ModifiedAt = modifiedAt ?? DateTimeOffset.UnixEpoch,

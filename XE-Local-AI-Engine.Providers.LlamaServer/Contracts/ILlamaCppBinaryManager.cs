@@ -78,6 +78,20 @@ public interface ILlamaCppBinaryManager
     Task<LlamaBinary?> FindInstalledBinaryAsync(GpuVariant variant, CancellationToken ct);
 
     /// <summary>
+    ///     The executable a serve of <paramref name="variant" /> would select now, spelled as the serve returns it: the override's
+    ///     full path, a recorded source build's executable, or the cached prebuilt's server (preferred relative path first).
+    /// </summary>
+    /// <remarks>
+    ///     Where only the release catalog decides, it names what the last ensure served from the same record, and null before one.
+    ///     Cheaper than <see cref="FindInstalledBinaryAsync" />: the record and the acquisition policy read, file probes, no
+    ///     process, no hash, no request, no write. The default is null: a manager that cannot tell is never trusted to.
+    /// </remarks>
+    Task<string?> FindSelectedServerPathAsync(GpuVariant variant, CancellationToken ct)
+    {
+        return Task.FromResult<string?>(null);
+    }
+
+    /// <summary>
     ///     Whether a Windows CUDA build is on disk with incomplete companion libraries, which
     ///     <see cref="FindInstalledBinaryAsync" /> reports as nothing installed. Read-only like that query.
     /// </summary>

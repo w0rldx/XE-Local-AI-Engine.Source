@@ -2,16 +2,21 @@ namespace XE_Local_AI_Engine.Tests.CloudProviders;
 
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Configuration;
+using XE_Local_AI_Engine.Client.Endpoints.LocalModels.V1.Mappers;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.CodexOAuth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Auth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Contracts;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Options;
+using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -74,14 +79,14 @@ public sealed class ActiveCloudChatClientFactoryTests
         harness.NodeSettingsStore.LoadAsync(Arg.Any<CancellationToken>())
                .Returns(new StoredNodeSettings
                {
-                   DefaultModelName = "qwen3:8b"
+                   DefaultModelName = "rt:llamacpp/qwen3:8b"
                });
         harness.CodexFactory.Create(Arg.Any<string?>()).Returns(codexClient);
 
         harness.Factory.TryCreateActiveCloudChatClient(null, out _);
 
         harness.CodexFactory.Received().Create(harness.CodexOptions.DefaultModel);
-        harness.CodexFactory.DidNotReceive().Create("qwen3:8b");
+        harness.CodexFactory.DidNotReceive().Create("rt:llamacpp/qwen3:8b");
     }
 
     [Test]
@@ -700,6 +705,72 @@ public sealed class ActiveCloudChatClientFactoryTests
 
         harness.AzureFactory.Received(1).Create(Arg.Any<StoredAzureFoundryConnection>(), "gpt-4o");
         harness.CodexFactory.Received(1).Create("gpt-5.6-luna");
+    }
+
+    [Test]
+    public async Task RetainedDeployment_NamedLikeARuntimeId_IsNeitherListedDescribedNorSent()
+    {
+        // One retained deployment carries a runtime-reserved name; list, details and send must all refuse to treat it as Azure.
+        var config = new StoredCloudProviderConfig
+        {
+            ProviderName = CloudProviderOptions.ProviderAzureFoundry,
+            AzureFoundry = new StoredAzureFoundryConnection
+            {
+                Endpoint = "https://example.openai.azure.com/",
+                AuthMode = AzureFoundryAuthMode.ApiKey,
+                ApiKey = "test-api-key",
+                Models =
+                [
+                    new StoredAzureFoundryModel
+                    {
+                        DeploymentName = "gpt-4o"
+                    },
+                    new StoredAzureFoundryModel
+                    {
+                        DeploymentName = "rt:llamacpp/x",
+                        ContextLength = 4096
+                    },
+                    new StoredAzureFoundryModel
+                    {
+                        DeploymentName = "ext:xe-vllm/model",
+                        ContextLength = 4096
+                    },
+                    new StoredAzureFoundryModel
+                    {
+                        DeploymentName = "EXT:xe-vllm/other",
+                        ContextLength = 4096
+                    }
+                ]
+            }
+        };
+        var harness = new Harness();
+        harness.CodexTokenStore.LoadAsync(Arg.Any<CancellationToken>()).Returns((CodexTokens?)null);
+        harness.CredentialStore.LoadConfigAsync(Arg.Any<CancellationToken>()).Returns(config);
+        // The retired slug is reserved in any scheme case, so a case-variant default selects nothing either.
+        harness.NodeSettingsStore.LoadAsync(Arg.Any<CancellationToken>()).Returns(new StoredNodeSettings { DefaultModelName = "EXT:xe-vllm/model" });
+        using var factory = harness.Factory;
+        var trust = new ModelTrustResolver(new FakeExternalProviderRegistry(),
+            Substitute.For<IExternalProviderRegistryCache>(),
+            factory,
+            FakeInferenceRuntime.Registry(),
+            NullLogger<ModelTrustResolver>.Instance);
+        var resolver = new CloudModelResolver(harness.CredentialStore, trust, NullLogger<CloudModelResolver>.Instance);
+
+        var listed = LocalModelsMapper.ToAzureFoundryCloudModelResponses(config.AzureFoundry, selectedModelName: null);
+
+        AssertEx.Equal("gpt-4o", string.Join(",", listed.Select(static model => model.ModelName)));
+        foreach (var name in new[] { "rt:llamacpp/x", "RT:llamacpp/x", "ext:xe-vllm/model", "EXT:xe-vllm/model", "EXT:XE-VLLM/MODEL", "EXT:xe-vllm/other" })
+        {
+            AssertEx.Null(await resolver.ResolveContextWindowAsync(name), $"Details must not read a deployment window for '{name}'.");
+            AssertEx.False(await resolver.IsAzureFoundryDeploymentAsync(name), name);
+            AssertEx.False(factory.IsCloudProviderSelected(name), name);
+            AssertEx.NotEqual(ModelTrustLocality.Cloud, trust.Classify(name), $"Trust and send must agree on '{name}': never cloud.");
+        }
+
+        AssertEx.False(factory.IsCloudProviderSelected(null), "A model-less send with the case-variant default selected Azure.");
+        AssertEx.False(factory.TryCreateActiveCloudChatClient(null, out _));
+        harness.AzureFactory.DidNotReceiveWithAnyArgs().Create(default!, default!);
+        AssertEx.True(await resolver.IsAzureFoundryDeploymentAsync("gpt-4o"), "The ordinary deployment still matches.");
     }
 
     private static StoredCloudProviderConfig CreateAzureConfig()

@@ -79,7 +79,7 @@ cat >"${REPO}/scripts/lab/profiles/test.json" <<JSON
 {
   "model": "${MODEL}",
   "modelSource": { "repo": "org/Model-GGUF", "file": "model-Q4_K_M.gguf" },
-  "settings": { "externalAccessProfile": "offline", "defaultModelName": "<model>" },
+  "settings": { "externalAccessProfile": "offline", "defaultModelName": "rt:llamacpp/<model>" },
   "env": { "XE_LLAMACPP_VARIANT": "cuda", "LAB_TEST_PROFILE_ONLY": "from-profile" },
   "modelsDir": ".tmp/lab/models",
   "stop": "model",
@@ -256,7 +256,8 @@ argval() { grep -A1 -x -- "$2" "$1" 2>/dev/null | sed -n 2p; }
 count_lines() { [[ -f "$1" ]] && wc -l <"$1" | tr -d ' ' || echo 0; }
 settings_ok() { ctl settings-ensure.out "changed\texternalAccessProfile\nchanged\tdefaultModelName\nskipped\tfalse\nverified\ttrue\n"; }
 settings_same() { ctl settings-ensure.out "skipped\ttrue\nverified\ttrue\n"; }
-model_same() { ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${MODEL}\nselected\t${MODEL}\nresident\tfalse\n"; }
+# model-ensure reports the node's default as a routing id; eject records name the running row's artifact key.
+model_same() { ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${MODEL}\nselected\trt:llamacpp/${MODEL}\nresident\tfalse\n"; }
 runtime_present() { ctl runtime-ensure.out "present\ttrue\ntag\tb100\nvariant\tcuda\n"; }
 runtime_present
 
@@ -314,7 +315,7 @@ check "rerun: no download" "0" "$(calls download)"
 echo "== 3. model switch =="
 OTHER="org/Other-GGUF:Q8_0"
 ctl settings-ensure.out "changed\tdefaultModelName\nskipped\tfalse\nverified\ttrue\n"
-ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${MODEL}\nselected\t${OTHER}\nejected\t${MODEL}\nresident\ttrue\n"
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${MODEL}\nselected\trt:llamacpp/${OTHER}\nejected\t${MODEL}\nresident\ttrue\n"
 run_lab -- --until model --model "${OTHER}"
 check "switch exits 0" "0" "${STATUS}"
 check "switch: model ran" "ran" "$(mf phases.model.status)"
@@ -323,24 +324,29 @@ check_contains "switch: reason names the selection" "selected" "$(mf phases.mode
 check "switch: manifest model" "${OTHER}" "$(mf model)"
 check "switch: modelResident" "true" "$(mf modelResident)"
 check "switch: settingsApplied" '["defaultModelName"]' "$(mf settingsApplied)"
-check "switch: desired settings carry the new model" "${OTHER}" \
+check "switch: desired settings carry the new model's routing id" "rt:llamacpp/${OTHER}" \
   "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["defaultModelName"])' "${LAB}/desired-settings.json")"
-ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${OTHER}\nselected\t${OTHER}\nresident\tfalse\n"
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${OTHER}\nselected\trt:llamacpp/${OTHER}\nresident\tfalse\n"
 run_lab -- --until model --model "${OTHER}"
 check "already selected, nothing ejected => model skipped" "skipped" "$(mf phases.model.status)"
-ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${OTHER}\nselected\t${OTHER}\nejected\tstray\nresident\tfalse\n"
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${OTHER}\nselected\trt:llamacpp/${OTHER}\nejected\tstray\nresident\tfalse\n"
 run_lab -- --until model --model "${OTHER}"
 check "selected but something ejected => model ran" "ran" "$(mf phases.model.status)"
-ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${OTHER}\nselected\tsomething-else\nresident\tfalse\n"
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${OTHER}\nselected\tsomething-else\nresident\tfalse\n"
 run_lab -- --until model --model "${OTHER}"
 check "select answering another model => exit 1" "1" "${STATUS}"
+# The node never answers a bare GGUF name as its default any more: one is not the model's routing id.
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${OTHER}\nselected\t${OTHER}\nresident\tfalse\n"
+run_lab -- --until model --model "${OTHER}"
+check "select answering the bare artifact key => exit 1" "1" "${STATUS}"
+check_contains "the refusal names the expected routing id" "not rt:llamacpp/${OTHER}" "${ERR}"
 
-ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${MODEL}\nselected\t${OTHER}\nejectFailed\t${MODEL}|timed_out_still_busy\nresident\tfalse\n"
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${MODEL}\nselected\trt:llamacpp/${OTHER}\nejectFailed\t${MODEL}|timed_out_still_busy\nresident\tfalse\n"
 run_lab -- --until model --model "${OTHER}"
 check "eject that failed => exit 1" "1" "${STATUS}"
 check_contains "eject failure names the model" "could not eject ${MODEL}" "${ERR}"
 
-ctl model-ensure.out "installed\ttrue\npreviouslySelected\t${OTHER}\nselected\t${OTHER}\ngone\t${MODEL}\nresident\tfalse\n"
+ctl model-ensure.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${OTHER}\nselected\trt:llamacpp/${OTHER}\ngone\t${MODEL}\nresident\tfalse\n"
 run_lab -- --until model --model "${OTHER}"
 check "an eject that found the model already gone exits 0" "0" "${STATUS}"
 check "an already-gone model leaves the model phase skipped" "skipped" "$(mf phases.model.status)"
@@ -438,7 +444,7 @@ run_lab --
 check_contains "a node with no GGUF at all gets the symlink hint" "a models dir of symlinks is rejected" "${ERR}"
 ctl model-ensure.out "installed\tfalse\n"
 ctl download.out "model\t${MODEL}\ntoken\ttok-renewed-opaque\ntokenRenewals\t1\ndownloaded\ttrue\nphase\tCompleted\n"
-ctl model-ensure.2.out "installed\ttrue\npreviouslySelected\t${MODEL}\nselected\t${MODEL}\nresident\tfalse\n"
+ctl model-ensure.2.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${MODEL}\nselected\trt:llamacpp/${MODEL}\nresident\tfalse\n"
 run_lab -- --download
 check "--download exits 0" "0" "${STATUS}"
 check "--download: model ran" "ran" "$(mf phases.model.status)"
@@ -466,7 +472,7 @@ cat >"${REPO}/scripts/model-matrix/models.json" <<JSON
 { "models": [ { "modelName": "${LISTED}", "repo": "org/Listed-GGUF", "file": "listed-Q8_0.gguf" } ] }
 JSON
 ctl download.out "model\t${LISTED}\ndownloaded\ttrue\nphase\tCompleted\n"
-ctl model-ensure.2.out "installed\ttrue\npreviouslySelected\t${MODEL}\nselected\t${LISTED}\nresident\tfalse\n"
+ctl model-ensure.2.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${MODEL}\nselected\trt:llamacpp/${LISTED}\nresident\tfalse\n"
 run_lab -- --download --model "${LISTED}"
 check "--model OTHER --download from the matrix exits 0" "0" "${STATUS}"
 check "OTHER downloads from its matrix entry's repo" "org/Listed-GGUF" "$(argval "${CTL}/download.argv" --repo)"
@@ -498,7 +504,7 @@ lab_index() {
     "${LAB_MODELS}/index.json" 2>/dev/null || echo "<no lab index>"
 }
 ctl model-ensure.out "installed\tfalse\n"
-ctl model-ensure.2.out "installed\ttrue\npreviouslySelected\t${MODEL}\nselected\t${MODEL}\nresident\tfalse\n"
+ctl model-ensure.2.out "installed\ttrue\npreviouslySelected\trt:llamacpp/${MODEL}\nselected\trt:llamacpp/${MODEL}\nresident\tfalse\n"
 run_lab --
 check "linked from the store exits 0" "0" "${STATUS}"
 check "link: model ran" "ran" "$(mf phases.model.status)"
@@ -1324,20 +1330,69 @@ check_contains "a driver login under proxy variables reaches the node" "PROXY_PA
 check_contains "a driver login under proxy variables gets the node's token" $'token\ttok-renewed-runtime' "${records}"
 check "the proxy receives no connection" "0" "$(count_lines "${CTL}/proxy-port.log")"
 rm -f "${FAKE_HOME}/.curlrc"
-# model-ensure: cloud rows do not count as a GGUF, another llama.cpp row does.
-model_ensure_listing() {
+# model-ensure against a scripted node: ROWS is the GET models items array, DEFAULT the node's defaultModelName. The
+# model is the artifact key org/Wanted-GGUF:Q4_K_M; the listing, the default and select name it by routing id, the
+# running row (and so eject and resident) by artifact key. Every POST is printed as `POST <path> <body>`.
+model_ensure_node() {
   python3 -c '
-import importlib.util, sys, types
+import importlib.util, json, sys, types
 spec = importlib.util.spec_from_file_location("lab_driver", sys.argv[1])
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
-listing = {"items": [{"modelName": "other", "provider": sys.argv[2]}]}
-driver.client_for = lambda args: types.SimpleNamespace(get=lambda path: listing)
-driver.command_model_ensure(types.SimpleNamespace(model="wanted", eject_others=False))
-' "${REAL}/lab-driver.py" "$1" 2>&1
+answers = {
+    "/models": {"items": json.loads(sys.argv[2])},
+    "/node-settings": {"defaultModelName": sys.argv[3]},
+    "/model-fit/running": {"items": [{"modelName": "org/Wanted-GGUF:Q4_K_M", "role": "chat"}]},
 }
-check "model-ensure with only cloud rows reports no GGUF" $'installed\tfalse\nnoGguf\ttrue' "$(model_ensure_listing CodexOAuth)"
-check "model-ensure with another GGUF reports only the missing model" $'installed\tfalse' "$(model_ensure_listing llamacpp)"
+def send(method, path, body):
+    print(f"{method} {path} {json.dumps(body, sort_keys=True)}")
+    return {"selectedModelName": body.get("modelName")}
+driver.client_for = lambda args: types.SimpleNamespace(get=answers.get, send=send)
+driver.command_model_ensure(types.SimpleNamespace(model="org/Wanted-GGUF:Q4_K_M", eject_others=True))
+' "${REAL}/lab-driver.py" "$1" "${2:-}" 2>&1
+}
+check "model-ensure with only cloud rows reports no GGUF" $'installed\tfalse\nnoGguf\ttrue' \
+  "$(model_ensure_node '[{"modelName": "gpt-5-codex", "provider": "CodexOAuth"}]')"
+check "model-ensure with only vLLM rows reports no GGUF" $'installed\tfalse\nnoGguf\ttrue' \
+  "$(model_ensure_node '[{"modelName": "rt:vllm/org/Wanted", "provider": "engine", "runtimeId": "vllm"}]')"
+check "model-ensure with another GGUF reports only the missing model" $'installed\tfalse' \
+  "$(model_ensure_node '[{"modelName": "rt:llamacpp/org/Other-GGUF:Q8_0", "provider": "engine", "runtimeId": "llamacpp"}]')"
+WANTED_ROW='[{"modelName": "rt:llamacpp/org/Wanted-GGUF:Q4_K_M", "provider": "engine", "runtimeId": "llamacpp", "artifactKey": "org/Wanted-GGUF:Q4_K_M"}]'
+# A bare artifact key in the listing is not the model: the node lists GGUFs by routing id only.
+check "model-ensure does not take a bare listed name for the model" $'installed\tfalse' \
+  "$(model_ensure_node '[{"modelName": "org/Wanted-GGUF:Q4_K_M", "provider": "engine", "runtimeId": "llamacpp"}]')"
+out="$(model_ensure_node "${WANTED_ROW}" "rt:llamacpp/org/Other-GGUF:Q8_0")"
+check_contains "model-ensure finds the model by its routing id" $'installed\ttrue' "${out}"
+check_contains "model-ensure selects the model by its routing id" \
+  'POST /models/select {"modelName": "rt:llamacpp/org/Wanted-GGUF:Q4_K_M"}' "${out}"
+check_contains "model-ensure reports the routing id the node selected" $'selected\trt:llamacpp/org/Wanted-GGUF:Q4_K_M' "${out}"
+check_contains "model-ensure matches the running row by artifact key" $'resident\ttrue' "${out}"
+check_absent "model-ensure never ejects the model it selected" "running/eject" "${out}"
+out="$(model_ensure_node "${WANTED_ROW}" "rt:llamacpp/org/Wanted-GGUF:Q4_K_M")"
+check_absent "model-ensure leaves a default that already names the routing id" "/models/select" "${out}"
+check_contains "an unchanged default is reported as selected" $'selected\trt:llamacpp/org/Wanted-GGUF:Q4_K_M' "${out}"
+# first-turn sends the chat turn under the routing id (a bare name is refused as stale) and reads residency by
+# artifact key. The hub is a stub that prints the SendMessage argument and answers one completed event.
+out="$(python3 -c '
+import importlib.util, json, sys, types
+spec = importlib.util.spec_from_file_location("lab_driver", sys.argv[1])
+driver = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(driver)
+class Hub:
+    def __init__(self, client, path): pass
+    def __enter__(self): return self
+    def __exit__(self, *exc): return False
+    def invoke_stream(self, target, arguments, timeout):
+        print(f"{target} {json.dumps(arguments[0], sort_keys=True)}")
+        yield {"type": "assistant-completed", "content": "OK"}
+driver.gsd.HubStream = Hub
+answers = {"/model-fit/running": {"items": [{"modelName": "org/Wanted-GGUF:Q4_K_M", "role": "chat"}]}}
+driver.client_for = lambda args: types.SimpleNamespace(get=answers.get, send=lambda m, p, b: {"conversationId": "c-1"})
+driver.command_first_turn(types.SimpleNamespace(model="org/Wanted-GGUF:Q4_K_M", prompt="Reply OK.", tools=False,
+    stream_timeout=1.0, evidence=sys.argv[2]))
+' "${REAL}/lab-driver.py" "${TEMP_ROOT}/first-turn-evidence" 2>&1)"
+check_contains "first-turn sends the routing id" '"model": "rt:llamacpp/org/Wanted-GGUF:Q4_K_M"' "${out}"
+check_contains "first-turn reads residency by artifact key" $'resident\ttrue' "${out}"
 
 echo
 if [[ "${FAILED}" -ne 0 ]]; then

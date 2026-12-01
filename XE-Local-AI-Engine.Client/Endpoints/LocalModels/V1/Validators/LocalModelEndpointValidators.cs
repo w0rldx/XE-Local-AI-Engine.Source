@@ -12,8 +12,8 @@ public sealed class GetLocalModelDetailsRequestValidator : Validator<GetLocalMod
         ClassLevelCascadeMode = CascadeMode.Stop;
 
         RuleFor(static request => request.ModelName)
-            .NotEmpty()
-            .MaximumLength(100);
+            .NotEmpty();
+        this.AddModelNameLengthRule(static request => request.ModelName, maxLength: 100, routeBound: true);
 
         this.AddRouteBoundModelNameRule(static request => request.ModelName);
     }
@@ -26,8 +26,8 @@ public sealed class DeleteLocalModelRequestValidator : Validator<DeleteLocalMode
         ClassLevelCascadeMode = CascadeMode.Stop;
 
         RuleFor(static request => request.ModelName)
-            .NotEmpty()
-            .MaximumLength(100);
+            .NotEmpty();
+        this.AddModelNameLengthRule(static request => request.ModelName, maxLength: 100, routeBound: true);
 
         this.AddRouteBoundModelNameRule(static request => request.ModelName);
     }
@@ -47,8 +47,8 @@ public sealed class SelectLocalModelRequestValidator : Validator<SelectLocalMode
         ClassLevelCascadeMode = CascadeMode.Stop;
 
         RuleFor(static request => request.ModelName)
-            .NotEmpty()
-            .MaximumLength(100);
+            .NotEmpty();
+        this.AddModelNameLengthRule(static request => request.ModelName, maxLength: 100, routeBound: false);
 
         this.AddBodyBoundModelNameRule(static request => request.ModelName);
     }
@@ -61,8 +61,8 @@ public sealed class UnloadLocalModelRequestValidator : Validator<UnloadLocalMode
         ClassLevelCascadeMode = CascadeMode.Stop;
 
         RuleFor(static request => request.ModelName)
-            .NotEmpty()
-            .MaximumLength(100);
+            .NotEmpty();
+        this.AddModelNameLengthRule(static request => request.ModelName, maxLength: 100, routeBound: true);
 
         this.AddRouteBoundModelNameRule(static request => request.ModelName);
     }

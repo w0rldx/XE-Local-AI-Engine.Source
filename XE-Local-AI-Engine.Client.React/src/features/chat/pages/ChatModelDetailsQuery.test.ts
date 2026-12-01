@@ -23,7 +23,13 @@ describe("shouldFetchLocalModelDetails", () => {
 	});
 
 	it("fetches for an installed GGUF (llamacpp) selection — the node serves its details as a 200", () => {
-		expect(shouldFetchLocalModelDetails("Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M", option({ provider: "llamacpp" }), true)).toBe(true);
+		expect(
+			shouldFetchLocalModelDetails(
+				"Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M",
+				option({ provider: "engine", runtimeId: "llamacpp" }),
+				true,
+			),
+		).toBe(true);
 	});
 
 	it("fetches when no option is matched but the resolved default name is installed (default sentinel)", () => {

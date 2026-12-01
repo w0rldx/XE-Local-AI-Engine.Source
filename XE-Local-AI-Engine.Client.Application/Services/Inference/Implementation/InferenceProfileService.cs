@@ -6,6 +6,7 @@ using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -20,7 +21,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 /// </remarks>
 public sealed class InferenceProfileService : IInferenceProfileService
 {
-    private const string ProviderName = LlamaServerProviderConstants.ProviderName;
+    private const string ProviderName = RuntimeIds.LlamaCpp;
     private const string UnknownBuild = "unknown";
     private const string UnknownQuant = "unknown";
     private const int DefaultExploreCtxSize = 4096;

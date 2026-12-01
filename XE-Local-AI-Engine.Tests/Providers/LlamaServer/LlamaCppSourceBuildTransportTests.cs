@@ -573,7 +573,7 @@ public sealed class LlamaCppSourceBuildTransportTests
         AssertEx.Contains(blocked.RootElement.GetProperty("message").GetString()!, "Disable Keep Model Warm", StringComparison.Ordinal);
         // The gate is never entered, so no mutation lease is taken and no cached chat client is dropped.
         await supervisor.DidNotReceiveWithAnyArgs().AcquireRuntimeMutationLeaseOrNullAsync(default);
-        cacheInvalidator.DidNotReceive().ClearClientCache();
+        cacheInvalidator.DidNotReceive().ClearClientCache(Arg.Any<string>());
     }
 
     [Test]
@@ -619,7 +619,7 @@ public sealed class LlamaCppSourceBuildTransportTests
         AssertEx.Equal(StoredNodeSettings.DefaultRecommendedLlamaCppTag, payload.RecommendedTag);
         AssertEx.Equal(expected: 0, payload.RunningProcessCount);
         // A cached deferred chat client still points at the removed binary's endpoint until this runs.
-        cacheInvalidator.Received(1).ClearClientCache();
+        cacheInvalidator.Received(1).ClearClientCache("rt:llamacpp/");
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> SendOperatorRequestAsync(HttpMethod method,

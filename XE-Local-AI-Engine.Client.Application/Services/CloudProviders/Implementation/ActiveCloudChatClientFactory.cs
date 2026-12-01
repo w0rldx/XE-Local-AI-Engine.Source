@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Auth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Contracts;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
@@ -214,6 +215,13 @@ public sealed class ActiveCloudChatClientFactory : IActiveCloudChatClientFactory
     private CloudSelection? BuildSelection(StoreSnapshot snapshot, string? requestedModelId)
     {
         var trimmedRequested = requestedModelId?.Trim();
+
+        // A pick that names a runtime model is served by exactly that model or refused, never redirected to the cloud.
+        if (StaleModelReference.IsRuntimeReserved(trimmedRequested))
+        {
+            return null;
+        }
+
         var hasExplicitModel = !string.IsNullOrWhiteSpace(trimmedRequested);
 
         if (hasExplicitModel)
@@ -226,8 +234,15 @@ public sealed class ActiveCloudChatClientFactory : IActiveCloudChatClientFactory
         }
         else
         {
-            // No per-request model (an agent/flow participant with no pinned model): Codex takes precedence when a session
-            // is present, and Azure is selected only when the node default matches one of the connection's deployment names.
+            // No per-request model: Codex wins when a session is present, Azure only when the node default names one of its
+            // deployments; a stale default selects nothing, and the local branch refuses it with the shared text.
+            var defaultModel = snapshot.NodeSettings.DefaultModelName;
+            if (StaleModelReference.IsStale(defaultModel,
+                    name => CodexModelCatalog.IsCodexModel(name) || BuildAzureSelectionOrNull(snapshot.Connection, name) is not null))
+            {
+                return null;
+            }
+
             if (snapshot.Session is not null)
             {
                 var nodeDefaultCodexModel = CodexModelCatalog.IsCodexModel(snapshot.NodeSettings.DefaultModelName)
@@ -261,13 +276,16 @@ public sealed class ActiveCloudChatClientFactory : IActiveCloudChatClientFactory
     /// </remarks>
     private CloudSelection? BuildAzureSelectionOrNull(StoredAzureFoundryConnection? connection, string? candidateModelId)
     {
-        if (connection is not { Models.Count: > 0 } || string.IsNullOrWhiteSpace(candidateModelId))
+        // rt: is reserved for the node's runtimes; a retained deployment of that name never matches.
+        if (connection is not { Models.Count: > 0 } || string.IsNullOrWhiteSpace(candidateModelId) || StaleModelReference.IsRuntimeReserved(candidateModelId))
         {
             return null;
         }
 
         var matchedDeployment = connection.Models
-                                          .FirstOrDefault(model => string.Equals(model.DeploymentName, candidateModelId, StringComparison.OrdinalIgnoreCase))
+                                          // The stored name too, as the list filters it: a hidden deployment never matches a differently spelled request.
+                                          .FirstOrDefault(model => string.Equals(model.DeploymentName, candidateModelId, StringComparison.OrdinalIgnoreCase)
+                                                                   && !StaleModelReference.IsRuntimeReserved(model.DeploymentName.Trim()))
                                           ?.DeploymentName;
         if (string.IsNullOrWhiteSpace(matchedDeployment))
         {

@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.HuggingFace;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
+using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
@@ -104,6 +105,48 @@ public sealed class GgufTrainedCommitTests
 
         AssertEx.Equal("/models/base.gguf", spec.Arguments[IndexOf(spec.Arguments, "-m") + 1]);
         AssertEx.Equal(entry.LocalPath, spec.Arguments[IndexOf(spec.Arguments, "--lora") + 1]);
+    }
+
+    /// <summary>
+    ///     The child serves an adapter over its base's chat template, so the adapter lists the base's capabilities, and a base
+    ///     replaced in place under an unchanged row is read afresh (Verify reads tool support from this listing).
+    /// </summary>
+    [Test]
+    public async Task ListInstalled_ACommittedAdapter_ListsItsBasesCapabilities_AndFollowsTheBasesLiveFile()
+    {
+        using var paths = new TrainedCommitPaths();
+        var options = Infra.Options(paths.ModelsDirectory);
+        using var registry = Infra.Registry(options);
+        var basePath = Path.Combine(paths.ModelsDirectory, "base-Q4_K_M.gguf");
+        await File.WriteAllBytesAsync(basePath, BuildChatGguf(ToolTemplate));
+        await registry.UpsertAsync(BaseEntry(basePath), CancellationToken.None);
+        var adapter = await CommitAdapterAsync(paths, registry, options);
+        var store = ListingStore(registry, options);
+
+        var listed = (await store.ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == adapter.ModelName);
+
+        AssertEx.True(listed.IsToolCapable, "the base's template advertises tools; the adapter file has no template.");
+        AssertEx.Contains(listed.Capabilities, "tools");
+
+        await File.WriteAllBytesAsync(basePath, BuildChatGguf("{%- for message in messages %}{{ message.content }}{%- endfor %}"));
+        File.SetLastWriteTimeUtc(basePath, File.GetLastWriteTimeUtc(basePath).AddMinutes(1));
+        var replaced = (await store.ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == adapter.ModelName);
+
+        AssertEx.False(replaced.IsToolCapable, "the replaced base no longer advertises tools.");
+        AssertEx.Contains(replaced.Capabilities, "completion");
+    }
+
+    [Test]
+    public async Task ListInstalled_AnAdapterWhoseBaseIsNotInstalled_ListsNoCapability()
+    {
+        using var paths = new TrainedCommitPaths();
+        var options = Infra.Options(paths.ModelsDirectory);
+        using var registry = Infra.Registry(options);
+        var adapter = await CommitAdapterAsync(paths, registry, options);
+
+        var listed = (await ListingStore(registry, options).ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == adapter.ModelName);
+
+        AssertEx.Empty(listed.Capabilities, "no base to serve means no capability, not even completion.");
     }
 
     [Test]
@@ -223,6 +266,48 @@ public sealed class GgufTrainedCommitTests
             .WithString("general.architecture", "llama")
             .WithString("general.type", "adapter")
             .Build();
+
+    private const string ToolTemplate = "{%- if tools %}{%- for tool in tools %}{{- tool | tojson }}{%- endfor %}{%- endif %}"
+                                        + "{%- for message in messages %}{%- if message.tool_calls %}<tool_call>{%- endif %}{%- endfor %}";
+
+    private static byte[] BuildChatGguf(string template) =>
+        new GgufHeaderBytesBuilder()
+            .WithString("general.architecture", "llama")
+            .WithString("tokenizer.chat_template", template)
+            .Build();
+
+    private static GgufModelRegistryEntry BaseEntry(string basePath) =>
+        new()
+        {
+            ModelName = "base:Q4_K_M",
+            RepoId = "meta/base",
+            FileName = Path.GetFileName(basePath),
+            Quant = "Q4_K_M",
+            LocalPath = basePath,
+            SizeBytes = new FileInfo(basePath).Length,
+            SourceRevision = "main",
+            DownloadedAtUtc = DateTimeOffset.UnixEpoch,
+            Role = GgufRole.Chat
+        };
+
+    private static async Task<GgufModelRegistryEntry> CommitAdapterAsync(TrainedCommitPaths paths, GgufModelRegistry registry, HuggingFaceOptions options)
+    {
+        var importer = new GgufModelImporter(registry, Infra.AbundantSpace(), options, TimeProvider.System);
+        var prepared = await importer.PrepareAsync(new GgufImportSource
+        {
+            AbsolutePath = paths.WriteSource(BuildAdapterGguf(), "adapter-F16.gguf")
+        }, AdapterDestination(), progress: null, CancellationToken.None);
+        return (await importer.CommitAsync(prepared, CancellationToken.None)).RegistryEntry;
+    }
+
+    // The listing never downloads: a throwing transport proves it.
+    private static HuggingFaceGgufStore ListingStore(GgufModelRegistry registry, HuggingFaceOptions options)
+    {
+#pragma warning disable CA2000 // In-memory fake owned by the returned store's download client.
+        var http = new HttpClient(new Infra.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Listing installed models must not download.")));
+#pragma warning restore CA2000
+        return Infra.Store(Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options), Infra.DiscoveryWith(), registry, options);
+    }
 
     private static int IndexOf(IReadOnlyList<string> arguments, string flag)
     {

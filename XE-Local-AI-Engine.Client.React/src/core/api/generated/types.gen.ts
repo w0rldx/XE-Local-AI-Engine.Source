@@ -3946,10 +3946,6 @@ export type XeLocalAiEngineClientEndpointsLocalModelsV1GetModelGgufInspectionReq
 	[key: string]: never;
 };
 
-export type XeLocalAiEngineClientEndpointsLocalModelsV1GetModelLaunchArgumentsRequest = {
-	[key: string]: never;
-};
-
 export type XeLocalAiEngineClientEndpointsLocalModelsV1ListLocalModelsResponse = {
 	selectedModelName?: string | null;
 	configuredDefaultModelName?: string | null;
@@ -3976,6 +3972,8 @@ export type XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelDetailsResponse
 export type XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse = {
 	modelName: string;
 	provider: string;
+	runtimeId?: string | null;
+	artifactKey?: string | null;
 	displayLabel?: string | null;
 	externalConnectionId?: string | null;
 	externalConnectionName?: string | null;
@@ -4047,11 +4045,6 @@ export type XeLocalAiEngineClientEndpointsLocalModelsV1ModelKindResponse = {
 	isOverridden: boolean;
 };
 
-export type XeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse = {
-	modelName: string;
-	rawArguments: string;
-};
-
 export type XeLocalAiEngineClientEndpointsLocalModelsV1ResetModelKindRequest = {
 	[key: string]: never;
 };
@@ -4066,10 +4059,6 @@ export type XeLocalAiEngineClientEndpointsLocalModelsV1SelectLocalModelResponse 
 
 export type XeLocalAiEngineClientEndpointsLocalModelsV1SetModelKindRequest = {
 	kind?: string | null;
-};
-
-export type XeLocalAiEngineClientEndpointsLocalModelsV1SetModelLaunchArgumentsRequest = {
-	rawArguments?: string | null;
 };
 
 export type XeLocalAiEngineClientEndpointsLocalModelsV1UnloadLocalModelRequest = {
@@ -4975,8 +4964,8 @@ export type XeLocalAiEngineClientEndpointsModelLabV1ModelLabPlaygroundRunRouteRe
 
 export type XeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokenResponse = {
 	id: number;
-	piece: string;
-	special: boolean;
+	piece: string | null;
+	special: boolean | null;
 };
 
 export type XeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokensRequest = {
@@ -4987,10 +4976,11 @@ export type XeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokensRequest 
 };
 
 export type XeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokensResponse = {
-	renderedPrompt: string;
+	renderedPrompt: string | null;
 	tokens: Array<XeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokenResponse>;
 	tokenCount: number;
 	truncated: boolean;
+	measuredBy: string;
 };
 
 export type XeLocalAiEngineClientEndpointsModelLabV1ModelLabPyTorchBlockedResponse = {
@@ -5379,6 +5369,7 @@ export type XeLocalAiEngineClientEndpointsNodeSettingsV1NodeSettingsResponse = {
 	executionPreviewsEnabled?: boolean;
 	restartRequiredFields?: Array<string>;
 	pendingRestartFields?: Array<string>;
+	staleModelSettings?: Array<XeLocalAiEngineClientEndpointsNodeSettingsV1StaleModelSettingDto>;
 };
 
 export type XeLocalAiEngineClientEndpointsNodeSettingsV1SaveNodeSettingsRequest = {
@@ -5520,6 +5511,12 @@ export type XeLocalAiEngineClientEndpointsNodeSettingsV1SaveNodeSettingsRequest 
 	executionPreviewsEnabled?: boolean | null;
 };
 
+export type XeLocalAiEngineClientEndpointsNodeSettingsV1StaleModelSettingDto = {
+	field: string;
+	value: string;
+	suggestion?: string | null;
+};
+
 export type XeLocalAiEngineClientEndpointsProxyV1GeneratedLocalModelProxyApiKeyResponse = {
 	configured: boolean;
 	apiKey?: XeLocalAiEngineClientEndpointsProxyV1LocalModelProxyApiKeyResponse | null;
@@ -5572,6 +5569,307 @@ export type XeLocalAiEngineClientEndpointsPythonV1ManagedPythonToolchainResponse
 	uvVersion: string;
 	uvPresent: boolean;
 	pythonInstalls: Array<string>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelRequest = {
+	runtimeId: string;
+	catalogModelId?: string | null;
+	repo?: string | null;
+	revision?: string | null;
+	variantId?: string | null;
+	includeProjector?: boolean | null;
+	manifestDigest?: string | null;
+	confirmedDownloadBytes?: number | null;
+	confirmUnverifiedPublisher?: boolean | null;
+	role?: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactRole | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelResponse = {
+	routingModelId: string;
+	message?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1DirectInferenceCapabilitiesResponse = {
+	usage: boolean;
+	timings: boolean;
+	logprobs: XeLocalAiEngineProvidersAbstractionsRuntimesDirectInferenceLogprobs;
+	maxTopLogprobs: number;
+	thinkingSwitch: boolean;
+	reasoningBudget: boolean;
+	defaultOutputCap?: number | null;
+	tokenize: boolean;
+	tokenSpecialMarks: boolean;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1EstimateRuntimeFitRequest = {
+	modelId: string;
+	contextTokens?: number | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest = {
+	runtimeId: string;
+	repo: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionFieldResponse = {
+	key: string;
+	kind: XeLocalAiEngineProvidersAbstractionsRuntimesLaunchOptionKind;
+	nullable: boolean;
+	minimum?: number | null;
+	maximum?: number | null;
+	choices: Array<string>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionMessageResponse = {
+	key?: string | null;
+	message: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto = {
+	wholeNumber?: number | null;
+	decimalNumber?: number | null;
+	choice?: string | null;
+	choices?: Array<string> | null;
+	boolean?: boolean | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeActionRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogGgufResponse = {
+	repo: string;
+	tested: boolean;
+	testedQuant?: string | null;
+	testedSizeBytes?: number | null;
+	testedArtifactKey?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogModelResponse = {
+	catalogModelId?: string | null;
+	displayName: string;
+	publisher?: string | null;
+	license?: string | null;
+	gguf?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogGgufResponse | null;
+	vllm?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogVllmResponse | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogVllmResponse = {
+	artifactKey: string;
+	catalogModelId?: string | null;
+	displayName: string;
+	repo: string;
+	approxDownloadBytes: number;
+	gpuMemoryGiB: number;
+	minComputeCapability: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeComponentResponse = {
+	name: string;
+	version: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeFitResponse = {
+	verdict: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeFitVerdict;
+	estimatedBytes?: number | null;
+	availableBytes?: number | null;
+	contextTokens?: number | null;
+	reason?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeGpuResponse = {
+	computeCapability: string;
+	memoryTotalMiB: number;
+	driverVersion: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeInspectionResponse = {
+	runtimeId: string;
+	repo: string;
+	revision?: string | null;
+	license?: string | null;
+	isGated: boolean;
+	isTrustedPublisher: boolean;
+	manifestDigest?: string | null;
+	variants: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVariantResponse>;
+	hasProjector: boolean;
+	projectorSizeBytes?: number | null;
+	refusals: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeIssueResponse>;
+	warnings: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeIssueResponse>;
+	detectedCapabilities: Array<string>;
+	alreadyAddedRoutingId?: string | null;
+	catalogModelId?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeInstallResponse = {
+	phase: string;
+	isRunning: boolean;
+	logLines: Array<string>;
+	sanitizedError?: string | null;
+	startedAtUtc?: string | null;
+	completedAtUtc?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeIssueResponse = {
+	code: string;
+	message: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsResponse = {
+	runtimeId: string;
+	listError?: string | null;
+	recordsError?: string | null;
+	unrecordedDirectories: Array<string>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeListResponse = {
+	runtimes: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeManagementAction = "install" | "remove" | "cancel" | "stop";
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse = {
+	outcome: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeActionOutcome;
+	message?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelListResponse = {
+	models: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse>;
+	runtimes: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse = {
+	modelId: string;
+	fields: Array<XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionFieldResponse>;
+	values: {
+		[key: string]: XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto;
+	};
+	editable: boolean;
+	notices: Array<XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionMessageResponse>;
+	warnings: Array<XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionMessageResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelQueryRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest = {
+	modelId: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse = {
+	routingModelId: string;
+	runtimeId: string;
+	artifactKey: string;
+	displayName: string;
+	state: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactState;
+	catalogModelId?: string | null;
+	downloadedBytes?: number | null;
+	totalBytes?: number | null;
+	lastFailure?: string | null;
+	tested: boolean;
+	verification?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse | null;
+	directInference?: XeLocalAiEngineClientEndpointsRuntimesV1DirectInferenceCapabilitiesResponse | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimePrerequisiteResponse = {
+	key: string;
+	satisfied: boolean;
+	detail: string;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse = {
+	runtimeId: string;
+	displayName: string;
+	formats: Array<XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat>;
+	residency: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass;
+	requiresTurnLease: boolean;
+	verification: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeVerificationPolicy;
+	canManage: boolean;
+	setup?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchHitResponse = {
+	repo: string;
+	downloads: number;
+	likes: number;
+	lastModified: string;
+	isGated: boolean;
+	license?: string | null;
+	isTrustedPublisher: boolean;
+	compatibility: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactCompatibility;
+	compatibilityReasons: Array<string>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchResponse = {
+	sections: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchSectionResponse>;
+	catalog: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogModelResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchSectionResponse = {
+	runtimeId: string;
+	displayName: string;
+	formats: Array<XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat>;
+	state?: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState | null;
+	reason?: string | null;
+	hits: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchHitResponse>;
+	searchError?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse = {
+	phase: string;
+	routingModelId?: string | null;
+	leases: number;
+	startedAtUtc?: string | null;
+	lastFailure?: string | null;
+	lastFailureTail?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse = {
+	state: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState;
+	reason?: string | null;
+	diskFootprint: string;
+	supported: boolean;
+	canInstall: boolean;
+	prerequisites: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimePrerequisiteResponse>;
+	gpu?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeGpuResponse | null;
+	install: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeInstallResponse;
+	installedVersion?: string | null;
+	installedComponents: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeComponentResponse>;
+	variant?: string | null;
+	mismatches: Array<string>;
+	probeIndeterminate: boolean;
+	server?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVariantResponse = {
+	id: string;
+	label: string;
+	sizeBytes: number;
+	recommended: boolean;
+	fit?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeFitResponse | null;
+	qualityTier?: string | null;
+	isDynamic?: boolean;
+	isDraft?: boolean;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse = {
+	verified: boolean;
+	verifiedAtUtc?: string | null;
+	running: boolean;
+	budgetSupported: boolean;
+	lastFailure?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1SetRuntimeModelOptionsRequest = {
+	modelId: string;
+	values: {
+		[key: string]: XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto;
+	};
 };
 
 export type XeLocalAiEngineClientEndpointsSchedulerV1CreateScheduledJobRequest = {
@@ -6826,190 +7124,6 @@ export type XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateResponse =
 	entries: Array<XeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryResponse>;
 };
 
-export type XeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest = {
-	repoId: string;
-	revision: string;
-	manifestDigest: string;
-	confirmedDownloadBytes: number;
-	confirmUnverifiedPublisher?: boolean;
-	overrides?: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest | null;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest = {
-	repoId: string;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsRequest = {
-	[key: string]: never;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse = {
-	items: Array<XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse>;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1StopVllmServerRequest = {
-	[key: string]: never;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest = {
-	overrides: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse = {
-	reason: string;
-	message: string;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse = {
-	id: string;
-	warning?: string | null;
-	status: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse = {
-	id: string;
-	architecture: string;
-	modelType: string;
-	quantization: string;
-	minComputeCapability: string;
-	nativeMaxContext: number;
-	maxModelLen: number;
-	maxNumSeqs: number;
-	gpuMemoryGiB: number;
-	toolParser?: string | null;
-	reasoningParser?: string | null;
-	capabilities: Array<string>;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse = {
-	code: string;
-	message: string;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest = {
-	maxModelLen: number;
-	maxNumSeqs: number;
-	gpuMemoryGiB?: number | null;
-	toolParser?: string | null;
-	reasoningParser?: string | null;
-	capabilities?: Array<string> | null;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse = {
-	repoId: string;
-	revision?: string | null;
-	license?: string | null;
-	isGated: boolean;
-	isTrustedPublisher: boolean;
-	isAccepted: boolean;
-	refusals: Array<XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse>;
-	warnings: Array<XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse>;
-	downloadBytes: number;
-	manifestDigest?: string | null;
-	gpuTotalMiB: number;
-	alreadyAddedId?: string | null;
-	inCatalogId?: string | null;
-	model?: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse | null;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse = {
-	repoId: string;
-	downloads: number;
-	likes: number;
-	lastModified: string;
-	isGated: boolean;
-	license?: string | null;
-	isTrustedPublisher: boolean;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse = {
-	computeCapability: string;
-	memoryTotalMiB: number;
-	driverVersion: string;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse = {
-	pythonMinor: string;
-	profileRevision: number;
-	rid: string;
-	uvVersion: string;
-	pythonVersion: string;
-	vllmVersion: string;
-	torchVersion: string;
-	torchCudaVersion: string;
-	flashInferVersion: string;
-	installedAtUtc: string;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = {
-	id: string;
-	displayName: string;
-	repo: string;
-	revision: string;
-	license?: string | null;
-	approxDownloadBytes: number;
-	gpuMemoryGiB: number;
-	minComputeCapability: string;
-	maxModelLen: number;
-	maxNumSeqs: number;
-	toolParser?: string | null;
-	reasoningParser?: string | null;
-	capabilities: Array<string>;
-	supportsTools: boolean;
-	supportsVision: boolean;
-	supportsReasoning: boolean;
-	isCustom: boolean;
-	isTrustedPublisher: boolean;
-	nativeMaxContext?: number | null;
-	gpuMemoryExplicit: boolean;
-	state: string;
-	verified: boolean;
-	verifying: boolean;
-	budgetSupported: boolean;
-	verifiedAtUtc?: string | null;
-	lastFailure?: string | null;
-	downloadedBytes?: number | null;
-	totalBytes?: number | null;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse = {
-	key: string;
-	satisfied: boolean;
-	detail: string;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmServerResponse = {
-	phase: string;
-	modelId?: string | null;
-	leases: number;
-	startedAtUtc?: string | null;
-	lastFailure?: string | null;
-	lastFailureTail?: string | null;
-};
-
-export type XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse = {
-	state: string;
-	reason?: string | null;
-	diskFootprint: string;
-	supported: boolean;
-	canInstall: boolean;
-	prerequisites: Array<XeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse>;
-	gpu?: XeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse | null;
-	phase: string;
-	isRunning: boolean;
-	logLines: Array<string>;
-	sanitizedError?: string | null;
-	installed?: XeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse | null;
-	mismatches: Array<string>;
-	startedAtUtc?: string | null;
-	completedAtUtc?: string | null;
-	models: Array<XeLocalAiEngineClientEndpointsVllmV1VllmModelResponse>;
-	unrecordedDirectories: Array<string>;
-	modelRecordsError?: string | null;
-	server: XeLocalAiEngineClientEndpointsVllmV1VllmServerResponse;
-	managedConnectionSuppressed: boolean;
-};
-
 export type XeLocalAiEngineClientEndpointsWorkSessionsV1CreateWorkSessionRequest = {
 	title: string;
 	objective: string;
@@ -7431,7 +7545,8 @@ export type XeLocalAiEngineClientServicesKnowledgeKnowledgeScoreKind = "Fusion" 
 export type XeLocalAiEngineClientServicesKnowledgeKnowledgeSearchDegradation =
 	| "LexicalOnly"
 	| "RerankerUnavailable"
-	| "EmbedderChanged";
+	| "EmbedderChanged"
+	| "EmbedderStale";
 
 export type XeLocalAiEngineClientServicesMcpMcpConnectionFailureReason =
 	| "Unknown"
@@ -7914,6 +8029,65 @@ export type XeLocalAiEngineClientServicesTrainingDatasetsTrainingSampleValidatio
 export type XeLocalAiEngineClientServicesTrainingEvaluationEvaluationTarget = "Undefined" | "Base" | "Tuned";
 
 export type XeLocalAiEngineProvidersAbstractionsContractsLocalModelOrigin = "huggingface" | "imported" | "trained";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesDirectInferenceLogprobs = "None" | "PreSampling" | "PostSampling";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesLaunchOptionKind =
+	| "WholeNumber"
+	| "DecimalNumber"
+	| "Enum"
+	| "EnumSet"
+	| "Boolean";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeActionOutcome =
+	| "Completed"
+	| "Started"
+	| "Unsupported"
+	| "Busy"
+	| "InsufficientDisk"
+	| "MissingPrerequisites"
+	| "Failed"
+	| "Refused"
+	| "NotFound";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactCompatibility =
+	| "Servable"
+	| "InspectionRequired"
+	| "NotServable";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat = "Gguf" | "Safetensors";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactRole = "Unspecified" | "Chat" | "Embedding";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactState =
+	| "Downloading"
+	| "Interrupted"
+	| "Downloaded"
+	| "Missing"
+	| "Invalid"
+	| "Deleting";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeFitVerdict =
+	| "Unknown"
+	| "WontFit"
+	| "Tight"
+	| "Fits"
+	| "Unsupported";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass = "FitEstimatedPool" | "FixedFootprintTenant";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState =
+	| "Unsupported"
+	| "NotInstalled"
+	| "Installing"
+	| "Ready"
+	| "UpdateAvailable"
+	| "UpdateRequired"
+	| "RepairRequired"
+	| "Removing"
+	| "Failed";
+
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeVerificationPolicy = "OptionalBadge" | "RequiredBeforeOffer";
 
 export type ListAgentHomeRunsData = {
 	body?: never;
@@ -17268,7 +17442,10 @@ export type GetGgufDownloadStatusErrors = {
 	 * Forbidden
 	 */
 	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
+
+export type GetGgufDownloadStatusError = GetGgufDownloadStatusErrors[keyof GetGgufDownloadStatusErrors];
 
 export type GetGgufDownloadStatusResponses = {
 	/**
@@ -18190,6 +18367,7 @@ export type GetModelLabArchitectureErrors = {
 	 * Forbidden
 	 */
 	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
 
 export type GetModelLabArchitectureError = GetModelLabArchitectureErrors[keyof GetModelLabArchitectureErrors];
@@ -18229,6 +18407,7 @@ export type GetModelLabPyTorchIndexErrors = {
 	 * Not Found
 	 */
 	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
 
 export type GetModelLabPyTorchIndexError = GetModelLabPyTorchIndexErrors[keyof GetModelLabPyTorchIndexErrors];
@@ -19129,6 +19308,7 @@ export type GetModelGgufInspectionErrors = {
 	 * Forbidden
 	 */
 	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
 
 export type GetModelGgufInspectionError = GetModelGgufInspectionErrors[keyof GetModelGgufInspectionErrors];
@@ -19164,6 +19344,7 @@ export type DeleteModelKindErrors = {
 	 * Forbidden
 	 */
 	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
 
 export type DeleteModelKindError = DeleteModelKindErrors[keyof DeleteModelKindErrors];
@@ -19199,6 +19380,7 @@ export type PutModelKindErrors = {
 	 * Forbidden
 	 */
 	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
 
 export type PutModelKindError = PutModelKindErrors[keyof PutModelKindErrors];
@@ -19211,111 +19393,6 @@ export type PutModelKindResponses = {
 };
 
 export type PutModelKindResponse = PutModelKindResponses[keyof PutModelKindResponses];
-
-export type DeleteModelLaunchArgumentsData = {
-	body?: never;
-	path: {
-		modelName: string;
-	};
-	query?: never;
-	url: "/api/local/v1/models/{modelName}/launch-args";
-};
-
-export type DeleteModelLaunchArgumentsErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: FastEndpointsProblemDetails;
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-};
-
-export type DeleteModelLaunchArgumentsError = DeleteModelLaunchArgumentsErrors[keyof DeleteModelLaunchArgumentsErrors];
-
-export type DeleteModelLaunchArgumentsResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse;
-};
-
-export type DeleteModelLaunchArgumentsResponse = DeleteModelLaunchArgumentsResponses[keyof DeleteModelLaunchArgumentsResponses];
-
-export type GetModelLaunchArgumentsData = {
-	body?: never;
-	path: {
-		modelName: string;
-	};
-	query?: never;
-	url: "/api/local/v1/models/{modelName}/launch-args";
-};
-
-export type GetModelLaunchArgumentsErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: FastEndpointsProblemDetails;
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-};
-
-export type GetModelLaunchArgumentsError = GetModelLaunchArgumentsErrors[keyof GetModelLaunchArgumentsErrors];
-
-export type GetModelLaunchArgumentsResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse;
-};
-
-export type GetModelLaunchArgumentsResponse = GetModelLaunchArgumentsResponses[keyof GetModelLaunchArgumentsResponses];
-
-export type PutModelLaunchArgumentsData = {
-	body: XeLocalAiEngineClientEndpointsLocalModelsV1SetModelLaunchArgumentsRequest;
-	path: {
-		modelName: string;
-	};
-	query?: never;
-	url: "/api/local/v1/models/{modelName}/launch-args";
-};
-
-export type PutModelLaunchArgumentsErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: FastEndpointsProblemDetails;
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-};
-
-export type PutModelLaunchArgumentsError = PutModelLaunchArgumentsErrors[keyof PutModelLaunchArgumentsErrors];
-
-export type PutModelLaunchArgumentsResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse;
-};
-
-export type PutModelLaunchArgumentsResponse = PutModelLaunchArgumentsResponses[keyof PutModelLaunchArgumentsResponses];
 
 export type UnloadLocalModelData = {
 	body?: never;
@@ -19339,6 +19416,7 @@ export type UnloadLocalModelErrors = {
 	 * Forbidden
 	 */
 	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
 };
 
 export type UnloadLocalModelError = UnloadLocalModelErrors[keyof UnloadLocalModelErrors];
@@ -19712,6 +19790,480 @@ export type GetManagedPythonStatusResponses = {
 };
 
 export type GetManagedPythonStatusResponse = GetManagedPythonStatusResponses[keyof GetManagedPythonStatusResponses];
+
+export type ListRuntimesData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes";
+};
+
+export type ListRuntimesErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type ListRuntimesResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeListResponse;
+};
+
+export type ListRuntimesResponse = ListRuntimesResponses[keyof ListRuntimesResponses];
+
+export type EstimateRuntimeFitData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1EstimateRuntimeFitRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/fit";
+};
+
+export type EstimateRuntimeFitErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type EstimateRuntimeFitError = EstimateRuntimeFitErrors[keyof EstimateRuntimeFitErrors];
+
+export type EstimateRuntimeFitResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeFitResponse;
+};
+
+export type EstimateRuntimeFitResponse = EstimateRuntimeFitResponses[keyof EstimateRuntimeFitResponses];
+
+export type InspectRuntimeArtifactData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/inspect";
+};
+
+export type InspectRuntimeArtifactErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type InspectRuntimeArtifactError = InspectRuntimeArtifactErrors[keyof InspectRuntimeArtifactErrors];
+
+export type InspectRuntimeArtifactResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeInspectionResponse;
+};
+
+export type InspectRuntimeArtifactResponse = InspectRuntimeArtifactResponses[keyof InspectRuntimeArtifactResponses];
+
+export type ListRuntimeModelsData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/models";
+};
+
+export type ListRuntimeModelsErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type ListRuntimeModelsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelListResponse;
+};
+
+export type ListRuntimeModelsResponse = ListRuntimeModelsResponses[keyof ListRuntimeModelsResponses];
+
+export type AddRuntimeModelData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/models";
+};
+
+export type AddRuntimeModelErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type AddRuntimeModelError = AddRuntimeModelErrors[keyof AddRuntimeModelErrors];
+
+export type AddRuntimeModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelResponse;
+};
+
+export type AddRuntimeModelResponse = AddRuntimeModelResponses[keyof AddRuntimeModelResponses];
+
+export type CancelRuntimeModelDownloadData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/models/cancel";
+};
+
+export type CancelRuntimeModelDownloadErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type CancelRuntimeModelDownloadError = CancelRuntimeModelDownloadErrors[keyof CancelRuntimeModelDownloadErrors];
+
+export type CancelRuntimeModelDownloadResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse;
+};
+
+export type CancelRuntimeModelDownloadResponse = CancelRuntimeModelDownloadResponses[keyof CancelRuntimeModelDownloadResponses];
+
+export type DownloadRuntimeModelData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/models/download";
+};
+
+export type DownloadRuntimeModelErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type DownloadRuntimeModelError = DownloadRuntimeModelErrors[keyof DownloadRuntimeModelErrors];
+
+export type DownloadRuntimeModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse;
+};
+
+export type DownloadRuntimeModelResponse = DownloadRuntimeModelResponses[keyof DownloadRuntimeModelResponses];
+
+export type ResetRuntimeModelOptionsData = {
+	body?: never;
+	path?: never;
+	query: {
+		modelId: string;
+	};
+	url: "/api/local/v1/runtimes/models/options";
+};
+
+export type ResetRuntimeModelOptionsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type ResetRuntimeModelOptionsError = ResetRuntimeModelOptionsErrors[keyof ResetRuntimeModelOptionsErrors];
+
+export type ResetRuntimeModelOptionsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse;
+};
+
+export type ResetRuntimeModelOptionsResponse = ResetRuntimeModelOptionsResponses[keyof ResetRuntimeModelOptionsResponses];
+
+export type GetRuntimeModelOptionsData = {
+	body?: never;
+	path?: never;
+	query: {
+		modelId: string;
+	};
+	url: "/api/local/v1/runtimes/models/options";
+};
+
+export type GetRuntimeModelOptionsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type GetRuntimeModelOptionsError = GetRuntimeModelOptionsErrors[keyof GetRuntimeModelOptionsErrors];
+
+export type GetRuntimeModelOptionsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse;
+};
+
+export type GetRuntimeModelOptionsResponse = GetRuntimeModelOptionsResponses[keyof GetRuntimeModelOptionsResponses];
+
+export type SetRuntimeModelOptionsData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1SetRuntimeModelOptionsRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/models/options";
+};
+
+export type SetRuntimeModelOptionsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type SetRuntimeModelOptionsError = SetRuntimeModelOptionsErrors[keyof SetRuntimeModelOptionsErrors];
+
+export type SetRuntimeModelOptionsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse;
+};
+
+export type SetRuntimeModelOptionsResponse = SetRuntimeModelOptionsResponses[keyof SetRuntimeModelOptionsResponses];
+
+export type VerifyRuntimeModelData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/runtimes/models/verify";
+};
+
+export type VerifyRuntimeModelErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type VerifyRuntimeModelError = VerifyRuntimeModelErrors[keyof VerifyRuntimeModelErrors];
+
+export type VerifyRuntimeModelResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse;
+};
+
+export type VerifyRuntimeModelResponse = VerifyRuntimeModelResponses[keyof VerifyRuntimeModelResponses];
+
+export type SearchRuntimesData = {
+	body?: never;
+	path?: never;
+	query?: {
+		q?: string | null;
+	};
+	url: "/api/local/v1/runtimes/search";
+};
+
+export type SearchRuntimesErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type SearchRuntimesError = SearchRuntimesErrors[keyof SearchRuntimesErrors];
+
+export type SearchRuntimesResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchResponse;
+};
+
+export type SearchRuntimesResponse = SearchRuntimesResponses[keyof SearchRuntimesResponses];
+
+export type RunRuntimeActionData = {
+	body?: never;
+	path: {
+		runtimeId: string;
+		action: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeManagementAction;
+	};
+	query?: {
+		force?: boolean | null;
+	};
+	url: "/api/local/v1/runtimes/{runtimeId}/{action}";
+};
+
+export type RunRuntimeActionErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type RunRuntimeActionError = RunRuntimeActionErrors[keyof RunRuntimeActionErrors];
+
+export type RunRuntimeActionResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse;
+};
+
+export type RunRuntimeActionResponse = RunRuntimeActionResponses[keyof RunRuntimeActionResponses];
 
 export type ListScheduledJobsData = {
 	body?: never;
@@ -23068,401 +23620,6 @@ export type AcknowledgeAiResponses = {
 };
 
 export type AcknowledgeAiResponse = AcknowledgeAiResponses[keyof AcknowledgeAiResponses];
-
-export type AddVllmCustomModelData = {
-	body: XeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest;
-	path?: never;
-	query?: never;
-	url: "/api/local/v1/vllm/custom";
-};
-
-export type AddVllmCustomModelErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: FastEndpointsProblemDetails;
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type AddVllmCustomModelError = AddVllmCustomModelErrors[keyof AddVllmCustomModelErrors];
-
-export type AddVllmCustomModelResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
-};
-
-export type AddVllmCustomModelResponse = AddVllmCustomModelResponses[keyof AddVllmCustomModelResponses];
-
-export type InspectVllmCustomModelData = {
-	body: XeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest;
-	path?: never;
-	query?: never;
-	url: "/api/local/v1/vllm/custom/inspect";
-};
-
-export type InspectVllmCustomModelErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: FastEndpointsProblemDetails;
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-};
-
-export type InspectVllmCustomModelError = InspectVllmCustomModelErrors[keyof InspectVllmCustomModelErrors];
-
-export type InspectVllmCustomModelResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse;
-};
-
-export type InspectVllmCustomModelResponse = InspectVllmCustomModelResponses[keyof InspectVllmCustomModelResponses];
-
-export type SearchVllmCustomModelsData = {
-	body?: never;
-	path?: never;
-	query?: {
-		q?: string | null;
-		sort?: string | null;
-		limit?: number | null;
-	};
-	url: "/api/local/v1/vllm/custom/search";
-};
-
-export type SearchVllmCustomModelsErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-};
-
-export type SearchVllmCustomModelsResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse;
-};
-
-export type SearchVllmCustomModelsResponse = SearchVllmCustomModelsResponses[keyof SearchVllmCustomModelsResponses];
-
-export type DeleteVllmModelData = {
-	body?: never;
-	path: {
-		id: string;
-	};
-	query?: never;
-	url: "/api/local/v1/vllm/models/{id}";
-};
-
-export type DeleteVllmModelErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	/**
-	 * Not Found
-	 */
-	404: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type DeleteVllmModelError = DeleteVllmModelErrors[keyof DeleteVllmModelErrors];
-
-export type DeleteVllmModelResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type DeleteVllmModelResponse = DeleteVllmModelResponses[keyof DeleteVllmModelResponses];
-
-export type UpdateVllmCustomModelData = {
-	body: XeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest;
-	path: {
-		id: string;
-	};
-	query?: never;
-	url: "/api/local/v1/vllm/models/{id}";
-};
-
-export type UpdateVllmCustomModelErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: FastEndpointsProblemDetails;
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	/**
-	 * Not Found
-	 */
-	404: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type UpdateVllmCustomModelError = UpdateVllmCustomModelErrors[keyof UpdateVllmCustomModelErrors];
-
-export type UpdateVllmCustomModelResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
-};
-
-export type UpdateVllmCustomModelResponse = UpdateVllmCustomModelResponses[keyof UpdateVllmCustomModelResponses];
-
-export type DownloadVllmModelData = {
-	body?: never;
-	path: {
-		id: string;
-	};
-	query?: never;
-	url: "/api/local/v1/vllm/models/{id}/download";
-};
-
-export type DownloadVllmModelErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	/**
-	 * Not Found
-	 */
-	404: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type DownloadVllmModelError = DownloadVllmModelErrors[keyof DownloadVllmModelErrors];
-
-export type DownloadVllmModelResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type DownloadVllmModelResponse = DownloadVllmModelResponses[keyof DownloadVllmModelResponses];
-
-export type VerifyVllmModelData = {
-	body?: never;
-	path: {
-		id: string;
-	};
-	query?: never;
-	url: "/api/local/v1/vllm/models/{id}/verify";
-};
-
-export type VerifyVllmModelErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	/**
-	 * Not Found
-	 */
-	404: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type VerifyVllmModelError = VerifyVllmModelErrors[keyof VerifyVllmModelErrors];
-
-export type VerifyVllmModelResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type VerifyVllmModelResponse = VerifyVllmModelResponses[keyof VerifyVllmModelResponses];
-
-export type RemoveVllmRuntimeData = {
-	body?: never;
-	path?: never;
-	query?: never;
-	url: "/api/local/v1/vllm/runtime";
-};
-
-export type RemoveVllmRuntimeErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type RemoveVllmRuntimeError = RemoveVllmRuntimeErrors[keyof RemoveVllmRuntimeErrors];
-
-export type RemoveVllmRuntimeResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type RemoveVllmRuntimeResponse = RemoveVllmRuntimeResponses[keyof RemoveVllmRuntimeResponses];
-
-export type CancelVllmRuntimeInstallData = {
-	body?: never;
-	path?: never;
-	query?: never;
-	url: "/api/local/v1/vllm/runtime/cancel";
-};
-
-export type CancelVllmRuntimeInstallErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type CancelVllmRuntimeInstallError = CancelVllmRuntimeInstallErrors[keyof CancelVllmRuntimeInstallErrors];
-
-export type CancelVllmRuntimeInstallResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type CancelVllmRuntimeInstallResponse = CancelVllmRuntimeInstallResponses[keyof CancelVllmRuntimeInstallResponses];
-
-export type InstallVllmRuntimeData = {
-	body?: never;
-	path?: never;
-	query?: never;
-	url: "/api/local/v1/vllm/runtime/install";
-};
-
-export type InstallVllmRuntimeErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type InstallVllmRuntimeError = InstallVllmRuntimeErrors[keyof InstallVllmRuntimeErrors];
-
-export type InstallVllmRuntimeResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type InstallVllmRuntimeResponse = InstallVllmRuntimeResponses[keyof InstallVllmRuntimeResponses];
-
-export type StopVllmServerData = {
-	body?: never;
-	path?: never;
-	query?: {
-		force?: boolean | null;
-	};
-	url: "/api/local/v1/vllm/server/stop";
-};
-
-export type StopVllmServerErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-	409: XeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse;
-};
-
-export type StopVllmServerError = StopVllmServerErrors[keyof StopVllmServerErrors];
-
-export type StopVllmServerResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type StopVllmServerResponse = StopVllmServerResponses[keyof StopVllmServerResponses];
-
-export type GetVllmStatusData = {
-	body?: never;
-	path?: never;
-	query?: never;
-	url: "/api/local/v1/vllm/status";
-};
-
-export type GetVllmStatusErrors = {
-	/**
-	 * Unauthorized
-	 */
-	401: unknown;
-	/**
-	 * Forbidden
-	 */
-	403: unknown;
-};
-
-export type GetVllmStatusResponses = {
-	/**
-	 * Success
-	 */
-	200: XeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-};
-
-export type GetVllmStatusResponse = GetVllmStatusResponses[keyof GetVllmStatusResponses];
 
 export type ListWorkSessionsData = {
 	body?: never;

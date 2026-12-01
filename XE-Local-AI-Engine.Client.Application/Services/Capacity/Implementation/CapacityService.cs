@@ -2,12 +2,13 @@ namespace XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 
 using System.Globalization;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
-using XE_Local_AI_Engine.Providers.OpenAICompat;
 
 /// <summary>
 ///     Default <see cref="ICapacityService" />: cloud bypass, local-same-as-running queue, and the byte-budget plus
@@ -22,6 +23,7 @@ public sealed class CapacityService : ICapacityService
     private const string ReasonAllow = "Capacity available.";
     private const string ReasonAllowCloud = "Cloud provider selected; no local capacity required.";
     private const string ReasonAllowExternal = "External endpoint configured; no local capacity required.";
+    private const string ReasonAllowFixedFootprint = "The runtime reserves its own footprint; no per-model capacity required.";
     private const string ReasonQueueSameModel = "Model already running; the spawn will share that process.";
     private const string ReasonQueueSameModelLoading = "Model is loading; the request will share that load.";
     private const string ReasonRejectFootprintUnknown = "the model's memory footprint could not be determined.";
@@ -39,7 +41,7 @@ public sealed class CapacityService : ICapacityService
     private readonly IProcessLaunchAdmissionRegistry _launchAdmissions;
     private readonly LlamaServerExternalEndpointOptions _externalEndpoints;
     private readonly LlamaServerSupervisorOptions _supervisorOptions;
-    private readonly ILocalModelProviderResolver _localProviderResolver;
+    private readonly InferenceRuntimeRegistry _runtimes;
     private readonly ILlamaServerProcessSupervisor _supervisor;
     private readonly ILogger<CapacityService> _logger;
     private readonly IHardwareProfiler? _hardwareProfiler;
@@ -48,7 +50,7 @@ public sealed class CapacityService : ICapacityService
     /// <param name="hardwareProfiler">The raw profile <see cref="TryReserveFixedFootprintAsync" /> measures; null refuses every fixed footprint.</param>
     /// <param name="gpuWorkGate">Read only to name the vLLM server in a memory refusal; null names nothing.</param>
     public CapacityService(IActiveCloudChatClientFactory cloudFactory,
-        ILocalModelProviderResolver localProviderResolver,
+        InferenceRuntimeRegistry runtimes,
         IRuntimeDeviceAudit runtimeAudit,
         ILlamaServerProcessSupervisor supervisor,
         IModelFootprintProvider footprintProvider,
@@ -62,8 +64,8 @@ public sealed class CapacityService : ICapacityService
     {
         ArgumentNullException.ThrowIfNull(cloudFactory);
         _cloudFactory = cloudFactory;
-        ArgumentNullException.ThrowIfNull(localProviderResolver);
-        _localProviderResolver = localProviderResolver;
+        ArgumentNullException.ThrowIfNull(runtimes);
+        _runtimes = runtimes;
         ArgumentNullException.ThrowIfNull(runtimeAudit);
         _runtimeAudit = runtimeAudit;
         ArgumentNullException.ThrowIfNull(supervisor);
@@ -136,9 +138,9 @@ public sealed class CapacityService : ICapacityService
     }
 
     /// <inheritdoc />
-    public async Task<CapacityDecision> DecideAsync(string modelName, ModelRole role, CancellationToken ct)
+    public Task<CapacityDecision> DecideAsync(string modelName, ModelRole role, CancellationToken ct)
     {
-        return await DecideAsync(new CapacityRequest
+        return DecideAsync(new CapacityRequest
         {
             ModelName = modelName,
             Role = role
@@ -146,12 +148,15 @@ public sealed class CapacityService : ICapacityService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    ///     A routing id is classified before any cloud or external match, so a cloud deployment that shares a local model's artifact key never
+    ///     exempts that model: a runtime that reserves its own footprint (vLLM) is admitted unbudgeted, as its coordinator reserves; a pooled
+    ///     runtime's model is budgeted under its artifact key, the name the supervisor and the footprint provider know it by.
+    /// </remarks>
     public async Task<CapacityDecision> DecideAsync(CapacityRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var modelName = request.ModelName;
-        var role = request.Role;
-        if (string.IsNullOrWhiteSpace(modelName))
+        if (string.IsNullOrWhiteSpace(request.ModelName))
         {
             throw new ArgumentException("Capacity model name must be provided.", nameof(request));
         }
@@ -161,23 +166,38 @@ public sealed class CapacityService : ICapacityService
             throw new ArgumentException("Required context tokens must be positive when supplied.", nameof(request));
         }
 
+        if (_runtimes.TryFindForModel(request.ModelName, out var runtime, out var artifactKey))
+        {
+            return runtime.Descriptor.Residency == RuntimeResidencyClass.FixedFootprintTenant
+                ? Unbudgeted(CapacityVerdict.Allow, ReasonAllowFixedFootprint)
+                : await DecideLocalAsync(request with
+                {
+                    ModelName = artifactKey
+                }, ct);
+        }
+
         // Cloud short-circuit: a cloud-routed model costs this node no bytes and no process, so it is admitted unprobed. Keyed on modelName, not the
         // node-default selection, because RuntimeChatClient re-selects per send: an active Codex session must not exempt a spawn naming a local model.
-        if (_cloudFactory.IsCloudProviderSelected(modelName))
+        if (_cloudFactory.IsCloudProviderSelected(request.ModelName))
         {
             return Unbudgeted(CapacityVerdict.Allow, ReasonAllowCloud);
         }
 
-        var providerName = await _localProviderResolver.ResolveProviderNameForModelAsync(modelName, ct);
-
         // An operator-registered external model runs on someone else's hardware: no process, no weights, no RAM or VRAM here, and the byte-budget path
-        // below would reject it as not installed. Both conditions are deliberate and neither grants trust: see docs/wiki/04-agent-mode.md ("Capacity gate & sub-agent spawn").
-        if (string.Equals(providerName, ExternalProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
-            || ExternalModelId.HasExternalScheme(modelName))
+        // below would reject it as not installed. It grants no trust: see docs/wiki/04-agent-mode.md ("Capacity gate & sub-agent spawn").
+        if (ExternalModelId.HasExternalScheme(request.ModelName))
         {
             return Unbudgeted(CapacityVerdict.Allow, ReasonAllowExternal);
         }
 
+        return await DecideLocalAsync(request, ct);
+    }
+
+    /// <summary>The local decision for <paramref name="request" />, whose model name is the key the supervisor knows; no cloud or external-id match runs here.</summary>
+    private async Task<CapacityDecision> DecideLocalAsync(CapacityRequest request, CancellationToken ct)
+    {
+        var modelName = request.ModelName;
+        var role = request.Role;
         if (_externalEndpoints.Resolve(modelName, role) is not null)
         {
             return Unbudgeted(CapacityVerdict.Allow, ReasonAllowExternal);

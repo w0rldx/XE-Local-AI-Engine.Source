@@ -790,6 +790,9 @@ public sealed record NodeSettingsResponse
 
     /// <summary>The restart-required fields whose stored value differs from the one this node started with.</summary>
     public IReadOnlyList<string> PendingRestartFields { get; init; } = [];
+
+    /// <summary>The stored model settings holding an id this node can no longer route (filled by the read endpoint only).</summary>
+    public IReadOnlyList<StaleModelSettingDto> StaleModelSettings { get; init; } = [];
 }
 
 /// <summary>

@@ -7,7 +7,8 @@ import { useTranslation } from "react-i18next";
 import { nodeChatQueryKeys } from "@/core/chat/queries/NodeChatQueryKeys";
 import { useDeveloperModeStore } from "@/core/dev-tools/stores/DeveloperModeStore";
 import { formatCount } from "@/core/formatting/NumberFormatting";
-
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
+import { nodeChatAdapter } from "@/features/chat/api/NodeChatAdapter";
 import { ContextUsageBadge } from "@/features/chat/components/ContextUsageBadge";
 import {
 	type ContextSectionKey,
@@ -20,7 +21,6 @@ import {
 	remainingTokens,
 	type ToolGroup,
 } from "@/features/chat/components/ContextUsagePopover/ContextUsageBreakdown";
-import { nodeChatAdapter } from "@/features/chat/api/NodeChatAdapter";
 import type { ChatConversationModel, ContextUsageModel } from "@/features/chat/models/ChatModels";
 import { turnSamplingOptions } from "@/features/chat/models/ChatSamplingOptions";
 import type { ContextWindowSnapshot } from "@/features/chat/models/ContextWindowModels";
@@ -273,10 +273,16 @@ export function ContextUsagePopover({ usage, conversationId, modelName, agentId,
 		{ conversationId, modelName, agentId, useLocalTools, maxOutputTokens: wire?.maxOutputTokens, numCtx: wire?.numCtx },
 		{ enabled: opened && lastRound === undefined },
 	);
-	const snapshot = lastRound ?? estimateQuery.data ?? undefined;
+	const estimate = estimateQuery.data;
+	// A stale model id has no estimate: the node's re-select text says what to do instead.
+	const staleReference = estimate != null && "staleReference" in estimate ? estimate.staleReference : undefined;
+	const snapshot = lastRound ?? (estimate != null && !("staleReference" in estimate) ? estimate : undefined);
 	const source = contextSource(snapshot);
 	// The served model names the numbers; the picker label follows on the second line when it reads differently.
-	const title = snapshot?.modelId || usage.modelLabel || t("pages.chat.contextUsage.unknownModel", "Unknown");
+	const title =
+		(snapshot?.modelId ? withoutRuntimeScheme(snapshot.modelId) : undefined) ||
+		usage.modelLabel ||
+		t("pages.chat.contextUsage.unknownModel", "Unknown");
 	const pickerLabel = usage.modelLabel && usage.modelLabel.toLowerCase() !== title.toLowerCase() ? usage.modelLabel : undefined;
 	const subtitle = [usage.agentLabel, pickerLabel].filter(Boolean).join(" · ");
 
@@ -324,10 +330,11 @@ export function ContextUsagePopover({ usage, conversationId, modelName, agentId,
 							<SnapshotDetails snapshot={snapshot} />
 						) : (
 							<Stack gap="xs" data-testid="context-usage-empty">
-								<Text size="xs" c="dimmed">
-									{estimateQuery.isError
-										? t("pages.chat.contextUsage.estimateFailed", "The estimate could not be loaded.")
-										: t("pages.chat.contextUsage.afterFirstResponse", "Will update after the first response.")}
+								<Text size="xs" c="dimmed" data-testid="context-usage-empty-reason">
+									{staleReference ??
+										(estimateQuery.isError
+											? t("pages.chat.contextUsage.estimateFailed", "The estimate could not be loaded.")
+											: t("pages.chat.contextUsage.afterFirstResponse", "Will update after the first response."))}
 								</Text>
 								<TokenRow
 									label={t("pages.chat.contextUsage.window", "Context window")}

@@ -58,11 +58,11 @@ public sealed class ModelCapabilityResolverTests
     {
         // The factory routes this model local (no cloud selection). Locality is then the node-local runtime's — a GGUF
         // model here — so IsCloud is false and the gate does NOT withhold.
-        const string localModel = "qwen3-8b.gguf";
+        const string localModel = "rt:llamacpp/qwen3-8b.gguf";
         var factory = Substitute.For<IActiveCloudChatClientFactory>();
         factory.IsCloudProviderSelected(localModel).Returns(false);
         var resolver = CreateResolver(factory, out var ggufResolver);
-        ggufResolver.ResolveOrNullAsync(localModel, Arg.Any<CancellationToken>())
+        ggufResolver.ResolveOrNullAsync("qwen3-8b.gguf", Arg.Any<CancellationToken>())
                     .Returns(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false));
 
         var (supportsThinking, supportsTools, isCloud) = await resolver.ResolveAsync(localModel, CancellationToken.None);
@@ -77,11 +77,11 @@ public sealed class ModelCapabilityResolverTests
     {
         // Vision rides the GGUF descriptor's projector-gated flag; it is the ONLY path that may advertise it. The chat
         // turn gates image attachments on this bit, so a cloud-routed model must resolve non-vision.
-        const string visionModel = "smolvlm.gguf";
+        const string visionModel = "rt:llamacpp/smolvlm.gguf";
         var factory = Substitute.For<IActiveCloudChatClientFactory>();
         factory.IsCloudProviderSelected(Arg.Any<string>()).Returns(false);
         var resolver = CreateResolver(factory, out var ggufResolver);
-        ggufResolver.ResolveOrNullAsync(visionModel, Arg.Any<CancellationToken>())
+        ggufResolver.ResolveOrNullAsync("smolvlm.gguf", Arg.Any<CancellationToken>())
                     .Returns(new GgufModelCapabilities(SupportsThinking: false, SupportsTools: false, SupportsVision: true));
 
         var local = await resolver.ResolveAsync(visionModel, CancellationToken.None);
@@ -103,11 +103,11 @@ public sealed class ModelCapabilityResolverTests
     [Test]
     public async Task ResolveAsync_CarriesReasoningBudgetEnforceabilityFromTheGgufDescriptorOnly()
     {
-        const string unenforceableModel = "unclosed-think.gguf";
+        const string unenforceableModel = "rt:llamacpp/unclosed-think.gguf";
         var factory = Substitute.For<IActiveCloudChatClientFactory>();
         factory.IsCloudProviderSelected(Arg.Any<string>()).Returns(false);
         var resolver = CreateResolver(factory, out var ggufResolver);
-        ggufResolver.ResolveOrNullAsync(unenforceableModel, Arg.Any<CancellationToken>())
+        ggufResolver.ResolveOrNullAsync("unclosed-think.gguf", Arg.Any<CancellationToken>())
                     .Returns(new GgufModelCapabilities(SupportsThinking: true,
                         SupportsTools: false,
                         SupportsVision: false,
@@ -136,7 +136,7 @@ public sealed class ModelCapabilityResolverTests
         };
         var trust = new FakeModelTrustResolver().Register("cloud-box", "qwen3", ExternalProviderLocality.Cloud, cloudGrants: grants)
                                                 .Register("local-box", "qwen3", cloudGrants: grants);
-        var resolver = new ModelCapabilityResolver(Substitute.For<IGgufModelCapabilityResolver>(), trust);
+        var resolver = new ModelCapabilityResolver(FakeInferenceRuntime.Registry(), trust);
 
         var cloud = await resolver.ResolveAsync("ext:cloud-box/qwen3", CancellationToken.None);
 
@@ -157,10 +157,10 @@ public sealed class ModelCapabilityResolverTests
         out IGgufModelCapabilityResolver ggufResolver)
     {
         ggufResolver = Substitute.For<IGgufModelCapabilityResolver>();
-        return new ModelCapabilityResolver(ggufResolver,
+        return new ModelCapabilityResolver(FakeInferenceRuntime.Registry(FakeInferenceRuntime.LlamaFromGguf(ggufResolver)),
             new ModelTrustResolver(new FakeExternalProviderRegistry(),
                 Substitute.For<IExternalProviderRegistryCache>(),
                 factory,
-                NullLogger<ModelTrustResolver>.Instance));
+                FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance));
     }
 }

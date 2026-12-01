@@ -6,6 +6,7 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -15,6 +16,10 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
 {
+    // Captured by WithoutAPerModelValue_AGpuFingerprintIsByteIdenticalToTheBase on the commit before typed launch options.
+    // Only the strong half: the validation half binds file-system stamps of the per-run temp binary, so it differs every run.
+    private const string BaseGpuStrongHash = "259d65d1776b8609e12c959cf14ebc3f0dd8fa90acbda14a264058cb893444e9";
+
     // One cache per provider: several tests assert an absolute full-hash count, so a provider must start cold.
     private readonly List<LaunchPolicyFileHashCache> _fileHashCaches = [];
 
@@ -675,6 +680,151 @@ public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
 
     // Builds a provider with the options the DI seed would produce for one selected KV type: f16 collapses the
     // quantization flag, exactly as BuildSeededLlamaServerLaunchPolicyOptions does.
+    /// <summary>
+    ///     A GPU model without a per-model value hashes exactly the bytes it hashed before typed launch options existed
+    ///     (pinned from the base build), so no frozen profile anywhere re-fits.
+    /// </summary>
+    [Test]
+    public async Task WithoutAPerModelValue_AGpuFingerprintIsByteIdenticalToTheBase()
+    {
+        var path = await CreateModelFileAsync();
+        var binaryPath = await CreateBinaryFileAsync();
+        try
+        {
+            var fingerprint = await BuildProvider(Runtime("runtime-a"), binaryPath).CaptureAsync(Input(path), CancellationToken.None);
+
+            AssertEx.Equal(BaseGpuStrongHash, fingerprint.Value.Split('.')[0]);
+        }
+        finally
+        {
+            File.Delete(path);
+            DeleteBinaryDirectory(binaryPath);
+        }
+    }
+
+    /// <summary>Q-I: a per-model value is identity on a GPU build; a model without one keeps its frozen profile.</summary>
+    [Test]
+    public async Task PerModelThreads_OnAGpuBuild_StaleThatModelsProfile_AndAReprofileWithTheValueMatches()
+    {
+        var path = await CreateModelFileAsync();
+        var binaryPath = await CreateBinaryFileAsync();
+        try
+        {
+            var input = Input(path);
+            var withoutValue = BuildProvider(Runtime("runtime-a"), binaryPath);
+            var withValue = BuildProvider(Runtime("runtime-a"),
+                binaryPath,
+                launchOptions: LlamaCppLaunchOptionsTesting.Create(LlamaCppLaunchOptionsTesting.StoreWith(threads: 1, threadsBatch: null)));
+            var frozenWithout = Profile(input, await withoutValue.CaptureAsync(input, CancellationToken.None));
+
+            AssertEx.True(await withoutValue.MatchesAsync(frozenWithout, path, CancellationToken.None),
+                "A model without a value keeps its frozen profile.");
+            AssertEx.False(await withValue.MatchesAsync(frozenWithout, path, CancellationToken.None),
+                "Setting a value stales the frozen GPU profile once.");
+
+            var reprofiled = Profile(input, await withValue.CaptureAsync(input, CancellationToken.None));
+            AssertEx.True(await withValue.MatchesAsync(reprofiled, path, CancellationToken.None),
+                "A profile captured under the value replays with it.");
+            AssertEx.True(await withoutValue.MatchesAsync(reprofiled, path, new ModelThreadValues { Threads = 1 }, installedBinaryOnly: false, CancellationToken.None),
+                "A supplied pair is hashed instead of a fresh option read.");
+        }
+        finally
+        {
+            File.Delete(path);
+            DeleteBinaryDirectory(binaryPath);
+        }
+    }
+
+    [Test]
+    public async Task PerModelThreads_EachCaptureReadsTheOptionOnce_AndASuppliedPairIsNotReread()
+    {
+        var path = await CreateModelFileAsync();
+        var binaryPath = await CreateBinaryFileAsync();
+        try
+        {
+            var store = LlamaCppLaunchOptionsTesting.StoreWith(threads: 1, threadsBatch: null);
+            var provider = BuildProvider(Runtime("runtime-a"), binaryPath, launchOptions: LlamaCppLaunchOptionsTesting.Create(store));
+            var input = Input(path);
+
+            var read = await provider.CaptureAsync(input, CancellationToken.None);
+            await store.Received(1).GetAsync(input.ModelName, Arg.Any<CancellationToken>());
+            store.ClearReceivedCalls();
+            var supplied = await provider.CaptureAsync(input with { ModelThreads = new ModelThreadValues { Threads = 1 } }, CancellationToken.None);
+
+            await store.DidNotReceiveWithAnyArgs().GetAsync(default!, default);
+            AssertEx.Equal(read, supplied);
+        }
+        finally
+        {
+            File.Delete(path);
+            DeleteBinaryDirectory(binaryPath);
+        }
+    }
+
+    /// <summary>One reader: a stored value outside 1..logical cores is never launched, so it is not identity either.</summary>
+    [Test]
+    public async Task PerModelThreads_AStoredValueOutOfRange_LeavesTheFingerprintAsWithoutAValue()
+    {
+        var path = await CreateModelFileAsync();
+        var binaryPath = await CreateBinaryFileAsync();
+        try
+        {
+            var input = Input(path);
+            var withoutValue = await BuildProvider(Runtime("runtime-a"), binaryPath).CaptureAsync(input, CancellationToken.None);
+            var outOfRange = await BuildProvider(Runtime("runtime-a"),
+                    binaryPath,
+                    launchOptions: LlamaCppLaunchOptionsTesting.Create(LlamaCppLaunchOptionsTesting.StoreWith(Environment.ProcessorCount + 1, null)))
+                .CaptureAsync(input, CancellationToken.None);
+
+            AssertEx.Equal(withoutValue, outOfRange);
+        }
+        finally
+        {
+            File.Delete(path);
+            DeleteBinaryDirectory(binaryPath);
+        }
+    }
+
+    /// <summary>R5: with a per-model value set, the CPU document hashes only what the launch emits.</summary>
+    [Test]
+    public async Task PerModelThreadsOnly_ANodeCountItShadowsChangesNothing_AnUnshadowedOneChangesIdentity()
+    {
+        var path = await CreateModelFileAsync();
+        var binaryPath = await CreateBinaryFileAsync();
+        try
+        {
+            var input = Input(path) with
+            {
+                Backend = "cpu",
+                ModelThreads = new ModelThreadValues { Threads = 1 }
+            };
+
+            var baseline = await CpuCaptureAsync(binaryPath, input, cpuThreadCount: 4, cpuThreadsBatchCount: 4);
+            var shadowedChanged = await CpuCaptureAsync(binaryPath, input, cpuThreadCount: 6, cpuThreadsBatchCount: 4);
+            var unshadowedChanged = await CpuCaptureAsync(binaryPath, input, cpuThreadCount: 4, cpuThreadsBatchCount: 6);
+
+            AssertEx.Equal(baseline, shadowedChanged);
+            AssertEx.NotEqual(baseline, unshadowedChanged);
+        }
+        finally
+        {
+            File.Delete(path);
+            DeleteBinaryDirectory(binaryPath);
+        }
+    }
+
+    private async Task<string> CpuCaptureAsync(string binaryPath, InferenceProfileFingerprintInput input, int cpuThreadCount, int cpuThreadsBatchCount)
+    {
+        var provider = BuildProvider(Runtime("runtime-a"),
+            binaryPath,
+            launchPolicyOptions: new LlamaServerLaunchPolicyOptions
+            {
+                CpuThreadCount = cpuThreadCount,
+                CpuThreadsBatchCount = cpuThreadsBatchCount
+            });
+        return (await provider.CaptureAsync(input, CancellationToken.None)).Value;
+    }
+
     private LaunchPolicyFingerprintProvider ProviderWithKvCacheType(string binaryPath, string kvCacheType)
     {
         return BuildProvider(Runtime("runtime-sha"),
@@ -699,7 +849,8 @@ public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
         LlamaServerLaunchPolicyOptions? launchPolicyOptions = null,
         string? resolvedDraftPath = null,
         GgufModelRegistryEntry? registryEntry = null,
-        IGgufModelRegistry? modelRegistryOverride = null)
+        IGgufModelRegistry? modelRegistryOverride = null,
+        LlamaCppLaunchOptions? launchOptions = null)
     {
         var store = Substitute.For<IInstalledRuntimeStore>();
         store.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<InstalledRuntimeState?>(runtime));
@@ -728,7 +879,8 @@ public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
             modelRegistry,
             supervisorOptions ?? new LlamaServerSupervisorOptions(),
             launchPolicyOptions ?? new LlamaServerLaunchPolicyOptions(),
-            NewFileHashCache());
+            NewFileHashCache(),
+            launchOptions ?? LlamaCppLaunchOptionsTesting.WithoutValues());
     }
 
     private LaunchPolicyFileHashCache NewFileHashCache()

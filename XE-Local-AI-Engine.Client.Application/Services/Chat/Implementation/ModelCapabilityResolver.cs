@@ -2,7 +2,9 @@ namespace XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 
@@ -12,8 +14,8 @@ using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 /// </summary>
 /// <remarks>
 ///     Codex and Azure Foundry ids use their declared matrices, an external OpenAI-compatible model uses the
-///     operator's own declarations, and a llama.cpp GGUF reads its offline chat-template capabilities with no
-///     network. This is the one provider-routing decision in the codebase: both the orchestration resolver, per participant, and
+///     operator's own declarations, and a runtime model (<c>rt:</c>) asks its runtime's behaviour query, which for a llama.cpp GGUF reads
+///     its offline chat-template capabilities with no network. This is the one provider-routing decision in the codebase: both the orchestration resolver, per participant, and
 ///     <see cref="ChatTurnResolver" />, per turn, resolve through it.
 /// </remarks>
 public sealed class ModelCapabilityResolver : IModelCapabilityResolver
@@ -27,13 +29,13 @@ public sealed class ModelCapabilityResolver : IModelCapabilityResolver
 
     // The safe default: not thinking-capable, not tool-capable, and node-local.
     private static readonly ModelCapabilitySnapshot NotCapableLocal = new(SupportsThinking: false, SupportsTools: false, IsCloud: false);
-    private readonly IGgufModelCapabilityResolver _ggufModelCapabilityResolver;
     private readonly IModelTrustResolver _modelTrustResolver;
+    private readonly InferenceRuntimeRegistry _runtimes;
 
-    public ModelCapabilityResolver(IGgufModelCapabilityResolver ggufModelCapabilityResolver,
+    public ModelCapabilityResolver(InferenceRuntimeRegistry runtimes,
         IModelTrustResolver modelTrustResolver)
     {
-        _ggufModelCapabilityResolver = ggufModelCapabilityResolver;
+        _runtimes = runtimes;
         _modelTrustResolver = modelTrustResolver;
     }
 
@@ -89,18 +91,22 @@ public sealed class ModelCapabilityResolver : IModelCapabilityResolver
             return new ModelCapabilitySnapshot(SupportsThinking: false, AzureFoundryProviderCapabilities.V0.SupportsToolCalling, IsCloud: true);
         }
 
-        // A node-local model reads its chat template offline. Vision rides the GGUF descriptor's projector-gated flag — the only
-        // path that can advertise it — and an id with no installed GGUF takes the safe default.
-        var ggufCapabilities = await _ggufModelCapabilityResolver
-            .ResolveOrNullAsync(model, cancellationToken);
-        return ggufCapabilities is { } caps
-            ? new ModelCapabilitySnapshot(caps.SupportsThinking, caps.SupportsTools, IsCloud: false)
-            {
-                SupportsVision = caps.SupportsVision,
-                // The ONE path that can report a budget as unenforceable: llama.cpp is the only runtime that reads
-                // the budget, and the GGUF descriptor is the only place its chat template was classified.
-                ReasoningBudgetEnforceable = caps.ReasoningBudgetEnforceable
-            }
-            : NotCapableLocal;
+        // A node-local model answers from its runtime's behaviour query; a model the runtime does not hold takes the safe default.
+        if (!_runtimes.TryFindForModel(model, out var runtime, out var artifactKey)
+            || await runtime.Get<IRuntimeServing>().GetBehaviourAsync(artifactKey, cancellationToken) is not { } behaviour)
+        {
+            return NotCapableLocal;
+        }
+
+        var isLlamaCpp = string.Equals(runtime.RuntimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal);
+
+        // Thinking is the switchable, non-native reasoning a request can grade; a native-reasoning template reasons without the switch.
+        return new ModelCapabilitySnapshot(behaviour.Reasoning && !behaviour.NativeReasoning, behaviour.Tools, IsCloud: false)
+        {
+            SupportsVision = behaviour.Vision,
+            // Only llama-server reads the budget marker, so only it can report a budget as unenforceable; any other runtime is vacuously
+            // enforceable, as an external model is.
+            ReasoningBudgetEnforceable = !isLlamaCpp || behaviour.ReasoningBudgetEnforceable
+        };
     }
 }

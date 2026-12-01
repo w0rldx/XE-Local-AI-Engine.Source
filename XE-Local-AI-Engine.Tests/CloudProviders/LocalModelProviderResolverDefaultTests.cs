@@ -1,41 +1,42 @@
 namespace XE_Local_AI_Engine.Tests.CloudProviders;
 
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
-using XE_Local_AI_Engine.Client.Services.Models;
-using XE_Local_AI_Engine.Client.Services.Models.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
-using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
-using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
-///     Proves the routing default: an UNMAPPED model routes to <c>llamacpp</c> (the shipped default model is a GGUF),
-///     while a mapped model routes to the provider its row names. The default governs only truly-unmapped names.
+///     Proves routing by inspection: an <c>ext:</c> id routes to the external provider, every other id (a routing id or a
+///     stale bare name) routes to the engine, which serves or refuses it. No store is read.
 /// </summary>
 [Category(TestCategories.Unit)]
 public sealed class LocalModelProviderResolverDefaultTests
 {
     [Test]
-    public async Task UnmappedModel_RoutesToLlamaCpp_UnderFlippedDefault()
+    [Arguments("rt:llamacpp/unsloth/Qwen3.5-9B-GGUF:Q4_K_M")]
+    [Arguments("rt:vllm/qwen3.5-9b-nvfp4")]
+    [Arguments("some-bare-gguf:Q4_K_M")]
+    // The retired vLLM slug is an ext: id the engine refuses as stale (with the rt:vllm suggestion), never the external provider's.
+    [Arguments("ext:xe-vllm/qwen3.5-9b-nvfp4")]
+    [Arguments("ext:XE-VLLM/qwen3.5-9b-nvfp4")]
+    public async Task NonExternalId_RoutesToTheEngine(string modelName)
     {
-        var resolver = BuildResolver(new Dictionary<string, string>());
+        var resolver = BuildResolver(withExternal: true);
 
-        var provider = await resolver.ResolveProviderNameForModelAsync("some-unmapped-gguf:Q4_K_M");
+        var provider = await resolver.ResolveProviderNameForModelAsync(modelName);
 
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, provider);
+        AssertEx.Equal(EngineRuntimeModelProvider.Name, provider);
     }
 
     [Test]
-    public async Task UnmappedExternalModel_RoutesToTheExternalProvider_NotTheDefault()
+    public async Task ExternalId_RoutesToTheExternalProvider_NotTheEngine()
     {
         // A dangling ext: pin (its connection was deleted) must fail with the external provider's "no longer registered"
-        // text; routed to the default runtime it failed as "The requested model is not installed."
-        var resolver = BuildResolver(new Dictionary<string, string>());
+        // text, not the engine's stale text.
+        var resolver = BuildResolver(withExternal: true);
 
         var provider = await resolver.ResolveProviderNameForModelAsync("ext:deleted-box/some-model");
 
@@ -43,56 +44,23 @@ public sealed class LocalModelProviderResolverDefaultTests
     }
 
     [Test]
-    public async Task ModelWhoseOldRuntimeRowIsGone_RoutesToLlamaCpp_AndFailsAsNotInstalled()
+    public async Task ExternalId_WithoutAnExternalProvider_RoutesToTheEngine()
     {
-        // The migration deletes old map rows, so a saved agent still naming such a model is simply unmapped: it reaches
-        // the real llama.cpp provider, whose store has no such file, and gets the ordinary not-installed failure.
-        var store = new FakeModelStore(fixedPath: null);
-        await using var supervisor = SupervisorFactory.Create(modelStore: store);
-        var resolver = SingleProviderResolverFactory.Create(new LlamaServerLocalModelProvider(supervisor, store, TimeProvider.System));
+        var resolver = BuildResolver(withExternal: false);
 
-        var providerName = await resolver.ResolveProviderNameForModelAsync("llama3.2:3b");
-        var provider = await resolver.ResolveProviderForModelAsync("llama3.2:3b");
-        var failure = await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => provider.WarmModelAsync("llama3.2:3b", CancellationToken.None));
+        var provider = await resolver.ResolveProviderNameForModelAsync("ext:box/some-model");
 
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, providerName);
-        AssertEx.Contains(failure.Message, "not installed", StringComparison.OrdinalIgnoreCase);
+        AssertEx.Equal(EngineRuntimeModelProvider.Name, provider);
     }
 
-    [Test]
-    public async Task MappedModel_RoutesToItsMappedProvider_NotTheDefault()
+    private static LocalModelProviderResolver BuildResolver(bool withExternal)
     {
-        var resolver = BuildResolver(new Dictionary<string, string>
-        {
-            ["registered-model"] = ExternalProviderConstants.ProviderName
-        });
+        ILocalModelProvider[] providers = withExternal
+            ? [new StubProvider(EngineRuntimeModelProvider.Name), new StubProvider(ExternalProviderConstants.ProviderName)]
+            : [new StubProvider(EngineRuntimeModelProvider.Name)];
 
-        var provider = await resolver.ResolveProviderNameForModelAsync("registered-model");
-
-        AssertEx.Equal(ExternalProviderConstants.ProviderName, provider);
-    }
-
-    private static LocalModelProviderResolver BuildResolver(IReadOnlyDictionary<string, string> mappings)
-    {
-        var services = new ServiceCollection();
-        var mapStore = new InMemoryCoordinatedModelProviderMapStore();
-        foreach (var mapping in mappings)
-        {
-            mapStore.Seed(mapping.Key, mapping.Value);
-        }
-
-        services.AddSingleton<IModelProviderMapLeaseCoordinator>(new ModelProviderMapLeaseCoordinator(new KeyedCompositeLockDomain()));
-        services.AddScoped<ICoordinatedModelProviderMapStore>(_ => mapStore);
-        var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
-
-        // The default = llamacpp, as AddNodeModelRuntimeExtensions registers it.
-        ILocalModelProvider[] providers =
-        [
-            new StubProvider(LlamaServerProviderConstants.ProviderName),
-            new StubProvider(ExternalProviderConstants.ProviderName)
-        ];
-
-        return new LocalModelProviderResolver(providers, scopeFactory, LlamaServerProviderConstants.ProviderName, timeProvider: TimeProvider.System);
+        // The default = the engine, as AddNodeModelRuntimeExtensions registers it.
+        return new LocalModelProviderResolver(providers, EngineRuntimeModelProvider.Name);
     }
 
     /// <summary>A minimal provider used only for its <see cref="ILocalModelProvider.ProviderName" /> key.</summary>

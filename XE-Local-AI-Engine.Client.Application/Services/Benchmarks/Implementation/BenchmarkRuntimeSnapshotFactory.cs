@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using XE_Local_AI_Engine.Client.Models;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public sealed class BenchmarkRuntimeSnapshotFactory : IBenchmarkRuntimeSnapshotFactory
 {
@@ -105,7 +106,7 @@ public sealed class BenchmarkRuntimeSnapshotFactory : IBenchmarkRuntimeSnapshotF
 
     private static void ValidateModel(BenchmarkInstalledModelSnapshotV1 model)
     {
-        if (!string.Equals(model.ProviderName, "llamacpp", StringComparison.OrdinalIgnoreCase)
+        if (!string.Equals(model.ProviderName, RuntimeIds.LlamaCpp, StringComparison.OrdinalIgnoreCase)
             || !IsV1Hash(model.RegistryRevision)
             || !IsV1Hash(model.RegistryAliasSetHash)
             || !IsV1Hash(model.PhysicalMemberSetHash)

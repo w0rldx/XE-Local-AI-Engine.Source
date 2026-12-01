@@ -20,13 +20,15 @@ public sealed class DeleteModelKindEndpoint : Endpoint<ResetModelKindRequest, Mo
     {
         Delete(LocalApiRoutes.LocalModels.ModelKind);
         Policies(NodeAuthorizationPolicies.Operator);
+        // A llama.cpp-only route: another runtime's id or a malformed reserved id is a 409 (ModelRouteName.DecodeArtifactKey).
+        Description(static builder => builder.ProducesConflictProblemDetails());
     }
 
     public override async Task HandleAsync(ResetModelKindRequest req, CancellationToken ct)
     {
         // Decode again here: ResetModelKindRequestValidator already ran the grammar over the decoded name, and the
         // name that is reset must be that same decoded one. See ModelRouteName.
-        var decodedModelName = ModelRouteName.Decode(req.ModelName);
+        var decodedModelName = ModelRouteName.DecodeArtifactKey(req.ModelName);
 
         // The validator's pattern rejects whitespace, so the validated (decoded) name is already the persisted key — pass it
         // through unchanged so the key that was validated and the key that is reset are provably identical.

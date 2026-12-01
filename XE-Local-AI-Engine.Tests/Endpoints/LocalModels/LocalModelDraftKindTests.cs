@@ -24,11 +24,12 @@ public sealed class LocalModelDraftKindTests
             Descriptor("unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL", sizeBytes: 7_800_000_000)
         ], selectedModelName: null, NoClassifications);
 
-        var draft = responses.Single(response => response.ModelName == "unsloth/gemma-4-12b-it-GGUF:MTP-Q8_0");
+        // The response names each GGUF by routing id; its artifact key is the store's name.
+        var draft = responses.Single(response => response.ArtifactKey == "unsloth/gemma-4-12b-it-GGUF:MTP-Q8_0");
         AssertEx.Equal(ModelKind.Draft.ToString(), draft.Kind);
         AssertEx.Equal(ModelKind.Draft.ToString(), draft.DetectedKind);
 
-        var real = responses.Single(response => response.ModelName == "unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL");
+        var real = responses.Single(response => response.ArtifactKey == "unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL");
         AssertEx.Equal(ModelKind.Chat.ToString(), real.Kind);
     }
 

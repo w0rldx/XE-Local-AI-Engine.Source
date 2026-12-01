@@ -78,15 +78,19 @@ public static class RecommendedEmbeddingModel
     {
         ArgumentNullException.ThrowIfNull(installed);
 
+        // An engine listing names models by routing id and carries the GGUF key; a store listing names them by the key itself.
         var ordered = installed
-                      .Where(model => !string.IsNullOrWhiteSpace(model.ModelName))
-                      .OrderBy(model => model.ModelName, StringComparer.OrdinalIgnoreCase)
-                      .ThenBy(model => model.ModelName, StringComparer.Ordinal)
+                      .Where(model => !string.IsNullOrWhiteSpace(KeyOf(model)))
+                      .OrderBy(KeyOf, StringComparer.OrdinalIgnoreCase)
+                      .ThenBy(KeyOf, StringComparer.Ordinal)
                       .ToList();
-        return ordered.FirstOrDefault(model => string.Equals(model.ModelName, CanonicalModelName, StringComparison.OrdinalIgnoreCase))
-               ?? ordered.FirstOrDefault(model => Matches(model.ModelName))
-               ?? ordered.FirstOrDefault(model => ModelKindDetector.IsEmbeddingName(model.ModelName));
+        return ordered.FirstOrDefault(model => string.Equals(KeyOf(model), CanonicalModelName, StringComparison.OrdinalIgnoreCase))
+               ?? ordered.FirstOrDefault(model => Matches(KeyOf(model)))
+               ?? ordered.FirstOrDefault(model => ModelKindDetector.IsEmbeddingName(KeyOf(model)));
     }
+
+    private static string KeyOf(LocalModelDescriptor model) =>
+        model.ArtifactKey ?? model.ModelName;
 
     /// <summary>
     ///     True when an installed model name IS the recommended embedding model: the canonical <c>{repo}:{quant}</c>

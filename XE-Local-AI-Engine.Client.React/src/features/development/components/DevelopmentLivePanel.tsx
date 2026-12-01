@@ -12,6 +12,7 @@ import {
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { LiveOutputView } from "@/core/ui/components/LiveOutputView/LiveOutputView";
 import { StickyBar } from "@/core/ui/components/StickyBar/StickyBar";
 import { scrollStuckTabsToTop } from "@/core/ui/components/StickyBar/StickyTabsScroll";
@@ -152,7 +153,10 @@ export function DevelopmentLivePanel({ attempt, live, artifacts, events, command
 			</Group>
 
 			<SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }}>
-				<Metric label={t("pages.development.live.model", "Model")} value={latest?.modelId ?? attempt?.modelId ?? "—"} />
+				<Metric
+					label={t("pages.development.live.model", "Model")}
+					value={withoutRuntimeScheme(latest?.modelId ?? attempt?.modelId ?? "—")}
+				/>
 				<Metric label={t("pages.development.live.provider", "Provider")} value={latest?.provider ?? attempt?.provider ?? "—"} />
 				<Metric
 					label={t("pages.development.live.speed", "Output tokens/s")}

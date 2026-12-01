@@ -1,13 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Abstractions;
-using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 using OS = TUnit.Core.Enums.OS;
 
@@ -149,7 +146,7 @@ public sealed class VllmRuntimeServiceTests
         using var restarted = harness.Restart(VllmRuntimeHarness.FakeRunner(syncExit: 1));
         AssertEx.Equal(VllmRuntimeState.RepairRequired, VllmFacade.Classify(restarted.Report, restarted.Service.GetStatus()));
 
-        var facade = new VllmFacade(restarted.Service, restarted.Probe, new FakeExternalProviderStore(), new FakeManagedExternalRegistrations());
+        var facade = new VllmFacade(restarted.Service, restarted.Probe);
         var result = await facade.InstallAsync(CancellationToken.None);
 
         AssertEx.Equal(VllmActionOutcome.Completed, result.Outcome, result.Message);
@@ -206,28 +203,8 @@ public sealed class VllmRuntimeServiceTests
 
         AssertEx.Equal(VllmRuntimePhase.Ready, status.Phase);
         AssertEx.Equal("lockfile", string.Join(",", status.Mismatches));
-        var facade = new VllmFacade(upgraded.Service, upgraded.Probe, new FakeExternalProviderStore(), new FakeManagedExternalRegistrations());
+        var facade = new VllmFacade(upgraded.Service, upgraded.Probe);
         AssertEx.Equal(VllmRuntimeState.UpdateRequired, (await facade.GetStatusAsync(CancellationToken.None)).State);
-    }
-
-    /// <summary>A stored connection on the reserved id hides the verified models; the status says so, and only while a model would be offered.</summary>
-    [Test]
-    [RunOn(OS.Linux)]
-    public async Task Status_FlagsTheManagedConnectionSuppressed_OnlyWhileAStoredConnectionHoldsTheReservedId()
-    {
-        using var harness = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
-        var store = new FakeExternalProviderStore(StoredConnection(ManagedExternalTestData.ConnectionId));
-        var managed = new FakeManagedExternalRegistrations(ManagedExternalTestData.Model());
-        var facade = new VllmFacade(harness.Service, harness.Probe, store, managed);
-
-        AssertEx.True((await facade.GetStatusAsync(CancellationToken.None)).ManagedConnectionSuppressed, "the stored xe-vllm connection hides the managed models");
-
-        store.Replace(StoredConnection("lab-box"));
-        AssertEx.False((await facade.GetStatusAsync(CancellationToken.None)).ManagedConnectionSuppressed, "no collision");
-
-        store.Replace(StoredConnection(ManagedExternalTestData.ConnectionId));
-        managed.Current = [];
-        AssertEx.False((await facade.GetStatusAsync(CancellationToken.None)).ManagedConnectionSuppressed, "nothing verified, so nothing is hidden");
     }
 
     private static void CopyDirectory(string source, string target)
@@ -243,15 +220,6 @@ public sealed class VllmRuntimeServiceTests
             File.Copy(file, Path.Combine(target, Path.GetRelativePath(source, file)));
         }
     }
-
-    private static StoredExternalProviderConnection StoredConnection(string id) =>
-        new()
-        {
-            Id = id,
-            DisplayName = id,
-            BaseUrl = "http://127.0.0.1:18099/v1/",
-            Locality = ExternalProviderLocality.Local
-        };
 
     [Test]
     [RunOn(OS.Linux)]
@@ -301,7 +269,7 @@ public sealed class VllmRuntimeServiceTests
         AssertEx.Equal(VllmRuntimeInstallOutcome.Unsupported, result.Outcome);
         AssertEx.Empty(harness.Runner.Invocations);
         AssertEx.False(File.Exists(harness.Layout.LockPath));
-        var facade = await new VllmFacade(harness.Service, harness.Probe, new FakeExternalProviderStore(), new FakeManagedExternalRegistrations()).InstallAsync(CancellationToken.None);
+        var facade = await new VllmFacade(harness.Service, harness.Probe).InstallAsync(CancellationToken.None);
         AssertEx.Equal(VllmActionOutcome.Unsupported, facade.Outcome);
         AssertEx.Contains(facade.Message, "multi-GPU");
     }

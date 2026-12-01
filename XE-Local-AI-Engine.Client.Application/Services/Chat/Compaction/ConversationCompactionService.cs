@@ -7,6 +7,7 @@ using XE_Local_AI_Engine.Client.Services.Chat.Compaction.State;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 
 /// <summary>
@@ -258,7 +259,22 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         // Summarize with the user's model only when it is an installed LOCAL chat model: anything else degrades to a
         // node-local default, so conversation content never leaves the machine.
         var preferred = string.IsNullOrWhiteSpace(requestedModel) ? nodeSettings.DefaultModelName : requestedModel;
-        var model = await _localDefaultChatModelResolver.ResolveAsync(preferred, cancellationToken);
+        string? model;
+        try
+        {
+            model = await _localDefaultChatModelResolver.ResolveAsync(preferred, cancellationToken);
+        }
+        catch (StaleModelReferenceException exception)
+        {
+            // A stale id never falls back to another model: log once and skip, as with no model at all. The resolver names the node
+            // default; the id may be this conversation's own.
+            var surface = string.IsNullOrWhiteSpace(requestedModel) ? exception.Surface : "this conversation";
+            _logger.LogInformation("Compaction skipped for conversation {ConversationId}: {StaleReason}",
+                conversationId,
+                StaleModelReference.Describe(surface, exception.Value, exception.Suggestion));
+            model = null;
+        }
+
         if (string.IsNullOrWhiteSpace(model))
         {
             _logger.LogInformation("Compaction skipped for conversation {ConversationId}: no installed local chat model to summarize with.", conversationId);

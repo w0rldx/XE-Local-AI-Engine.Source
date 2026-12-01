@@ -9,6 +9,7 @@
 // stripped metadata onto a second line instead of throwing it away.
 
 import type { ModelOption } from "@/core/models/ModelOption";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 
 /** How one model option is named across the picker trigger, the option rows and the context meter. */
 export interface ModelDisplay {
@@ -24,9 +25,10 @@ export interface ModelDisplay {
 // model. Both answer "where did this come from", which the picker already says in its section heading.
 const ORG_PREFIX = /^.*\//;
 
-// A trailing quantization tag, in the two separators the catalog uses (`repo-GGUF:Q4_K_M`, `model-Q4_K_M`). Matched
-// case-sensitively on purpose: the markers are uppercase by convention, and a loose match would eat a real name.
-const QUANT_SUFFIX = /[:_-](IQ\d+[A-Z0-9_]*|Q\d+[A-Z0-9_]*|MXFP\d+[A-Z0-9_]*|BF16|FP16|FP8|F16|F32)$/;
+// A trailing quantization tag, in the two separators the catalog uses (`repo-GGUF:Q4_K_M`, `model-Q4_K_M`), with
+// Unsloth's dynamic `UD-` prefix kept on the tag (`:UD-Q4_K_M`). Matched case-sensitively on purpose: the markers are
+// uppercase by convention, and a loose match would eat a real name.
+const QUANT_SUFFIX = /[:_-]((?:UD-)?(?:IQ\d+[A-Z0-9_]*|Q\d+[A-Z0-9_]*|MXFP\d+[A-Z0-9_]*|BF16|FP16|FP8|F16|F32))$/;
 
 // "-GGUF" says the repository packages GGUF weights. Every model in this list is one, so it distinguishes nothing.
 const REPO_KIND_SUFFIX = /-GGUF$/i;
@@ -62,7 +64,7 @@ export function middleEllipsis(value: string, maxLength: number = MAX_PRIMARY_LE
  * has no option of its own to read a display from.
  */
 export function deriveModelIdDisplay(rawId: string): ModelDisplay {
-	const id = rawId.trim();
+	const id = withoutRuntimeScheme(rawId.trim());
 	if (id.length === 0) {
 		return { primary: "", full: "" };
 	}
@@ -92,7 +94,7 @@ export function deriveModelDisplay(option: ModelOption | undefined, fallback: st
 		return { primary: fallback, full: fallback };
 	}
 
-	const rawId = option.value.trim() || option.label.trim();
+	const rawId = withoutRuntimeScheme(option.value.trim() || option.label.trim());
 	const label = option.displayName?.trim() ?? "";
 	const fromId = deriveModelIdDisplay(rawId);
 	const primary = label.length > 0 ? middleEllipsis(label) : fromId.primary;

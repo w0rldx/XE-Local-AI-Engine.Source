@@ -494,9 +494,10 @@ and use your models as if they were a cloud provider.
 
 It is **off until you generate a key**. The key is shown once, can be revoked or regenerated at any
 time, and the proxy is only reachable from this machine. What comes back is the plain model — no
-agent persona, tools, memory or knowledge-base grounding. The model name must be the **exact name of
-an installed local model** (the names the proxy lists at `<base_url>/models`); any other name, including a cloud model's,
-is answered with "not found".
+agent persona, tools, memory or knowledge-base grounding. The model name must be the **exact id of
+an installed local model**, such as `rt:llamacpp/unsloth/Qwen3.5-9B-GGUF:Q4_K_M` (the ids the proxy lists at
+`<base_url>/models`); any other name, a bare model name or a cloud model's included, is refused with HTTP 404, and
+for an installed model the message names the id to use.
 
 #### Recipe: Claude Code or Codex CLI on a local model
 

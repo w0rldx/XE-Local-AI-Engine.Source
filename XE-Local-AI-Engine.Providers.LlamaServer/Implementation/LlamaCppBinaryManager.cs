@@ -253,7 +253,9 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         await acquisitionLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await EnsureVariantDirAsync(variant, resolvedTag, pin, isPinnedFallback, variantDir, reporter, refusal, pinVariant, ct).ConfigureAwait(false);
+            var binary = await EnsureVariantDirAsync(variant, resolvedTag, pin, isPinnedFallback, variantDir, reporter, refusal, pinVariant, ct).ConfigureAwait(false);
+            RememberServedTag(variant, installed, refusal, resolvedTag);
+            return binary;
         }
         finally
         {
@@ -421,8 +423,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     Mirrors <see cref="EnsureBinaryAsync(GpuVariant,CancellationToken)" />'s RESOLVE order — override, recorded
     ///     source build, cached prebuilt — and stops where that method would start acquiring: no HTTP request, no
     ///     directory created (the cache tree is only probed), no <c>installed-runtime.json</c> write (neither
-    ///     <c>RecordResolvedRuntimeAsync</c> nor the source-record discard runs), and the live-catalog tier skipped, so
-    ///     the answer describes what is installed NOW and can lag a later ensure. It DOES spawn the override's own bounded, tree-killed validation.
+    ///     <c>RecordResolvedRuntimeAsync</c> nor the source-record discard runs), and the live-catalog tier skipped (the
+    ///     last ensure's served tag stands in for it), so the answer describes what is installed NOW and can lag a later ensure. It DOES spawn the override's own bounded, tree-killed validation.
     /// </remarks>
     public async Task<LlamaBinary?> FindInstalledBinaryAsync(GpuVariant variant, CancellationToken ct)
     {
@@ -444,7 +446,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             return await ServeManagedSourceBinaryOrNullAsync(installed, discardInvalidRecord: false, ct).ConfigureAwait(false);
         }
 
-        var resolvedTag = ResolveInstalledTag(installed);
+        // What the last ensure served from this record first, so a Verify's closing capture names the executable its ensure served.
+        var resolvedTag = LastServedTag(variant, installed) ?? ResolveInstalledTag(installed);
         var cachedServer = ResolvePrebuiltServer(resolvedTag, variant);
 
         // Filesystem probes only, nothing created. A CUDA dir missing any companion library family is NOT topped up (that downloads) and reads as NOT installed: it enumerates
@@ -621,11 +624,9 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     /// </remarks>
     private async Task<string> ResolveActiveTagAsync(GpuVariant variant, InstalledRuntimeState? installed, CancellationToken ct)
     {
-        if (installed is { Tag.Length: > 0 } && IsValidTag(installed.Tag) && !LlamaCppRuntimeTag.IsUpdateAvailable(installed.Tag, _activeTag)
-            && _pinResolver(_os, _arch, variant) is { } installedPin
-            && ResolveServerPath(Path.Combine(_cacheRoot, "llama.cpp", installed.Tag, VariantSlug(variant)), installedPin) is not null)
+        if (InstalledTagServedFirst(variant, installed) is { } servedFirst)
         {
-            return installed.Tag;
+            return servedFirst;
         }
 
         if (_catalog is not null && IsValidTag(_activeTag))
@@ -646,6 +647,14 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         // Tier 3: the pinned floor — the original behavior, including a brand-new offline first run.
         return _activeTag;
     }
+
+    // Tier 1: a recorded installed tag not older than the floor, whose variant directory still holds a server binary.
+    private string? InstalledTagServedFirst(GpuVariant variant, InstalledRuntimeState? installed) =>
+        installed is { Tag.Length: > 0 } && IsValidTag(installed.Tag) && !LlamaCppRuntimeTag.IsUpdateAvailable(installed.Tag, _activeTag)
+        && _pinResolver(_os, _arch, variant) is { } installedPin
+        && ResolveServerPath(Path.Combine(_cacheRoot, "llama.cpp", installed.Tag, VariantSlug(variant)), installedPin) is not null
+            ? installed.Tag
+            : null;
 
     /// <inheritdoc />
     public Task<LlamaBinary> InstallTagAsync(string tag, string assetName, string digestSha256, long expectedSize, GpuVariant variant, CancellationToken ct)

@@ -178,6 +178,7 @@ public sealed class RuntimeStatePackagingTests
     [Arguments("node-settings.json")]
     [Arguments("model-catalog-remote-cache.json")]
     [Arguments("vllm-models.json")]
+    [Arguments("llama-verifications.json")]
     public void ClientRuntimeJsonFiles_AreRemovedFromContentAndNone_AndIgnored(string fileName)
     {
         var project = XDocument.Load(RepositoryPaths.ClientProject("XE-Local-AI-Engine.Client.csproj"));

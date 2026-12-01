@@ -107,7 +107,7 @@ function stubModels(): void {
 				isAvailable: true,
 				items: [
 					{
-						modelName: gguf,
+						modelName: `rt:llamacpp/${gguf}`,
 						displayLabel: null,
 						isSelected: false,
 						kind: "Chat",
@@ -116,7 +116,9 @@ function stubModels(): void {
 						isReasoningCapable: false,
 						isToolCapable: true,
 						isOverridden: false,
-						provider: "llamacpp",
+						provider: "engine",
+						runtimeId: "llamacpp",
+						artifactKey: gguf,
 					},
 				],
 			}),

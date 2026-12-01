@@ -18,10 +18,6 @@ public interface ICoordinatedModelProviderMapStore
         string modelName,
         CancellationToken cancellationToken = default);
 
-    Task<ProviderMapClaimResult> TryClaimLlamaCppAsync(IModelProviderMapMutationLease lease,
-        string modelName,
-        CancellationToken cancellationToken = default);
-
     Task<ProviderMapMutationResult> TryUpsertAsync(IModelProviderMapMutationLease lease,
         string modelName,
         string providerName,
@@ -44,15 +40,6 @@ public sealed record ProviderMapMutationReceipt(
     ModelProviderMapRecord? Prior,
     ModelProviderMapRecord? Mutation,
     bool WasRemoval);
-
-public abstract record ProviderMapClaimResult
-{
-    public sealed record Created(ProviderMapMutationReceipt Receipt) : ProviderMapClaimResult;
-
-    public sealed record CompatibleExisting(ModelProviderMapRecord Mapping) : ProviderMapClaimResult;
-
-    public sealed record Conflict(string ExistingProvider) : ProviderMapClaimResult;
-}
 
 public abstract record ProviderMapMutationResult
 {

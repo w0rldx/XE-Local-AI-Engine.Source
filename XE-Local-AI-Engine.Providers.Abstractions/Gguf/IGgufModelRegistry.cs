@@ -14,4 +14,10 @@ public interface IGgufModelRegistry
 
     /// <summary>Finds the registry entry for <paramref name="modelName" />, or <see langword="null" /> when absent.</summary>
     Task<GgufModelRegistryEntry?> FindAsync(string modelName, CancellationToken ct);
+
+    /// <summary>
+    ///     The manifest's entries as stored, for a reader that must not repair: no rescan, sidecar sweep, content hash or
+    ///     manifest write. <see langword="null" /> when no readable manifest exists.
+    /// </summary>
+    Task<IReadOnlyList<GgufModelRegistryEntry>?> ReadManifestAsync(CancellationToken ct);
 }

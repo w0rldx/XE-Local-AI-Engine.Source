@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.CloudProviders;
 
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 using XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
 
@@ -79,7 +80,7 @@ public static class CloudSettingsPolicy
     }
 
     /// <summary>
-    ///     Rejects deployment names that would shadow another provider's model id: an <c>ext:</c> id or a Codex catalog id.
+    ///     Rejects deployment names that would shadow another provider's model id: an <c>ext:</c> or <c>rt:</c> id, or a Codex catalog id.
     ///     A bare deployment name wins routing (Azure is matched first), so such a name would hijack every send to that model.
     /// </summary>
     /// <remarks>
@@ -98,6 +99,10 @@ public static class CloudSettingsPolicy
             if (name!.StartsWith(ExternalModelId.Scheme, StringComparison.OrdinalIgnoreCase))
             {
                 errors.Add($"Deployment name '{name}' uses the reserved '{ExternalModelId.Scheme}' prefix of external connections.");
+            }
+            else if (name.StartsWith(RuntimeModelId.Scheme, StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add($"Deployment name '{name}' uses the reserved '{RuntimeModelId.Scheme}' prefix of the node's own runtimes.");
             }
             else if (CodexModelCatalog.IsCodexModel(name))
             {

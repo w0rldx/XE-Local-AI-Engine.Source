@@ -32,10 +32,14 @@ export interface ModelOption {
 	// True for cloud-provider models (e.g. Codex/OpenAI). Drives the "Cloud (Codex)" section in the picker
 	// and the egress cue badge. Local models never set this; absence is equivalent to false.
 	isCloud?: boolean;
-	// The runtime that serves this model (for example "llamacpp"), straight from the list entry's Provider.
+	// The provider that serves this model ("engine" for the node's own runtimes), straight from the list entry's Provider.
 	// Used to gate which selections poll the model-details endpoint. Undefined on the local-default sentinel option
 	// (the runtime resolves a concrete model later) and on cloud options (gated by isCloud instead).
 	provider?: string;
+	// For a model the node runs itself: which runtime serves it ("llamacpp", "vllm") and the runtime's own name for it,
+	// the artifact key (`value` is the routing id `rt:{runtimeId}/{artifactKey}`). Undefined on every other option.
+	runtimeId?: string;
+	artifactKey?: string;
 	// External-provider connection this model belongs to (`provider === "external"` only). The picker groups external
 	// models one section per connection, which `provider` alone cannot express — every connection shares that one tag.
 	externalConnectionId?: string;

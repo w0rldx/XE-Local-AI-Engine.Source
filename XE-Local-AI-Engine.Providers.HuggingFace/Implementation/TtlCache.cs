@@ -41,7 +41,11 @@ internal sealed class TtlCache<TValue>
     ///     (the factory always runs). A failed or cancelled factory caches nothing — the entry keeps its prior state (empty, or its
     ///     previous value).
     /// </remarks>
-    public async Task<TValue> GetOrAddAsync(string key, TimeSpan ttl, Func<CancellationToken, Task<TValue>> factory, CancellationToken ct)
+    public Task<TValue> GetOrAddAsync(string key, TimeSpan ttl, Func<CancellationToken, Task<TValue>> factory, CancellationToken ct) =>
+        GetOrAddAsync(key, ttl, factory, refresh: false, ct);
+
+    /// <summary>As <see cref="GetOrAddAsync(string, TimeSpan, Func{CancellationToken, Task{TValue}}, CancellationToken)" />; <paramref name="refresh" /> skips a cached value and stores the new one.</summary>
+    public async Task<TValue> GetOrAddAsync(string key, TimeSpan ttl, Func<CancellationToken, Task<TValue>> factory, bool refresh, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(factory);
@@ -59,7 +63,7 @@ internal sealed class TtlCache<TValue>
         try
         {
             var now = _timeProvider.GetUtcNow();
-            if (entry.HasValue && entry.ExpiresAt > now)
+            if (!refresh && entry.HasValue && entry.ExpiresAt > now)
             {
                 Touch(entry);
                 return entry.Value;

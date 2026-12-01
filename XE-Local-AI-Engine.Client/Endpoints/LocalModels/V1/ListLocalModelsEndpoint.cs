@@ -33,7 +33,8 @@ public sealed class ListLocalModelsEndpoint : EndpointWithoutRequest<ListLocalMo
             catalog.Classifications,
             cloudModels,
             catalog.InstalledGgufModels,
-            externalModels);
+            externalModels,
+            catalog.RuntimeModels);
 
         await Send.OkAsync(response, ct);
     }

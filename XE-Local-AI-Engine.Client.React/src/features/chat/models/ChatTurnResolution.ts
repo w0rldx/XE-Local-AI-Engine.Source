@@ -1,7 +1,6 @@
 import type { TFunction } from "i18next";
 
 import type { AgentOption } from "@/core/agents/models/AgentOption";
-import type { ModelOption } from "@/core/models/ModelOption";
 import { toNodeChatRequestModel } from "@/core/models/NodeChatModelSelection";
 import { isNodeChatTurnParkedConflict, isNodeChatWorkflowRunLiveConflict } from "@/features/chat/api/NodeChatConflict";
 import {
@@ -13,21 +12,13 @@ import { chatWriteErrorMessage } from "@/features/chat/models/ChatErrorMessage";
 import type { ChatConversationModel } from "@/features/chat/models/ChatModels";
 
 /**
- * Only a concrete model id that is still an available option is sent. A stale persisted selection would route to a model
- * that isn't installed and fail with "model is not installed"; undefined makes the node resolve its configured default
- * (the provisioned GGUF). This guards the fast first-send case before the reconciliation effect has reset the store.
+ * The model a send names: the concrete pick exactly as selected, or undefined for the local-default sentinel. The loaded
+ * option lists never decide it: a pick missing from a partial list (its runtime failed to list) would otherwise turn into
+ * a model-less send, which a Codex session answers from the cloud. The node serves exactly the named model or refuses it,
+ * a stale id with the shared re-select text.
  */
-export function resolveRequestModel(
-	model: string,
-	modelOptions: readonly ModelOption[],
-	cloudModelOptions: readonly ModelOption[],
-): string | undefined {
-	const requestedConcreteModel = toNodeChatRequestModel(model);
-	return requestedConcreteModel !== undefined &&
-		(modelOptions.some((option) => option.value === requestedConcreteModel) ||
-			cloudModelOptions.some((option) => option.value === requestedConcreteModel))
-		? requestedConcreteModel
-		: undefined;
+export function resolveRequestModel(model: string): string | undefined {
+	return toNodeChatRequestModel(model);
 }
 
 /**

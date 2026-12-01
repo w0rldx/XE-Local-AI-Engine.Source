@@ -128,6 +128,28 @@ public sealed class GgufAcquisitionOperationRegistryTests
         AssertEx.True(committing.UpdatedAtUtc < completed.UpdatedAtUtc);
     }
 
+    /// <summary>A conditional start registers only while the named operation is still the model's newest, and rejoins one in flight.</summary>
+    [Test]
+    public void StartAfter_RegistersOnlyWhileTheExpectedOperationIsNewest_AndRejoinsOneInFlight()
+    {
+        var registry = new GgufAcquisitionOperationRegistry(TimeProvider.System);
+        var failed = registry.Start(GgufAcquisitionOperationKind.Download, "model:Q4_K_M");
+        _ = registry.Update(failed.Status.OperationId, GgufAcquisitionPhase.Failed);
+        var newer = registry.Start(GgufAcquisitionOperationKind.Download, "MODEL:q4_k_m");
+        _ = registry.Update(newer.Status.OperationId, GgufAcquisitionPhase.Cancelled);
+
+        var superseded = registry.StartAfter(failed.Status.OperationId, GgufAcquisitionOperationKind.Download, "model:Q4_K_M", totalBytes: null, downloadRequest: null);
+        var restarted = AssertEx.NotNull(registry.StartAfter(newer.Status.OperationId, GgufAcquisitionOperationKind.Download, "model:Q4_K_M", totalBytes: null,
+            downloadRequest: null));
+        var rejoined = AssertEx.NotNull(registry.StartAfter(failed.Status.OperationId, GgufAcquisitionOperationKind.Download, "model:Q4_K_M", totalBytes: null,
+            downloadRequest: null));
+
+        AssertEx.Null(superseded);
+        AssertEx.False(restarted.AlreadyInFlight);
+        AssertEx.True(rejoined.AlreadyInFlight);
+        AssertEx.Equal(restarted.Status.OperationId, rejoined.Status.OperationId);
+    }
+
     /// <summary>A wall clock a test can move backward, which the shared <see cref="ManualTimeProvider" /> refuses.</summary>
     private sealed class RewindableClock : TimeProvider
     {

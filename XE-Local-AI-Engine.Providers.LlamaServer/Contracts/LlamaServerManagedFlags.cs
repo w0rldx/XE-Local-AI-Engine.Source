@@ -1,14 +1,14 @@
 namespace XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
-///     The <c>llama-server</c> flags the node manages: the launch-argument composer emits them, and an operator's
-///     extra-argument override may neither set nor replace them.
+///     The <c>llama-server</c> flags the node manages: the launch-argument composer emits them, and no per-model launch
+///     option maps to one.
 /// </summary>
 /// <remarks>
-///     One list for both sides, so a flag the composer starts emitting is protected by the same edit. Reachability
-///     (the node binds these to reach its process), memory-fit placement (decided before admission; an override would
-///     invalidate the memory ledger), adapter identity and steering. Ordinal: llama.cpp flags are ASCII. Rationale per flag:
-///     docs/wiki/03-local-runtime-and-providers.md ("2.7 Per-model extra launch arguments (operator override)").
+///     One list, so a flag the composer starts emitting is recorded by the same edit. Reachability
+///     (the node binds these to reach its process), memory-fit placement (decided before admission; another value would
+///     invalidate the memory ledger), adapter identity and steering. Ordinal: llama.cpp flags are ASCII. The managed families:
+///     docs/wiki/reference/03-llama-server-launch-flags.md ("2.7 Per-model typed launch options").
 /// </remarks>
 public static class LlamaServerManagedFlags
 {

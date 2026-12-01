@@ -29,6 +29,21 @@ public sealed class SupervisorFindRunningEndpointTests
         AssertEx.Equal(expected: 1, launcher.LaunchCount);
     }
 
+    /// <summary>The GGUF registry holds one model name per spelling ignoring case, so every spelling of it finds, leases and reuses its one process.</summary>
+    [Test]
+    public async Task ADifferentlyCasedName_IsTheSameProcess()
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher);
+        var first = await supervisor.EnsureRunningAsync("Demo-Q4_K_M", ModelRole.Chat, CancellationToken.None);
+
+        AssertEx.Equal(first, supervisor.FindRunningEndpoint("demo-Q4_K_M", ModelRole.Chat));
+        AssertEx.NotNull(supervisor.TryAcquireInferenceLease("demo-Q4_K_M", ModelRole.Chat).Lease).Dispose();
+
+        AssertEx.Equal(first.BaseAddress, (await supervisor.EnsureRunningAsync("demo-Q4_K_M", ModelRole.Chat, CancellationToken.None)).BaseAddress);
+        AssertEx.Equal(expected: 1, launcher.LaunchCount);
+    }
+
     [Test]
     public async Task AnExitedProcess_IsNull_AndIsNotRespawned()
     {

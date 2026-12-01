@@ -6,17 +6,17 @@ using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
-using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Tests.Capacity;
 using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
-using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -370,23 +370,52 @@ public sealed class KeepModelWarmBackgroundServiceTests
         await resolver.DidNotReceiveWithAnyArgs().ResolveProviderForModelAsync(default!, default);
     }
 
+    // The startup review logs a stale stored value once at Information; keep-warm's refusal of it is an expected outcome, so it
+    // adds no warning and no stack trace on any iteration.
     [Test]
-    public async Task RunIterationAsync_ForAnEngineManagedSelection_NeverLeasesTheManagedServer()
+    public async Task RunIterationAsync_ForAStaleStoredModel_LogsNoWarningAndNoStackTrace()
     {
-        // Keep-warm must not respawn a vLLM server that stopped idle or yielded the GPU: only a turn starts it.
-        var harness = CreateHarness(enabled: true, modelName: ManagedExternalTestData.ModelId, intervalSeconds: 60);
-        var endpoint = new SpyManagedExternalEndpoint();
-        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
+        const string staleModel = "ext:xe-vllm/" + ManagedExternalTestData.WireId;
+        var harness = CreateHarness(enabled: true, modelName: staleModel, intervalSeconds: 60);
         harness.Resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-               .Returns(new ExternalOpenAiModelProvider(registry, TimeProvider.System, transportHandlerFactory: null, endpoint));
+               .Returns(new EngineRuntimeModelProvider(FakeInferenceRuntime.Registry(new FakeInferenceRuntime(RuntimeIds.Vllm)),
+                   TimeProvider.System,
+                   NullLogger<EngineRuntimeModelProvider>.Instance));
 
         await harness.Service.RunIterationAsync(CancellationToken.None);
         harness.Clock.Advance(TimeSpan.FromSeconds(60));
         await harness.Service.RunIterationAsync(CancellationToken.None);
 
-        await harness.Resolver.Received(2).ResolveProviderForModelAsync(ManagedExternalTestData.ModelId, Arg.Any<CancellationToken>());
-        AssertEx.Equal(0, endpoint.Acquires);
-        AssertEx.Equal(0, endpoint.Connects);
+        AssertEx.Empty(harness.Logger.Entries.Where(static entry => entry.Level >= LogLevel.Warning || entry.Exception is not null));
+        AssertEx.Equal(expected: 2, harness.Logger.CountContaining("is not a model id this node can route", LogLevel.Debug));
+    }
+
+    [Test]
+    public async Task RunIterationAsync_ForAVllmSelection_OnlyWarmsThroughItsRuntime_AndNeverTakesATurnLease()
+    {
+        // Keep-warm must not respawn a vLLM server that stopped idle or yielded the GPU: only a turn starts it. The runtime's warm is
+        // the no-op VllmServingTests pins; here the selection reaches it and nothing leases the server.
+        var modelId = RuntimeModelId.Format(RuntimeIds.Vllm, ManagedExternalTestData.WireId);
+        var leases = 0;
+        var vllm = new FakeInferenceRuntime(RuntimeIds.Vllm)
+        {
+            TurnLeaseFactory = _ =>
+            {
+                leases++;
+                return null;
+            }
+        };
+        var harness = CreateHarness(enabled: true, modelName: modelId, intervalSeconds: 60);
+        harness.Resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+               .Returns(new EngineRuntimeModelProvider(FakeInferenceRuntime.Registry(vllm), TimeProvider.System, NullLogger<EngineRuntimeModelProvider>.Instance));
+
+        await harness.Service.RunIterationAsync(CancellationToken.None);
+        harness.Clock.Advance(TimeSpan.FromSeconds(60));
+        await harness.Service.RunIterationAsync(CancellationToken.None);
+
+        await harness.Resolver.Received(2).ResolveProviderForModelAsync(modelId, Arg.Any<CancellationToken>());
+        AssertEx.Equal(string.Join(',', ManagedExternalTestData.WireId, ManagedExternalTestData.WireId), string.Join(',', vllm.Warmed));
+        AssertEx.Equal(0, leases);
     }
 
     private static Harness CreateHarness(bool enabled,

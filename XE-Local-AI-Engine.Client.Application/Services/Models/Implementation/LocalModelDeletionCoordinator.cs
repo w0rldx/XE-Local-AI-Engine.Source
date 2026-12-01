@@ -3,10 +3,9 @@ namespace XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 
 /// <summary>
 ///     Journalled deletion of an installed model: stage the members, remove the registry aliases, remove the provider-map rows, commit.
@@ -17,26 +16,34 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 /// </remarks>
 public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinator, ILocalModelDeletionJournalReconciler
 {
+    // The provider value a GGUF's own model_provider_map row carries: row data a deletion removes, not a routing name.
+    private const string LlamaCppRowProvider = "llamacpp";
+
     private readonly DeletionJournalStore _journals;
     private readonly IInstalledModelSnapshotCoordinator _snapshotCoordinator;
     private readonly IInstalledGgufDeletionStore _deletionStore;
     private readonly ICoordinatedModelProviderMapStore _providerMapStore;
-    private readonly ILocalModelProviderResolver _providerResolver;
     private readonly IGgufModelRegistry _modelRegistry;
+    private readonly LlamaCppLaunchOptions _launchOptions;
+    private readonly LlamaVerificationStore _verifications;
     private readonly ILogger<LocalModelDeletionCoordinator> _logger;
 
     public LocalModelDeletionCoordinator(IInstalledModelSnapshotCoordinator snapshotCoordinator,
         IInstalledGgufDeletionStore deletionStore,
         ICoordinatedModelProviderMapStore providerMapStore,
-        ILocalModelProviderResolver providerResolver,
         IGgufModelRegistry modelRegistry,
         HuggingFaceOptions options,
+        LlamaCppLaunchOptions launchOptions,
+        LlamaVerificationStore verifications,
         ILogger<LocalModelDeletionCoordinator> logger)
     {
+        ArgumentNullException.ThrowIfNull(launchOptions);
+        ArgumentNullException.ThrowIfNull(verifications);
+        _launchOptions = launchOptions;
+        _verifications = verifications;
         _snapshotCoordinator = snapshotCoordinator;
         _deletionStore = deletionStore;
         _providerMapStore = providerMapStore;
-        _providerResolver = providerResolver;
         _modelRegistry = modelRegistry;
         _logger = logger;
         ArgumentNullException.ThrowIfNull(options);
@@ -61,6 +68,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         GgufDeletionStageReceipt? staged = null;
         GgufRegistryAliasMutationReceipt? aliasReceipt = null;
         var mapReceipts = new List<ProviderMapMutationReceipt>();
+        CommittedModelDeletion committed;
         try
         {
             staged = await _deletionStore.StageAsync(ToProviderSnapshot(snapshot), stagePlan.OperationId, cancellationToken);
@@ -89,7 +97,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
 
                 var result = await _providerMapStore.TryRemoveIfMatchAsync(lease,
                     aliasModelName,
-                    LlamaServerProviderConstants.ProviderName,
+                    LlamaCppRowProvider,
                     mapping.Mapping.Revision,
                     cancellationToken);
                 switch (result)
@@ -110,14 +118,13 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
                 }
             }
 
-            _providerResolver.InvalidateModelProviderMap();
             journal = journal with
             {
                 Phase = DeletionJournalPhase.Committed,
                 ProviderMapReceipts = Array.AsReadOnly(mapReceipts.ToArray())
             };
             await _journals.WriteAsync(journal, cancellationToken);
-            return new CommittedModelDeletion
+            committed = new CommittedModelDeletion
             {
                 OperationId = staged.OperationId,
                 RequestedModelName = modelName,
@@ -142,6 +149,12 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
 
             throw;
         }
+
+        // Still under the lease that committed the delete, so no add of the same name can start before this generation's state is gone.
+        return committed with
+        {
+            PerModelStateForgotten = await TryForgetPerModelStateAsync(committed.RemovedModelNames, CancellationToken.None)
+        };
     }
 
     public async Task PurgeAfterSuccessAsync(CommittedModelDeletion committedDeletion,
@@ -149,7 +162,10 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
     {
         ArgumentNullException.ThrowIfNull(committedDeletion);
         await _deletionStore.PurgeAsync(committedDeletion.StageReceipt, cancellationToken);
-        await _journals.DeleteAsync(committedDeletion.OperationId);
+        if (committedDeletion.PerModelStateForgotten)
+        {
+            await _journals.DeleteAsync(committedDeletion.OperationId);
+        }
     }
 
     public async Task ReconcileAsync(CancellationToken cancellationToken = default)
@@ -172,9 +188,12 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
             }, cancellationToken);
             if (journal.Phase == DeletionJournalPhase.Committed)
             {
-                _providerResolver.InvalidateModelProviderMap();
                 await _deletionStore.PurgeAsync(journal.StageReceipt, cancellationToken);
-                await _journals.DeleteAsync(journal.OperationId);
+                if (await TryForgetPerModelStateAsync(aliasNames, cancellationToken))
+                {
+                    await _journals.DeleteAsync(journal.OperationId);
+                }
+
                 continue;
             }
 
@@ -191,6 +210,42 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
                 journal.ProviderMapReceipts,
                 cancellationToken);
         }
+    }
+
+    /// <summary>
+    ///     Drops each removed name's llama launch options and verification under the delete's mutation lease, so a model added
+    ///     again under that name starts clean; false when any of it failed, and the journal is kept for a retry.
+    /// </summary>
+    /// <remarks>
+    ///     A name the registry holds again belongs to a newer install and is left alone. The options row is keyed case-insensitively,
+    ///     so a re-import differing only in case owns that row too and keeps it. The delete has happened, so a failure is
+    ///     logged, never reported as a failed delete. shortcut: after a failed cleanup, an add of the same name before the next start
+    ///     keeps the old row, which reconciliation then leaves to the new install; tag rows with the install generation if that shows up.
+    /// </remarks>
+    private async Task<bool> TryForgetPerModelStateAsync(IEnumerable<string> modelNames, CancellationToken cancellationToken)
+    {
+        var forgotten = true;
+        foreach (var modelName in modelNames)
+        {
+            try
+            {
+                if (await _modelRegistry.FindAsync(modelName, cancellationToken) is not null)
+                {
+                    continue;
+                }
+
+                await _launchOptions.ForgetUnlessReinstalledAsync(modelName, cancellationToken);
+                await _verifications.RemoveAsync(modelName, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                _logger.LogWarning(exception, "The launch options or verification of deleted model {ModelName} could not be removed; the deletion journal is kept to retry.",
+                    modelName);
+                forgotten = false;
+            }
+        }
+
+        return forgotten;
     }
 
     /// <summary>Refuses to delete a base model that installed LoRA adapters launch against.</summary>
@@ -229,7 +284,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         {
             var mapping = await _providerMapStore.ReadWithRevisionAsync(lease, aliasModelName, cancellationToken);
             if (mapping is not null
-                && !string.Equals(mapping.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase))
+                && !string.Equals(mapping.ProviderName, LlamaCppRowProvider, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InstalledModelProviderConflictException();
             }
@@ -257,7 +312,6 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         }
 
         await _deletionStore.RestoreAsync(stageReceipt, aliasReceipt, cancellationToken);
-        _providerResolver.InvalidateModelProviderMap();
         await _journals.WriteAsync(journal with
         {
             Phase = DeletionJournalPhase.RolledBack
@@ -433,7 +487,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
                     expectedStage.RemovalAliases.All(alias =>
                         !string.Equals(alias.ModelName, receipt.ModelName, StringComparison.OrdinalIgnoreCase))
                     || receipt.Prior is null
-                    || !string.Equals(receipt.Prior.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(receipt.Prior.ProviderName, LlamaCppRowProvider, StringComparison.OrdinalIgnoreCase)
                     || !receipt.WasRemoval))
             {
                 throw new InvalidOperationException("The installed-model deletion journal failed integrity validation.");

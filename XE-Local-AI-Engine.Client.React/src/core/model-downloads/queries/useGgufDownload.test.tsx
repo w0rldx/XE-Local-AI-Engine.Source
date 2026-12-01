@@ -60,13 +60,11 @@ const getGgufImportsOptionsMock = vi.fn(() => ({
 }));
 
 vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
-	browseGgufRepositoriesOptions: vi.fn(),
 	cancelGgufDownloadMutation: vi.fn(),
 	getGgufDownloadsOptions: () => getGgufDownloadsOptionsMock(),
 	getGgufImportsOptions: () => getGgufImportsOptionsMock(),
 	getGgufDownloadsQueryKey: () => [{ _id: "getGgufDownloads" }],
 	getGgufImportsQueryKey: () => [{ _id: "getGgufImports" }],
-	inspectGgufRepositoryOptions: vi.fn(),
 	listLocalModelsQueryKey: () => [{ _id: "listLocalModels" }],
 	startGgufDownloadMutation: vi.fn(),
 }));

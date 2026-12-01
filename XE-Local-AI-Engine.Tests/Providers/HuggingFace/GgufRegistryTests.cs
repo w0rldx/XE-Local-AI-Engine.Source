@@ -196,6 +196,87 @@ public sealed class GgufRegistryTests
         AssertEx.True(File.Exists(filePath), "collapsing the view must never delete the backing file");
     }
 
+    /// <summary>Model names are unique ignoring case: a rescan meeting two case-twin files records the ordinal-first and leaves the other on disk.</summary>
+    [Test]
+    public async Task GgufRegistry_RescanOfCaseTwinFiles_RecordsTheOrdinalFirst_AndLeavesTheOtherOnDisk()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var upper = dir.FilePath("Demo-Q4_K_M.gguf");
+        var lower = dir.FilePath("demo-Q4_K_M.gguf");
+        await File.WriteAllTextAsync(lower, "lower");
+        if (File.Exists(upper))
+        {
+            Skip.Test("This file system folds letter case, so two case-twin files cannot exist.");
+        }
+
+        await File.WriteAllTextAsync(upper, "upper");
+        using var registry = Infra.Registry(Infra.Options(dir.Path));
+
+        var listed = await registry.ListAsync(CancellationToken.None);
+
+        AssertEx.Equal(expected: 1, listed.Count);
+        AssertEx.Equal(upper, listed[0].LocalPath);
+        AssertEx.True(File.Exists(lower), "the twin stays on disk.");
+        AssertEx.False((await File.ReadAllTextAsync(Path.Combine(dir.Path, "index.json"))).Contains("demo-Q4_K_M.gguf", StringComparison.Ordinal),
+            "the twin is not recorded.");
+        using var restarted = Infra.Registry(Infra.Options(dir.Path));
+        AssertEx.Equal(expected: 1, (await restarted.ListAllAsync(CancellationToken.None)).Count);
+    }
+
+    /// <summary>A manifest written before the rule keeps the ordinal-first of two case twins and persists that; neither file is touched.</summary>
+    [Test]
+    public async Task GgufRegistry_ManifestHoldingCaseTwins_KeepsTheOrdinalFirst_AndPersistsIt()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var first = dir.FilePath("first-Q4_K_M.gguf");
+        var second = dir.FilePath("second-Q4_K_M.gguf");
+        await File.WriteAllTextAsync(first, "first");
+        await File.WriteAllTextAsync(second, "second");
+        await WriteRawManifestAsync(dir.Path, CanonicalEntry(second) with
+        {
+            ModelName = "bartowski/demo-model-gguf:Q4_K_M",
+            FileName = "second-Q4_K_M.gguf"
+        }, CanonicalEntry(first) with
+        {
+            FileName = "first-Q4_K_M.gguf"
+        });
+        using var registry = Infra.Registry(Infra.Options(dir.Path));
+
+        var listed = await registry.ListAllAsync(CancellationToken.None);
+
+        AssertEx.Equal(expected: 1, listed.Count);
+        AssertEx.Equal(Infra.ModelName, listed[0].ModelName);
+        AssertEx.Null(await registry.FindAsync("bartowski/demo-model-gguf:Q4_K_M", CancellationToken.None));
+        AssertEx.Equal(expected: 1, AssertEx.NotNull(await registry.ReadManifestAsync(CancellationToken.None)).Count);
+        AssertEx.True(File.Exists(first) && File.Exists(second), "no model file is deleted.");
+    }
+
+    /// <summary>Every write refuses a case-only twin on another file and leaves the recorded entry as it was.</summary>
+    [Test]
+    public async Task GgufRegistry_WritingACaseTwin_IsRefused_AndKeepsTheRecordedEntry()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var recorded = dir.FilePath(Infra.FileName);
+        var twin = dir.FilePath("twin-Q4_K_M.gguf");
+        await File.WriteAllTextAsync(recorded, "recorded");
+        using var registry = Infra.Registry(Infra.Options(dir.Path));
+        await registry.UpsertAsync(CanonicalEntry(recorded), CancellationToken.None);
+        await File.WriteAllTextAsync(twin, "twin");
+        var twinEntry = CanonicalEntry(twin) with
+        {
+            ModelName = Infra.ModelName.ToUpperInvariant(),
+            FileName = "twin-Q4_K_M.gguf"
+        };
+
+        _ = await AssertEx.ThrowsAsync<IOException>(() => registry.UpsertAsync(twinEntry, CancellationToken.None));
+        _ = await AssertEx.ThrowsAsync<IOException>(() => registry.InsertIfAbsentAsync(twinEntry, CancellationToken.None));
+
+        var listed = await registry.ListAllAsync(CancellationToken.None);
+        AssertEx.Equal(expected: 1, listed.Count);
+        AssertEx.Equal(recorded, listed[0].LocalPath);
+        AssertEx.True(File.Exists(twin));
+    }
+
     [Test]
     public async Task GgufStore_DirectDeleteThroughLegacyAlias_IsRejectedWithoutMutation()
     {

@@ -22,6 +22,49 @@ Work on `develop` since `v1.0.0-rc.2`. Nothing in this section is tagged or publ
 > The source version identity in `eng/ReleaseVersion.props` still reads `1.0.0-rc.2` — the version that has already
 > shipped. It is bumped when the next release is cut, at which point this section takes that version's heading.
 
+> **Breaking (pre-release): one engine runtime provider and new model ids (ADR 0027).** Every model the node runs on
+> its own runtimes is now named `rt:{runtime}/{model}`: `rt:llamacpp/unsloth/Qwen3.5-9B-GGUF:Q4_K_M` for a GGUF,
+> `rt:vllm/qwen3.5-9b-nvfp4` for a vLLM model. Nothing is migrated or rewritten; set the node up again once.
+> - **Downloaded model files are kept.** GGUF files, vLLM models and their records stay; a vLLM model may need one
+>   re-verify, never a re-download.
+> - **Re-select every stored model pick.** The node default, keep-warm, fast, background-step and knowledge-base
+>   embedding models, agent and orchestration participants, graph LLM and decision nodes, schedules, dataset teacher
+>   and critic models, Development coder and reviewer models, and MCP clients that name a model. An old id is refused
+>   with "'<id>' is not a model id this node can route. Re-select the model for <where>." and, when the model is
+>   installed, "Installed as rt:…". Node Settings lists every stale setting with its suggestion. Nothing is replaced
+>   automatically: a stale default never selects another model, the cloud or a download, and startup never erases it.
+>   Queued runs and Development attempts that hold an old id end with that text; a Development project's coder or
+>   reviewer model cannot be changed, so recreate the project with an `rt:` model. Saving a dataset definition refuses
+>   a bare model key. The speculative draft and reranker picks stay valid.
+> - **Keep-warm supports llama.cpp models only.** A save that changes it to another runtime's model is refused; a stored
+>   one is marked in Node Settings, warms nothing and never blocks an unrelated save.
+> - **A stale knowledge-base embedding pin reports `EmbedderStale`** in search `degradations` (search ranks lexically).
+>   Re-select the model in Node Settings; the indexed vectors stay valid when it is the same model.
+> - **A model-less send under a Codex session with a stale node default is refused** with the same text instead of
+>   going to Codex. A valid or empty default keeps today's Codex precedence.
+> - **A chat pick missing from the model list is sent as picked**, never replaced by the default or the cloud: the node
+>   serves exactly that model or refuses it.
+> - **The OpenAI-compatible proxy, inbound MCP tools, the CLI `--model` option and the REST API take `rt:` ids.** A bare
+>   name is refused with the shared text (the proxy answers 404); `/v1/models` lists `rt:llamacpp/…` ids. External apps
+>   and scripts must switch. The llama.cpp-only `{modelName}` routes (model kind, GGUF inspection, download status,
+>   Model Lab architecture and PyTorch index) answer 409 for another runtime's id or a malformed `rt:` id; unload goes
+>   to the model's own runtime.
+> - **Custom `llama-server` arguments are discarded and no longer applied.** Each model now has typed launch options,
+>   `threads` and `threads-batch` (1 to the logical core count), applied on every llama.cpp build, GPU included. Setting
+>   one on a GPU model makes its tuned profile stale once; it auto-fits until profiled again.
+> - **Routes removed:** `vllm/*` (replaced by the `runtimes` family) and `models/{modelName}/launch-args` (replaced by
+>   `runtimes/models/options`).
+> - **Configuration keys removed:** `KnowledgeBase:EmbeddingProviderName`, `PlaybookRetrieval:EmbeddingProviderName`,
+>   `Agent:ToolRelevance:EmbeddingProviderName` and `MemoryExtraction:SemanticDedupEmbeddingProviderName`; the embedding
+>   model id names its runtime. Shipped model defaults are `rt:llamacpp/…` ids; an `appsettings` override holding a bare
+>   name is stale.
+> - **An operator connection stored under the reserved id `xe-vllm` no longer routes.** Rename it; the node logs a
+>   warning until you do. `ext:xe-vllm/…` ids are stale and suggest `rt:vllm/…`.
+> - **Direct inference:** the error code `LogprobsLocalOnly` is now `CapabilityUnsupported`. On a vLLM model with a
+>   thinking switch, thinking stays on (the model's default) unless thinking-off is ticked; before, it was always off.
+> - **Model Lab prompt tokens:** the response's `renderedPrompt`, and each token's `piece` and `special`, may be null,
+>   and a new `measuredBy` names the runtime that tokenized.
+
 > **Breaking (pre-release): each embedding model is embedded with its own prompt format and pooling.** The format and
 > pooling now come from the model's name (nomic, EmbeddingGemma, bge-m3, or plain text with mean pooling for anything
 > else) and are part of the stored vector identity.
@@ -156,6 +199,28 @@ Work on `develop` since `v1.0.0-rc.2`. Nothing in this section is tagged or publ
 
 ### Added
 
+- **One models surface for every runtime (ADR 0027).** Search on the Models page shows a section per runtime (GGUF on
+  llama.cpp, safetensors on vLLM) with compatibility and fit, catalog cards per model with each runtime's "Tested
+  configuration", and one installed list with "Verified on this node", typed launch options and delete. Simple mode lists
+  only Ready runtimes, with one line for each that still needs setting up and nothing for an unsupported one. Runtime
+  cards in Settings show status and management from the new `runtimes` API
+  (`GET runtimes`, search, inspect, add, download, verify, options, fit). `PUT runtimes/models/options` answers 404
+  for a llama.cpp model the node does not hold and stores nothing.
+- **A llama.cpp model can be verified on this node.** The load test launches the model exactly as normal serving would
+  and grants the badge only when that launch came up on its first try; a later change of profile, binary, threads or
+  the node's llama.cpp launch settings clears it. Verification stays optional for llama.cpp and required for vLLM.
+  Verify may download the llama.cpp runtime; reading the badge never does. Without enough free VRAM for the tuned
+  launch, Verify answers busy and keeps a stored pass. A reranker GGUF is verified with a rerank request, not as chat.
+  Deleting a llama.cpp model also clears its launch options and its verification.
+- **Direct inference and Model Lab prompt tokens on vLLM.** Token probabilities (up to 20 alternatives) work on vLLM
+  models, and Next token runs on a downloaded vLLM model; its prompt tokens are measured only while that model is
+  already loaded, without a rendered prompt or control marks. The API returns each piece as the tokenizer's vocabulary
+  entry; the page reads a byte-level vocabulary's entries back to text and shows the raw entry in the readout.
+- **The inspect step lists GGUF variants in a fixed order:** the recommended variant first, then by size, smallest
+  first, with speculative-decoding drafters last. A GGUF from an unverified publisher now asks for the same
+  confirmation tick as a vLLM model before Add. Adding a GGUF now sends the inspection's manifest digest and byte count
+  and is refused when Hugging Face does not confirm the repository id; a quant published only as split parts is not
+  offered, and a cancelled download is not resumable: add the model again from search.
 - **Model Lab: OLMoE traces with measured expert routing.** Model Lab now traces OLMoE checkpoints
   (checked on `allenai/OLMoE-1B-7B-0924-Instruct` with its GGUF) besides Qwen3.5, for traces, the logit lens, steering and
   **Record attention**. A trace of a mixture-of-experts checkpoint records, for every generated token and routed block,
@@ -762,6 +827,8 @@ Work on `develop` since `v1.0.0-rc.2`. Nothing in this section is tagged or publ
 
 ### Removed
 
+- **The projected `xe-vllm` connection and the vLLM settings model panels.** vLLM models are engine runtime models; the
+  runtime card keeps install, remove, stop and status.
 - **Six API operations nothing called** — tool-mock create, update and delete (`training/mocks`), benchmark from
   comparison (`training/comparisons/{id}/benchmark`), training artifact by id (`training/artifacts/{id}`) and benchmark
   fidelity attempts (`benchmarks/runs/{id}/fidelity/attempts`), with the service code only they used. Tool mocks can
@@ -786,6 +853,15 @@ Work on `develop` since `v1.0.0-rc.2`. Nothing in this section is tagged or publ
 
 ### Fixed
 
+- **A local chat, embedding or calibration request no longer reaches another model** — between starting a model and
+  holding it for the request, the model could exit and another model take its port, so the request went to that
+  model. The request now goes to the process it holds. When the model is still not up after three more attempts, a
+  chat request fails as temporarily unavailable and an embedding request fails so retrieval falls back to lexical
+  ranking; a calibration round is skipped.
+- **GGUF models whose names differ only in case are no longer installed side by side** — two such models shared one
+  llama-server process. The model registry now keeps the name already recorded (when a rescan or an older manifest
+  holds both, the name that sorts first) and logs a warning naming both files; the other file stays on disk,
+  unrecorded, and adding a second model under such a name is refused.
 - **A chat model larger than the GPU loads on an idle Windows or WSL2 desktop** — such a model was refused even with
   nothing else loaded, because its GPU share was sized from the per-process budget, which the desktop's own VRAM use
   does not reduce. A chat load that does not fit now gets the GPU share that is actually free, launched with

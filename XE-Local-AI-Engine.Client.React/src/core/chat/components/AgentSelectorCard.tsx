@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AgentOption } from "@/core/agents/models/AgentOption";
 import classes from "@/core/chat/components/ChatComposerToolbar.module.css";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 
 // Show a search box once the agent list exceeds this many items.
 const AGENT_SEARCH_THRESHOLD = 5;
@@ -90,7 +91,9 @@ function AgentOptionItem({ agent, selected, onSelect }: AgentOptionItemProps) {
 					) : null}
 					{hasPinnedModel ? (
 						<Text size="xs" c="dimmed" lineClamp={1}>
-							{t("pages.chat.agentSelector.pinnedModelHint", "Uses model: {{model}}", { model: agent.modelProfile })}
+							{t("pages.chat.agentSelector.pinnedModelHint", "Uses model: {{model}}", {
+								model: withoutRuntimeScheme(agent.modelProfile ?? ""),
+							})}
 						</Text>
 					) : null}
 				</Stack>

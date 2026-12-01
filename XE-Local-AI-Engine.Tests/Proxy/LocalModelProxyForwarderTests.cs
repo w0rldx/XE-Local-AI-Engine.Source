@@ -9,8 +9,10 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Proxy;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -31,8 +33,8 @@ public sealed class LocalModelProxyForwarderTests
     private const string SystemFoldTail = ",\"thinking\":{\"type\":\"adaptive\"},\"context_management\":{\"edits\":[{\"type\":\"clear\",\"keep\":1.50}]},\"stream\":true}";
 
     // Bodies every route must refuse: a repeated top-level name, and a repeated name inside a message object.
-    private const string DuplicateTopLevelKey = "{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"input\":\"hi\",\"messages\":[]}";
-    private const string DuplicateKeyInAMessage = "{\"model\":\"test-model\",\"messages\":[{\"role\":\"system\",\"content\":\"S\",\"role\":\"user\"}],\"input\":\"hi\"}";
+    private const string DuplicateTopLevelKey = "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"input\":\"hi\",\"messages\":[]}";
+    private const string DuplicateKeyInAMessage = "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"system\",\"content\":\"S\",\"role\":\"user\"}],\"input\":\"hi\"}";
 
     private static readonly Uri ChildEndpoint = new("http://127.0.0.1:18100/v1");
 
@@ -49,26 +51,42 @@ public sealed class LocalModelProxyForwarderTests
         AssertEx.Equal("list", document.RootElement.GetProperty("object").GetString());
         var data = document.RootElement.GetProperty("data");
         AssertEx.Equal(1, data.GetArrayLength());
-        AssertEx.Equal(InstalledModel, data[0].GetProperty("id").GetString());
+        AssertEx.Equal("rt:llamacpp/test-model", data[0].GetProperty("id").GetString());
         AssertEx.Equal("model", data[0].GetProperty("object").GetString());
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, data[0].GetProperty("owned_by").GetString());
+        AssertEx.Equal(RuntimeIds.LlamaCpp, data[0].GetProperty("owned_by").GetString());
     }
 
     [Test]
-    public async Task ForwardChatCompletions_WithAKnownModel_ForwardsVerbatimToTheChildAndStreamsTheResponseBack()
+    public async Task ForwardChatCompletions_WithAKnownModel_ForwardsToTheChildUnderItsArtifactKeyAndStreamsTheResponseBack()
     {
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "text/event-stream", "data: hello\n\n");
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}", out var responseBody);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
         _ = supervisor.Received(1).EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>());
         AssertEx.NotNull(upstream.LastRequest);
         AssertEx.Equal("http://127.0.0.1:18100/v1/chat/completions", upstream.LastRequest!.RequestUri!.AbsoluteUri);
+        // Only the routing id becomes the artifact key the child knows; every other byte is the caller's.
         AssertEx.Equal("{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}", upstream.LastRequestBody);
         AssertEx.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
         AssertEx.Equal("data: hello\n\n", Encoding.UTF8.GetString(responseBody.ToArray()));
+    }
+
+    [Test]
+    public async Task ForwardChatCompletions_WithACaseVariantOfAnInstalledKey_ProvisionsAndForwardsTheStoredKey()
+    {
+        using var upstream = new CapturingHandler(HttpStatusCode.OK, "text/event-stream", "data: hello\n\n");
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/TEST-Model\",\"messages\":[]}", out _);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        // Membership ignores case but the registry and the supervisor do not, so the stored spelling is what provisions and goes upstream.
+        _ = supervisor.Received(1).EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>());
+        AssertEx.Equal("{\"model\":\"test-model\",\"messages\":[]}", upstream.LastRequestBody);
+        AssertEx.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
     }
 
     [Test]
@@ -76,7 +94,7 @@ public sealed class LocalModelProxyForwarderTests
     {
         using var upstream = new CapturingHandler(HttpStatusCode.BadRequest, "application/json", "{\"error\":\"bad\"}");
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -90,6 +108,41 @@ public sealed class LocalModelProxyForwarderTests
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
         // A cloud-ish / unmapped model name is exactly the case that must never reach any other provider.
         var context = BuildContext("{\"model\":\"gpt-5.6-terra\",\"messages\":[]}", out _);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        AssertEx.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
+        AssertEx.Null(upstream.LastRequest);
+        _ = supervisor.DidNotReceive().EnsureRunningAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ForwardChatCompletions_WithTheBareKeyOfAnInstalledModel_Returns404WithTheStaleTextNamingItsRoutingId()
+    {
+        // A bare name is a stale id even when a GGUF holds that key: the refusal names the routing id to re-select, nothing is served.
+        using var upstream = Idle();
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        AssertEx.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
+        using var document = JsonDocument.Parse(responseBody.ToArray());
+        AssertEx.Equal(StaleModelReference.Describe("this request", InstalledModel, "rt:llamacpp/test-model"),
+            document.RootElement.GetProperty("error").GetProperty("message").GetString());
+        AssertEx.Null(upstream.LastRequest);
+        _ = supervisor.DidNotReceive().EnsureRunningAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("rt:vllm/test-model")]
+    [Arguments("rt:llamacpp/other-model")]
+    public async Task ForwardChatCompletions_WithAnotherRuntimesIdOrAnUninstalledKey_Returns404AndNeverProvisionsOrForwards(string model)
+    {
+        // The proxy stays llama-only: another runtime's id is not routed even when its key matches an installed GGUF.
+        using var upstream = Idle();
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        var context = BuildContext($"{{\"model\":\"{model}\",\"messages\":[]}}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -129,7 +182,7 @@ public sealed class LocalModelProxyForwarderTests
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
         supervisor.EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>())
                   .Returns<Task<LlamaServerEndpoint>>(_ => throw new LlamaRuntimeException("At capacity."));
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -143,7 +196,7 @@ public sealed class LocalModelProxyForwarderTests
         using var upstream = Idle();
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
         supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat).Returns(LlamaServerLeaseAcquisition.Evicting);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -159,8 +212,8 @@ public sealed class LocalModelProxyForwarderTests
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
         supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat)
-                  .Returns(LlamaServerLeaseAcquisition.ProfilingOwned, LlamaServerLeaseAcquisition.NotRunning);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+                  .Returns(LlamaServerLeaseAcquisition.ProfilingOwned, LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>()));
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -175,12 +228,85 @@ public sealed class LocalModelProxyForwarderTests
         using var upstream = Idle();
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
         supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat).Returns(LlamaServerLeaseAcquisition.ProfilingOwned);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
         AssertEx.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
         AssertEx.Null(upstream.LastRequest, "Nothing may be forwarded to the measurement process.");
+    }
+
+    /// <summary>
+    ///     Ensure answered A on one port, then an eject moved A to another before the grant and a different model took the first: the request
+    ///     goes where the granted lease is, never to the ensured port.
+    /// </summary>
+    [Test]
+    public async Task ForwardChatCompletions_GoesToTheGrantedEndpoint_NotTheEnsuredOne()
+    {
+        using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        var lease = Substitute.For<ILlamaServerInferenceLease>();
+        supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat).Returns(LlamaServerLeaseAcquisition.Granted(lease, MovedChild()));
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        AssertEx.Equal("http://127.0.0.1:18200/v1/chat/completions", upstream.LastRequest!.RequestUri!.AbsoluteUri);
+        lease.Received(1).Dispose();
+    }
+
+    /// <summary>A supervised child gone before the grant leaves its ensured port to whoever takes it next: re-ensure, then forward under the lease.</summary>
+    [Test]
+    public async Task ForwardChatCompletions_WhenTheChildVanishedBeforeTheGrant_ReEnsuresAndForwardsToTheGrant()
+    {
+        using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat)
+                  .Returns(LlamaServerLeaseAcquisition.NotRunning, LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>(), MovedChild()));
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        _ = supervisor.Received(2).EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>());
+        AssertEx.Equal("http://127.0.0.1:18200/v1/chat/completions", upstream.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Test]
+    public async Task ForwardChatCompletions_WhenNoGrantEverComes_Returns503WithoutForwarding()
+    {
+        using var upstream = Idle();
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat).Returns(LlamaServerLeaseAcquisition.NotRunning);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        AssertEx.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+        AssertEx.Null(upstream.LastRequest, "Nothing may go leaseless to a port the supervised child no longer holds.");
+    }
+
+    /// <summary>A configured external attachment is no supervised process: there is no lease to take, and the attached address is the model.</summary>
+    [Test]
+    public async Task ForwardChatCompletions_ToAConfiguredAttachment_ForwardsLeaselessToTheAttachedAddress()
+    {
+        var attached = new Uri("http://127.0.0.1:19000/v1");
+        using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        supervisor.IsExternallyAttached(InstalledModel, ModelRole.Chat).Returns(true);
+        supervisor.EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>())
+                  .Returns(new LlamaServerEndpoint
+                  {
+                      ModelName = InstalledModel,
+                      Role = ModelRole.Chat,
+                      BaseAddress = attached
+                  });
+        supervisor.TryAcquireInferenceLease(InstalledModel, ModelRole.Chat).Returns(LlamaServerLeaseAcquisition.NotRunning);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        _ = supervisor.Received(1).EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>());
+        AssertEx.Equal("http://127.0.0.1:19000/v1/chat/completions", upstream.LastRequest!.RequestUri!.AbsoluteUri);
     }
 
     [Test]
@@ -195,7 +321,7 @@ public sealed class LocalModelProxyForwarderTests
                       Role = ModelRole.Embedding,
                       BaseAddress = ChildEndpoint
                   });
-        var context = BuildContext("{\"model\":\"test-model\",\"input\":\"hi\"}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"input\":\"hi\"}", out _);
 
         await forwarder.ForwardEmbeddingsAsync(context);
 
@@ -217,7 +343,7 @@ public sealed class LocalModelProxyForwarderTests
                       BaseAddress = ChildEndpoint,
                       ParallelSlots = LlamaServerChatSlots.Count
                   });
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"id_slot\":1}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"id_slot\":1}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -234,7 +360,7 @@ public sealed class LocalModelProxyForwarderTests
         // to the same retryable 503 as an at-capacity spawn, not fall through to a generic 500.
         using var upstream = new ThrowingHttpMessageHandler(new HttpRequestException("connection refused"));
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -249,7 +375,7 @@ public sealed class LocalModelProxyForwarderTests
         // deadline the forward would hang forever (infinite client timeout) and never release the inference lease.
         using var upstream = new StallingHandler();
         var forwarder = CreateForwarder(out _, out _, upstream, idleTimeout: TimeSpan.FromMilliseconds(150));
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         // WaitAsync turns a regression (the hang returning) into a fast, legible failure instead of a stuck test run.
         await forwarder.ForwardChatCompletionsAsync(context).WaitAsync(TimeSpan.FromSeconds(5));
@@ -266,7 +392,7 @@ public sealed class LocalModelProxyForwarderTests
         // stops mid-token (and the node must not log it as an unhandled pipeline error).
         using var upstream = new DyingHandler("text/event-stream");
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[],\"stream\":true}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[],\"stream\":true}", out var responseBody);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -292,7 +418,7 @@ public sealed class LocalModelProxyForwarderTests
         // the idle watchdog uses.
         using var upstream = new DyingHandler("application/json");
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out var responseBody);
 
         await forwarder.ForwardChatCompletionsAsync(context);
 
@@ -309,7 +435,7 @@ public sealed class LocalModelProxyForwarderTests
     [Arguments("responses/input_tokens")]
     public async Task NativeWireFormatRoute_ForwardsVerbatimToItsOwnSubpathOnTheChatRoleAndRelaysTheEventStream(string route)
     {
-        const string requestBody = "{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
+        const string requestBody = "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
         const string streamed = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n";
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "text/event-stream", streamed);
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
@@ -319,7 +445,7 @@ public sealed class LocalModelProxyForwarderTests
 
         _ = supervisor.Received(1).EnsureRunningAsync(InstalledModel, ModelRole.Chat, Arg.Any<CancellationToken>());
         AssertEx.Equal($"http://127.0.0.1:18100/v1/{route}", AssertEx.NotNull(upstream.LastRequest).RequestUri!.AbsoluteUri);
-        AssertEx.Equal(requestBody, upstream.LastRequestBody);
+        AssertEx.Equal(requestBody.Replace("rt:llamacpp/test-model", InstalledModel, StringComparison.Ordinal), upstream.LastRequestBody);
         AssertEx.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
         AssertEx.Equal("text/event-stream", context.Response.ContentType);
         AssertEx.Equal(streamed, Encoding.UTF8.GetString(responseBody.ToArray()));
@@ -340,7 +466,7 @@ public sealed class LocalModelProxyForwarderTests
                       BaseAddress = ChildEndpoint,
                       ParallelSlots = LlamaServerChatSlots.Count
                   });
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[],\"input\":\"hi\",\"id_slot\":1}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[],\"input\":\"hi\",\"id_slot\":1}", out _);
 
         await ForwardRouteAsync(forwarder, route, context);
 
@@ -364,7 +490,7 @@ public sealed class LocalModelProxyForwarderTests
         // Claude Code sends a system-role message after a user turn; a template that wants the system message first answers 500.
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext($"{{\"model\":\"test-model\"{system},\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}},{systemMessages}]{SystemFoldTail}", out _);
+        var context = BuildContext($"{{\"model\":\"rt:llamacpp/test-model\"{system},\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}},{systemMessages}]{SystemFoldTail}", out _);
 
         await ForwardRouteAsync(forwarder, route, context);
 
@@ -384,13 +510,13 @@ public sealed class LocalModelProxyForwarderTests
     }
 
     [Test]
-    // No system-role message, or one this fold cannot read: the child gets the caller's exact bytes.
-    [Arguments("messages", "{\"model\":\"test-model\",\"system\":\"T\",\"messages\":[{\"role\":\"user\",\"content\":\"h\\u00e9\"}],\"keep\":1.50}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":7}]}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"system\":7,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":\"S\"}]}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"messages\":[\"hi\",null,{\"role\":7}]}")]
-    [Arguments("messages/count_tokens", "{\"model\":\"test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"h\\u00e9\"}],\"keep\":1.50}")]
-    public async Task MessagesSurface_WithNothingToFold_ForwardsTheOriginalBytes(string route, string body)
+    // No system-role message, or one this fold cannot read: the child gets the caller's exact bytes, its routing id made the artifact key.
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"system\":\"T\",\"messages\":[{\"role\":\"user\",\"content\":\"h\\u00e9\"}],\"keep\":1.50}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":7}]}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"system\":7,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":\"S\"}]}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[\"hi\",null,{\"role\":7}]}")]
+    [Arguments("messages/count_tokens", "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{\"role\":\"user\",\"content\":\"h\\u00e9\"}],\"keep\":1.50}")]
+    public async Task MessagesSurface_WithNothingToFold_ForwardsTheOriginalBytesUnderTheArtifactKey(string route, string body)
     {
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
         var forwarder = CreateForwarder(out _, out _, upstream);
@@ -398,7 +524,9 @@ public sealed class LocalModelProxyForwarderTests
 
         await ForwardRouteAsync(forwarder, route, context);
 
-        AssertEx.Equal(body, upstream.LastRequestBody);
+        // The model rewrite re-serializes the document: a string escape takes the serializer's spelling, a number keeps the caller's.
+        AssertEx.Equal(body.Replace("rt:llamacpp/test-model", InstalledModel, StringComparison.Ordinal).Replace("\\u00e9", "\\u00E9", StringComparison.Ordinal),
+            upstream.LastRequestBody);
     }
 
     [Test]
@@ -414,7 +542,7 @@ public sealed class LocalModelProxyForwarderTests
                       BaseAddress = ChildEndpoint,
                       ParallelSlots = LlamaServerChatSlots.Count
                   });
-        var context = BuildContext("{\"model\":\"test-model\",\"system\":\"T\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":\"S1\"}],\"id_slot\":1}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"system\":\"T\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":\"S1\"}],\"id_slot\":1}", out _);
 
         await ForwardRouteAsync(forwarder, "messages", context);
 
@@ -467,12 +595,12 @@ public sealed class LocalModelProxyForwarderTests
     }
 
     [Test]
-    [Arguments("messages", "{\"model\":\"test-model\"}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"messages\":null}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"messages\":\"hi\"}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"messages\":{\"role\":\"user\"}}")]
-    [Arguments("messages", "{\"model\":\"test-model\",\"Messages\":[]}")]
-    [Arguments("messages/count_tokens", "{\"model\":\"test-model\",\"input\":\"hi\"}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\"}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"messages\":null}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"messages\":\"hi\"}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"messages\":{\"role\":\"user\"}}")]
+    [Arguments("messages", "{\"model\":\"rt:llamacpp/test-model\",\"Messages\":[]}")]
+    [Arguments("messages/count_tokens", "{\"model\":\"rt:llamacpp/test-model\",\"input\":\"hi\"}")]
     public async Task MessagesSurface_WithoutAMessagesArray_Answers400ItselfAndNeverProvisionsOrForwards(string route, string body)
     {
         // The child answers a missing "messages" with a 500 server_error; a client would retry what can never succeed.
@@ -527,7 +655,7 @@ public sealed class LocalModelProxyForwarderTests
         var entries = Enumerable.Range(0, pairs).Select(static i => $"{{\"role\":\"user\",\"content\":\"U{i}\"}},{{\"role\":\"system\",\"content\":\"S{i}\"}}");
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext($"{{\"model\":\"test-model\",\"messages\":[{string.Join(',', entries)}]}}", out _);
+        var context = BuildContext($"{{\"model\":\"rt:llamacpp/test-model\",\"messages\":[{string.Join(',', entries)}]}}", out _);
 
         await forwarder.ForwardMessagesAsync(context);
 
@@ -552,7 +680,7 @@ public sealed class LocalModelProxyForwarderTests
             RetryAfter = upstreamRetryAfterSeconds > 0 ? new RetryConditionHeaderValue(TimeSpan.FromSeconds(upstreamRetryAfterSeconds)) : null
         };
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out _);
 
         await forwarder.ForwardMessagesAsync(context);
 
@@ -567,7 +695,7 @@ public sealed class LocalModelProxyForwarderTests
     {
         using var upstream = Idle();
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"input\":\"hi\"}", out _);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"input\":\"hi\"}", out _);
 
         await ForwardRouteAsync(forwarder, route, context);
 
@@ -595,7 +723,7 @@ public sealed class LocalModelProxyForwarderTests
     {
         using var upstream = new CapturingHandler((HttpStatusCode)status, "application/json", upstreamBody);
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out var responseBody);
 
         await ForwardRouteAsync(forwarder, route, context);
 
@@ -614,7 +742,7 @@ public sealed class LocalModelProxyForwarderTests
         using var upstream = new BodyHandler(HttpStatusCode.BadRequest, "application/json", new StallingStream());
         var forwarder = CreateForwarder(out _, out var supervisor, upstream, idleTimeout: TimeSpan.FromMilliseconds(150));
         var lease = GrantLease(supervisor);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out var responseBody);
 
         // WaitAsync turns a regression (the hang returning) into a fast, legible failure instead of a stuck test run.
         await forwarder.ForwardMessagesAsync(context).WaitAsync(TimeSpan.FromSeconds(5));
@@ -638,7 +766,7 @@ public sealed class LocalModelProxyForwarderTests
         using var upstream = new BodyHandler(HttpStatusCode.InternalServerError, "application/json", stream);
         var forwarder = CreateForwarder(out _, out var supervisor, upstream);
         var lease = GrantLease(supervisor);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out var responseBody);
 
         await forwarder.ForwardMessagesAsync(context);
 
@@ -659,7 +787,7 @@ public sealed class LocalModelProxyForwarderTests
         var forwarder = CreateForwarder(out _, out var supervisor, upstream, idleTimeout: TimeSpan.FromMinutes(5));
         var lease = GrantLease(supervisor);
         using var caller = new CancellationTokenSource();
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out var responseBody);
         context.Features.Set<IHttpRequestLifetimeFeature>(new HttpRequestLifetimeFeature
         {
             RequestAborted = caller.Token
@@ -684,7 +812,7 @@ public sealed class LocalModelProxyForwarderTests
         const string upstreamBody = "{\"error\":{\"code\":400,\"message\":\"too long\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":9,\"n_ctx\":8}}";
         using var upstream = new CapturingHandler(HttpStatusCode.BadRequest, "application/json", upstreamBody);
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"input\":\"hi\"}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"input\":\"hi\"}", out var responseBody);
 
         await ForwardRouteAsync(forwarder, route, context);
 
@@ -699,7 +827,7 @@ public sealed class LocalModelProxyForwarderTests
         const string upstreamBody = "{\"id\":\"chatcmpl-1\",\"type\":\"message\",\"model\":\"/models/test.gguf\",\"content\":[]}";
         using var upstream = new CapturingHandler(HttpStatusCode.OK, "application/json", upstreamBody);
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[]}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}", out var responseBody);
 
         await forwarder.ForwardMessagesAsync(context);
 
@@ -713,7 +841,7 @@ public sealed class LocalModelProxyForwarderTests
     {
         using var upstream = new DyingHandler("text/event-stream");
         var forwarder = CreateForwarder(out _, out _, upstream);
-        var context = BuildContext("{\"model\":\"test-model\",\"messages\":[],\"input\":\"hi\",\"stream\":true}", out var responseBody);
+        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"messages\":[],\"input\":\"hi\",\"stream\":true}", out var responseBody);
 
         await ForwardRouteAsync(forwarder, route, context);
 
@@ -756,7 +884,7 @@ public sealed class LocalModelProxyForwarderTests
             "no-model" => "{\"messages\":[]}",
             "malformed" => "not json at all",
             "unknown-model" => "{\"model\":\"claude-sonnet-5-5\",\"messages\":[]}",
-            _ => "{\"model\":\"test-model\",\"messages\":[]}"
+            _ => "{\"model\":\"rt:llamacpp/test-model\",\"messages\":[]}"
         };
         var context = BuildContext(body, out var responseBody);
 
@@ -795,6 +923,14 @@ public sealed class LocalModelProxyForwarderTests
         return lease;
     }
 
+    private static LlamaServerEndpoint MovedChild() =>
+        new()
+        {
+            ModelName = InstalledModel,
+            Role = ModelRole.Chat,
+            BaseAddress = new Uri("http://127.0.0.1:18200/v1")
+        };
+
     private static CapturingHandler Idle()
     {
         return new CapturingHandler(HttpStatusCode.OK, "application/json", "{}");
@@ -817,6 +953,9 @@ public sealed class LocalModelProxyForwarderTests
                       Role = callInfo.ArgAt<ModelRole>(1),
                       BaseAddress = ChildEndpoint
                   });
+        // A live supervised child grants a lease; this double reports no endpoint on it, so the ensured one is forwarded to.
+        supervisor.TryAcquireInferenceLease(Arg.Any<string>(), Arg.Any<ModelRole>())
+                  .Returns(_ => LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>()));
 
         var httpClientFactory = Substitute.For<IHttpClientFactory>();
         // disposeHandler:false — the test owns the handler via `using var`, so the client must not dispose it too.
@@ -831,7 +970,7 @@ public sealed class LocalModelProxyForwarderTests
         return new LocalModelDescriptor
         {
             ModelName = InstalledModel,
-            ProviderName = LlamaServerProviderConstants.ProviderName,
+            ProviderName = RuntimeIds.LlamaCpp,
             IsAvailable = true,
             SizeBytes = 1024,
             ModifiedAt = DateTimeOffset.UnixEpoch,

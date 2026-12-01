@@ -6,16 +6,16 @@ namespace XE_Local_AI_Engine.Client.Services.CloudProviders;
 /// <remarks>
 ///     The router caches a deferred chat client per <c>(provider, model)</c>, and each cached llama-server client
 ///     resolves its localhost endpoint once. When the operator switches or updates the llama.cpp runtime variant that
-///     endpoint is gone, so the cache is cleared to force re-resolution, which ensure-runs the backing process against
-///     the freshly installed binary on the next send. Implemented by the singleton router and exposed as its own
+///     endpoint is gone, so the llama entries are cleared to force re-resolution, which ensure-runs the backing process
+///     against the freshly installed binary on the next send. Implemented by the singleton router and exposed as its own
 ///     service so scoped consumers (the runtime-update endpoint) need no captive dependency on the router.
 /// </remarks>
 public interface ILocalChatClientCacheInvalidator
 {
     /// <summary>
-    ///     Clears every cached <c>(provider, model)</c> chat client and disposes it. Thread-safe and idempotent; the next
-    ///     send re-resolves a fresh client. The underlying model processes are owned by the supervisor and are NOT torn
-    ///     down by this call.
+    ///     Clears and disposes every cached chat client whose model id starts with <paramref name="modelIdPrefix" />
+    ///     (ordinal), for example <c>rt:llamacpp/</c> or <c>ext:</c>. Thread-safe and idempotent.
     /// </summary>
-    void ClearClientCache();
+    /// <remarks>The underlying model processes are owned by the supervisor and are NOT torn down.</remarks>
+    void ClearClientCache(string modelIdPrefix);
 }

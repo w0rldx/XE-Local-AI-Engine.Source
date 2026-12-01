@@ -165,5 +165,11 @@ public enum NodeConflictProblemType
     ///     A chat send or regenerate into a conversation whose reply waits on an approval or a question, or was answered and
     ///     waits to resume. Answer the waiting card, then send.
     /// </summary>
-    ConversationTurnParked
+    ConversationTurnParked,
+
+    /// <summary>
+    ///     A stored or requested model id this node can no longer route (an id from before routing ids). Not retryable as sent:
+    ///     re-select the model; the detail names what to re-select and, when known, the installed routing id.
+    /// </summary>
+    ModelStaleReference
 }

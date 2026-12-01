@@ -84,7 +84,7 @@ internal static class VllmModelArtifacts
         return records;
     }
 
-    /// <summary>Refuses a staged JSON document whose root declares <c>auto_map</c>: it names remote code the runtime would have to run.</summary>
+    /// <summary>Refuses a staged JSON document that declares <c>auto_map</c> at any depth: it names remote code the runtime would have to run.</summary>
     /// <exception cref="VllmModelRefusedException">A document declares <c>auto_map</c> or is not JSON.</exception>
     public static async Task RefuseRemoteCodeAsync(string directory, IEnumerable<BaseCheckpointFile> files, CancellationToken ct)
     {
@@ -93,7 +93,10 @@ internal static class VllmModelArtifacts
             JsonDocument document;
             try
             {
-                document = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(directory, name), ct));
+                document = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(directory, name), ct), new JsonDocumentOptions
+                {
+                    MaxDepth = VllmModelConfigReader.MaxDepth
+                });
             }
             catch (JsonException exception)
             {
@@ -102,7 +105,7 @@ internal static class VllmModelArtifacts
 
             using (document)
             {
-                if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("auto_map", out _))
+                if (VllmModelConfigReader.ContainsAutoMap(document.RootElement))
                 {
                     throw new VllmModelRefusedException($"{name} declares auto_map (remote code), which the engine never runs.");
                 }

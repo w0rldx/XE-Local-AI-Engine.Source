@@ -6,8 +6,8 @@ namespace XE_Local_AI_Engine.Client.Services.NodeSettings;
 /// </summary>
 /// <remarks>
 ///     Tool calling is gated on exact membership of that list (<c>LocalToolOfferProvider.IsToolCapable</c>); the capability itself is already
-///     persisted per model as <c>LocalModelDescriptor.IsToolCapable</c> by <c>GgufCapabilityDetector</c>. ADDITIVE ONLY — neither method ever
-///     removes a name, so a hand-added model, or one served by a cloud provider (no GGUF descriptor), keeps it: detection can grant
+///     persisted per model as <c>LocalModelDescriptor.IsToolCapable</c> by <c>GgufCapabilityDetector</c>. The two GGUF methods are ADDITIVE ONLY — neither
+///     ever removes a name, so a hand-added model, or one served by a cloud provider (no GGUF descriptor), keeps it: detection can grant
 ///     capability here, never revoke it. Why the list is fed rather than replaced, and what the detector reads:
 ///     docs/wiki/08-data-and-persistence.md ("The tool-capable model allow-list is fed, never replaced").
 /// </remarks>
@@ -29,4 +29,15 @@ public interface IToolCapableModelRegistrar
     ///     would be, leaving every already-installed model still silently tool-less.
     /// </remarks>
     Task<int> BackfillInstalledAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Makes the allow-list's <c>rt:{runtimeId}/</c> entries exactly the runtime's offered, tool-capable models: the one
+    ///     exception to "additive only", because such an entry is the runtime's, not the operator's.
+    /// </summary>
+    /// <remarks>
+    ///     A whole-set sync from the state read now, serialized, so the last sync reflects the latest change whatever order the
+    ///     triggers ran in. Every other entry keeps its spelling and position.
+    /// </remarks>
+    /// <exception cref="ArgumentException">No runtime <paramref name="runtimeId" /> is registered.</exception>
+    Task SyncRuntimeAsync(string runtimeId, CancellationToken cancellationToken = default);
 }

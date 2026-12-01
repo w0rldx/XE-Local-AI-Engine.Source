@@ -143,12 +143,12 @@ public sealed class EmbeddingToolRelevanceSelector : IToolRelevanceSelector
         CancellationToken callerToken)
     {
         // Node-local BY CONSTRUCTION: the resolver hands back an ILocalModelProvider, so no cloud client is reachable
-        // even from a mis-set EmbeddingProviderName — an unregistered name throws and the caller degrades.
-        var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+        // even from a mis-set model id — a stale id or an external one refuses embeddings and the caller degrades.
+        var provider = await _providerResolver.ResolveProviderForModelAsync(model, cancellationToken);
         using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
         {
             ModelName = model,
-            ProviderName = _options.EmbeddingProviderName,
+            ProviderName = provider.ProviderName,
             ResidencyIntent = UnattendedRunScope.IsActive ? ModelResidencyIntent.Background : ModelResidencyIntent.Interactive
         });
 

@@ -366,7 +366,8 @@ internal sealed class LlamaServerNativeClient : ILlamaServerNativeClient
 
     private sealed record RerankResponse([property: JsonPropertyName("results")] IReadOnlyList<RerankResult>? Results);
 
+    // Required: an omitted member would otherwise read as 0, a valid index and a valid score.
     private sealed record RerankResult(
-        [property: JsonPropertyName("index")] int Index,
-        [property: JsonPropertyName("relevance_score")] double RelevanceScore);
+        [property: JsonPropertyName("index")] [property: JsonRequired] int Index,
+        [property: JsonPropertyName("relevance_score")] [property: JsonRequired] double RelevanceScore);
 }

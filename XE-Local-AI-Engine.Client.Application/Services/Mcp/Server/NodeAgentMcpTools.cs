@@ -17,6 +17,7 @@ using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Workspace;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     The tool surface this node exposes to EXTERNAL MCP clients, for delegation: an outside agent hands a task to a
@@ -114,10 +115,10 @@ public sealed class NodeAgentMcpTools
                      .OrderBy(static model => model.ModelName, StringComparer.Ordinal)
                      .Select(model => new LocalModelSummary
                      {
-                         Name = model.ModelName,
+                         Name = RuntimeModelId.Format(RuntimeIds.LlamaCpp, model.ModelName),
                          SizeBytes = model.SizeBytes,
                          Kind = ToWireKind(LocalGgufModelKindClassifier.Classify(model.ModelName, model.DecisionType)),
-                         IsDefault = string.Equals(model.ModelName, settings.DefaultModelName, StringComparison.Ordinal)
+                         IsDefault = string.Equals(RuntimeModelId.Format(RuntimeIds.LlamaCpp, model.ModelName), settings.DefaultModelName, StringComparison.Ordinal)
                      })
         ];
     }

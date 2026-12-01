@@ -1,9 +1,11 @@
 namespace XE_Local_AI_Engine.Client.Services.Validation;
 
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Configuration;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public sealed class ModelNameValidator
 {
@@ -39,6 +41,27 @@ public sealed class ModelNameValidator
             return ExternalModelId.TryParse(modelName, out _, out _) ? null : InvalidModelIdentifier;
         }
 
+        // A routing id's artifact key passes exactly the bare-name rule, 150 bound included: a surface accepts the routing id of the keys it accepts bare.
+        // A case variant of the scheme or runtime id (RT:llamacpp/…) passes here and is refused by routing as stale in the shared words.
+        if (modelName.StartsWith(RuntimeModelId.Scheme, StringComparison.OrdinalIgnoreCase))
+        {
+            var separator = modelName.IndexOf('/', StringComparison.Ordinal);
+            var structural = modelName.ToCharArray();
+            // Lower-cases only the ASCII scheme and runtime id; a non-ASCII character stops it and then fails the runtime-id grammar.
+            _ = Ascii.ToLowerInPlace(structural.AsSpan(0, separator < 0 ? structural.Length : separator), out _);
+            return RuntimeModelId.TryParse(new string(structural), out _, out var artifactKey) ? GetBareNameError(artifactKey) : InvalidModelIdentifier;
+        }
+
+        return GetBareNameError(modelName);
+    }
+
+    public bool IsValid(string? modelName)
+    {
+        return GetValidationError(modelName) is null;
+    }
+
+    private string? GetBareNameError(string modelName)
+    {
         // 150 comfortably fits Hugging Face GGUF references (hf.co/org/repo:quant), which are longer than plain name:tag ids.
         if (modelName.Length > 150)
         {
@@ -55,10 +78,5 @@ public sealed class ModelNameValidator
         }
 
         return _allowedPattern.IsMatch(modelName) ? null : InvalidModelIdentifier;
-    }
-
-    public bool IsValid(string? modelName)
-    {
-        return GetValidationError(modelName) is null;
     }
 }

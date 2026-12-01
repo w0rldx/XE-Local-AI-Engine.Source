@@ -5,7 +5,7 @@ using NSubstitute;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -31,7 +31,7 @@ public sealed class UsageProviderResolverTests
     [Test]
     public void Classify_LocalLlamaServer_MapsToLocal()
     {
-        AssertEx.Equal(AgentUsageProviders.Local, UsageProviderClassifier.Classify(cloudProviderName: null, LlamaServerProviderConstants.ProviderName));
+        AssertEx.Equal(AgentUsageProviders.Local, UsageProviderClassifier.Classify(cloudProviderName: null, EngineRuntimeModelProvider.Name));
     }
 
     [Test]
@@ -79,7 +79,7 @@ public sealed class UsageProviderResolverTests
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
         cloudFactory.ResolveActiveCloudProviderName(Arg.Any<string?>()).Returns((string?)null);
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
-        providerResolver.ResolveProviderNameForModelAsync("qwen3:8b", Arg.Any<CancellationToken>()).Returns(LlamaServerProviderConstants.ProviderName);
+        providerResolver.ResolveProviderNameForModelAsync("qwen3:8b", Arg.Any<CancellationToken>()).Returns(EngineRuntimeModelProvider.Name);
         var resolver = Create(cloudFactory, providerResolver);
 
         AssertEx.Equal(AgentUsageProviders.Local, await resolver.ResolveAsync("qwen3:8b"));
@@ -105,7 +105,7 @@ public sealed class UsageProviderResolverTests
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
         cloudFactory.ResolveActiveCloudProviderName(Arg.Any<string?>()).Returns(_ => throw new InvalidOperationException("snapshot read failed"));
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
-        providerResolver.ResolveProviderNameForModelAsync("local-gguf", Arg.Any<CancellationToken>()).Returns(LlamaServerProviderConstants.ProviderName);
+        providerResolver.ResolveProviderNameForModelAsync("local-gguf", Arg.Any<CancellationToken>()).Returns(EngineRuntimeModelProvider.Name);
         var resolver = Create(cloudFactory, providerResolver);
 
         AssertEx.Equal(AgentUsageProviders.Local, await resolver.ResolveAsync("local-gguf"));

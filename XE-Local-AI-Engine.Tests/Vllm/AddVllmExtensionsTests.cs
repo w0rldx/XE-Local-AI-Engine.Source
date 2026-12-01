@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -19,20 +20,17 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class AddVllmExtensionsTests
 {
     [Test]
-    public void TheModelStoreStarts_BeforeTheExternalStartupReconciler()
+    public void TheModelStore_StartsAsAHostedService_AndNothingProjectsItIntoTheExternalRegistry()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        _ = builder.AddNodeExternalProviders();
         _ = builder.AddNodeVllm();
 
-        var hosted = builder.Services.Where(static descriptor => descriptor.ServiceType == typeof(IHostedService)).ToList();
-        var reconciler = hosted.FindIndex(static descriptor => descriptor.ImplementationType == typeof(ExternalProviderStartupReconciler));
-        var store = hosted.FindIndex(static descriptor => descriptor.ImplementationFactory is not null && descriptor.ImplementationType is null
-                                                                                                       && IsModelStoreFactory(descriptor));
-
-        // That pass writes the map rows and allow-list entries of the managed models it sees; it must see the ones the store's records load.
-        AssertEx.True(reconciler >= 0, "The external startup reconciler is registered.");
-        AssertEx.True(store >= 0 && store < reconciler, "The vLLM model store's startup reconcile runs first.");
+        // Its start reconciles the records and syncs the rt:vllm/ allow-list entries once.
+        AssertEx.Equal(1, builder.Services.Count(static descriptor => descriptor.ServiceType == typeof(IHostedService)
+                                                                       && descriptor.ImplementationFactory is not null
+                                                                       && IsModelStoreFactory(descriptor)));
+        AssertEx.False(builder.Services.Any(static descriptor => descriptor.ServiceType.Namespace == typeof(ExternalProviderRegistry).Namespace),
+            "The vLLM module registers nothing of the external providers.");
     }
 
     [Test]
@@ -66,7 +64,7 @@ public sealed class AddVllmExtensionsTests
         AssertEx.NotNull(provider.GetRequiredService<VllmCustomModelInspector>());
     }
 
-    /// <summary>One facade over the one store; its custom-model routes resolve it in the real host (<c>VllmCustomModelEndpointsTests</c>).</summary>
+    /// <summary>One facade over the one store; the vLLM artifacts facet resolves it in the real host (<c>RuntimeApiSecurityTests</c>).</summary>
     [Test]
     public void TheCustomModelFacade_IsASingletonOfItsOwnType()
     {
@@ -77,6 +75,21 @@ public sealed class AddVllmExtensionsTests
 
         AssertEx.Equal(typeof(VllmCustomModelFacade), facade.ImplementationType);
         AssertEx.Equal(ServiceLifetime.Singleton, facade.Lifetime);
+    }
+
+    /// <summary>The runtime registry finds vLLM through its facet registrations; the registry itself is the node runtime module's.</summary>
+    [Test]
+    public void TheRuntimeFacets_AreRegisteredAsSingletons()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        _ = builder.AddNodeVllm();
+
+        var facets = builder.Services.Where(static descriptor => descriptor.ServiceType == typeof(IRuntimeFacet)).ToList();
+
+        AssertEx.True(facets.All(static descriptor => descriptor.Lifetime == ServiceLifetime.Singleton));
+        AssertEx.Equal(
+            string.Join(',', new[] { typeof(VllmRuntime), typeof(VllmServing), typeof(VllmSetup), typeof(VllmManagement), typeof(VllmArtifacts), typeof(VllmFit), typeof(VllmVerification), typeof(VllmLaunchOptions), typeof(VllmDirectInference) }.Select(static type => type.Name)),
+            string.Join(',', facets.Select(static descriptor => descriptor.ImplementationType!.Name)));
     }
 
     // The store's hosted registration forwards to the singleton store; resolved against a provider that holds only a marker store.

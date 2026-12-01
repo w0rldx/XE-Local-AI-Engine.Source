@@ -16,7 +16,7 @@ import { ModelLabRoutePage } from "@/features/modelLab/pages/ModelLabRoutePage";
 import playgroundFixture from "@/features/modelLab/test/playgroundTrace.fixture.json";
 import { chooseOption } from "@/test/ChooseOption";
 import { acceptConfirm, openConfirm } from "@/test/ConfirmFlow";
-import { localApiPath } from "@/test/msw/Handlers";
+import { jsonRoute, localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { createTestQueryClient, renderWithProviders } from "@/test/RenderWithProviders";
 import { setupMswServer } from "@/test/UseMswServer";
@@ -61,7 +61,8 @@ vi.mock("@/core/ui/components/CodeEditor/CodeEditor", () => ({ CodeEditor: () =>
 vi.mock("@/features/modelLab/components/SamePromptComparison", () => ({ SamePromptComparison: () => null }));
 vi.mock("@/features/modelLab/components/TraceCheckpointForm", () => ({ TraceCheckpointForm: () => null }));
 
-setupMswServer();
+// Ambient: the page picker also lists other runtimes' models that read prompt tokens; none here.
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
 
 const gguf = "org/Tiny-GGUF:Q4_K_M";
 const otherModel = "org/Other-GGUF:Q8_0";
@@ -294,7 +295,7 @@ const traceOf = (layers: number[]) => ({
 
 function modelItem(modelName: string) {
 	return {
-		modelName,
+		modelName: `rt:llamacpp/${modelName}`,
 		displayLabel: null,
 		isSelected: false,
 		kind: "Chat",
@@ -304,7 +305,9 @@ function modelItem(modelName: string) {
 		isReasoningCapable: modelName === gguf,
 		isToolCapable: true,
 		isOverridden: false,
-		provider: "llamacpp",
+		provider: "engine",
+		runtimeId: "llamacpp",
+		artifactKey: modelName,
 	};
 }
 

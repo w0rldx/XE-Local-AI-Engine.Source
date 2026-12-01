@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 
 /// <summary>
 ///     Default <see cref="IExternalProviderAdministrationService" />: encrypted store first, then the derived state,
@@ -75,24 +76,6 @@ public sealed class ExternalProviderAdministrationService : IExternalProviderAdm
         return result;
     }
 
-    /// <inheritdoc />
-    /// <remarks>
-    ///     A pinned turn survives the generation bump: the managed connection's locality and address never change, which is what
-    ///     the pin compares. A model that is gone fails closed at its next send instead.
-    /// </remarks>
-    public async Task RefreshManagedAsync(CancellationToken cancellationToken = default)
-    {
-        _registryCache.Invalidate();
-        _ = await _reconciler.ReconcileAsync(cancellationToken);
-    }
-
-    /// <inheritdoc />
-    public Task<ManagedModelForgetOutcome> ForgetManagedModelAsync(string wireId, CancellationToken cancellationToken = default)
-    {
-        _registryCache.Invalidate();
-        return _reconciler.ForgetManagedModelAsync(wireId, cancellationToken);
-    }
-
     private async Task ApplySideEffectsAsync(bool changed, CancellationToken cancellationToken)
     {
         // Always invalidated, even on a no-op save: the cheapest correct thing is one re-projection of a file the node
@@ -103,7 +86,7 @@ public sealed class ExternalProviderAdministrationService : IExternalProviderAdm
         // file, a cancelled request), and every moment it runs the router would otherwise keep serving chat clients built against the previous key.
         if (changed)
         {
-            _chatClientCacheInvalidator.ClearClientCache();
+            _chatClientCacheInvalidator.ClearClientCache(ExternalModelId.Scheme);
         }
 
         _ = await _reconciler.ReconcileAsync(cancellationToken);

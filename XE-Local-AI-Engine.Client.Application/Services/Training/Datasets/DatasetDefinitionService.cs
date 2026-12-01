@@ -6,8 +6,11 @@ using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public interface IDatasetDefinitionService
 {
@@ -41,15 +44,23 @@ public sealed class DatasetDefinitionService : IDatasetDefinitionService
     private readonly IModelClassificationStore _classifications;
     private readonly IGgufModelStore _ggufModels;
     private readonly ILocalToolOfferProvider _offerProvider;
+    private readonly ILocalModelProviderResolver _providers;
     private readonly ITrainingDatasetStore _store;
+    private readonly IModelTrustResolver _trust;
 
     public DatasetDefinitionService(ITrainingDatasetStore store,
         ILocalToolOfferProvider offerProvider,
         IToolApprovalPolicy approvalPolicy,
         IModelCapabilityResolver capabilityResolver,
         IModelClassificationStore classifications,
-        IGgufModelStore ggufModels)
+        IGgufModelStore ggufModels,
+        IModelTrustResolver trust,
+        ILocalModelProviderResolver providers)
     {
+        ArgumentNullException.ThrowIfNull(providers);
+        _providers = providers;
+        ArgumentNullException.ThrowIfNull(trust);
+        _trust = trust;
         ArgumentNullException.ThrowIfNull(approvalPolicy);
         ArgumentNullException.ThrowIfNull(capabilityResolver);
         ArgumentNullException.ThrowIfNull(classifications);
@@ -159,9 +170,17 @@ public sealed class DatasetDefinitionService : IDatasetDefinitionService
     /// <summary>A reranker, embedder or decision model can only fail at generation, so it is refused at save, as the benchmark side does.</summary>
     private async Task EnsureTextGenerationModelAsync(string modelName, string role, CancellationToken cancellationToken)
     {
-        var classification = await _classifications.GetByNameAsync(modelName, cancellationToken);
-        var decisionType = await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(_ggufModels, modelName, cancellationToken);
-        if (!LocalGgufModelKindClassifier.IsChatModel(modelName, classification, decisionType))
+        // First: a bare key would classify as its GGUF here and save an id that can never run.
+        await TrainingModelEligibility.EnsureNotStaleAsync(modelName, $"Re-select the {role} model.", _trust, _providers.DefaultProvider, cancellationToken);
+
+        // A llama.cpp routing id is classified by its GGUF's artifact key, the name the classification store and the registry hold.
+        var kindName = RuntimeModelId.TryParse(modelName, out var runtimeId, out var artifactKey)
+                       && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+            ? artifactKey
+            : modelName;
+        var classification = await _classifications.GetByNameAsync(kindName, cancellationToken);
+        var decisionType = await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(_ggufModels, kindName, cancellationToken);
+        if (!LocalGgufModelKindClassifier.IsChatModel(kindName, classification, decisionType))
         {
             throw new TrainingValidationException($"'{modelName}' is not a text-generation model (a reranker, embedder, draft or decision model cannot be the {role}).");
         }

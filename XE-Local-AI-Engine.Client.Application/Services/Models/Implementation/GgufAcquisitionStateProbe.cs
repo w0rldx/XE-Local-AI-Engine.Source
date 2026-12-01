@@ -2,8 +2,8 @@ namespace XE_Local_AI_Engine.Client.Services.Models.Implementation;
 
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 
 public sealed class GgufAcquisitionStateProbe
 {
@@ -28,7 +28,7 @@ public sealed class GgufAcquisitionStateProbe
         var mapDisposition = mapping switch
         {
             null => ProviderMapDisposition.Absent,
-            { ProviderName: var provider } when string.Equals(provider, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase) =>
+            { ProviderName: var provider } when string.Equals(provider, RuntimeIds.LlamaCpp, StringComparison.OrdinalIgnoreCase) =>
                 ProviderMapDisposition.CompatibleLlamaCpp,
             _ => ProviderMapDisposition.ConflictingProvider
         };

@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.Client.Hubs;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Invocation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -88,6 +89,39 @@ public sealed class LocalChatHubDomainRejectionTests
         });
 
         AssertEx.Equal($"{nameof(NodeConflictProblemType.ConversationTurnParked)}: {rejection.Message}", exception.Message);
+    }
+
+    [Test]
+    public async Task SendMessage_WhenTheNodeDefaultIsStale_SurfacesTheSharedReselectText()
+    {
+        // A model-less send resolves the persisted default inside the iterator; untranslated, the operator saw only
+        // "An error occurred on the server while streaming results." instead of the re-select text.
+        var rejection = new StaleModelReferenceException("the node default", "org/Model-GGUF:Q4_K_M", "rt:llamacpp/org/Model-GGUF:Q4_K_M");
+        var streamService = Substitute.For<INodeChatStreamService>();
+        streamService.SendMessageAsync(Arg.Any<NodeChatStreamRequest>(), Arg.Any<CancellationToken>())
+                     .Returns(_ => ThrowsAsync(rejection));
+
+        using var hub = CreateHub(streamService, Substitute.For<INodeChatRegenerationService>());
+
+        var exception = await AssertEx.ThrowsAsync<HubException>(async () =>
+        {
+            await foreach (var _ in hub.SendMessage(new NodeChatStreamRequest(Guid.NewGuid(), "hi"), CancellationToken.None))
+            {
+                // The refusal throws before the first event, so the body never runs.
+            }
+        });
+
+        AssertEx.Equal(rejection.Message, exception.Message);
+    }
+
+    [Test]
+    public async Task RegenerateMessage_WhenTheNodeDefaultIsStale_SurfacesTheSharedReselectText()
+    {
+        var rejection = new StaleModelReferenceException("the node default", "org/Model-GGUF:Q4_K_M");
+
+        var exception = await RegenerateThrowingAsync(rejection);
+
+        AssertEx.Equal(rejection.Message, exception.Message);
     }
 
     [Test]

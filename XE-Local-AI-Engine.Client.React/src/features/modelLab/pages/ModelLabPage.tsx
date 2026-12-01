@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Suspense, use, useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { listLocalModelsOptions } from "@/core/api/generated/@tanstack/react-query.gen";
+import { listLocalModelsOptions, listRuntimeModelsOptions } from "@/core/api/generated/@tanstack/react-query.gen";
 import { PageHeader } from "@/core/ui/components/PageHeader/PageHeader";
 import { PageShell } from "@/core/ui/components/PageShell/PageShell";
 import { StickyBar } from "@/core/ui/components/StickyBar/StickyBar";
@@ -31,6 +31,7 @@ import {
 	type ModelLabUpdate,
 	modelLabTabs,
 	sameExperimentId,
+	tokenizeRuntimeModels,
 } from "@/features/modelLab/models/ModelLabNavigation";
 import { forgetFailedModelLabStrings, loadModelLabStrings } from "@/features/modelLab/models/ModelLabStrings";
 
@@ -83,11 +84,31 @@ function ModelLabContent({ search: routeSearch, onSearchChange, afterNavigation 
 	);
 
 	const models = useQuery({ ...listLocalModelsOptions(), staleTime: installedModelsStaleMs });
-	const modelOptions = installedGgufModels(models.data?.items).map((model) => ({ value: model.modelName, label: model.label }));
-	const modelNames = modelOptions.map((option) => option.value);
+	const runtimeModels = useQuery({ ...listRuntimeModelsOptions(), staleTime: installedModelsStaleMs });
+	const ggufNames = installedGgufModels(models.data?.items).map((model) => model.modelName);
+	const offeredIds = new Set((models.data?.items ?? []).map((model) => model.modelName ?? ""));
+	// Another runtime's model the list does not offer yet is shown, as chat and Models show it, but cannot be chosen.
+	// Only an answered list can say a model is not offered: while it loads or after it failed, nothing is marked.
+	const modelOptions = [
+		...installedGgufModels(models.data?.items).map((model) => ({ value: model.modelName, label: model.label, disabled: false })),
+		...tokenizeRuntimeModels(runtimeModels.data?.models, offeredIds).map((model) => {
+			const notOffered = models.data !== undefined && !model.offered;
+			return {
+				value: model.modelName,
+				label: notOffered
+					? t("pages.modelLab.pageModel.verifyToUse", "{{model}} (verify to use)", { model: model.label })
+					: model.label,
+				disabled: notOffered,
+			};
+		}),
+	];
+	const modelNames = modelOptions.filter((option) => !option.disabled).map((option) => option.value);
 	// The URL's model, once a held list confirms it. A list kept after a failed refetch still counts.
 	const resolvedModel =
 		models.data !== undefined && search.model !== undefined && modelNames.includes(search.model) ? search.model : null;
+	// Architecture and Inspect read a GGUF file: another runtime's model leaves them off and sends them nothing.
+	const ggufModel = resolvedModel !== null && ggufNames.includes(resolvedModel) ? resolvedModel : null;
+	const otherRuntimeModel = resolvedModel !== null && ggufModel === null;
 	// Architecture and Inspect read a model's file only once their tab shows that model, from any way of getting there.
 	// Architecture's block, trace and detail selection follow its model: a hidden tab opens no detail and reads no run
 	// for a change.
@@ -96,10 +117,10 @@ function ModelLabContent({ search: routeSearch, onSearchChange, afterNavigation 
 	>({ model: null });
 	if (
 		activeTab === "architecture" &&
-		(architectureView.model !== resolvedModel || architectureFields.some((field) => architectureView[field] !== search[field]))
+		(architectureView.model !== ggufModel || architectureFields.some((field) => architectureView[field] !== search[field]))
 	) {
 		const { block, trace, op, group, tensor } = search;
-		setArchitectureView({ model: resolvedModel, block, trace, op, group, tensor });
+		setArchitectureView({ model: ggufModel, block, trace, op, group, tensor });
 	}
 	// Counts the Architecture tab showing again after another tab (Back, or a tab click): its kept detail scrolls the open
 	// operation back into view once per count.
@@ -109,8 +130,8 @@ function ModelLabContent({ search: routeSearch, onSearchChange, afterNavigation 
 		setShownTab({ tab: activeTab, architectureArrivals: shownTab.architectureArrivals + arrived });
 	}
 	const [inspectModel, setInspectModel] = useState<string | null>(null);
-	if (activeTab === "inspect" && inspectModel !== resolvedModel) {
-		setInspectModel(resolvedModel);
+	if (activeTab === "inspect" && inspectModel !== ggufModel) {
+		setInspectModel(ggufModel);
 	}
 	// Trace opens the URL's run only once its tab shows; an open run stays while another tab is shown.
 	const [traceExperiment, setTraceExperiment] = useState<string | undefined>(undefined);
@@ -210,17 +231,30 @@ function ModelLabContent({ search: routeSearch, onSearchChange, afterNavigation 
 							</Group>
 						)}
 						<ModelPickerNotice status={models.data === undefined ? models.status : "success"} modelCount={modelNames.length} />
-						{/* With no model installed at all, the notice above already says so. */}
-						{models.data !== undefined && search.model !== undefined && resolvedModel === null && modelNames.length > 0 && (
-							// A model name is one long word: it breaks anywhere on a narrow screen instead of running out of the box.
-							<Alert color="yellow" style={{ overflowWrap: "anywhere" }} data-testid="model-lab-model-not-installed">
+						{otherRuntimeModel && (
+							<Text size="sm" c="dimmed" data-testid="model-lab-gguf-tabs-off">
 								{t(
-									"pages.modelLab.pageModel.notInstalled",
-									"{{model}} is not installed as a llama.cpp model on this node. Choose an installed model.",
-									{ model: search.model },
+									"pages.modelLab.pageModel.ggufTabsOff",
+									"Architecture and Inspect read a GGUF file, so they are off for {{model}}. Next token runs it.",
+									{ model: modelOptions.find((option) => option.value === resolvedModel)?.label },
 								)}
-							</Alert>
+							</Text>
 						)}
+						{/* With no model installed at all, the notice above already says so. Another runtime's model may still be loading. */}
+						{models.data !== undefined &&
+							!runtimeModels.isPending &&
+							search.model !== undefined &&
+							resolvedModel === null &&
+							modelNames.length > 0 && (
+								// A model name is one long word: it breaks anywhere on a narrow screen instead of running out of the box.
+								<Alert color="yellow" style={{ overflowWrap: "anywhere" }} data-testid="model-lab-model-not-installed">
+									{t(
+										"pages.modelLab.pageModel.notInstalled",
+										"{{model}} is not installed as a llama.cpp model on this node. Choose an installed model.",
+										{ model: search.model },
+									)}
+								</Alert>
+							)}
 					</>
 				)}
 			</Stack>
@@ -228,7 +262,7 @@ function ModelLabContent({ search: routeSearch, onSearchChange, afterNavigation 
 			<Tabs ref={tabsRef} value={activeTab} onChange={showTab}>
 				<StickyBar edge="top" data-testid="model-lab-tabs-bar">
 					<Tabs.List>
-						<Tabs.Tab value="architecture" data-model-lab-tab="architecture">
+						<Tabs.Tab value="architecture" data-model-lab-tab="architecture" disabled={otherRuntimeModel}>
 							{t("pages.modelLab.architecture.tab", "Architecture")}
 						</Tabs.Tab>
 						<Tabs.Tab value="compare" data-model-lab-tab="compare">
@@ -237,7 +271,7 @@ function ModelLabContent({ search: routeSearch, onSearchChange, afterNavigation 
 						<Tabs.Tab value="nextToken" data-model-lab-tab="nextToken">
 							{t("pages.modelLab.nextToken.ui.tab", "Next token")}
 						</Tabs.Tab>
-						<Tabs.Tab value="inspect" data-model-lab-tab="inspect">
+						<Tabs.Tab value="inspect" data-model-lab-tab="inspect" disabled={otherRuntimeModel}>
 							{t("pages.models.inspect.tab", "Inspect")}
 						</Tabs.Tab>
 						<Tabs.Tab value="trace" data-model-lab-tab="trace">

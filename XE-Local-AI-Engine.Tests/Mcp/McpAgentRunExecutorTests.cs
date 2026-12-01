@@ -4,9 +4,11 @@ using System.Security.Cryptography;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Mcp;
 using XE_Local_AI_Engine.Client.Services.Mcp.Runs;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 
@@ -82,13 +84,13 @@ public sealed class McpAgentRunExecutorTests
         var run = CreateRun() with
         {
             AgentDefinitionId = Guid.Parse("8fd3bb15-eafb-4e34-bb88-11b9fa6deae3"),
-            ModelOverrideId = "override-model"
+            ModelOverrideId = "rt:llamacpp/override-model"
         };
 
         _ = await executor.ExecuteAsync(run, CancellationToken.None);
 
         AssertEx.Equal(run.AgentDefinitionId.Value.ToString("D"), captured!.AgentKey);
-        AssertEx.Equal("override-model", captured.ModelOverrideId);
+        AssertEx.Equal("rt:llamacpp/override-model", captured.ModelOverrideId);
         AssertEx.Equal(run.Instructions!, captured.Instructions);
         AssertEx.Null(captured.ModelId);
         AssertEx.Equal(Convert.ToHexString(run.BindingFingerprint!.Value.Span), fingerprint);
@@ -153,6 +155,34 @@ public sealed class McpAgentRunExecutorTests
         AssertEx.Equal(Convert.ToHexString(run.BindingFingerprint!.Value.Span), capturedFingerprint!);
     }
 
+    // D5 (R3): a queued row is checked on the ids it was ACCEPTED with, before either request shape, because the agent-bound
+    // request omits the accepted model id and would hide a stale one behind an "agent config changed" refusal.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ExecuteAsync_WhenTheAcceptedModelIdIsStale_FailsInTheSharedWordsWithoutAnyTransport(bool agentBoundOverride)
+    {
+        var execution = Substitute.For<IMcpAgentExecutionService>();
+        var executor = CreateExecutor(execution);
+        var run = agentBoundOverride
+            ? CreateRun() with
+            {
+                AgentDefinitionId = Guid.Parse("8fd3bb15-eafb-4e34-bb88-11b9fa6deae3"),
+                ModelOverrideId = "qwen3:8b"
+            }
+            : CreateRun() with
+            {
+                ModelId = "qwen3:8b"
+            };
+
+        var outcome = await executor.ExecuteAsync(run, CancellationToken.None);
+
+        AssertEx.Equal(SpawnOutcomeKind.Failed, outcome.Kind);
+        AssertEx.Equal(McpExecutionFailureCodes.ModelNotAvailable, outcome.FailureCode!);
+        AssertEx.Equal(StaleModelReference.Describe("this queued MCP run", "qwen3:8b"), outcome.DisplayMessage);
+        await execution.DidNotReceiveWithAnyArgs().SpawnForMcpAsync(default!, default!, default, default);
+    }
+
     [Test]
     public async Task ExecuteAsync_WhenClaimPayloadIsMissing_FailsClosedWithoutInvokingAgent()
     {
@@ -207,7 +237,8 @@ public sealed class McpAgentRunExecutorTests
     {
         // No node-settings store here on purpose: the whole-turn deadline lives inside SpawnForMcpAsync so both inbound
         // MCP front doors are bounded once (SubAgentSpawnServiceTests covers it). The accessor only supplies the spawn caps.
-        return new McpAgentRunExecutor(execution, runtimeSettings ?? StubNodeRuntimeSettings.Create().Build());
+        return new McpAgentRunExecutor(execution, runtimeSettings ?? StubNodeRuntimeSettings.Create().Build(), new FakeModelTrustResolver(),
+            Substitute.For<ILocalModelProviderResolver>());
     }
 
     private static McpAgentRunRecord CreateRun() =>
@@ -222,7 +253,7 @@ public sealed class McpAgentRunExecutorTests
             StopRequestedAtUtc = null,
             AgentDefinitionId = null,
             AgentDefinitionVersion = null,
-            ModelId = "unsloth/Ornith-1.0-9B-GGUF:Q4_K_M",
+            ModelId = "rt:llamacpp/unsloth/Ornith-1.0-9B-GGUF:Q4_K_M",
             ModelOverrideId = null,
             WorkspaceId = null,
             BindingFingerprint = SHA256.HashData("binding"u8),

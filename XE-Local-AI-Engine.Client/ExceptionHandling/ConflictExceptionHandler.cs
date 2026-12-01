@@ -12,6 +12,7 @@ using XE_Local_AI_Engine.Client.Services.ExternalApps;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Chat;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Workspace;
 using XE_Local_AI_Engine.Providers.Abstractions.Image;
 
@@ -53,6 +54,7 @@ public class ConflictExceptionHandler : IExceptionHandler
             InstalledModelProviderConflictException => NodeConflictProblemType.InstalledModelProviderConflict,
             InstalledModelProviderMapSupersededException => NodeConflictProblemType.InstalledModelProviderMapSuperseded,
             ModelOperationNotSupportedByProviderException => NodeConflictProblemType.ModelOperationNotSupportedByProvider,
+            StaleModelReferenceException => NodeConflictProblemType.ModelStaleReference,
             WorkSessionInvalidTransitionException => NodeConflictProblemType.WorkSessionInvalidTransition,
             WorkSessionConcurrencyException => NodeConflictProblemType.WorkSessionVersionConflict,
             GraphWorkflowDefinitionConflictException => NodeConflictProblemType.GraphWorkflowDefinitionConflict,

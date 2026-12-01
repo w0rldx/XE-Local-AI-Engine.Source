@@ -80,7 +80,7 @@ public sealed class PooledRoleLaunchAdmissionTests
         await host.Admission.AdmitAsync(Model, role, CancellationToken.None);
 
         var request = AssertEx.NotNull(host.Created.Single().Requests.Single());
-        AssertEx.Equal(Model, request.ModelName);
+        AssertEx.Equal("rt:llamacpp/" + Model, request.ModelName, "Capacity takes the routing id, so a cloud deployment named like the key cannot exempt the launch.");
         AssertEx.Equal(role, request.Role);
         AssertEx.Equal(expected, request.NeverRejectOnBudget);
     }
@@ -106,6 +106,7 @@ public sealed class PooledRoleLaunchAdmissionTests
 
         AssertEx.True(ReferenceEquals(reservation, returned));
         var request = host.Created.Single().Requests.Single();
+        AssertEx.Equal("rt:llamacpp/" + ChatModel, request.ModelName, "Capacity takes the routing id, so a cloud deployment named like the key cannot exempt the launch.");
         AssertEx.Equal(ModelRole.Chat, request.Role);
         AssertEx.False(request.AllowAdmissionDownTier, "The first decision must not shrink the window before an idle model was unloaded.");
         AssertEx.True(request.SupervisorEnforcesProcessCap, "The supervisor's cap eviction owns the process count for its own launches.");
@@ -117,7 +118,8 @@ public sealed class PooledRoleLaunchAdmissionTests
     {
         var reservation = new TrackingDisposable();
         await using var host = Host.Create(Shortfall(), Allow(reservation));
-        host.KeepWarm("keep/warm-GGUF:Q4_K_M");
+        // The setting names the keep-warm model by routing id; the eviction protects its artifact key, the supervisor's name.
+        host.KeepWarm("rt:llamacpp/keep/warm-GGUF:Q4_K_M");
         var evictions = new EvictionRecorder("'idle/chat-GGUF:Q4_K_M' (Chat)");
 
         var returned = await host.Admission.AdmitChatAsync(ChatModel, mayUnloadIdleModels: true, evictions.EvictAsync, CancellationToken.None);
@@ -230,7 +232,7 @@ public sealed class PooledRoleLaunchAdmissionTests
     public async Task BackgroundChat_OnAMemoryShortfall_NeverEvictsOrWaits_TriesTheSmallerWindow_ThenIsRefused()
     {
         await using var host = Host.Create(Shortfall(), Shortfall());
-        host.KeepWarm("keep/warm-GGUF:Q4_K_M");
+        host.KeepWarm("rt:llamacpp/keep/warm-GGUF:Q4_K_M");
         var evictions = new EvictionRecorder("'idle/chat-GGUF:Q4_K_M' (Chat)")
         {
             BusyCalls = 1
@@ -429,7 +431,7 @@ public sealed class PooledRoleLaunchAdmissionTests
         await store.UpdateAsync(stored => stored with
         {
             KeepModelWarmEnabled = keepWarmOn,
-            KeepModelWarmModelName = "keep/warm-GGUF:Q4_K_M"
+            KeepModelWarmModelName = "rt:llamacpp/keep/warm-GGUF:Q4_K_M"
         });
 
         var protectedModels = await ProtectedChatModelsAsync(store);
@@ -467,7 +469,7 @@ public sealed class PooledRoleLaunchAdmissionTests
             liveShareHybrid: false);
         var settings = Substitute.For<INodeRuntimeSettings>();
         settings.GetKeepModelWarmEnabledAsync(Arg.Any<CancellationToken>()).Returns(true);
-        settings.GetKeepModelWarmModelNameAsync(Arg.Any<CancellationToken>()).Returns("keep/warm-GGUF:Q4_K_M");
+        settings.GetKeepModelWarmModelNameAsync(Arg.Any<CancellationToken>()).Returns("rt:llamacpp/keep/warm-GGUF:Q4_K_M");
         var services = new ServiceCollection();
         services.AddScoped<ICapacityService>(_ => capacity.Service);
         services.AddSingleton(capacity.Audit);

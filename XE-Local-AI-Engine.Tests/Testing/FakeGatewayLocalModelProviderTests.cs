@@ -28,7 +28,7 @@ public sealed class FakeGatewayLocalModelProviderTests
         }
 
         AssertEx.Equal($"{FakeGatewayLocalModelProvider.EchoPrefix} say this back", string.Concat(updates.Select(static update => update.Text)));
-        AssertEx.Equal(FakeGatewayLocalModelProvider.ChatModel, gateway.RecordedRequests.Single().Model);
+        AssertEx.Equal(FakeGatewayLocalModelProvider.ChatModelKey, gateway.RecordedRequests.Single().Model);
     }
 
     [Test]
@@ -72,7 +72,7 @@ public sealed class FakeGatewayLocalModelProviderTests
     }
 
     [Test]
-    public async Task ListModels_FollowsTheGatewayList_AndIsLlamaCppAndToolCapable()
+    public async Task ListModels_FollowsTheGatewayList_AsTheEngineListsALlamaModel()
     {
         await using var gateway = await StartAsync();
         var provider = new FakeGatewayLocalModelProvider(gateway);
@@ -81,9 +81,10 @@ public sealed class FakeGatewayLocalModelProviderTests
         var models = await provider.ListModelsAsync(CancellationToken.None);
 
         var model = models.Single();
-        AssertEx.Equal("llamacpp", provider.ProviderName);
-        AssertEx.Equal("added", model.ModelName);
-        AssertEx.Equal("llamacpp", model.ProviderName);
+        AssertEx.Equal("engine", provider.ProviderName);
+        AssertEx.Equal("rt:llamacpp/added", model.ModelName);
+        AssertEx.Equal("engine", model.ProviderName);
+        AssertEx.Equal("added", model.ArtifactKey);
         AssertEx.True(model.IsToolCapable, "A listed model must be tool-capable, as the local-tools suites need.");
     }
 

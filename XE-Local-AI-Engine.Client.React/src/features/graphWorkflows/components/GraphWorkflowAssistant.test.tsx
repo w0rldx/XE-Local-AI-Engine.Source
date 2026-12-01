@@ -89,7 +89,7 @@ function editorRoutes() {
 		jsonRoute("get", "models", {
 			items: [
 				{
-					modelName: "qwen-27b",
+					modelName: "rt:llamacpp/qwen-27b",
 					displayLabel: null,
 					isSelected: true,
 					kind: "Chat",
@@ -98,7 +98,9 @@ function editorRoutes() {
 					isReasoningCapable: true,
 					isToolCapable: true,
 					isOverridden: false,
-					provider: "llamacpp",
+					provider: "engine",
+					runtimeId: "llamacpp",
+					artifactKey: "qwen-27b",
 				},
 			],
 		}),
@@ -124,6 +126,7 @@ async function renderEditor(isNarrow = false) {
 async function openAssistantAndType(text: string): Promise<void> {
 	fireEvent.click(screen.getByTestId("gw-page-tab-assistant"));
 	await waitFor(() => {
+		// The picker shows the model without its runtime scheme; the request still names the routing id.
 		expect(screen.getByTestId<HTMLInputElement>("gw-assistant-model").value).toBe("qwen-27b");
 	});
 	fireEvent.change(screen.getByTestId("gw-assistant-input"), { target: { value: text } });
@@ -180,7 +183,7 @@ describe("GraphWorkflowEditorMode Assistant tab", () => {
 		fireEvent.click(screen.getByTestId("gw-assistant-send"));
 
 		expect(await screen.findByText(designerTurnResponse().reply)).toBeTruthy();
-		expect(sent?.modelName).toBe("qwen-27b");
+		expect(sent?.modelName).toBe("rt:llamacpp/qwen-27b");
 		expect(sent?.definitionId).toBe(definitionId);
 		expect(sent?.messages).toEqual([{ role: "user", text: "Replace the file lookup with a note." }]);
 		expect(sent?.graph?.nodes?.map((node) => node.key)).toContain("lookup");

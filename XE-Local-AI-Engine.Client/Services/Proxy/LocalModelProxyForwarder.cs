@@ -8,7 +8,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Features;
 using XE_Local_AI_Engine.Client.Services.ModelFit;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -19,8 +21,8 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 /// <remarks>
 ///     <b>Why byte-for-byte:</b> a llama-server child already speaks all three wire protocols natively, so forwarding raw bytes is both the smallest
 ///     implementation and the strongest guarantee the caller asked for — none of the node's chat orchestration (persona, tools, memory, RAG, sampling
-///     defaults) sits on this path. Response bodies are never rewritten (a reply's <c>model</c> is the child's GGUF path); a request changes only by the
-///     <c>id_slot</c> pin and, on Messages, by <see cref="FoldSystemMessages" />. Only the proxy's own errors and a Messages error take the caller's envelope.
+///     defaults) sits on this path. Response bodies are never rewritten (a reply's <c>model</c> is the child's GGUF path); a request changes only by its
+///     <c>model</c> (the routing id becomes the artifact key), the <c>id_slot</c> pin and, on Messages, by <see cref="FoldSystemMessages" />. Only the proxy's own errors and a Messages error take the caller's envelope.
 /// </remarks>
 internal sealed class LocalModelProxyForwarder
 {
@@ -41,10 +43,10 @@ internal sealed class LocalModelProxyForwarder
         "The local model runtime stopped while streaming this response (it may have been ejected). Try again shortly.";
 
     /// <summary>
-    ///     How many times a forwarded request re-ensures around a profiling spawn before answering 503. Profiling holds
-    ///     the per-key single-flight gate through its own teardown, so one re-ensure normally suffices.
+    ///     How many times a forwarded request re-ensures, around a profiling spawn or a child gone before its lease, before answering 503.
+    ///     Profiling holds the per-key single-flight gate through its own teardown, so one re-ensure normally suffices.
     /// </summary>
-    private const int MaxProfilingReEnsures = 3;
+    private const int MaxReEnsures = 3;
 
     /// <summary>
     ///     Default maximum gap between two reads from the upstream child while streaming a response.
@@ -108,7 +110,7 @@ internal sealed class LocalModelProxyForwarder
         _upstreamIdleTimeout = upstreamIdleTimeout ?? DefaultUpstreamIdleTimeout;
     }
 
-    /// <summary>Handles <c>GET proxy/v1/models</c> — synthesizes an OpenAI model list from the installed llama.cpp GGUF catalog.</summary>
+    /// <summary>Handles <c>GET proxy/v1/models</c> — synthesizes an OpenAI model list from the installed llama.cpp GGUF catalog, named by routing id.</summary>
     public async Task WriteModelsAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -119,10 +121,10 @@ internal sealed class LocalModelProxyForwarder
                    .Where(model => model.IsAvailable)
                    .Select(model => new
                    {
-                       id = model.ModelName,
+                       id = RuntimeModelId.Format(RuntimeIds.LlamaCpp, model.ModelName),
                        @object = "model",
                        created = model.ModifiedAt?.ToUnixTimeSeconds() ?? 0L,
-                       owned_by = LlamaServerProviderConstants.ProviderName
+                       owned_by = RuntimeIds.LlamaCpp
                    })
                    .ToArray();
 
@@ -169,11 +171,11 @@ internal sealed class LocalModelProxyForwarder
     ///     Provisions the model, leases it for the request's lifetime, and forwards the exchange.
     /// </summary>
     /// <remarks>
-    ///     Provisioning and leasing are not atomic, so the lease result also says whether that endpoint is still ours. <c>NotRunning</c>
-    ///     proceeds leaseless: <c>EnsureRunning</c> just returned an endpoint, and the upstream call self-evidences liveness. <c>Evicting</c> means the
-    ///     operator is draining this process — refuse. <c>ProfilingOwned</c> means a measurement spawn took the key in between, and the allocator commonly
-    ///     hands it the port the replaced process just freed, so this endpoint may BE the measurement: re-ensure, parking on the per-key gate profiling holds
-    ///     through teardown, bounded so repeated measurements answer retryably.
+    ///     Provisioning and leasing are not atomic: by the grant the ensured process may be gone and its port another model's, so the request
+    ///     goes to the endpoint on the granted lease. <c>Evicting</c> means the operator is draining it — refuse. <c>ProfilingOwned</c> (a
+    ///     measurement took the key, commonly on the freed port) and <c>NotRunning</c> for a supervised child re-ensure, parking on the per-key
+    ///     gate profiling holds, bounded so repeated misses answer retryably. A configured external attachment has no process to lease and is
+    ///     forwarded leaseless.
     /// </remarks>
     private async Task ForwardAsync(HttpContext context, ModelRole role, string upstreamPath, WireFormat format)
     {
@@ -198,22 +200,40 @@ internal sealed class LocalModelProxyForwarder
             return;
         }
 
-        var rewritten = format == WireFormat.AnthropicMessages && FoldSystemMessages(request);
+        if (format == WireFormat.AnthropicMessages)
+        {
+            _ = FoldSystemMessages(request);
+        }
 
-        // Existence check against the local GGUF catalog is what makes this llama.cpp-only and refuses cloud model
-        // names — an unknown or cloud model is a 404 here rather than a route to any other provider.
-        if (!await IsInstalledLlamaModelAsync(model, ct))
+        // Only a llama.cpp routing id whose key the local GGUF catalog holds is served, which makes this llama.cpp-only and refuses
+        // cloud and other runtimes' ids: they are a 404 here rather than a route to any other provider. A bare name is a stale id.
+        if (!RuntimeModelId.TryParse(model, out var runtimeId, out var artifactKey) || !string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal))
+        {
+            var suggestion = await FindInstalledKeyAsync(model, ct) is { } installedKey ? RuntimeModelId.Format(RuntimeIds.LlamaCpp, installedKey) : null;
+            await WriteErrorAsync(context, format, StatusCodes.Status404NotFound,
+                RuntimeModelId.HasRuntimeScheme(model)
+                    ? $"The model '{model}' does not exist as a local model on this node."
+                    : StaleModelReference.Describe("this request", model, suggestion), "invalid_request_error", ct);
+            return;
+        }
+
+        if (await FindInstalledKeyAsync(artifactKey, ct) is not { } storedKey)
         {
             await WriteErrorAsync(context, format, StatusCodes.Status404NotFound,
                 $"The model '{model}' does not exist as a local model on this node.", "invalid_request_error", ct);
             return;
         }
 
+        // The child knows the model by its stored artifact key (membership ignores case, the registry does not); only the request's model is
+        // rewritten, responses pass through untouched.
+        request["model"] = storedKey;
+        model = storedKey;
+
         // Provision, then take an inference lease for the request's lifetime so an operator eject drains this request instead of
         // tree-killing it mid-stream. The two steps are not atomic — see this method's remarks for what each lease outcome means.
         LlamaServerEndpoint endpoint;
         ILlamaServerInferenceLease? acquired;
-        var profilingReEnsures = 0;
+        var reEnsures = 0;
         while (true)
         {
             try
@@ -236,15 +256,24 @@ internal sealed class LocalModelProxyForwarder
                 return;
             }
 
-            if (!acquisition.ProcessProfiling)
+            if (acquisition.Lease is { } granted)
             {
-                acquired = acquisition.Lease;
+                acquired = granted;
+                endpoint = acquisition.Endpoint ?? endpoint;
                 break;
             }
 
-            if (profilingReEnsures++ >= MaxProfilingReEnsures)
+            if (!acquisition.ProcessProfiling && _runtime.IsExternallyAttached(model, role))
             {
-                await WriteBusyAsync(context, format, "The requested model is being profiled by a benchmark right now. Try again shortly.", ct);
+                acquired = null;
+                break;
+            }
+
+            if (reEnsures++ >= MaxReEnsures)
+            {
+                await WriteBusyAsync(context, format, acquisition.ProcessProfiling
+                    ? "The requested model is being profiled by a benchmark right now. Try again shortly."
+                    : "The local model runtime is temporarily unavailable. Try again shortly.", ct);
                 return;
             }
         }
@@ -256,13 +285,12 @@ internal sealed class LocalModelProxyForwarder
         if (role == ModelRole.Chat && endpoint.ParallelSlots > 1)
         {
             request["id_slot"] = LlamaServerChatSlots.Foreground;
-            rewritten = true;
         }
 
         var upstreamUri = new Uri($"{endpoint.BaseAddress.AbsoluteUri.TrimEnd('/')}/{upstreamPath}");
         using var upstreamRequest = new HttpRequestMessage(HttpMethod.Post, upstreamUri)
         {
-            Content = new ByteArrayContent(rewritten ? JsonSerializer.SerializeToUtf8Bytes(request) : body)
+            Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(request))
         };
         upstreamRequest.Content.Headers.TryAddWithoutValidation("Content-Type", JsonContentType);
 
@@ -432,11 +460,12 @@ internal sealed class LocalModelProxyForwarder
     ///     supervisor-provided loopback endpoint plus a FIXED subpath; the caller's own path never influences the
     ///     target.
     /// </remarks>
-    private async Task<bool> IsInstalledLlamaModelAsync(string model, CancellationToken ct)
+    // Registry membership, case-insensitive as the proxy has always matched; the stored key, or null when no available GGUF matches.
+    private async Task<string?> FindInstalledKeyAsync(string artifactKey, CancellationToken ct)
     {
         var installed = await _ggufModelStore.ListInstalledModelsAsync(ct);
-        return installed.Any(descriptor =>
-            descriptor.IsAvailable && string.Equals(descriptor.ModelName, model, StringComparison.OrdinalIgnoreCase));
+        return installed.FirstOrDefault(descriptor =>
+            descriptor.IsAvailable && string.Equals(descriptor.ModelName, artifactKey, StringComparison.OrdinalIgnoreCase))?.ModelName;
     }
 
     /// <summary>

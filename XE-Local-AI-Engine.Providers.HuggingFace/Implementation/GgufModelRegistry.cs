@@ -13,7 +13,8 @@ using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 /// <remarks>
 ///     The single owner of the manifest (read + write under a semaphore); <see cref="HuggingFaceGgufStore" /> calls the
 ///     internal write methods, while the public interface stays read-only. Self-heals by rescanning the directory when
-///     the manifest is missing or corrupt.
+///     the manifest is missing or corrupt. Model names are unique ignoring case (<see cref="DropCaseTwins" />), so every
+///     case-folded lookup in the node (the supervisor's process key, the capacity gate, the options row) names one model.
 /// </remarks>
 internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
 {
@@ -35,6 +36,7 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
     private readonly string _manifestPath;
 
     private readonly string _modelsDirectory;
+    private int _manifestReads;
 
     public GgufModelRegistry(HuggingFaceOptions options, ILogger<GgufModelRegistry> logger)
     {
@@ -121,6 +123,12 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
             entries.RemoveAll(existing =>
                 string.Equals(existing.ModelName, entry.ModelName, StringComparison.Ordinal)
                 || PathComparer.Equals(NormalizeLocalPath(existing.LocalPath), normalizedPath));
+            // What is left with the name ignoring case is a case-only twin on another file: refused, like InsertIfAbsentAsync.
+            if (entries.Any(existing => string.Equals(existing.ModelName, entry.ModelName, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new IOException("The model registry destination already exists.");
+            }
+
             entries.Add(entry);
             await WriteManifestAsync(entries, ct).ConfigureAwait(false);
         }
@@ -295,19 +303,73 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
         }
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GgufModelRegistryEntry>?> ReadManifestAsync(CancellationToken ct)
+    {
+        // Under the lock all the same: on Windows a reader holding index.json open fails a concurrent replace.
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await ReadManifestEntriesAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>How many times the manifest file was opened for reading; a test seam for read-cost checks.</summary>
+    internal int ManifestReadCount => Volatile.Read(ref _manifestReads);
+
     // Reads the manifest, self-healing to a directory rescan when it is missing or corrupt. Caller holds the lock.
     private async Task<IReadOnlyList<GgufModelRegistryEntry>> LoadEntriesAsync(CancellationToken ct)
     {
-        if (!File.Exists(_manifestPath))
+        if (await ReadManifestEntriesAsync(ct).ConfigureAwait(false) is not { } entries)
         {
             return await RecoverAndPersistAsync(ct).ConfigureAwait(false);
         }
 
         try
         {
-            // The read handle closes here, before any write below: on Windows a File.Move(overwrite) onto a manifest this
+            var (reconciled, changed) = await ReconcileWithSidecarsAsync(entries, ct).ConfigureAwait(false);
+            var unique = DropCaseTwins(reconciled);
+            if (changed || unique.Count != reconciled.Count)
+            {
+                // Best-effort: the reconciled view is already correct in memory, so a manifest that cannot be rewritten
+                // (a locked or read-only file) must degrade to a stale manifest, never fail the read.
+                try
+                {
+                    await WriteManifestAsync(unique, ct).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(exception, "Could not persist the self-healed GGUF registry manifest at {ManifestPath}.", _manifestPath);
+                }
+            }
+
+            return unique;
+        }
+        catch (Exception exception) when (exception is IOException or JsonException)
+        {
+            _logger.LogWarning(exception, "GGUF registry manifest could not be read. Rebuilding by rescanning the models directory.");
+            return await RecoverAndPersistAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    // The manifest's readable rows whose file exists, as stored; null when the manifest is missing, corrupt or unreadable. Never repairs or writes. Caller holds the lock.
+    private async Task<IReadOnlyList<GgufModelRegistryEntry>?> ReadManifestEntriesAsync(CancellationToken ct)
+    {
+        if (!File.Exists(_manifestPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            // The read handle closes here, before any write: on Windows a File.Move(overwrite) onto a manifest this
             // process still holds open fails with ERROR_ACCESS_DENIED, which bricks every later read.
             RawManifestDocument? manifest;
+            Interlocked.Increment(ref _manifestReads);
             await using (var stream = new FileStream(_manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 manifest = await JsonSerializer
@@ -317,7 +379,7 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
 
             if (manifest?.Models is null)
             {
-                return await RecoverAndPersistAsync(ct).ConfigureAwait(false);
+                return null;
             }
 
             var entries = new List<GgufModelRegistryEntry>(manifest.Models.Count);
@@ -362,32 +424,17 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
                 }
             }
 
-            var (reconciled, changed) = await ReconcileWithSidecarsAsync(entries, ct).ConfigureAwait(false);
-            if (changed)
-            {
-                // Best-effort: the reconciled view is already correct in memory, so a manifest that cannot be rewritten
-                // (a locked or read-only file) must degrade to a stale manifest, never fail the read.
-                try
-                {
-                    await WriteManifestAsync(reconciled, ct).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    _logger.LogWarning(exception, "Could not persist the self-healed GGUF registry manifest at {ManifestPath}.", _manifestPath);
-                }
-            }
-
-            return reconciled;
+            return entries;
         }
         catch (JsonException exception)
         {
-            _logger.LogWarning(exception, "GGUF registry manifest is corrupt. Rebuilding by rescanning the models directory.");
-            return await RecoverAndPersistAsync(ct).ConfigureAwait(false);
+            _logger.LogWarning(exception, "GGUF registry manifest is corrupt; the next repairing read rebuilds it by rescanning the models directory.");
+            return null;
         }
         catch (IOException exception)
         {
-            _logger.LogWarning(exception, "GGUF registry manifest could not be read. Rebuilding by rescanning the models directory.");
-            return await RecoverAndPersistAsync(ct).ConfigureAwait(false);
+            _logger.LogWarning(exception, "GGUF registry manifest could not be read; the next repairing read rebuilds it by rescanning the models directory.");
+            return null;
         }
     }
 
@@ -506,7 +553,7 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
 
     private async Task<IReadOnlyList<GgufModelRegistryEntry>> RecoverAndPersistAsync(CancellationToken ct)
     {
-        var entries = await RescanAsync(ct).ConfigureAwait(false);
+        var entries = DropCaseTwins(await RescanAsync(ct).ConfigureAwait(false));
         if (entries.Count > 0)
         {
             await WriteManifestAsync(entries, ct).ConfigureAwait(false);
@@ -581,13 +628,16 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
                     continue;
                 }
 
-                var nameCollision = entries.Any(entry => !samePath.Contains(entry)
-                                                         && string.Equals(entry.ModelName, recovered.ModelName,
-                                                             StringComparison.OrdinalIgnoreCase));
-                if (nameCollision)
+                var nameCollision = entries.Find(entry => !samePath.Contains(entry)
+                                                          && string.Equals(entry.ModelName, recovered.ModelName,
+                                                              StringComparison.OrdinalIgnoreCase));
+                if (nameCollision is not null)
                 {
-                    _logger.LogWarning("Skipping acquired GGUF {FileName}: its model name conflicts with another registry path.",
-                        Path.GetFileName(path));
+                    _logger.LogWarning("Skipping acquired GGUF {FileName} ({ModelName}): its model name equals the recorded {KeptModelName} on {KeptFileName} ignoring case. The recorded one is kept; this file stays on disk, unrecorded.",
+                        Path.GetFileName(path),
+                        recovered.ModelName,
+                        nameCollision.ModelName,
+                        Path.GetFileName(nameCollision.LocalPath));
                     continue;
                 }
 
@@ -757,6 +807,39 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
 
             throw;
         }
+    }
+
+    /// <summary>
+    ///     Keeps one entry per model name ignoring case, the ordinal-first name; a twin on another file is left on disk,
+    ///     unrecorded. Entries on one file are aliases, which <see cref="CollapseDuplicatePaths" /> merges instead.
+    /// </summary>
+    /// <remarks>
+    ///     A sidecar adoption already refuses a twin of a recorded name; this covers a rescan and a manifest written before
+    ///     the rule. Order is otherwise preserved. Never touches disk.
+    /// </remarks>
+    private List<GgufModelRegistryEntry> DropCaseTwins(IReadOnlyList<GgufModelRegistryEntry> entries)
+    {
+        var kept = entries.GroupBy(static entry => entry.ModelName, StringComparer.OrdinalIgnoreCase)
+                          .Select(static group => group.MinBy(static entry => entry.ModelName, StringComparer.Ordinal)!)
+                          .ToDictionary(static entry => entry.ModelName, StringComparer.OrdinalIgnoreCase);
+        var unique = new List<GgufModelRegistryEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var keeper = kept[entry.ModelName];
+            if (PathComparer.Equals(NormalizeLocalPath(entry.LocalPath), NormalizeLocalPath(keeper.LocalPath)))
+            {
+                unique.Add(entry);
+                continue;
+            }
+
+            _logger.LogWarning("Ignoring GGUF {FileName} ({ModelName}): its model name equals {KeptModelName} on {KeptFileName} ignoring case. The kept file is the ordinal-first name; this file stays on disk, unrecorded.",
+                Path.GetFileName(entry.LocalPath),
+                entry.ModelName,
+                keeper.ModelName,
+                Path.GetFileName(keeper.LocalPath));
+        }
+
+        return unique;
     }
 
     // Collapses entries that resolve to the same backing file into one, keeping the most canonical (verified hash/

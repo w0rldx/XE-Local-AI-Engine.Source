@@ -211,7 +211,8 @@ ROUTES = {
     "/api/local/v1/auth/status": {"setupRequired": False},
     "/api/local/v1/auth/login": {"accessToken": "fake-token"},
     "/api/local/v1/node-settings": {"externalAccessProfile": "offline"},
-    "/api/local/v1/models": {"items": [{"modelName": sys.argv[2]}]},
+    "/api/local/v1/models": {"items": [{"modelName": "rt:llamacpp/" + sys.argv[2], "provider": "engine",
+                                        "runtimeId": "llamacpp", "artifactKey": sys.argv[2]}]},
     "/api/local/v1/model-fit/running": {"items": []},
 }
 class Handler(http.server.BaseHTTPRequestHandler):

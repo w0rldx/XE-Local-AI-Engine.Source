@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using static Chat.Implementation.NodeChatPersistenceSql;
 
 /// <summary>
@@ -691,14 +692,15 @@ public sealed class KnowledgeDocumentCatalogService : IKnowledgeDocumentCatalogS
     {
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             return await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
         }
         catch (InvalidOperationException)
         {
             return new EmbeddingModelResolution
             {
-                Name = _options.EmbeddingModelName,
+                RoutingModelId = _options.EmbeddingModelName,
+                ArtifactKey = _options.EmbeddingModelName,
                 IsConfident = false
             };
         }
@@ -718,7 +720,7 @@ public sealed class KnowledgeDocumentCatalogService : IKnowledgeDocumentCatalogS
                && (!string.Equals(parserVersion, KnowledgeIndexVersions.Parser, StringComparison.Ordinal)
                    || !string.Equals(chunkerVersion, KnowledgeIndexVersions.Chunker, StringComparison.Ordinal)
                    || (resolution.IsConfident
-                       && (!string.Equals(embeddingModel, resolution.Name, StringComparison.Ordinal)
+                       && (!string.Equals(embeddingModel, resolution.ArtifactKey, StringComparison.Ordinal)
                            || !KnowledgeEmbeddingVectorPolicy.MatchesCurrentPolicy(vectorIdentity,
                                vectorDimension,
                                resolution,

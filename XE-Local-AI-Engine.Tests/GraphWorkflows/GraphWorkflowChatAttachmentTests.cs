@@ -85,7 +85,7 @@ public sealed class GraphWorkflowChatAttachmentTests
     {
         const string reader = "attachments-image-vision";
         await using var harness = new GraphWorkflowHarness(Host);
-        var definitionId = await harness.SeedDefinitionAsync(TwoAgentGraph(reader, "second-after-image-vision", model: "graph-vision-model"));
+        var definitionId = await harness.SeedDefinitionAsync(TwoAgentGraph(reader, "second-after-image-vision", model: "rt:llamacpp/graph-vision-model"));
         var conversationId = await CreateConversationAsync(harness.Services);
         byte[] png = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
         var fileId = await AddImageAsync(harness, conversationId, "chart.png", png);
@@ -123,7 +123,7 @@ public sealed class GraphWorkflowChatAttachmentTests
     public async Task AFileDeletedAfterTheInputWasComposed_IsSkippedWithANotice_AndTheTurnStillRuns()
     {
         const string reader = "attachments-deleted-reader";
-        const string model = "graph-gated-attachments-deleted";
+        const string model = "rt:llamacpp/graph-gated-attachments-deleted";
         await using var harness = new GraphWorkflowHarness(Host);
         var gate = ((FakeGraphWorkflowModelCapabilities)harness.Services.GetRequiredService<IModelCapabilityResolver>()).Hold(model);
         var definitionId = await harness.SeedDefinitionAsync(TwoAgentGraph(reader, "second-after-deleted", model));

@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 
@@ -20,12 +21,16 @@ public sealed class ModelTrustResolver : IModelTrustResolver
     private readonly ILogger<ModelTrustResolver> _logger;
     private readonly IExternalProviderRegistry _registry;
     private readonly IExternalProviderRegistryCache _registryCache;
+    private readonly InferenceRuntimeRegistry _runtimes;
 
     public ModelTrustResolver(IExternalProviderRegistry registry,
         IExternalProviderRegistryCache registryCache,
         IActiveCloudChatClientFactory cloudFactory,
+        InferenceRuntimeRegistry runtimes,
         ILogger<ModelTrustResolver> logger)
     {
+        ArgumentNullException.ThrowIfNull(runtimes);
+        _runtimes = runtimes;
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
         ArgumentNullException.ThrowIfNull(registryCache);
@@ -113,8 +118,8 @@ public sealed class ModelTrustResolver : IModelTrustResolver
             : ExternalProviderCloudGrants.None;
     }
 
-    // A Codex catalog id is cloud with or without a session: without one it has no local runtime either, so "local"
-    // would hand it node-local privileges on a send that can only fail. A routing-snapshot read failure fails closed.
+    // Any bare name that is neither a Codex nor a cloud deployment name names nothing the node serves: Unresolved.
+    // A routing-snapshot read failure fails closed.
     private ModelTrustLocality ClassifyNonExternal(string modelId)
     {
         // A case variant such as `EXT:` is no registered id, and cloud routing matches names ignoring case: never call it local.
@@ -123,6 +128,13 @@ public sealed class ModelTrustResolver : IModelTrustResolver
             return ModelTrustLocality.Unresolved;
         }
 
+        // Classified before any cloud name, so none can make it cloud: Local only as a well-formed id of a registered runtime.
+        if (StaleModelReference.IsRuntimeReserved(modelId))
+        {
+            return _runtimes.TryFindForModel(modelId, out _, out _) ? ModelTrustLocality.Local : ModelTrustLocality.Unresolved;
+        }
+
+        // Cloud with or without a session: without one it has no local runtime either, so "local" would grant node-local privileges.
         if (CodexModelCatalog.IsCodexModel(modelId))
         {
             return ModelTrustLocality.Cloud;
@@ -130,7 +142,7 @@ public sealed class ModelTrustResolver : IModelTrustResolver
 
         try
         {
-            return _cloudFactory.IsCloudProviderSelected(modelId) ? ModelTrustLocality.Cloud : ModelTrustLocality.Local;
+            return _cloudFactory.IsCloudProviderSelected(modelId) ? ModelTrustLocality.Cloud : ModelTrustLocality.Unresolved;
         }
         catch (Exception exception)
         {

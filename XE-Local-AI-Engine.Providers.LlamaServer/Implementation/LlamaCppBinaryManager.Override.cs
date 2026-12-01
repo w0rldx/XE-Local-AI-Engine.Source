@@ -45,14 +45,8 @@ public sealed partial class LlamaCppBinaryManager
         // IsActive guarantees a non-blank path; the local is non-null.
         var serverPath = options.ServerPath!;
 
-        // Require an absolute path — there is no base dir to resolve a relative one against, and a relative override is
-        // almost certainly a misconfiguration. (The `..` "traversal" framing does not apply: there is no contained base.)
-        if (!Path.IsPathFullyQualified(serverPath))
-        {
-            throw new LlamaRuntimeException("The operator-supplied llama-server override path must be an absolute path.");
-        }
-
-        var fullPath = Path.GetFullPath(serverPath);
+        var fullPath = OverrideFullPathOrNull(serverPath)
+                       ?? throw new LlamaRuntimeException("The operator-supplied llama-server override path must be an absolute path.");
 
         // File.Exists is true only for an existing non-directory path; it follows symlinks, so a symlink-to-directory
         // resolves to false here. A non-regular special file (device/FIFO) is rejected by the stat type check below.
@@ -85,6 +79,10 @@ public sealed partial class LlamaCppBinaryManager
             IsPinnedFallback = false
         };
     }
+
+    // The path the override serves, or null for a relative one: there is no base dir to resolve it against, and a relative override
+    // is almost certainly a misconfiguration. (The `..` "traversal" framing does not apply: there is no contained base.)
+    private static string? OverrideFullPathOrNull(string serverPath) => Path.IsPathFullyQualified(serverPath) ? Path.GetFullPath(serverPath) : null;
 
     /// <summary>
     ///     Unix-only hardening for the override binary and its parent directory: both must be operator-owned (the

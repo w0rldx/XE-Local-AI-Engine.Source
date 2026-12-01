@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 
@@ -76,6 +77,7 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
     private readonly ILocalModelProviderResolver _providerResolver;
     private readonly IStructuredAgentRunner _runner;
     private readonly ITrainingDatasetStore _store;
+    private readonly IModelTrustResolver _trust;
 
     public DatasetGenerationExecutor(ITrainingDatasetStore store,
         IStructuredAgentRunner runner,
@@ -83,8 +85,11 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
         ILocalModelProviderResolver providerResolver,
         IDatasetGenerationEventBuffer events,
         TrainingRunCancellationRegistry cancellations,
+        IModelTrustResolver trust,
         ILogger<DatasetGenerationExecutor> logger)
     {
+        ArgumentNullException.ThrowIfNull(trust);
+        _trust = trust;
         ArgumentNullException.ThrowIfNull(cancellations);
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(logger);
@@ -205,6 +210,13 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
                          ?? throw new TrainingValidationException(DatasetDefinitionService.UnpinnedDatasetReason);
         var plan = BuildPlan(definition);
 
+        // Both pinned ids before either client exists, so a stale critic never lets the teacher generate a sample first.
+        await EnsurePinnedModelNotStaleAsync(definition.TeacherModelName, "teacher", cancellationToken);
+        if (definition.CriticEnabled)
+        {
+            await EnsurePinnedModelNotStaleAsync(definition.CriticModelName, "critic", cancellationToken);
+        }
+
         // Checked here as well as in the runner: this is the seam that RESOLVES a provider and builds the client, so reaching
         // it with an ext: id would open a live connection to the external endpoint before the runner's guard saw the first turn.
         TrainingModelEligibility.EnsureNotExternal(definition.TeacherModelName, "dataset generation teachers");
@@ -318,6 +330,14 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
         // log it (invariant: fail-visible, never fail-silent). Reasons are validator/transport messages, never sample content.
         _logger.LogInformation("Dataset {DatasetId} rejected a generated sample: {Reason}", datasetId, reason ?? "(no reason recorded)");
     }
+
+    // A dataset's definition is pinned, so the recovery is a new dataset from a re-selected definition.
+    private Task EnsurePinnedModelNotStaleAsync(string? modelName, string role, CancellationToken cancellationToken) =>
+        TrainingModelEligibility.EnsureNotStaleAsync(modelName,
+            $"Re-select the {role} model in the dataset definition, then create a new dataset.",
+            _trust,
+            _providerResolver.DefaultProvider,
+            cancellationToken);
 
     private async Task<IChatClient?> CreateCriticClientAsync(DatasetDefinitionBodyV1 definition, CancellationToken cancellationToken)
     {

@@ -10,9 +10,13 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Coder.Tools;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>Produces the repeatable, keyed execution binding used exclusively by inbound MCP execution.</summary>
 /// <remarks>
@@ -40,14 +44,20 @@ internal sealed class McpExecutionBindingResolver : IMcpExecutionBindingResolver
     private readonly IAgentInstructionProvider _instructionProvider;
     private readonly IModelCapabilityResolver _modelCapabilityResolver;
     private readonly INodeSqliteKeyHolder _nodeKey;
+    private readonly ILocalModelProviderResolver _providers;
+    private readonly IModelTrustResolver _trust;
 
     public McpExecutionBindingResolver(IAgentDefinitionService agentDefinitionService,
         IAgentDefinitionResolver agentDefinitionResolver,
         IGgufModelStore ggufModelStore,
         IAgentInstructionProvider instructionProvider,
         IModelCapabilityResolver modelCapabilityResolver,
-        INodeSqliteKeyHolder nodeKey)
+        INodeSqliteKeyHolder nodeKey,
+        ILocalModelProviderResolver providers,
+        IModelTrustResolver trust)
     {
+        ArgumentNullException.ThrowIfNull(trust);
+        _trust = trust;
         ArgumentNullException.ThrowIfNull(agentDefinitionService);
         _agentDefinitionService = agentDefinitionService;
         ArgumentNullException.ThrowIfNull(agentDefinitionResolver);
@@ -60,6 +70,8 @@ internal sealed class McpExecutionBindingResolver : IMcpExecutionBindingResolver
         _modelCapabilityResolver = modelCapabilityResolver;
         ArgumentNullException.ThrowIfNull(nodeKey);
         _nodeKey = nodeKey;
+        ArgumentNullException.ThrowIfNull(providers);
+        _providers = providers;
     }
 
     public async Task<McpExecutionBindingResolution> ResolveAsync(McpExecutionBindingRequest request, CancellationToken cancellationToken)
@@ -78,10 +90,27 @@ internal sealed class McpExecutionBindingResolver : IMcpExecutionBindingResolver
             : await ResolveSavedAgentAsync(request, cancellationToken);
     }
 
+    // The queued-run executor's rule, so both name the same ids stale; a cloud name is not stale, and the availability check below refuses it.
+    private async Task<McpExecutionBindingResolution?> StaleRefusalOrNullAsync(string? modelId, CancellationToken cancellationToken) =>
+        StaleModelReference.IsStale(modelId, _trust)
+            ? Reject(McpExecutionFailureCodes.ModelNotAvailable,
+                await StaleModelReference.DescribeAsync("this MCP run", modelId!, _providers.DefaultProvider, cancellationToken))
+            : null;
+
+    private async Task<bool> IsInstalledGgufAsync(string modelId, CancellationToken cancellationToken) =>
+        RuntimeModelId.TryParse(modelId, out var runtimeId, out var artifactKey)
+        && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+        && await _ggufModelStore.ExistsAsync(artifactKey, cancellationToken);
+
     private async Task<McpExecutionBindingResolution> ResolveBareModelAsync(McpExecutionBindingRequest request, CancellationToken cancellationToken)
     {
         var modelId = request.ModelId ?? throw new InvalidOperationException("A bare-model binding is resolved only for a request that names a model.");
-        if (!await _ggufModelStore.ExistsAsync(modelId, cancellationToken))
+        if (await StaleRefusalOrNullAsync(modelId, cancellationToken) is { } stale)
+        {
+            return stale;
+        }
+
+        if (!await IsInstalledGgufAsync(modelId, cancellationToken))
         {
             return Reject(McpExecutionFailureCodes.ModelNotAvailable, "Cannot run: the requested local model is not available.");
         }
@@ -118,8 +147,13 @@ internal sealed class McpExecutionBindingResolver : IMcpExecutionBindingResolver
         }
 
         var modelId = definition.ModelProfile ?? request.ModelOverrideId;
+        if (await StaleRefusalOrNullAsync(modelId, cancellationToken) is { } staleAgentModel)
+        {
+            return staleAgentModel;
+        }
+
         if (string.IsNullOrWhiteSpace(modelId)
-            || !await _ggufModelStore.ExistsAsync(modelId, cancellationToken))
+            || !await IsInstalledGgufAsync(modelId, cancellationToken))
         {
             return Reject(McpExecutionFailureCodes.ModelNotAvailable, "Cannot run: the agent's local model is not available.");
         }

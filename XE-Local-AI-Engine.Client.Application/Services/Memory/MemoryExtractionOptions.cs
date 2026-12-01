@@ -59,16 +59,6 @@ public sealed class MemoryExtractionOptions
     public bool SemanticDedupEnabled { get; set; }
 
     /// <summary>
-    ///     Provider key for the node-local embedding model semantic dedup uses, which must match a registered
-    ///     node-local provider; blank disables semantic dedup.
-    /// </summary>
-    /// <remarks>
-    ///     The ACTUAL model name resolves on this provider through the shared <c>IEmbeddingModelResolver</c>, so the
-    ///     dedup, retrieval and knowledge lanes agree on one installed model.
-    /// </remarks>
-    public string SemanticDedupEmbeddingProviderName { get; set; } = "llamacpp";
-
-    /// <summary>
     ///     Cosine-similarity threshold at or above which a candidate counts as a semantic duplicate of a live memory
     ///     of the same scope and is dropped.
     /// </summary>

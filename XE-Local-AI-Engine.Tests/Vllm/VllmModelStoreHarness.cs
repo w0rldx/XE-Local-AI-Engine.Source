@@ -7,11 +7,12 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
+using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
@@ -98,17 +99,18 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
             TimeProvider.System,
             NullLogger<VllmServerSupervisor>.Instance);
 
-        // The external write path, scoped as in the host: each refresh records what the store offered and whether the files were there.
-        var administration = Substitute.For<IExternalProviderAdministrationService>();
-        administration.RefreshManagedAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        // The two hooks the store resolves per change, as in the host: each allow-list sync records what the store offered and whether
+        // the files were there; each delete's settings clear records which model it forgot.
+        var registrar = Substitute.For<IToolCapableModelRegistrar>();
+        registrar.SyncRuntimeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             Record(forgot: null);
-            Registry?.Invalidate();
             return Task.CompletedTask;
         });
-        administration.ForgetManagedModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        var settings = Substitute.For<INodeSettingsStore>();
+        settings.UpdateAsync(Arg.Any<Func<StoredNodeSettings, StoredNodeSettings>>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
-            Record(call.Arg<string>());
+            Record(ForgottenModel(call.Arg<Func<StoredNodeSettings, StoredNodeSettings>>()));
             if (ForgetFailure is { } failure)
             {
                 throw failure;
@@ -120,12 +122,14 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
                 await gate.Task;
             }
 
-            return ManagedModelForgetOutcome.Completed;
+            return new StoredNodeSettings();
         });
-        _services = new ServiceCollection().AddScoped(_ => administration).BuildServiceProvider();
+        _services = new ServiceCollection().AddScoped(_ => registrar)
+                                           .AddScoped(_ => new ModelReferenceCleaner(settings, NullLogger<ModelReferenceCleaner>.Instance))
+                                           .BuildServiceProvider();
     }
 
-    /// <summary>Every managed refresh the store asked for, in order.</summary>
+    /// <summary>Every allow-list sync and forget the store asked for, in order.</summary>
     public IReadOnlyList<Refresh> Refreshes
     {
         get
@@ -136,9 +140,6 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
             }
         }
     }
-
-    /// <summary>When set, the external registry every managed refresh invalidates, as the host's administration service does.</summary>
-    public ExternalProviderRegistry? Registry { get; set; }
 
     /// <summary>When set, every forget of a deleted model throws it after it is recorded, as a failed settings write would.</summary>
     public Exception? ForgetFailure { get; set; }
@@ -306,13 +307,21 @@ internal sealed class VllmModelStoreHarness : IAsyncDisposable
         _scratch.Dispose();
     }
 
+    // The settings clear is pure, so trying it on a default naming each model tells which model it clears.
+    private string? ForgottenModel(Func<StoredNodeSettings, StoredNodeSettings> clear) =>
+        LatestStore.GetStatus().Rows.Select(static row => row.Entry.Id)
+                   .FirstOrDefault(id => clear(new StoredNodeSettings
+                   {
+                       DefaultModelName = RuntimeModelId.Format(RuntimeIds.Vllm, id)
+                   }).DefaultModelName is null);
+
     private void Record(string? forgot)
     {
         lock (_refreshes)
         {
             _refreshes.Add(new Refresh
             {
-                Offered = Store.Current.Count,
+                Offered = Store.ListOffered().Count,
                 FilesPresent = Directory.Exists(ModelDirectory),
                 Forgot = forgot
             });

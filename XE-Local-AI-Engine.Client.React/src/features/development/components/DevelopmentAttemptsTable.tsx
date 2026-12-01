@@ -2,6 +2,7 @@ import { Badge, Table } from "@mantine/core";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { AttemptTerminalReason } from "@/features/development/components/DevelopmentStatusPresentation";
 import type { DevelopmentAttempt } from "@/features/development/models/DevelopmentModels";
 import { statusColor } from "@/features/development/models/DevelopmentStatusModel";
@@ -26,7 +27,7 @@ export function DevelopmentAttemptsTable({ attempts }: { readonly attempts: read
 						<Fragment key={attempt.id}>
 							<Table.Tr data-testid={`development-attempt-${attempt.id}`}>
 								<Table.Td>{attempt.role}</Table.Td>
-								<Table.Td>{attempt.modelId}</Table.Td>
+								<Table.Td>{withoutRuntimeScheme(attempt.modelId)}</Table.Td>
 								<Table.Td>{attempt.provider}</Table.Td>
 								<Table.Td>
 									<Badge color={statusColor(attempt.status)}>{attempt.status}</Badge>

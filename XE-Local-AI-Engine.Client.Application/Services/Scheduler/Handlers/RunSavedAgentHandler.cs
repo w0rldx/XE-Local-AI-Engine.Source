@@ -12,9 +12,12 @@ using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 
 /// <summary>
@@ -114,7 +117,7 @@ public sealed class RunSavedAgentHandler : IScheduledJobHandler
         var packageBuilder = services.GetRequiredService<ILocalChatRuntimePackageBuilder>();
         var invocationRunner = services.GetRequiredService<IInvocationRunner>();
         var eventDispatcher = services.GetRequiredService<IWorkerEventDispatcher>();
-        var localModelProviderResolver = services.GetRequiredService<ILocalModelProviderResolver>();
+        var modelTrustResolver = services.GetRequiredService<IModelTrustResolver>();
         var ggufModelStore = services.GetRequiredService<IGgufModelStore>();
         var chatPersistence = services.GetRequiredService<INodeChatPersistenceService>();
 
@@ -129,12 +132,29 @@ public sealed class RunSavedAgentHandler : IScheduledJobHandler
         // 2. Resolve the EFFECTIVE model: the agent's pinned ModelProfile when set, else the node's local-default installed GGUF chat
         //    model. An unattended run has no user-picked model, and a null effective model fails clearly rather than reaching a dead provider.
         var nodeSettings = await nodeSettingsStore.LoadAsync(cancellationToken);
-        var localDefaultModel = await localDefaultResolver.ResolveAsync(nodeSettings.DefaultModelName, cancellationToken);
         var pinnedModel = string.IsNullOrWhiteSpace(definition.ModelProfile) ? null : definition.ModelProfile;
-        var effectiveModel = pinnedModel ?? localDefaultModel;
+        string? effectiveModel;
+        try
+        {
+            effectiveModel = pinnedModel ?? await localDefaultResolver.ResolveAsync(nodeSettings.DefaultModelName, cancellationToken);
+        }
+        catch (StaleModelReferenceException exception)
+        {
+            throw new ScheduledJobExecutionException(exception.Message, exception);
+        }
+
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             throw new ScheduledJobExecutionException("No local chat model is available to run the scheduled agent. Install a local model or pin one to the agent.");
+        }
+
+        // 2a. A stale pin fails in the shared words before any cloud or locality wording could describe it.
+        if (StaleModelReference.IsStale(effectiveModel, modelTrustResolver))
+        {
+            throw new ScheduledJobExecutionException(await StaleModelReference.DescribeAsync($"the agent '{definition.Name}'",
+                effectiveModel,
+                services.GetRequiredService<ILocalModelProviderResolver>().DefaultProvider,
+                cancellationToken));
         }
 
         // 3. LOCALITY GATE: classify the effective model and reject a cloud or remote one UP FRONT, before capacity or any invocation,
@@ -151,7 +171,7 @@ public sealed class RunSavedAgentHandler : IScheduledJobHandler
 
         // 3a. INSTALLED GATE: a llama-server model with no GGUF installed would reach capacity and read as a capacity problem; external pins
         //     pass. The refusal is thrown under the slot (step 5) so the monitor records it, and it wins over the tool gate below.
-        var missingModelRefusal = !effectiveModelIsCloud && await IsMissingLlamaServerModelAsync(effectiveModel, localModelProviderResolver, ggufModelStore, cancellationToken)
+        var missingModelRefusal = !effectiveModelIsCloud && await IsMissingLlamaServerModelAsync(effectiveModel, ggufModelStore, cancellationToken)
             ? $"The agent '{definition.Name}' is pinned to model '{effectiveModel}', which is not installed on this node. Install the model or re-pin the agent."
             : null;
 
@@ -284,16 +304,14 @@ public sealed class RunSavedAgentHandler : IScheduledJobHandler
         }
     }
 
-    /// <summary>Whether llama-server would serve <paramref name="model" /> while no GGUF is installed under its name.</summary>
+    /// <summary>Whether <paramref name="model" /> names a llama.cpp model while no GGUF is installed under its key.</summary>
     private static async Task<bool> IsMissingLlamaServerModelAsync(string model,
-        ILocalModelProviderResolver localModelProviderResolver,
         IGgufModelStore ggufModelStore,
         CancellationToken cancellationToken)
     {
-        var canonicalName = model.Trim();
-        var providerName = await localModelProviderResolver.ResolveProviderNameForModelAsync(canonicalName, cancellationToken);
-        return string.Equals(providerName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
-               && !await ggufModelStore.ExistsAsync(canonicalName, cancellationToken);
+        return RuntimeModelId.TryParse(model.Trim(), out var runtimeId, out var artifactKey)
+               && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+               && !await ggufModelStore.ExistsAsync(artifactKey, cancellationToken);
     }
 
     /// <summary>

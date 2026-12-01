@@ -5,10 +5,14 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Sandbox;
 
 internal sealed class DevelopmentCoderAttemptRunner : IDevelopmentCoderAttemptRunner
 {
+    internal const string RecreateWithRoutableCoder =
+        "A Development project's coder model cannot be changed: recreate the project with an rt: coder model, then start a new attempt.";
+
     private static readonly JsonSerializerOptions JsonOptions = JsonSerializerOptions.Web;
 
     private readonly IDevelopmentArtifactBlobStore _blobStore;
@@ -547,6 +551,11 @@ internal sealed class DevelopmentCoderAttemptRunner : IDevelopmentCoderAttemptRu
             // Authored here, never assembled from model output or an absolute host path, which is what makes it safe
             // to surface verbatim. Everything else still falls through to the generic reason.
             DevelopmentAttemptEvidenceException evidence => evidence.TerminalReason,
+
+            // The shared stale text names only the stored id, so it is safe verbatim. A project's coder model cannot be changed,
+            // so the recovery is a new project.
+            StaleModelReferenceException stale => DevelopmentAttemptEvidenceException.Compose(DevelopmentAttemptFailureCodes.ModelStaleReference,
+                StaleModelReference.Refusal(stale.Value, RecreateWithRoutableCoder, stale.Suggestion)),
             _ => "The bounded Development coder attempt failed before producing valid exact evidence."
         };
     }

@@ -24,6 +24,22 @@ public interface INodeSettingsAdministrationService
 
     Task<NodeSettingsAdministrationResult> ApplyAgenticPatchAsync(NodeSettingsAgenticPatch patch,
         CancellationToken cancellationToken = default);
+
+    /// <summary>The routing-id fields of <paramref name="settings" /> holding a model id this node can no longer route.</summary>
+    Task<IReadOnlyList<StaleModelSetting>> FindStaleModelSettingsAsync(StoredNodeSettings settings,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>A stored model setting the node can no longer route, so the operator must re-select it; nothing rewrites it.</summary>
+public sealed class StaleModelSetting
+{
+    /// <summary>The field's wire (camelCase) name.</summary>
+    public required string Field { get; init; }
+
+    public required string Value { get; init; }
+
+    /// <summary>The installed routing id the value most likely meant, or null; only ever shown, never applied.</summary>
+    public string? Suggestion { get; init; }
 }
 
 public sealed record NodeSettingsAgenticPatch

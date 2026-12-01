@@ -93,4 +93,10 @@ public sealed class LlamaServerLoadObservation
     /// </summary>
     /// <remarks>Zero is a real answer for a CPU-placed allocation; null means there was no admission to read.</remarks>
     public long? AdmittedVramBytes { get; init; }
+
+    /// <summary>
+    ///     True only on a Ready load whose candidate was the first of the first plan set: no safe retry and no context
+    ///     down-tier changed what reached readiness.
+    /// </summary>
+    public bool ServedFirstCandidate { get; init; }
 }

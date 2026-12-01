@@ -277,6 +277,65 @@ public sealed class LlamaServerLaunchPolicyTests
             "recording a failed optimized config must persist through the fallback store.");
     }
 
+    [Test]
+    public async Task ResolveExploreKvCacheType_WithoutAVerdict_IsTheConfiguredType_AndWithOne_IsNull()
+    {
+        var fallbackStore = new FakeLaunchFallbackStore();
+        var policy = new LlamaServerLaunchPolicy(new LlamaServerLaunchPolicyOptions(), fallbackStore);
+
+        AssertEx.Equal(LlamaServerKvCacheTypes.Q8_0, await policy.ResolveExploreKvCacheTypeAsync(GpuVariant.Cuda, CancellationToken.None));
+
+        await policy.RecordOptimizedConfigFailedAsync(GpuVariant.Cuda, LlamaServerKvCacheTypes.Q8_0, CancellationToken.None);
+
+        AssertEx.Null(await policy.ResolveExploreKvCacheTypeAsync(GpuVariant.Cuda, CancellationToken.None),
+            "A recorded fallback verdict for the backend and type turns quantization off.");
+        AssertEx.Equal(LlamaServerKvCacheTypes.Q8_0, await policy.ResolveExploreKvCacheTypeAsync(GpuVariant.Vulkan, CancellationToken.None),
+            "The verdict is scoped to the backend that recorded it.");
+        AssertEx.Null(await NewPolicy(new LlamaServerLaunchPolicyOptions { EnableGpuKvCacheQuantization = false })
+                          .ResolveExploreKvCacheTypeAsync(GpuVariant.Cuda, CancellationToken.None),
+            "Quantization off quantizes nothing.");
+    }
+
+    [Test]
+    [Arguments(GpuVariant.Cpu)]
+    [Arguments(GpuVariant.Cuda)]
+    public async Task Resolve_PerModelThreads_ReachThePlanOnEveryBuild_ExploreAndReplay(GpuVariant variant)
+    {
+        var policy = NewPolicy(new LlamaServerLaunchPolicyOptions { CpuThreadCount = 6, CpuThreadsBatchCount = 8 });
+
+        var explore = await policy.ResolveAsync(ModelRole.Chat,
+            variant,
+            ResolvedLaunchArguments.Explore().WithCpuThreads(1, null),
+            Allocation(8192, ProcessPlacementMode.GpuResident),
+            CancellationToken.None);
+        var replay = await policy.ResolveAsync(ModelRole.Chat,
+            variant,
+            ResolvedLaunchArguments.Replay(ctxSize: 8192, nGpuLayers: 24).WithCpuThreads(1, null),
+            Allocation(8192, ProcessPlacementMode.GpuResident, source: ProcessContextAllocationSource.FrozenProfile),
+            CancellationToken.None);
+
+        // CPU: the unset batch value falls through to the node option; GPU: an unset value emits nothing.
+        int? expectedBatch = variant == GpuVariant.Cpu ? 8 : null;
+        AssertEx.Equal(1, explore.CpuThreads);
+        AssertEx.Equal(expectedBatch, explore.CpuThreadsBatch);
+        AssertEx.Equal(1, replay.CpuThreads);
+        AssertEx.Equal(expectedBatch, replay.CpuThreadsBatch);
+    }
+
+    [Test]
+    public void ResolveCpuReplayPlan_PrefersThePerModelValue()
+    {
+        var policy = NewPolicy(new LlamaServerLaunchPolicyOptions { CpuThreadCount = 6, CpuThreadsBatchCount = 8 });
+
+        var stamped = policy.ResolveCpuReplayPlan(ResolvedLaunchArguments.Replay(ctxSize: 4096).WithCpuThreads(2, 3));
+        var unstamped = policy.ResolveCpuReplayPlan(ResolvedLaunchArguments.Replay(ctxSize: 4096));
+
+        AssertEx.Equal(2, stamped.CpuThreads);
+        AssertEx.Equal(3, stamped.CpuThreadsBatch);
+        AssertEx.Equal(6, unstamped.CpuThreads);
+        AssertEx.Equal(8, unstamped.CpuThreadsBatch);
+    }
+
     private static LlamaServerLaunchPolicy NewPolicy(LlamaServerLaunchPolicyOptions options)
     {
         return new LlamaServerLaunchPolicy(options, new FakeLaunchFallbackStore());

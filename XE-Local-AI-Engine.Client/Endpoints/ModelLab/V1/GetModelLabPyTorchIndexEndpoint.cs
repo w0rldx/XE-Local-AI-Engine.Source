@@ -24,11 +24,12 @@ public sealed class GetModelLabPyTorchIndexEndpoint : Endpoint<GetModelLabArchit
         Description(builder => builder
                                .Produces<ModelLabPyTorchIndexResponse>(StatusCodes.Status200OK)
                                .ProducesProblemDetails(StatusCodes.Status400BadRequest)
-                               .Produces(StatusCodes.Status404NotFound));
+                               .Produces(StatusCodes.Status404NotFound)
+                               .ProducesConflictProblemDetails());
     }
 
     public override async Task HandleAsync(GetModelLabArchitectureRequest req, CancellationToken ct)
     {
-        await Send.OkAsync(await _sources.GetLastAsync(ModelRouteName.Decode(req.ModelName)!.Trim(), ct), ct);
+        await Send.OkAsync(await _sources.GetLastAsync(ModelRouteName.DecodeArtifactKey(req.ModelName)!.Trim(), ct), ct);
     }
 }

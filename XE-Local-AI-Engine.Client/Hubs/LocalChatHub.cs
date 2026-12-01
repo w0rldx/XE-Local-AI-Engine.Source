@@ -15,6 +15,7 @@ using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Invocation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 
 /// <summary>
 ///     Represents local chat hub.
@@ -316,10 +317,12 @@ public sealed class LocalChatHub : Hub
                 {
                     throw new HubException($"{NodeConflictProblemType.ConversationTurnParked}: {exception.Message}", exception);
                 }
+                // Unprefixed: the SPA shows these sentences as is (a stale model id's shared re-select text included).
                 catch (Exception exception) when (exception is NodeChatConversationNotFoundException
                                                       or NodeChatMessageNotFoundException
                                                       or NodeChatStreamAlreadyActiveException
-                                                      or NodeChatInvalidRequestException)
+                                                      or NodeChatInvalidRequestException
+                                                      or StaleModelReferenceException)
                 {
                     throw new HubException(exception.Message, exception);
                 }

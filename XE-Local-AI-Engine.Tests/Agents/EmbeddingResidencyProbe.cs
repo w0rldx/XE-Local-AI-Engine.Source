@@ -23,7 +23,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 internal sealed class EmbeddingResidencyProbe
 {
     private const string Model = "probe-embed";
-    private const string ProviderKey = "probe";
+    private const string ProviderKey = "engine";
     private const string Query = "summarize the error logs";
 
     private readonly Lock _gate = new();
@@ -43,8 +43,7 @@ internal sealed class EmbeddingResidencyProbe
 
         var toolOptions = Options.Create(new ToolRelevanceOptions
         {
-            EmbeddingModelName = Model,
-            EmbeddingProviderName = ProviderKey
+            EmbeddingModelName = Model
         });
         _selector = new EmbeddingToolRelevanceSelector(resolver,
             toolOptions,
@@ -54,8 +53,7 @@ internal sealed class EmbeddingResidencyProbe
         _ranker = new EmbeddingPlaybookRetrievalRanker(resolver,
             Options.Create(new PlaybookRetrievalOptions
             {
-                EmbeddingModelName = Model,
-                EmbeddingProviderName = ProviderKey
+                EmbeddingModelName = Model
             }),
             new LexicalPlaybookRetrievalRanker(),
             NullLogger<EmbeddingPlaybookRetrievalRanker>.Instance,

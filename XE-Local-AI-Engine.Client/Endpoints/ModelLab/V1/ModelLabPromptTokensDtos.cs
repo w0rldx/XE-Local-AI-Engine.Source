@@ -14,10 +14,11 @@ public sealed class ModelLabPromptTokensRequest
     public bool DisableThinking { get; init; }
 }
 
-/// <summary>The rendered prompt and its tokens, measured by the llama-server that ran the model.</summary>
+/// <summary>The prompt's tokens, measured by the runtime server that ran the model.</summary>
 public sealed class ModelLabPromptTokensResponse
 {
-    public required string RenderedPrompt { get; init; }
+    /// <summary>The prompt after the chat template; null when the runtime does not return it (vLLM).</summary>
+    public required string? RenderedPrompt { get; init; }
 
     /// <summary>In prompt order; capped, see <see cref="Truncated" />.</summary>
     public required IReadOnlyList<ModelLabPromptTokenResponse> Tokens { get; init; }
@@ -26,14 +27,18 @@ public sealed class ModelLabPromptTokensResponse
     public required int TokenCount { get; init; }
 
     public required bool Truncated { get; init; }
+
+    /// <summary>The runtime id that measured the tokens, such as <c>llamacpp</c> or <c>vllm</c>.</summary>
+    public required string MeasuredBy { get; init; }
 }
 
 public sealed class ModelLabPromptTokenResponse
 {
     public required int Id { get; init; }
 
-    public required string Piece { get; init; }
+    /// <summary>The token's text; null when the runtime returned none.</summary>
+    public required string? Piece { get; init; }
 
-    /// <summary>A llama.cpp control token, such as a chat template's role or turn marker.</summary>
-    public required bool Special { get; init; }
+    /// <summary>A control token, such as a chat template's role or turn marker; null when the runtime does not mark them (vLLM).</summary>
+    public required bool? Special { get; init; }
 }

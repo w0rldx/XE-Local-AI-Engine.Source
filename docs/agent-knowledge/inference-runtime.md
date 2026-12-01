@@ -57,15 +57,15 @@ auto-admits: `ToolCapableModelRegistrar` adds template-capable GGUFs at startup,
 included, and stays safe at b11669 (every failing bound there is 2000+). Sanitize only the llama.cpp wire,
 never domain constants. Prove it with `scripts/run-tool-grammar-smoke-local.sh` on a non-reasoning tool-capable GGUF:
 sanitized 200, raw `minLength` 4096 control 400 (a control 200: GBNF skipped or upstream moved the limit;
-re-measure). Residual: `FailureCategory.ModelCapabilityUnsupported`. Grammar via `--verbose`
-(`PUT models/{modelName}/launch-args` + unload).
+re-measure). Residual: `FailureCategory.ModelCapabilityUnsupported`. Grammar via a hand-run
+`llama-server --verbose` on the GGUF.
 **Prevents:** a 400 on each tool turn. **Authority:** wiki 03 ("The grammar repetition bound").
 [evidence](../agent-knowledge-evidence.md#passing-all-five-gates-is-still-not-enough--llamacpp-must-be-able-to-compile-the-tool-schemas)
 
 ### Unloading a model ejects every llama-server role, because residency is not the provider map
 
 **Rule:** unload asks the llama-server supervisor to eject every `ModelRole` (graceful, letting a turn drain; stopping the
-child also applies edited launch args). A role that is not running counts as success; `Unloaded` is false only when a role
+child also applies edited launch options). A role that is not running counts as success; `Unloaded` is false only when a role
 reported `TimedOutStillBusy`. Never route on the provider map: it says where a model would be served, not where it is
 resident. **Prevents:** a resident model staying loaded. **Authority:** `ModelUnloadCoordinator.UnloadAsync`.
 
@@ -173,4 +173,6 @@ Superseded claims; the entries above are the active rules.
 | Every non-chat llama-server role takes a role flag (`--embeddings --pooling …` or `--rerank`), and there are three roles. | `ModelRole.Decision` is a fourth, pooled companion role launched with NO role flag (the server reads `decision.type` from the GGUF) and `-b`/`-ub` pinned to its context (wiki 03, "`ModelRole` and the external-endpoint option"). |
 | Two companion slots: the embedder and the reranker. | `MaxLoadedCompanionProcesses` defaults to 3, the third for one decision model. |
 | Every llama-server process runs `--parallel 1` (single-slot serving is the locked design). | Chat runs two slots over one unified pool (`LlamaServerChatSlots`), one slot when the second would cost window or residency, on a frozen-profile replay and on every policy-free spawn; every other role keeps one. Wiki reference 03, "LlamaServerProcessSupervisor — process lifecycle". |
+| An operator can pass raw `llama-server` flags per model (`models/{modelName}/launch-args`). | Raw arguments are discarded and never applied; the only per-model inputs are the typed `threads`/`threads-batch` options (`LlamaCppLaunchOptions`, `model_launch_options`), stamped by `InferenceProfileResolver` and resolved by `LlamaServerThreadResolution` on every build (ADR 0027 §10). |
+| Direct inference is gated by `NodeLocalModelGate` and is llama-only. | `DirectInferenceService` asks the model's runtime for `IRuntimeDirectInference` capabilities; vLLM has logprobs and tokenize, a request beyond the flags fails `CapabilityUnsupported` (ADR 0027 §12). `NodeLocalModelGate` still gates the fast model, native decisions and graph LLM calls. |
 | A turn sent right after the previous one waits for that turn's memory extraction or distill inside llama-server. | Stale since 2026-10-30: both workers wait for an idle invocation slot and yield it to a turn mid-call (`BackgroundInvocationYield`). |

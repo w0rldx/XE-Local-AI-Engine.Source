@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 
@@ -25,21 +26,17 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
     private readonly ExternalProviderReconciliationGate _gate;
     private readonly IModelProviderMapLeaseCoordinator _leaseCoordinator;
     private readonly ILogger<ExternalProviderReconciler> _logger;
-    private readonly IManagedExternalRegistrations _managed;
     private readonly ICoordinatedModelProviderMapStore _mapStore;
-    private readonly ILocalModelProviderResolver _providerResolver;
     private readonly INodeSettingsStore _settingsStore;
     private readonly IExternalProviderStore _store;
 
     public ExternalProviderReconciler(IExternalProviderStore store,
         ICoordinatedModelProviderMapStore mapStore,
         IModelProviderMapLeaseCoordinator leaseCoordinator,
-        ILocalModelProviderResolver providerResolver,
         ILocalChatClientCacheInvalidator chatClientCacheInvalidator,
         INodeSettingsStore settingsStore,
         ILogger<ExternalProviderReconciler> logger,
-        ExternalProviderReconciliationGate gate,
-        IManagedExternalRegistrations? managed = null)
+        ExternalProviderReconciliationGate gate)
     {
         ArgumentNullException.ThrowIfNull(gate);
         _gate = gate;
@@ -49,21 +46,18 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
         _mapStore = mapStore;
         ArgumentNullException.ThrowIfNull(leaseCoordinator);
         _leaseCoordinator = leaseCoordinator;
-        ArgumentNullException.ThrowIfNull(providerResolver);
-        _providerResolver = providerResolver;
         ArgumentNullException.ThrowIfNull(chatClientCacheInvalidator);
         _chatClientCacheInvalidator = chatClientCacheInvalidator;
         ArgumentNullException.ThrowIfNull(settingsStore);
         _settingsStore = settingsStore;
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
-        _managed = managed ?? new EmptyManagedExternalRegistrations();
     }
 
     /// <inheritdoc />
     public async Task<ExternalProviderReconciliationReport> ReconcileAsync(CancellationToken cancellationToken = default)
     {
-        // From the snapshot through the settings write: a forget landing between them would be undone by the stale registrations.
+        // One pass at a time, from the snapshot through the settings write.
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -88,40 +82,32 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
 
         // Project the configuration THIS pass loaded, never the registry: the registry answers an Unreadable or unsupported-schema file with
         // an EMPTY (uncached) registration set, and an empty registration set is a mandate to erase everything.
-        var projection = ExternalProviderConfigProjection.Project(config, _managed.Current);
-        var registrations = projection.Registrations;
-        if (projection.ManagedSuppressed)
-        {
-            _logger.LogWarning("The vLLM models of this node are not offered: a stored external connection uses the reserved id '{ConnectionId}'. Rename that connection.",
-                ExternalProviderConfigProjection.ManagedConnectionId);
-        }
+        var registrations = ExternalProviderConfigProjection.Project(config).Registrations;
 
         // Ordinal: these ids came out of the registry, which is keyed by the canonical spelling the store minted.
         var registered = registrations.Select(registration => registration.ModelId).ToArray();
         var registeredSet = new HashSet<string>(registered, StringComparer.Ordinal);
 
-        // A managed id is one on the reserved connection while no stored connection claims it; any other id is the operator's.
+        // An id on the retired vLLM slug is a stale reference the operator re-selects, never one this pass clears, unless a stored
+        // connection still claims the slug: then its ids are that connection's, cleaned like any other (and no longer routed).
         var reservedIsStored = ExternalProviderConfigProjection.HoldsReservedId(config);
-        // A managed model is unoffered for transient reasons too (unreadable records, files offline, a failed GPU probe), so this pass
-        // never removes an id the runtime owns: only the model's delete does (ForgetManagedModelAsync). Any other xe-vllm id is the operator's.
-        Func<string, bool> keep = reservedIsStored ? static _ => false : IsOwnedManagedId;
-        var touched = new ChangeTracker(keep);
+        if (reservedIsStored)
+        {
+            _logger.LogWarning("A stored external connection uses the retired id '{ConnectionId}', so its models no longer route. Rename that connection.",
+                StaleModelReference.RetiredVllmConnectionId);
+        }
 
-        var (written, removed) = await ReconcileProviderMapAsync(registered, registeredSet, keep, touched, cancellationToken);
-        var (added, dropped, defaultCleared) = await ReconcileNodeSettingsAsync(registrations, registeredSet, keep, touched, cancellationToken);
+        // The shared reserved-name rule (connection segment only), so a retired-slug id with a malformed wire id is kept, as routing refuses it.
+        Func<string, bool> keep = reservedIsStored ? static _ => false : static modelId => StaleModelReference.IsRetiredSlug(modelId, out _);
+
+        var (written, removed) = await ReconcileProviderMapAsync(registered, registeredSet, keep, cancellationToken);
+        var (added, dropped, defaultCleared) = await ReconcileNodeSettingsAsync(registrations, registeredSet, keep, cancellationToken);
 
         var report = new ExternalProviderReconciliationReport(written, removed, added, dropped, defaultCleared);
         if (report.Changed)
         {
-            // The resolver memoizes model→provider for a few seconds and the router caches a chat client per (provider, model),
-            // so a repaired row neither of them sees is a repair that has not taken effect until both caches expire.
-            _providerResolver.InvalidateModelProviderMap();
-
-            // A managed-only repair keeps the client cache: clearing it disposes clients mid-turn, and no managed row retargets one.
-            if (touched.Unmanaged)
-            {
-                _chatClientCacheInvalidator.ClearClientCache();
-            }
+            // The router caches a chat client per (provider, model), so a repaired row it does not see has not taken effect.
+            _chatClientCacheInvalidator.ClearClientCache(ExternalModelId.Scheme);
 
             _logger.LogInformation(
                 "External provider reconciliation repaired drift: {MapWritten} map row(s) written, {MapRemoved} removed, {AllowAdded} allow-list entr(ies) added, {AllowRemoved} removed, default cleared: {DefaultCleared}.",
@@ -135,71 +121,9 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
         return report;
     }
 
-    /// <inheritdoc />
-    public async Task<ManagedModelForgetOutcome> ForgetManagedModelAsync(string wireId, CancellationToken cancellationToken = default)
-    {
-        var modelId = ExternalModelId.Format(ExternalProviderConfigProjection.ManagedConnectionId, wireId);
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            // An unreadable store cannot say whether the reserved id is the operator's: a failure, so the delete stays pending and retries.
-            var config = (await _store.ReadForWriteAsync(cancellationToken)).AuthoritativeConfigOrNull();
-            bool? reservedIsStored = config is null ? null : ExternalProviderConfigProjection.HoldsReservedId(config);
-            if (reservedIsStored is not false)
-            {
-                _logger.LogWarning("Kept the routing, allow-list entry and default of the deleted vLLM model '{ModelId}': the external connection store {Reason}.",
-                    modelId,
-                    reservedIsStored is null ? "could not be read" : "holds the reserved connection id");
-                return reservedIsStored is null ? ManagedModelForgetOutcome.Failed : ManagedModelForgetOutcome.NotOurs;
-            }
-
-            var rowRemoved = await RemoveMapRowAsync(modelId, cancellationToken);
-            var allowRemoved = 0;
-            var defaultCleared = false;
-            _ = await _settingsStore.UpdateAsync(stored =>
-            {
-                var existing = stored.ToolCapableModels ?? [];
-                allowRemoved = existing.Count(entry => string.Equals(entry, modelId, StringComparison.Ordinal));
-                defaultCleared = string.Equals(ExternalModelId.Canonicalize(stored.DefaultModelName), modelId, StringComparison.Ordinal);
-                return stored with
-                {
-                    ToolCapableModels = allowRemoved == 0 ? stored.ToolCapableModels : [.. existing.Where(entry => !string.Equals(entry, modelId, StringComparison.Ordinal))],
-                    DefaultModelName = defaultCleared ? null : stored.DefaultModelName
-                };
-            }, cancellationToken);
-
-            if (rowRemoved || allowRemoved > 0 || defaultCleared)
-            {
-                // A managed-only change: the client cache stays, as in ReconcileAsync.
-                _providerResolver.InvalidateModelProviderMap();
-                _logger.LogInformation("Forgot the deleted vLLM model '{ModelId}': map row removed: {MapRemoved}, allow-list entries removed: {AllowRemoved}, default cleared: {DefaultCleared}.",
-                    modelId,
-                    rowRemoved,
-                    allowRemoved,
-                    defaultCleared);
-            }
-
-            return ManagedModelForgetOutcome.Completed;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(exception, "Forgetting the deleted vLLM model '{ModelId}' failed; its delete stays pending and is retried.", modelId);
-            return ManagedModelForgetOutcome.Failed;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
     private async Task<MapRepair> ReconcileProviderMapAsync(IReadOnlyList<string> registered,
         HashSet<string> registeredIds,
         Func<string, bool> keep,
-        ChangeTracker touched,
         CancellationToken cancellationToken)
     {
         // Snapshot first, repair per row under its own lease. See ICoordinatedModelProviderMapStore.ListAsync for why
@@ -221,7 +145,6 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
             if (await TryWriteMapRowAsync(modelId, cancellationToken))
             {
                 written++;
-                touched.Record(modelId);
             }
         }
 
@@ -239,7 +162,6 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
             if (await TryRemoveMapRowAsync(modelName, cancellationToken))
             {
                 removed++;
-                touched.Record(modelName);
             }
         }
 
@@ -333,7 +255,6 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
     private async Task<AllowListDiff> ReconcileNodeSettingsAsync(IReadOnlyList<ExternalProviderModelRegistration> registrations,
         HashSet<string> registeredSet,
         Func<string, bool> keep,
-        ChangeTracker touched,
         CancellationToken cancellationToken)
     {
         var desired = registrations.Where(registration => registration.Model.SupportsTools)
@@ -364,12 +285,6 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
             var existing = stored.ToolCapableModels ?? [];
             var previousExternal = existing.Where(ExternalModelId.HasExternalScheme).ToArray();
             var kept = previousExternal.Where(keep).Except(desired, StringComparer.Ordinal).ToArray();
-            touched.Record(desired.Except(previousExternal, StringComparer.Ordinal)
-                                  .Concat(previousExternal.Except(desired, StringComparer.Ordinal).Except(kept, StringComparer.Ordinal)));
-            if (clearedDefault is not null)
-            {
-                touched.Record(clearedDefault);
-            }
 
             // Every non-external entry keeps its exact spelling AND its position: the allow-list is operator-curated,
             // and an auto-sync that reordered or re-cased a hand-added local model would look like data loss.
@@ -418,44 +333,8 @@ public sealed class ExternalProviderReconciler : IExternalProviderReconciler
             defaultCleared);
     }
 
-    /// <summary>An id on the reserved managed connection whose wire id the runtime owns; the caller has checked no stored connection claims it.</summary>
-    private bool IsOwnedManagedId(string modelId) =>
-        ExternalModelId.TryParse(modelId, out var connectionId, out var wireId)
-        && string.Equals(connectionId, ExternalProviderConfigProjection.ManagedConnectionId, StringComparison.Ordinal)
-        && _managed.OwnsWireId(wireId);
-
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct MapRepair(int Written, int Removed);
-
-    /// <summary>Whether a pass changed anything for an operator's model, as opposed to only the engine-managed ones.</summary>
-    private sealed class ChangeTracker
-    {
-        private readonly Func<string, bool> _isManaged;
-
-        /// <param name="isManaged">Whether an id is the runtime's; every other id is the operator's.</param>
-        public ChangeTracker(Func<string, bool> isManaged)
-        {
-            _isManaged = isManaged;
-        }
-
-        public bool Unmanaged { get; private set; }
-
-        public void Record(string modelId)
-        {
-            if (!_isManaged(modelId))
-            {
-                Unmanaged = true;
-            }
-        }
-
-        public void Record(IEnumerable<string> modelIds)
-        {
-            foreach (var modelId in modelIds)
-            {
-                Record(modelId);
-            }
-        }
-    }
 
     private readonly record struct AllowListDiff(int Added, int Removed, bool DefaultCleared);
 }

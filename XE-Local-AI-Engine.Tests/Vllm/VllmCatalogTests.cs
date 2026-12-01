@@ -1,6 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging.Abstractions;
+using XE_Local_AI_Engine.Client.Services.ModelFit.Catalog.Implementation;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -78,6 +80,20 @@ public sealed partial class VllmCatalogTests
         AssertEx.Equal(0.95f, sampling.TopP);
         AssertEx.Equal(20, sampling.TopK);
         AssertEx.Equal(0f, sampling.PresencePenalty);
+    }
+
+    /// <summary>A curated add names the catalog model id, so an entry without one, or with one the seed does not list, could never be added.</summary>
+    [Test]
+    public void EveryEntry_NamesTheSeedCatalogModelItServes()
+    {
+        var seedIds = ModelCatalogBundledLoader.Load(NullLogger.Instance).Models.Select(static model => model.Id).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var entry in VllmCatalog.Entries)
+        {
+            AssertEx.True(entry.CatalogModelId is not null && seedIds.Contains(entry.CatalogModelId), $"{entry.Id}: CatalogModelId '{entry.CatalogModelId}' is not a seed model.");
+        }
+
+        AssertEx.Equal(VllmCatalog.Entries.Count, VllmCatalog.Entries.Select(static entry => entry.CatalogModelId).Distinct(StringComparer.Ordinal).Count());
     }
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")]

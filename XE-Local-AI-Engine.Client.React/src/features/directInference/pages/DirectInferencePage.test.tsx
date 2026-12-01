@@ -7,11 +7,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-	type DirectInferenceEvent,
-	directInferenceDefaultMaxOutputTokens,
-	directInferenceMaxKeptLogprobEntries,
-} from "@/core/directInference/DirectInferenceModels";
+import { type DirectInferenceEvent, directInferenceMaxKeptLogprobEntries } from "@/core/directInference/DirectInferenceModels";
 import { DirectInferencePage } from "@/features/directInference/pages/DirectInferencePage";
 import { holdAnimationFrames } from "@/test/HoldAnimationFrames";
 import { localApiPath } from "@/test/msw/Handlers";
@@ -71,27 +67,68 @@ vi.mock("@/core/api/signalr/SharedHubConnection", () => ({
 
 setupMswServer();
 
+// The node-run models' direct inference capabilities as `GET runtimes/models` reports them: llama.cpp with timings,
+// a default output cap and a budget where the model can enforce one; vLLM with probabilities but no cap or budget.
+// Not the server's real cap (16,384), so the placeholder can only have come from the capability.
+const llamaDefaultCap = 12_288;
+
+function capabilities(runtimeId: string, reasoning: boolean, budget: boolean) {
+	const llama = runtimeId === "llamacpp";
+	return {
+		usage: true,
+		timings: llama,
+		logprobs: "PreSampling",
+		maxTopLogprobs: 20,
+		thinkingSwitch: llama || reasoning,
+		reasoningBudget: llama && reasoning && budget,
+		defaultOutputCap: llama ? llamaDefaultCap : null,
+		tokenize: true,
+		tokenSpecialMarks: llama,
+	};
+}
+
 function stubModels(reasoningModels: readonly string[] = [], budgetUnenforceable = false): void {
+	const nodeRun = [
+		["qwen3", "llamacpp"],
+		["qwen-v", "vllm"],
+	];
 	server.use(
+		http.get(localApiPath("runtimes/models"), () =>
+			HttpResponse.json({
+				runtimes: [],
+				models: nodeRun.map(([artifactKey = "", runtimeId = ""]) => ({
+					routingModelId: `rt:${runtimeId}/${artifactKey}`,
+					runtimeId,
+					artifactKey,
+					displayName: artifactKey,
+					state: "Downloaded",
+					tested: false,
+					directInference: capabilities(runtimeId, reasoningModels.includes(artifactKey), !budgetUnenforceable),
+				})),
+			}),
+		),
 		http.get(localApiPath("models"), () =>
 			HttpResponse.json({
 				items: [
 					["qwen3", "llamacpp"],
+					["qwen-v", "vllm"],
 					["gpt-6", "CodexOAuth"],
 					["ext:lan/qwen3", "external"],
 					["my-deployment", "AzureFoundry"],
-				].map(([modelName, provider]) => ({
+				].map(([modelName = "", provider = ""]) => ({
 					modelName,
 					displayLabel: null,
 					isSelected: false,
 					kind: "Chat",
 					detectedKind: "Chat",
 					capabilities: [],
-					isReasoningCapable: modelName !== undefined && reasoningModels.includes(modelName),
+					isReasoningCapable: reasoningModels.includes(modelName),
 					reasoningBudgetEnforceable: !budgetUnenforceable,
 					isToolCapable: true,
 					isOverridden: false,
-					provider,
+					...(provider === "llamacpp" || provider === "vllm"
+						? { modelName: `rt:${provider}/${modelName}`, provider: "engine", runtimeId: provider, artifactKey: modelName }
+						: { provider }),
 				})),
 			}),
 		),
@@ -130,7 +167,7 @@ describe("DirectInferencePage", () => {
 			expect(maxOutput.placeholder).toBe("Model default");
 
 			await pick("qwen3");
-			expect(maxOutput.placeholder).toBe(`Default: ${directInferenceDefaultMaxOutputTokens.toLocaleString()}`);
+			expect(maxOutput.placeholder).toBe(`Default: ${llamaDefaultCap.toLocaleString()}`);
 			expect(screen.getByText("Thinking counts toward this limit.")).toBeTruthy();
 
 			await pick(other);
@@ -147,12 +184,16 @@ describe("DirectInferencePage", () => {
 		await fillAndSend();
 
 		await waitFor(() => expect(screen.getByTestId("direct-inference-output").textContent).toBe("hi"));
-		expect(hub.state.requests[0]).toMatchObject({ modelId: "qwen3", topLogprobs: undefined, disableThinking: undefined });
+		expect(hub.state.requests[0]).toMatchObject({
+			modelId: "rt:llamacpp/qwen3",
+			topLogprobs: undefined,
+			disableThinking: undefined,
+		});
 		expect(screen.queryByTestId("direct-inference-logprobs")).toBeNull();
 		expect(screen.queryByTestId("direct-inference-thinking-off")).toBeNull();
 	});
 
-	it("offers Thinking off for a reasoning llama.cpp model only, starts each model from its default, and sends it", async () => {
+	it("offers Thinking off for a reasoning node-run model only, starts each model from its default, and sends it", async () => {
 		stubModels(["qwen3", "gpt-6"]);
 		renderWithProviders(<DirectInferencePage />);
 		const pick = async (name: string): Promise<void> => {
@@ -173,7 +214,7 @@ describe("DirectInferencePage", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
 		await waitFor(() => expect(hub.state.requests).toHaveLength(1));
-		expect(hub.state.requests[0]).toMatchObject({ modelId: "qwen3", disableThinking: true });
+		expect(hub.state.requests[0]).toMatchObject({ modelId: "rt:llamacpp/qwen3", disableThinking: true });
 	});
 
 	it("offers a thinking budget for a budget-capable llama.cpp model while thinking is on, resets it per model, and sends it", async () => {
@@ -201,7 +242,10 @@ describe("DirectInferencePage", () => {
 		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Hi" } });
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		await waitFor(() => expect(hub.state.requests).toHaveLength(1));
-		expect(hub.state.requests[0]).toMatchObject({ modelId: "qwen3", samplingOptions: { reasoningBudgetTokens: 512 } });
+		expect(hub.state.requests[0]).toMatchObject({
+			modelId: "rt:llamacpp/qwen3",
+			samplingOptions: { reasoningBudgetTokens: 512 },
+		});
 	});
 
 	it("sends no thinking budget while thinking is off, and offers none for a model that cannot enforce one", async () => {
@@ -225,7 +269,7 @@ describe("DirectInferencePage", () => {
 		expect(screen.queryByTestId("direct-inference-reasoning-budget")).toBeNull();
 	});
 
-	it("offers token probabilities for a llama.cpp model only, and does not send a value kept from one", async () => {
+	it("offers token probabilities only where the model's runtime returns them, and does not send a value kept from one", async () => {
 		stubModels();
 		renderWithProviders(<DirectInferencePage />);
 		const pick = async (name: string): Promise<void> => {
@@ -243,6 +287,23 @@ describe("DirectInferencePage", () => {
 		await waitFor(() => expect(hub.state.requests).toHaveLength(1));
 		expect(hub.state.requests[0]).toMatchObject({ modelId: "gpt-6", topLogprobs: undefined });
 		expect(screen.queryByTestId("direct-inference-logprobs")).toBeNull();
+	});
+
+	it("offers a vLLM model's token probabilities and Thinking off from its capabilities, with no default cap, and sends them", async () => {
+		stubModels(["qwen-v"]);
+		renderWithProviders(<DirectInferencePage />);
+		fireEvent.click(screen.getByTestId("direct-inference-model"));
+		fireEvent.click(await screen.findByRole("option", { name: "qwen-v", hidden: true }));
+
+		fireEvent.change(await screen.findByLabelText("Token probabilities"), { target: { value: "5" } });
+		fireEvent.click(screen.getByTestId("direct-inference-thinking-off"));
+		expect(screen.queryByTestId("direct-inference-reasoning-budget")).toBeNull();
+		expect((screen.getByLabelText("Max output tokens") as HTMLInputElement).placeholder).toBe("Model default");
+		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Hi" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+		await waitFor(() => expect(hub.state.requests).toHaveLength(1));
+		expect(hub.state.requests[0]).toMatchObject({ modelId: "rt:vllm/qwen-v", topLogprobs: 5, disableThinking: true });
 	});
 
 	it.each(["0", "21"])("does not keep the out-of-range value %s", async (typed) => {
@@ -565,7 +626,7 @@ describe("DirectInferencePage", () => {
 
 		await waitFor(() => expect(screen.getByTestId("direct-inference-output").textContent).toBe("Hello"));
 		expect(hub.connection.stream).toHaveBeenCalledWith("StreamDirectInference", expect.anything());
-		expect(hub.state.requests).toEqual([{ modelId: "qwen3", prompt: "Say hello.", systemPrompt: "Be terse." }]);
+		expect(hub.state.requests).toEqual([{ modelId: "rt:llamacpp/qwen3", prompt: "Say hello.", systemPrompt: "Be terse." }]);
 		expect(screen.getByTestId("direct-inference-reasoning").textContent).toBe("thinking");
 		expect(screen.getByTestId("direct-inference-metric-input").textContent).toBe("12");
 		expect(screen.getByTestId("direct-inference-metric-generationRate").textContent).toBe("100");

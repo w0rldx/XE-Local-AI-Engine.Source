@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
 import { formatTimestamp } from "@/core/formatting/TimeFormatting";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { EmptyState } from "@/core/ui/components/EmptyState/EmptyState";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { ResponsiveTable } from "@/core/ui/components/ResponsiveTable/ResponsiveTable";
@@ -109,7 +110,7 @@ export function AgentExecutionLogPanel({ agentDefinitionId, agentName, enabled }
 									header: t("pages.agents.executionLog.columns.model", "Model"),
 									cell: (log) => (
 										<Text size="sm" lineClamp={1}>
-											{log.modelName || "—"}
+											{withoutRuntimeScheme(log.modelName) || "—"}
 										</Text>
 									),
 								},

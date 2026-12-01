@@ -42,7 +42,6 @@ using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.Training.Contracts;
 using XE_Local_AI_Engine.Providers.WhisperCpp;
@@ -423,7 +422,6 @@ public sealed class XENodeE2EWebApplicationFactory : WebApplicationFactory<Progr
             {
                 ["ConnectionStrings:node-sqlite"] = $"Data Source={Path.Combine(_fixtureDataRoot, "node.sqlite")}",
                 ["XE_NODE_SQLITE_KEY"] = Convert.ToBase64String(Enumerable.Range(start: 1, count: 32).Select(static value => (byte)value).ToArray()),
-                ["KnowledgeBase:EmbeddingProviderName"] = LlamaServerProviderConstants.ProviderName,
                 ["KnowledgeBase:EmbeddingModelName"] = FakeGatewayLocalModelProvider.EmbeddingModel,
                 ["Development:Enabled"] = "true",
                 // Stated rather than inherited: the shipped default is ON, and a fixture that

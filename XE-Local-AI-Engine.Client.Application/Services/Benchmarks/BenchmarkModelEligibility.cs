@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Client.Services.Benchmarks;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 internal static class BenchmarkModelEligibility
 {
@@ -23,7 +24,7 @@ internal static class BenchmarkModelEligibility
     /// <inheritdoc cref="Validate(InstalledModelSnapshot, ModelClassificationRecord, string, string)" />
     public static void Validate(string? providerName, GgufRole ggufRole, string modelName, ModelClassificationRecord? classification, string role, string? decisionType = null)
     {
-        if (!string.Equals(providerName, "llamacpp", StringComparison.OrdinalIgnoreCase)
+        if (!string.Equals(providerName, RuntimeIds.LlamaCpp, StringComparison.OrdinalIgnoreCase)
             || ggufRole != GgufRole.Chat
             || !LocalGgufModelKindClassifier.IsChatModel(modelName, classification, decisionType))
         {

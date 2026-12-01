@@ -5,9 +5,11 @@ using System.Text;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Development.Implementation;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 
 public interface IDevelopmentManagementService
@@ -95,6 +97,7 @@ internal sealed class DevelopmentManagementService : IDevelopmentManagementServi
     private readonly ILogger<DevelopmentManagementService> _logger;
 
     private readonly IActiveCloudChatClientFactory _cloudFactory;
+    private readonly ILocalModelProviderResolver _localProviderResolver;
     private readonly IModelTrustResolver _modelTrustResolver;
     private readonly IDevelopmentCommandProfileDetector _profileDetector;
     private readonly IDevelopmentRepositoryBindingService _repositoryBindings;
@@ -123,6 +126,7 @@ internal sealed class DevelopmentManagementService : IDevelopmentManagementServi
         IDevelopmentApplyService applyService,
         IDevelopmentRepositoryBindingService repositoryBindings,
         IActiveCloudChatClientFactory cloudFactory,
+        ILocalModelProviderResolver localProviderResolver,
         IModelTrustResolver modelTrustResolver,
         IDevelopmentCommandProfileDetector profileDetector,
         IDevelopmentTemplateStore templateStore,
@@ -141,6 +145,8 @@ internal sealed class DevelopmentManagementService : IDevelopmentManagementServi
         _logger = logger;
         ArgumentNullException.ThrowIfNull(cloudFactory);
         _cloudFactory = cloudFactory;
+        ArgumentNullException.ThrowIfNull(localProviderResolver);
+        _localProviderResolver = localProviderResolver;
         ArgumentNullException.ThrowIfNull(modelTrustResolver);
         _modelTrustResolver = modelTrustResolver;
         ArgumentNullException.ThrowIfNull(profileDetector);
@@ -495,6 +501,16 @@ internal sealed class DevelopmentManagementService : IDevelopmentManagementServi
         if (string.IsNullOrWhiteSpace(modelId))
         {
             throw new DevelopmentInvalidTransitionException("The Development role has no configured model.");
+        }
+
+        // Before the locality gates and before any attempt row: the runners refuse a stale id too, but only for already queued work.
+        if (StaleModelReference.IsStale(modelId, _modelTrustResolver))
+        {
+            throw new DevelopmentInvalidTransitionException(StaleModelReference.Refusal(modelId,
+                role == DevelopmentAttemptRole.Coder
+                    ? DevelopmentCoderAttemptRunner.RecreateWithRoutableCoder
+                    : DevelopmentReviewerAttemptRunner.RecreateWithRoutableReviewer,
+                await StaleModelReference.FindSuggestionAsync(modelId, _localProviderResolver.DefaultProvider, cancellationToken)));
         }
 
         // An ext: id falls through cloud selection, so its locality is asked separately and refused under both egress

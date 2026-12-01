@@ -4,12 +4,6 @@
 import { formatNumber } from "@/core/formatting/NumberFormatting";
 import type { WireSamplingOptions } from "@/core/runtime/ChatSamplingOptions";
 
-/**
- * The cap the server applies to a llama.cpp model when a request sets none; thinking counts toward it. Other models get no
- * default. `DirectInferenceServiceTests.ThePageStatesTheServersDefaultCap` holds this to `DirectInferenceService.DefaultMaxOutputTokens`.
- */
-export const directInferenceDefaultMaxOutputTokens = 16384;
-
 /** The most alternatives per entry the server accepts. `DirectInferenceServiceTests.ThePageStatesTheServersTopLogprobsLimit` holds this to `DirectInferenceService.MaxTopLogprobs`. */
 export const directInferenceMaxTopLogprobs = 20;
 
@@ -22,8 +16,9 @@ export interface DirectInferenceRequest {
 	systemPrompt?: string;
 	prompt: string;
 	samplingOptions?: WireSamplingOptions;
+	/** Refused with `CapabilityUnsupported` for a model whose runtime returns no token probabilities. */
 	topLogprobs?: number;
-	/** True turns a reasoning llama.cpp model's thinking off; absent keeps the model's default. */
+	/** True turns a reasoning model's thinking off; absent keeps the model's default. Ignored where the runtime has no thinking switch. */
 	disableThinking?: boolean;
 }
 
@@ -68,6 +63,7 @@ export interface DirectInferenceEvent {
 	elapsedMs?: number | null;
 	firstTokenMs?: number | null;
 	finishReason?: string | null;
+	/** `GpuWorkExclusive`; `CapabilityUnsupported` when the model's runtime cannot do what was asked; `ModelEjected`; or a failure category name. */
 	errorCode?: string | null;
 	errorMessage?: string | null;
 }

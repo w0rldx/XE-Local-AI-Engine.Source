@@ -27,6 +27,7 @@ import {
 	listTrainingDefinitionsQueryKey,
 	listTrainingSamplesQueryKey,
 } from "@/core/api/generated/@tanstack/react-query.gen";
+import { LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import type {
 	SampleLabel,
 	SampleReviewState,
@@ -135,7 +136,9 @@ export function useTeacherModelNames(): string[] {
 	const localModels = useQuery(listLocalModelsOptions());
 	const toolCapable = useQuery(getToolCapableModelsOptions());
 
+	// A model of another runtime of this node (vLLM) is refused like an external one: generation runs on llama.cpp.
 	const localNames = (localModels.data?.items ?? [])
+		.filter((model) => model.runtimeId == null || model.runtimeId === LLAMACPP_RUNTIME_ID)
 		.map((model) => model.modelName ?? "")
 		.filter((name) => name.length > 0 && !name.startsWith(EXTERNAL_MODEL_ID_PREFIX));
 	const capableNames = new Set((toolCapable.data?.models ?? []).filter((name) => !name.startsWith(EXTERNAL_MODEL_ID_PREFIX)));

@@ -1,6 +1,7 @@
 import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { EmptyState } from "@/core/ui/components/EmptyState/EmptyState";
 import { ResponsiveTable } from "@/core/ui/components/ResponsiveTable/ResponsiveTable";
 import { TablePaginationFooter } from "@/core/ui/components/TablePagination/TablePaginationFooter";
@@ -44,7 +45,7 @@ export function UsageModelTable({
 							primary: true,
 							cell: (row) => (
 								<Text fw={500} style={{ overflowWrap: "anywhere" }}>
-									{row.modelName}
+									{withoutRuntimeScheme(row.modelName)}
 								</Text>
 							),
 						},

@@ -11,6 +11,7 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -127,6 +128,8 @@ internal static class InvocationFailureClassifier
             InvocationGenerationRejectedException generationRejected => new FailureClassification(FailureCategory.AgentRuntime, generationRejected.Message),
             // The launch named a model this node does not have: no capacity is short, so it never reads as a capacity refusal.
             LlamaModelNotInstalledException => new FailureClassification(FailureCategory.ModelNotInstalled, InvocationFailureMessages.ModelUnavailable),
+            // A stale or unroutable model id: its shared text names the id and, when installed, the routing id to re-select.
+            StaleModelReferenceException stale => new FailureClassification(FailureCategory.ModelNotInstalled, stale.Message),
             // A capacity refusal of the model's launch reaches the chat path unwrapped. Its sanitized reason names only models and says what to do
             // ("Eject one of them or pick a loaded model"), so it is surfaced verbatim under its own category rather than as a model-load failure.
             LlamaCapacityRefusedException capacityRefused => new FailureClassification(FailureCategory.InsufficientCapacity, capacityRefused.Message),
@@ -150,6 +153,8 @@ internal static class InvocationFailureClassifier
             // A load refused, or a finished load not published, because the operator ejected the model since this caller arrived: also ModelEjected with its
             // user-safe message. A LlamaRuntimeException, so it matches before any arm a runtime failure would reach.
             OperatorEjectedException operatorEjected => new FailureClassification(FailureCategory.ModelEjected, operatorEjected.Message),
+            // A managed model's server stopped under the request (a vLLM force stop): the same outcome as a llama force eject.
+            ManagedModelStoppedException managedStopped => new FailureClassification(FailureCategory.ModelEjected, managedStopped.Message),
             // The budgeter's hard-stop — history still over budget after truncation — is a clean, classified pre-inference failure whose own
             // message IS the fixed, path-free ContextBudgetExceededMessage, so it is surfaced verbatim.
             ContextBudgetExceededException contextBudgetExceeded => new FailureClassification(FailureCategory.ContextWindowExceeded, contextBudgetExceeded.Message),

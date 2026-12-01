@@ -12,6 +12,7 @@ using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Auth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Contracts;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Options;
@@ -45,6 +46,36 @@ public sealed class LocalModelCatalogServiceTests
         AssertEx.Equal(ModelKind.Embedding, catalog.Classifications["LOCAL/GGUF:Q4_K_M"].OverrideKind);
         AssertEx.Equal("selected:model", catalog.SelectedModelName);
         AssertEx.Equal(harness.ConfiguredDefaultModel, catalog.ConfiguredDefaultModelName);
+    }
+
+    /// <summary>vLLM rows come from the engine's vLLM runtime (never from the external registry); a runtime whose listing fails contributes nothing.</summary>
+    [Test]
+    public async Task GetCatalog_CarriesWhatAnotherRuntimeOffers_AndAFailingRuntimeContributesNothing()
+    {
+        var harness = new Harness();
+        harness.WithInstalledGguf("local/gguf:Q4_K_M");
+        var vllm = new FakeInferenceRuntime(RuntimeIds.Vllm);
+        vllm.Offerable.Add(new LocalModelDescriptor
+        {
+            ModelName = "rt:vllm/qwen3.5-9b-nvfp4",
+            ProviderName = "engine",
+            RuntimeId = RuntimeIds.Vllm,
+            ArtifactKey = "qwen3.5-9b-nvfp4",
+            IsAvailable = true,
+            SizeBytes = null,
+            ModifiedAt = null,
+            MaxContextTokens = 32768
+        });
+        harness.Runtimes.Add(vllm);
+        harness.Runtimes.Add(new FakeInferenceRuntime("down")
+        {
+            ListingFailure = new IOException("records unreadable")
+        });
+
+        var catalog = await harness.CreateService().GetCatalogAsync(CancellationToken.None);
+
+        AssertEx.Equal("rt:vllm/qwen3.5-9b-nvfp4", catalog.RuntimeModels.Single().ModelName);
+        AssertEx.Equal(expected: 1, catalog.InstalledGgufModels.Count);
     }
 
     [Test]
@@ -213,6 +244,9 @@ public sealed class LocalModelCatalogServiceTests
                                         }
                                     ]);
 
+        /// <summary>The engine's runtimes: the GGUFs come from the store, so only another runtime's listing is read here.</summary>
+        public List<FakeInferenceRuntime> Runtimes { get; } = [new(RuntimeIds.LlamaCpp)];
+
         public LocalModelCatalogService CreateService() =>
             new(ClassificationStore,
                 GgufModelStore,
@@ -222,6 +256,7 @@ public sealed class LocalModelCatalogServiceTests
                 Options.Create(new CodexOptions()),
                 CloudModelResolver,
                 ExternalProviderRegistry,
+                FakeInferenceRuntime.Registry([.. Runtimes]),
                 new ManualTimeProvider(Now),
                 NullLogger<LocalModelCatalogService>.Instance);
     }

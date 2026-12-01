@@ -32,8 +32,6 @@ public sealed class LocalModelNameValidationContractTests
     [Arguments("GET", "/api/local/v1/models/" + UnsafeRouteName + "/details")]
     [Arguments("POST", "/api/local/v1/models/" + UnsafeRouteName + "/unload")]
     [Arguments("DELETE", "/api/local/v1/models/" + UnsafeRouteName + "/kind")]
-    [Arguments("GET", "/api/local/v1/models/" + UnsafeRouteName + "/launch-args")]
-    [Arguments("DELETE", "/api/local/v1/models/" + UnsafeRouteName + "/launch-args")]
     public async Task RouteBoundModelName_WhenItFailsTheNameGrammar_AnswersOneGeneralError(string method, string route)
     {
         await using var factory = new TestServerWebAppFactory();

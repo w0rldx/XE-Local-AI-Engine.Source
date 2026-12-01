@@ -204,7 +204,8 @@ public sealed class NodeChatStreamServiceKnowledgeTests
         embeddingResolver.ResolveAsync(Arg.Any<ILocalModelProvider>(), Arg.Any<CancellationToken>())
                          .Returns(new EmbeddingModelResolution
                          {
-                             Name = "nomic-embed-text",
+                             RoutingModelId = "rt:llamacpp/nomic-embed-text",
+                             ArtifactKey = "nomic-embed-text",
                              IsConfident = embedderInstalled
                          });
         var builder = new ChatTurnContextBuilder(Substitute.For<IConversationUploadedFileStore>(),

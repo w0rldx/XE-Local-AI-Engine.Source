@@ -8,15 +8,13 @@ import { runDirectInference } from "@/core/directInference/DirectInferenceApi";
 import {
 	type DirectInferenceRequest,
 	type DirectInferenceResult,
-	directInferenceDefaultMaxOutputTokens,
-	directInferenceMaxTopLogprobs,
 	emptyDirectInferenceResult,
 } from "@/core/directInference/DirectInferenceModels";
 import { DirectInferenceErrorAlert, DirectInferenceOutput } from "@/core/directInference/DirectInferenceOutput";
 import { DirectInferenceSamplingFields } from "@/core/directInference/DirectInferenceSamplingFields";
 import { DirectInferenceThinkingSwitch } from "@/core/directInference/DirectInferenceThinkingSwitch";
 import { useAbortableRun } from "@/core/directInference/useAbortableRun";
-import { useDirectInferenceModels } from "@/core/directInference/useDirectInferenceModels";
+import { useDirectInferenceCapabilities, useDirectInferenceModels } from "@/core/directInference/useDirectInferenceModels";
 import { type ChatSamplingOptions, reasoningBudgetField, toWireSamplingOptions } from "@/core/runtime/ChatSamplingOptions";
 import { useStreamCommitScheduler } from "@/core/streaming/useStreamCommitScheduler";
 import { FieldWithInfo } from "@/core/ui/components/FieldInfo/FieldInfo";
@@ -28,7 +26,8 @@ import { DirectInferenceLogprobs } from "@/features/directInference/components/D
 /** One explicit prompt to one model: no agent, tools, history, persona, memory or knowledge base, and nothing saved. */
 export function DirectInferencePage() {
 	const { t } = useTranslation();
-	const { modelGroups, llamaCppModels, reasoningLlamaCppModels, budgetLlamaCppModels } = useDirectInferenceModels();
+	const { modelGroups, reasoningModels } = useDirectInferenceModels();
+	const { capabilities } = useDirectInferenceCapabilities();
 	const [modelId, setModelId] = useState<string | null>(null);
 	const [systemPrompt, setSystemPrompt] = useState("");
 	const [prompt, setPrompt] = useState("");
@@ -42,9 +41,11 @@ export function DirectInferencePage() {
 	const resultCommits = useStreamCommitScheduler(setResult);
 	const clipboard = useClipboard();
 
-	const isLlamaCppModel = modelId !== null && llamaCppModels.has(modelId);
-	const isReasoningLlamaCppModel = modelId !== null && reasoningLlamaCppModels.has(modelId);
-	const showReasoningBudget = modelId !== null && budgetLlamaCppModels.has(modelId) && !disableThinking;
+	// Each field shows only where the model's runtime supports it; cloud and external models have no capabilities here.
+	const capability = modelId === null ? undefined : capabilities.get(modelId);
+	const offersLogprobs = capability !== undefined && capability.logprobs !== "None";
+	const offersThinkingSwitch = capability?.thinkingSwitch === true && reasoningModels.has(modelId ?? "");
+	const showReasoningBudget = capability?.reasoningBudget === true && !disableThinking;
 	// Another model starts from its own default again.
 	const selectModel = (next: string | null): void => {
 		setModelId(next);
@@ -63,8 +64,8 @@ export function DirectInferencePage() {
 			samplingOptions: toWireSamplingOptions(
 				showReasoningBudget ? { ...sampling, reasoningBudgetTokens: reasoningBudget } : sampling,
 			),
-			topLogprobs: isLlamaCppModel ? topLogprobs : undefined,
-			disableThinking: isReasoningLlamaCppModel && disableThinking ? true : undefined,
+			topLogprobs: offersLogprobs ? topLogprobs : undefined,
+			disableThinking: offersThinkingSwitch && disableThinking ? true : undefined,
 		};
 		// A stopped run's frame that never painted must not merge into this one.
 		resultCommits.cancel();
@@ -116,7 +117,7 @@ export function DirectInferencePage() {
 						onChange={(event) => setPrompt(event.currentTarget.value)}
 						disabled={running}
 					/>
-					{isReasoningLlamaCppModel && (
+					{offersThinkingSwitch && (
 						<DirectInferenceThinkingSwitch checked={disableThinking} onChange={setDisableThinking} disabled={running} />
 					)}
 					{showReasoningBudget && (
@@ -142,18 +143,18 @@ export function DirectInferencePage() {
 						value={sampling}
 						onChange={setSampling}
 						disabled={running}
-						defaultMaxOutputTokens={isLlamaCppModel ? directInferenceDefaultMaxOutputTokens : undefined}
+						defaultMaxOutputTokens={capability?.defaultOutputCap ?? undefined}
 					/>
-					{isLlamaCppModel && (
+					{offersLogprobs && (
 						<NumberInput
 							label={t("pages.directInference.logprobs.field", "Token probabilities")}
 							description={t(
 								"pages.directInference.logprobs.fieldDescription",
-								"Alternatives to show per entry, 1 to {{max}}. Leave empty for none. For installed llama.cpp models only.",
-								{ max: directInferenceMaxTopLogprobs },
+								"Alternatives to show per entry, 1 to {{max}}. Leave empty for none.",
+								{ max: capability.maxTopLogprobs },
 							)}
 							min={1}
-							max={directInferenceMaxTopLogprobs}
+							max={capability.maxTopLogprobs}
 							allowDecimal={false}
 							clampBehavior="strict"
 							disabled={running}

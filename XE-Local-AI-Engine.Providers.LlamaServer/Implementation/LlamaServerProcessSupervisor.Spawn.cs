@@ -138,7 +138,7 @@ public sealed partial class LlamaServerProcessSupervisor
         bool profilingOwned = false,
         ModelResidencyIntent intent = ModelResidencyIntent.Interactive)
     {
-        var inputs = await PrepareLaunchInputsAsync(key, resolveArgs, applyLaunchPolicy, admission, benchmarkPolicy, ct).ConfigureAwait(false);
+        var inputs = await PrepareLaunchInputsAsync(key, resolveArgs, admission, benchmarkPolicy, ct).ConfigureAwait(false);
         var variant = inputs.Variant;
 
         // Every consumer of this process shares the fallback, so the one spawn says it once.
@@ -237,6 +237,7 @@ public sealed partial class LlamaServerProcessSupervisor
                         capabilityDecision.OmittedOptions,
                         benchmarkPolicy,
                         profilingOwned,
+                        servedFirstCandidate: attempt == 0,
                         ct)
                     .ConfigureAwait(false);
 
@@ -322,11 +323,10 @@ public sealed partial class LlamaServerProcessSupervisor
 
     /// <summary>
     ///     Everything a spawn resolves before the admission gate: model files, readiness deadline, speculative
-    ///     settings, the launched binary and its manifest, launch args and operator flags.
+    ///     settings, the launched binary and its manifest, and the launch args.
     /// </summary>
     private async Task<SpawnLaunchInputs> PrepareLaunchInputsAsync(ProcessKey key,
         Func<GpuVariant, CancellationToken, Task<ResolvedLaunchArguments>> resolveArgs,
-        bool applyLaunchPolicy,
         ProcessLaunchAdmission? admission,
         LlamaServerBenchmarkLaunchPolicy? benchmarkPolicy,
         CancellationToken ct)
@@ -390,13 +390,18 @@ public sealed partial class LlamaServerProcessSupervisor
         // Resolve the launch args (frozen-profile replay, explore-mode auto-fit or operator-supplied profiling args) BEFORE the admission gate, so a slow profile
         // read never stalls admission for other keys. A ticket whose variant the override moved off carries no args or allocation that apply here. See wiki 03.
         var admitted = admission?.Variant == variant ? admission : null;
-        var resolved = admitted?.ResolvedArguments ?? await resolveArgs(variant, ct).ConfigureAwait(false);
+        var resolved = await resolveArgs(variant, ct).ConfigureAwait(false);
+        // A ticket launches its args only while they are still the model's launch settings (an edit fails the send once; a free-VRAM pressure flip is no
+        // edit). An explore names no profile, so even an unchanged one is checked against the profile it stood in for.
+        if (admitted is not null && (admitted.ResolvedArguments != resolved || resolved.ExploreMode))
+        {
+            if (!await IsPressureOnlyDifferenceAsync(key, variant, admitted, ct).ConfigureAwait(false))
+            {
+                throw NonRetryable("The local model's launch settings changed after admission. Send again.");
+            }
 
-        // Per-model operator flags, resolved alongside the profile args and BEFORE the admission gate, and ONLY on the normal serving path so a benchmark or
-        // profiling spawn stays a pure measurement. Never throws. See wiki 03, "Spawn attempt sequencing…" (operator extra launch arguments) for what is stripped.
-        var extraLaunchArgs = applyLaunchPolicy
-            ? await _extraArgumentsResolver.ResolveAsync(key.ModelName, key.Role, ct).ConfigureAwait(false)
-            : [];
+            resolved = admitted.ResolvedArguments;
+        }
 
         return new SpawnLaunchInputs(modelFilePath,
             adapterFilePath,
@@ -409,8 +414,21 @@ public sealed partial class LlamaServerProcessSupervisor
             capabilityManifest,
             admitted,
             admission,
-            resolved,
-            extraLaunchArgs);
+            resolved);
+    }
+
+    /// <summary>
+    ///     Whether the pressure-free resolve admission recorded is the pressure-free resolve now, and the admitted arguments are
+    ///     that resolve or the pressure explore standing in for it: then only the free-VRAM reading moved.
+    /// </summary>
+    private async Task<bool> IsPressureOnlyDifferenceAsync(ProcessKey key, GpuVariant variant, ProcessLaunchAdmission admitted, CancellationToken ct)
+    {
+        var pressureFree = await _profileResolver.ResolveForVerificationAsync(key.ModelName, key.Role, variant, ct).ConfigureAwait(false);
+        // A frozen profile re-explored since admission resolves explore on both sides now: only the recorded pressure-free identity tells it apart.
+        // An admission without one launched its own pressure-free arguments.
+        return (admitted.PressureFreeArguments ?? admitted.ResolvedArguments) == pressureFree
+               && (admitted.ResolvedArguments == pressureFree
+                   || admitted.ResolvedArguments == ResolvedLaunchArguments.Explore().WithCpuThreads(pressureFree.CpuThreadsOverride, pressureFree.CpuThreadsBatchOverride));
     }
 
     /// <summary>
@@ -506,16 +524,6 @@ public sealed partial class LlamaServerProcessSupervisor
             // The id clients route by, so a relayed response names the model rather than its absolute host path. Same capability gate as the
             // transient launcher; a runtime without --alias keeps serving under the path.
             inputs.CapabilityManifest.SupportsOption(LlamaServerManagedFlags.Alias) ? key.ModelName : null);
-
-        // Appended LAST so the operator's flags win over the bundled tuning defaults (llama.cpp is last-wins for scalar flags), but BEFORE the diagnostic
-        // metrics/verbosity fill-ins below, so those checks see an operator-supplied flag of the same name and do not duplicate it.
-        if (inputs.ExtraLaunchArgs.Count > 0)
-        {
-            spec = spec with
-            {
-                Arguments = [.. spec.Arguments, .. inputs.ExtraLaunchArgs]
-            };
-        }
 
         // Benchmark spawns need /metrics on ANY variant. Both GPU modes emit it themselves, so this now only
         // fills in the CPU case — and guards against a future spec shape that omits it.
@@ -708,6 +716,7 @@ public sealed partial class LlamaServerProcessSupervisor
         IReadOnlyList<string> omittedOptions,
         LlamaServerBenchmarkLaunchPolicy? benchmarkPolicy,
         bool profilingOwned,
+        bool servedFirstCandidate,
         CancellationToken ct)
     {
         var variant = inputs.Variant;
@@ -727,7 +736,8 @@ public sealed partial class LlamaServerProcessSupervisor
             placement.Outcome,
             candidate.AttemptKind,
             inputs.Speculative,
-            inputs.Admitted);
+            inputs.Admitted,
+            servedFirstCandidate);
 
         // The load window is over and the banner has been read: detach the automatic startup capture
         // (same latch as the StartupCapture wiring in ComposeAttemptSpec). Deliberately after RecordObservedLayerPlacement, and never reached on a spawn that failed to be ready.
@@ -1251,7 +1261,8 @@ public sealed partial class LlamaServerProcessSupervisor
         LlamaServerPlacementOutcome placement,
         LlamaServerLoadAttemptKind attemptKind,
         SpeculativeDecodingSettings speculative,
-        ProcessLaunchAdmission? admitted)
+        ProcessLaunchAdmission? admitted,
+        bool servedFirstCandidate = false)
     {
         var speculativeModeClass = key.Role == ModelRole.Chat
             ? speculative.ModeClass ?? SpeculativeModeClass.Disabled
@@ -1272,7 +1283,8 @@ public sealed partial class LlamaServerProcessSupervisor
             SpeculativeModeClass = speculativeModeClass,
             ModelName = key.ModelName,
             GlobalFreeVramBytesAtLoad = admitted?.GlobalFreeVramBytesAtAdmission,
-            AdmittedVramBytes = admitted?.Allocation.Footprint.GpuBytes
+            AdmittedVramBytes = admitted?.Allocation.Footprint.GpuBytes,
+            ServedFirstCandidate = servedFirstCandidate
         };
         return observation;
     }
@@ -1358,6 +1370,5 @@ public sealed partial class LlamaServerProcessSupervisor
         LlamaServerCapabilityManifest CapabilityManifest,
         ProcessLaunchAdmission? Admitted,
         ProcessLaunchAdmission? Booking,
-        ResolvedLaunchArguments Resolved,
-        IReadOnlyList<string> ExtraLaunchArgs);
+        ResolvedLaunchArguments Resolved);
 }

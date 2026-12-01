@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -52,7 +53,7 @@ public sealed class KnowledgeModelPrewarmerTests
     [Test]
     public async Task StartWarm_EmbedderNotOnLlamaCpp_WarmsOnlyTheReranker()
     {
-        var prewarmer = CreatePrewarmer(Reranker, embeddingProviderName: "another-runtime");
+        var prewarmer = CreatePrewarmer(Reranker, embedderRuntimeId: "vllm");
 
         await prewarmer.StartWarm();
 
@@ -76,7 +77,7 @@ public sealed class KnowledgeModelPrewarmerTests
     {
         var release = new TaskCompletionSource<LlamaServerEndpoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         _supervisor.EnsureRunningAsync(Reranker, ModelRole.Reranker, Arg.Any<CancellationToken>()).Returns(release.Task);
-        var prewarmer = CreatePrewarmer(Reranker, embeddingProviderName: "another-runtime");
+        var prewarmer = CreatePrewarmer(Reranker, embedderRuntimeId: "vllm");
 
         // The supervisor never answers until released, yet every request returns at once with the same warm.
         var first = prewarmer.StartWarm();
@@ -100,7 +101,7 @@ public sealed class KnowledgeModelPrewarmerTests
     [Test]
     public async Task StartWarm_AfterASuccessfulWarm_WarmsAgainWithoutCooldown()
     {
-        var prewarmer = CreatePrewarmer(Reranker, embeddingProviderName: "another-runtime");
+        var prewarmer = CreatePrewarmer(Reranker, embedderRuntimeId: "vllm");
 
         await prewarmer.StartWarm();
         await prewarmer.StartWarm();
@@ -113,7 +114,7 @@ public sealed class KnowledgeModelPrewarmerTests
     {
         _supervisor.EnsureRunningAsync(Reranker, ModelRole.Reranker, Arg.Any<CancellationToken>())
                    .ThrowsAsync(new LlamaRuntimeException("Not enough memory to load the reranker."));
-        var prewarmer = CreatePrewarmer(Reranker, embeddingProviderName: "another-runtime");
+        var prewarmer = CreatePrewarmer(Reranker, embedderRuntimeId: "vllm");
 
         await prewarmer.StartWarm();
         _time.Advance(KnowledgeModelPrewarmer.RetryCooldown - TimeSpan.FromSeconds(1));
@@ -173,20 +174,21 @@ public sealed class KnowledgeModelPrewarmerTests
     }
 
     private KnowledgeModelPrewarmer CreatePrewarmer(string rerankerModelName,
-        string embeddingProviderName = LlamaServerProviderConstants.ProviderName,
+        string embedderRuntimeId = "llamacpp",
         bool embedderResolved = true,
         INodeRuntimeSettings? runtimeSettings = null,
         ILogger<KnowledgeModelPrewarmer>? logger = null)
     {
         var provider = Substitute.For<ILocalModelProvider>();
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
-        providerResolver.ResolveProvider(embeddingProviderName).Returns(provider);
+        providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name).Returns(provider);
 
         var embeddingModelResolver = Substitute.For<IEmbeddingModelResolver>();
         embeddingModelResolver.ResolveAsync(provider, Arg.Any<CancellationToken>())
                               .Returns(new EmbeddingModelResolution
                               {
-                                  Name = embedderResolved ? Embedder : "nomic-embed-text",
+                                  RoutingModelId = $"rt:{embedderRuntimeId}/{(embedderResolved ? Embedder : "nomic-embed-text")}",
+                                  ArtifactKey = embedderResolved ? Embedder : "nomic-embed-text",
                                   IsConfident = embedderResolved
                               });
 
@@ -196,10 +198,7 @@ public sealed class KnowledgeModelPrewarmerTests
         return new KnowledgeModelPrewarmer(_supervisor,
             providerResolver,
             embeddingModelResolver,
-            Options.Create(new KnowledgeBaseOptions
-            {
-                EmbeddingProviderName = embeddingProviderName
-            }),
+            Options.Create(new KnowledgeBaseOptions()),
             // The reranker comes from the live node setting only, so a Node Settings edit reaches the next warm.
             runtimeSettings ?? new StubNodeRuntimeSettings().WithRerankerModelName(rerankerModelName).Build(),
             lifetime,

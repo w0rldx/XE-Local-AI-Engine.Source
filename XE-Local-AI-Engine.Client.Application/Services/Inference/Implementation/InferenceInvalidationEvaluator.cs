@@ -50,7 +50,21 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
     }
 
     /// <inheritdoc />
-    public async Task<InferenceProfileValidity> EvaluateAsync(InferenceProfileRecord profile, CancellationToken ct)
+    public Task<InferenceProfileValidity> EvaluateAsync(InferenceProfileRecord profile, ModelThreadValues modelThreads, CancellationToken ct)
+    {
+        return EvaluateCoreAsync(profile, modelThreads, ignorePressure: false, ct);
+    }
+
+    /// <inheritdoc />
+    public Task<InferenceProfileValidity> EvaluateIgnoringPressureAsync(InferenceProfileRecord profile, ModelThreadValues modelThreads, CancellationToken ct)
+    {
+        return EvaluateCoreAsync(profile, modelThreads, ignorePressure: true, ct);
+    }
+
+    private async Task<InferenceProfileValidity> EvaluateCoreAsync(InferenceProfileRecord profile,
+        ModelThreadValues modelThreads,
+        bool ignorePressure,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -62,7 +76,7 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
 
         // (b) The versioned launch-policy identity is authoritative. Legacy/missing fingerprints are stale rather than
         // being interpreted as equivalent to today's defaults.
-        if (await HasLaunchPolicyDriftedAsync(profile, ct))
+        if (await HasLaunchPolicyDriftedAsync(profile, modelThreads, installedBinaryOnly: ignorePressure, ct))
         {
             return InferenceProfileValidity.Stale;
         }
@@ -74,6 +88,12 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
         // A timed-out probe is no reading: a GPU row auto-fits this launch and is neither demoted nor priced on it.
         if (hardware.GpuProbeIndeterminate && InferenceBackends.TryGetGpuVariant(profile.Backend, out _))
         {
+            if (ignorePressure)
+            {
+                // No reading leaves the hardware and placement axes unjudged.
+                return InferenceProfileValidity.Valid;
+            }
+
             _logger.LogInformation("GPU probe timed out; profile {ProfileId} auto-fits this launch and stays Frozen", profile.Id);
             return InferenceProfileValidity.UnderPressure;
         }
@@ -85,9 +105,10 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
 
         // (d) Live global-free VRAM below the frozen global-free baseline. Process budget is never launched or substituted.
         // It short-circuits (e): the resolver caches a placement verdict for the host's lifetime, so pricing it now would pin one.
-        if (IsUnderFreeVramPressure(profile, hardware))
+        if (IsUnderFreeVramPressure(profile, hardware, log: !ignorePressure))
         {
-            return InferenceProfileValidity.UnderPressure;
+            // Ignoring pressure still leaves placement unjudged: pricing it now would pin a pressured verdict.
+            return ignorePressure ? InferenceProfileValidity.Valid : InferenceProfileValidity.UnderPressure;
         }
 
         // (e) The frozen placement contradicts today's expert-offload verdict, judged only against unpressured free VRAM.
@@ -139,7 +160,8 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
         }
     }
 
-    private async Task<bool> HasLaunchPolicyDriftedAsync(InferenceProfileRecord profile, CancellationToken ct)
+    // The pressure-free judgement is a read (the badge, a footprint read): it compares against the installed runtime and never acquires one.
+    private async Task<bool> HasLaunchPolicyDriftedAsync(InferenceProfileRecord profile, ModelThreadValues modelThreads, bool installedBinaryOnly, CancellationToken ct)
     {
         if (profile.LaunchPolicyFingerprintVersion is null || string.IsNullOrWhiteSpace(profile.LaunchPolicyFingerprint))
         {
@@ -154,10 +176,11 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
 
         try
         {
-            return !await _launchPolicyFingerprintProvider.MatchesAsync(profile, path, ct);
+            return !await _launchPolicyFingerprintProvider.MatchesAsync(profile, path, modelThreads, installedBinaryOnly, ct);
         }
-        catch (FileNotFoundException)
+        catch (Exception exception) when (exception is FileNotFoundException or LlamaRuntimeNotInstalledException)
         {
+            // No model file or no installed runtime: nothing proves the frozen launch still applies.
             return true;
         }
     }
@@ -195,7 +218,7 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
                && totalVram < freezeBaseline;
     }
 
-    private bool IsUnderFreeVramPressure(InferenceProfileRecord profile, HardwareProfile hardware)
+    private bool IsUnderFreeVramPressure(InferenceProfileRecord profile, HardwareProfile hardware, bool log)
     {
         if (string.Equals(profile.Backend, InferenceBackends.Cpu, StringComparison.OrdinalIgnoreCase)
             || profile.GlobalFreeVramAtFreezeBytes is not { } freezeBaseline)
@@ -215,6 +238,11 @@ public sealed class InferenceInvalidationEvaluator : IInferenceInvalidationEvalu
         if (regression < materialThreshold)
         {
             return false;
+        }
+
+        if (!log)
+        {
+            return true;
         }
 
         _logger.LogInformation(

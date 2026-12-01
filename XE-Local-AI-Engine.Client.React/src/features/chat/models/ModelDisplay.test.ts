@@ -8,6 +8,17 @@ function option(overrides: Partial<ModelOption>): ModelOption {
 }
 
 describe("deriveModelIdDisplay", () => {
+	// The `rt:` routing id only routes the request, so no display, the tooltip identity included, shows its scheme.
+	it("names a node-run model by its artifact key, never showing the rt: scheme", () => {
+		const display = deriveModelIdDisplay("rt:llamacpp/my-model:Q4_K_M");
+
+		expect(display.primary).toBe("my-model");
+		expect(display.secondary).toBe("Q4_K_M");
+		expect(display.full).toBe("my-model:Q4_K_M");
+		expect(deriveModelIdDisplay("rt:vllm/qwen3.5-9b-nvfp4").full).toBe("qwen3.5-9b-nvfp4");
+		expect(deriveModelIdDisplay("rt:llamacpp/unsloth/Qwen3-8B-GGUF:Q4_K_M").full).toBe("unsloth/Qwen3-8B-GGUF:Q4_K_M");
+	});
+
 	it("drops the publisher prefix so the clamped name is the model, not the org", () => {
 		expect(deriveModelIdDisplay("unsloth/Qwen3-8B-Instruct").primary).toBe("Qwen3-8B-Instruct");
 	});
@@ -17,6 +28,13 @@ describe("deriveModelIdDisplay", () => {
 
 		expect(display.primary).toBe("Qwen3-8B-Instruct");
 		expect(display.secondary).toBe("Q4_K_M");
+	});
+
+	it("keeps Unsloth's UD- prefix on the quantization tag instead of leaving it on the name", () => {
+		const display = deriveModelIdDisplay("rt:llamacpp/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M");
+
+		expect(display.primary).toBe("Qwen3.8-27B");
+		expect(display.secondary).toBe("UD-Q4_K_M");
 	});
 
 	it("reads a dash-separated quantization tag as well as a colon-separated one", () => {
@@ -73,6 +91,12 @@ describe("middleEllipsis", () => {
 });
 
 describe("deriveModelDisplay", () => {
+	it("keeps the rt: scheme out of an option's tooltip identity", () => {
+		const value = "rt:llamacpp/unsloth/Qwen3-8B-GGUF:Q4_K_M";
+
+		expect(deriveModelDisplay(option({ value, label: value }), "").full).toBe("unsloth/Qwen3-8B-GGUF:Q4_K_M");
+	});
+
 	it("prefers the operator's own label over the raw id", () => {
 		const display = deriveModelDisplay(option({ value: "ext:box/qwen3-27b", displayName: "Qwen3 27B" }), "Select model");
 

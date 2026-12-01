@@ -70,7 +70,8 @@ public sealed class BenchmarkPhaseLaunchResolver : IBenchmarkPhaseLaunchResolver
         GpuVariant variant,
         CancellationToken cancellationToken)
     {
-        var resolved = await _inferenceProfiles.ResolveAsync(modelName, ModelRole.Chat, variant, cancellationToken);
+        // A benchmark measures the frozen placement under the node policy only, so the per-model thread stamp is cleared.
+        var resolved = (await _inferenceProfiles.ResolveAsync(modelName, ModelRole.Chat, variant, cancellationToken)).WithCpuThreads(null, null);
         if (resolved.ExploreMode)
         {
             resolved = ResolvedLaunchArguments.Replay(requiredContextTokens);

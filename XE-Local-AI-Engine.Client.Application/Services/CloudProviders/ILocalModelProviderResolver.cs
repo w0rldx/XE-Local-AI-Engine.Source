@@ -1,22 +1,19 @@
 namespace XE_Local_AI_Engine.Client.Services.CloudProviders;
 
-using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions;
 
 /// <summary>
-///     Routes a model to the local runtime that serves it.
+///     Routes a model to the local provider that serves it.
 /// </summary>
 /// <remarks>
-///     Two lookups compose the route: <c>ModelName → ProviderName</c> over the persisted per-model→provider map (with
-///     a default for unmapped models), then <c>ProviderName → <see cref="ILocalModelProvider" /></c> over
-///     the registered provider set (llama-server plus the external OpenAI-compatible provider). Singleton-safe: the provider set
-///     is captured once and the per-model map is read through a fresh scope on each call, so the singleton
-///     model-routing client / preview resolver hits no scope-lifetime mismatch. Provider keys match case-insensitively.
+///     The route is decided by inspecting the id, with no store read: an <c>ext:</c> id goes to the external
+///     OpenAI-compatible provider, every other id to the engine, which serves <c>rt:</c> routing ids and refuses
+///     anything else as stale. Provider keys match case-insensitively.
 /// </remarks>
 public interface ILocalModelProviderResolver
 {
     /// <summary>
-    ///     The provider that unmapped models route to: <c>llamacpp</c>.
+    ///     The provider every non-<c>ext:</c> id routes to: the engine.
     /// </summary>
     /// <remarks>
     ///     Consumers that operate provider-wide rather than per-model (a node health/inventory snapshot) resolve
@@ -26,19 +23,9 @@ public interface ILocalModelProviderResolver
     ILocalModelProvider DefaultProvider { get; }
 
     /// <summary>
-    ///     Resolves the provider key that serves <paramref name="modelName" />: the persisted map entry when present,
-    ///     otherwise the default provider. Never returns <c>null</c>.
+    ///     Resolves the provider key that serves <paramref name="modelName" /> by inspecting it. Never returns <c>null</c>.
     /// </summary>
     Task<string> ResolveProviderNameForModelAsync(string modelName, CancellationToken cancellationToken = default);
-
-    /// <summary>Resolves through an already-held installed-model composite or map-only read lease without nesting.</summary>
-    Task<string> ResolveProviderNameForModelAsync(string modelName,
-        IModelProviderMapReadLease existingLease,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(existingLease);
-        return ResolveProviderNameForModelAsync(modelName, cancellationToken);
-    }
 
     /// <summary>
     ///     Resolves the registered <see cref="ILocalModelProvider" /> whose <see cref="ILocalModelProvider.ProviderName" />
@@ -52,15 +39,4 @@ public interface ILocalModelProviderResolver
     ///     resolves the provider that serves <paramref name="modelName" /> in one call.
     /// </summary>
     Task<ILocalModelProvider> ResolveProviderForModelAsync(string modelName, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    ///     Drops the short-TTL <c>ModelName → ProviderName</c> cache the resolver keeps.
-    /// </summary>
-    /// <remarks>
-    ///     Callers that mutate the persisted per-model→provider map (a GGUF download mapping to <c>llamacpp</c>, the
-    ///     external reconciliation pass) invoke this after a successful write, so a subsequent lookup
-    ///     observes the new row immediately rather than after the TTL. Cheap and idempotent; a no-op when nothing is
-    ///     cached.
-    /// </remarks>
-    void InvalidateModelProviderMap();
 }

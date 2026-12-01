@@ -20,6 +20,9 @@ public sealed class LocalModelCatalog
 
     public required IReadOnlyList<LocalModelDescriptor> InstalledGgufModels { get; init; }
 
+    /// <summary>The models every runtime other than llama.cpp offers now, by routing id (the GGUFs are <see cref="InstalledGgufModels" />).</summary>
+    public IReadOnlyList<LocalModelDescriptor> RuntimeModels { get; init; } = [];
+
     /// <summary>
     ///     Whether a stored Codex session exists whose access token is non-expired (skew-adjusted) — the same gate
     ///     <c>cloud/codex/status</c> uses. Codex entries are offered only then.

@@ -103,6 +103,15 @@ MSG_STREAM_INVOCATION = 4
 
 API = "/api/local/v1"
 
+# The node names a llama.cpp GGUF by routing id `rt:llamacpp/<artifact key>` (GET models, chat, select, settings); the
+# scripts keep the artifact key (models.json, the registry, model-fit/running and eject rows) and build the id here.
+LLAMACPP_RUNTIME_ID = "llamacpp"
+
+
+def llamacpp_model_id(artifact_key: str) -> str:
+    return f"rt:{LLAMACPP_RUNTIME_ID}/{artifact_key}"
+
+
 # Loopback hosts whose development certificate is self-signed. TLS verification is disabled
 # for these and ONLY these: the Aspire dev cert is not in any trust store, but silently
 # accepting an unverified certificate for a non-loopback host would turn a smoke script into
@@ -694,17 +703,18 @@ def command_models(args: argparse.Namespace) -> int:
         if not name:
             continue
         kind = item.get("kind") or item.get("detectedKind") or ""
-        # `provider` is REQUIRED downstream, not decoration: this endpoint merges the node-local
-        # GGUF models with the cloud providers into ONE items array, so without it the shell cannot
-        # tell which rows belong to the llama.cpp runtime that steps 1-2 just audited.
+        # `provider` and `runtimeId` are REQUIRED downstream, not decoration: this endpoint merges the
+        # node-local models of every runtime with the cloud providers into ONE items array, so without
+        # them the shell cannot tell which rows belong to the llama.cpp runtime that steps 1-2 just audited.
         provider = item.get("provider") or ""
+        runtime = item.get("runtimeId") or ""
         # sizeBytes lets the shell pick the SMALLEST eligible model. On a box with both a 27B and a
         # 0.5B installed that is the difference between a smoke someone runs before every RC and
         # one they skip, and it keeps the run clear of VRAM pressure that would distort step 4.
         size = item.get("sizeBytes")
         size = size if isinstance(size, int) and size >= 0 else 0
-        # One record per model: name, kind, tool-capability, provider, size. The shell judges.
-        emit("model", f"{name}|{kind}|{str(bool(item.get('isToolCapable'))).lower()}|{provider}|{size}")
+        # One record per model: name, kind, tool-capability, provider, size, runtime. The shell judges.
+        emit("model", f"{name}|{kind}|{str(bool(item.get('isToolCapable'))).lower()}|{provider}|{size}|{runtime}")
     return 0
 
 

@@ -9,18 +9,73 @@ using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Coder.Tools;
 using XE_Local_AI_Engine.Client.Services.Mcp;
 using XE_Local_AI_Engine.Client.Services.Mcp.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
+using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
 public sealed class McpExecutionBindingResolverTests
 {
-    private const string LegacyDelegateBindingFingerprint = "F38689143E073344FB2CBC8B0F6044AEB1975335A03046B5F079029249531DF7";
-    private const string Model = "unsloth/Ornith-1.0-9B-GGUF:Q4_K_M";
+    // The V1 delegate canonical over the routing id below: the layout is unchanged, only the model id it carries moved to `rt:`.
+    private const string LegacyDelegateBindingFingerprint = "56611ED08E81A898834DB0866B7836F1DD0646DA3AAF09E3CDC94B77A1CE195D";
+    private const string Model = "rt:llamacpp/unsloth/Ornith-1.0-9B-GGUF:Q4_K_M";
+
+    // run_agent, start_agent_run and an agent-pinned run all refuse a bare id in the shared words, naming the installed routing id.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ResolveAsync_WhenTheModelIsTheBareKeyOfAnInstalledModel_RefusesWithTheInstalledSuggestion(bool pinnedOnAnAgent)
+    {
+        const string bareKey = "unsloth/Ornith-1.0-9B-GGUF:Q4_K_M";
+        var harness = new Harness();
+        var engine = Substitute.For<ILocalModelProvider>();
+        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
+        [
+            new LocalModelDescriptor
+            {
+                ModelName = Model,
+                ProviderName = "engine",
+                RuntimeId = RuntimeIds.LlamaCpp,
+                ArtifactKey = bareKey,
+                IsAvailable = true,
+                SizeBytes = null,
+                ModifiedAt = null,
+                MaxContextTokens = null
+            }
+        ]));
+        harness.Providers.DefaultProvider.Returns(engine);
+        var definition = Definition("Pinned", AgentDefinitionSource.Manual, seedSlug: null, modelProfile: bareKey);
+        harness.Register(definition);
+
+        var result = await harness.Resolver.ResolveAsync(pinnedOnAnAgent
+                ? new McpExecutionBindingRequest { AgentKey = definition.Id.ToString() }
+                : new McpExecutionBindingRequest { ModelId = bareKey },
+            CancellationToken.None);
+
+        AssertEx.Null(result.Binding);
+        AssertEx.Equal(McpExecutionFailureCodes.ModelNotAvailable, result.FailureCode);
+        AssertEx.Equal(StaleModelReference.Describe("this MCP run", bareKey, Model), result.DisplayMessage);
+    }
+
+    // The queued-run executor does not call a cloud name stale, so the binding must not either: it is refused as unavailable.
+    [Test]
+    public async Task ResolveAsync_WithACloudModelName_RefusesItAsUnavailable_NotAsStale()
+    {
+        var harness = new Harness();
+
+        var result = await harness.Resolver.ResolveAsync(new McpExecutionBindingRequest { ModelId = "gpt-5.6-sol" }, CancellationToken.None);
+
+        AssertEx.Equal(McpExecutionFailureCodes.ModelNotAvailable, result.FailureCode);
+        AssertEx.Equal("Cannot run: the requested local model is not available.", result.DisplayMessage);
+    }
 
     [Test]
     public async Task ResolveAsync_WhenBareModelIsAvailable_ReturnsToolLessBinding()
@@ -552,12 +607,14 @@ public sealed class McpExecutionBindingResolverTests
             Capabilities.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(SupportsThinking: true, SupportsTools: true, IsCloud: false));
             var nodeKey = Substitute.For<INodeSqliteKeyHolder>();
             nodeKey.Key.Returns(new ReadOnlyMemory<byte>(Enumerable.Range(1, 32).Select(static value => (byte)value).ToArray()));
-            Resolver = new McpExecutionBindingResolver(_definitions, AgentResolver, _models, instructions, Capabilities, nodeKey);
+            Resolver = new McpExecutionBindingResolver(_definitions, AgentResolver, _models, instructions, Capabilities, nodeKey, Providers, new FakeModelTrustResolver());
         }
 
         public IAgentDefinitionResolver AgentResolver { get; } = Substitute.For<IAgentDefinitionResolver>();
 
         public IModelCapabilityResolver Capabilities { get; } = Substitute.For<IModelCapabilityResolver>();
+
+        public ILocalModelProviderResolver Providers { get; } = Substitute.For<ILocalModelProviderResolver>();
 
         public McpExecutionBindingResolver Resolver { get; }
 

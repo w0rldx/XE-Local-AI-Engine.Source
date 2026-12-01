@@ -12,6 +12,10 @@
     "reason": "Dev Workflows retired (ADR 0023), pre-1.0"
   },
   {
+    "id": "operation-removed:DELETE /api/local/v1/models/{modelName}/launch-args",
+    "reason": "Raw llama launch arguments replaced by typed per-model launch options (unified model runtimes, ADR 0027), pre-1.0"
+  },
+  {
     "id": "operation-removed:GET /api/local/v1/development-workflows/capability",
     "reason": "Dev Workflows retired (ADR 0023), pre-1.0"
   },
@@ -64,6 +68,10 @@
     "reason": "Dev Workflows retired (ADR 0023), pre-1.0"
   },
   {
+    "id": "operation-removed:GET /api/local/v1/models/{modelName}/launch-args",
+    "reason": "Raw llama launch arguments replaced by typed per-model launch options (unified model runtimes, ADR 0027), pre-1.0"
+  },
+  {
     "id": "operation-removed:PATCH /api/local/v1/development-workflows/work-items/{workItemId}",
     "reason": "Dev Workflows retired (ADR 0023), pre-1.0"
   },
@@ -110,6 +118,10 @@
   {
     "id": "operation-removed:PUT /api/local/v1/development-workflows/rule-sets/{ruleSetId}",
     "reason": "Dev Workflows retired (ADR 0023), pre-1.0"
+  },
+  {
+    "id": "operation-removed:PUT /api/local/v1/models/{modelName}/launch-args",
+    "reason": "Raw llama launch arguments replaced by typed per-model launch options (unified model runtimes, ADR 0027), pre-1.0"
   },
   {
     "id": "property-removed:XE_Local_AI_EngineClientEndpointsExternalProvidersV1ExternalProviderConnectionResponse.headers",
@@ -342,5 +354,17 @@
   {
     "id": "schema-removed:XE_Local_AI_EngineClientEndpointsExternalProvidersV1ExternalProviderHeaderResponse",
     "reason": "Custom request headers on OpenAI-compatible connections removed, pre-1.0"
+  },
+  {
+    "id": "schema-removed:XE_Local_AI_EngineClientEndpointsLocalModelsV1GetModelLaunchArgumentsRequest",
+    "reason": "Raw llama launch arguments replaced by typed per-model launch options (unified model runtimes, ADR 0027), pre-1.0"
+  },
+  {
+    "id": "schema-removed:XE_Local_AI_EngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse",
+    "reason": "Raw llama launch arguments replaced by typed per-model launch options (unified model runtimes, ADR 0027), pre-1.0"
+  },
+  {
+    "id": "schema-removed:XE_Local_AI_EngineClientEndpointsLocalModelsV1SetModelLaunchArgumentsRequest",
+    "reason": "Raw llama launch arguments replaced by typed per-model launch options (unified model runtimes, ADR 0027), pre-1.0"
   }
 ]

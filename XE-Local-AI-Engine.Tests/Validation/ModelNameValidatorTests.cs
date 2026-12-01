@@ -142,6 +142,30 @@ public sealed class ModelNameValidatorTests
         AssertEx.False(_validator.IsValid(new string(c: 'a', count: 151)));
     }
 
+    // A case variant of the scheme or runtime id is left to routing, which refuses it as stale in the shared words.
+    [Test]
+    [Arguments("rt:llamacpp/org/model-GGUF:Q4_K_M")]
+    [Arguments("RT:llamacpp/org/model-GGUF:Q4_K_M")]
+    [Arguments("Rt:llamacpp/model:Q4_K_M")]
+    [Arguments("rt:LlamaCpp/model:Q4_K_M")]
+    public void IsValid_WhenNameIsARoutingIdInAnyCase_ReturnsTrue(string modelName)
+    {
+        AssertEx.True(_validator.IsValid(modelName));
+    }
+
+    [Test]
+    [Arguments("RT:")]
+    [Arguments("RT:llamacpp")]
+    [Arguments("RT:llamacpp/")]
+    [Arguments("RT:llama_cpp/model")]
+    [Arguments("RT:llamacpp/has space")]
+    [Arguments("RT:llamacpp/../etc/passwd")]
+    [Arguments("RT:llamacpp/a/b/c")]
+    public void IsValid_WhenACaseVariantRoutingIdBreaksTheGrammar_ReturnsFalse(string modelName)
+    {
+        AssertEx.False(_validator.IsValid(modelName));
+    }
+
     [Test]
     public void GetValidationError_WhenNameIsValid_ReturnsNull()
     {

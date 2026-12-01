@@ -117,6 +117,11 @@ function eventFeed(pages: Readonly<Record<string, FeedPage>>): string[] {
 	return cursors;
 }
 
+// A model the node runs itself, as the list names it.
+function engine(runtimeId: string, artifactKey: string): Record<string, unknown> {
+	return { modelName: `rt:${runtimeId}/${artifactKey}`, provider: "engine", runtimeId, artifactKey };
+}
+
 function localModel(overrides: Record<string, unknown>): Record<string, unknown> {
 	return {
 		modelName: "model",
@@ -223,7 +228,8 @@ describe("graph workflow read hooks", () => {
 			http.get(localApiPath("models"), () =>
 				HttpResponse.json({
 					items: [
-						localModel({ modelName: "qwen3", displayLabel: "Qwen 3", kind: "Chat", provider: "llamacpp" }),
+						localModel({ ...engine("llamacpp", "qwen3"), displayLabel: "Qwen 3", kind: "Chat" }),
+						localModel({ ...engine("vllm", "qwen3-4b"), kind: "Chat" }),
 						localModel({
 							modelName: "ext:lan/llama",
 							kind: "Chat",
@@ -241,8 +247,8 @@ describe("graph workflow read hooks", () => {
 						}),
 						localModel({ modelName: "gpt-5.5", kind: "Chat", provider: "CodexOAuth" }),
 						localModel({ modelName: "my-deploy", displayLabel: "My deploy", kind: "Chat", provider: "AzureFoundry" }),
-						localModel({ modelName: "nomic-embed", kind: "Embedding", detectedKind: "Embedding", provider: "llamacpp" }),
-						localModel({ modelName: "julia-1", displayLabel: "Julia-1", kind: "Decision", provider: "llamacpp" }),
+						localModel({ ...engine("llamacpp", "nomic-embed"), kind: "Embedding", detectedKind: "Embedding" }),
+						localModel({ ...engine("llamacpp", "julia-1"), displayLabel: "Julia-1", kind: "Decision" }),
 						localModel({
 							modelName: "ext:lan/decision",
 							kind: "Decision",
@@ -261,16 +267,17 @@ describe("graph workflow read hooks", () => {
 		const decision = renderHook(() => useGraphWorkflowDecisionModelOptions(), { wrapper });
 
 		// A systemone node runs through llama-server only, so a Decision model elsewhere is not offered; and no chat
-		// picker offers a Decision model.
+		// picker offers a Decision model. An LLM Call runs on llama.cpp or the cloud, so a vLLM model is an Agent pick only.
 		await waitFor(() =>
 			expect(decision.result.current.data?.map(({ value, label }) => ({ value, label }))).toEqual([
-				{ value: "julia-1", label: "Julia-1" },
+				{ value: "rt:llamacpp/julia-1", label: "Julia-1" },
 			]),
 		);
 
-		await waitFor(() => expect(agent.result.current.data).toHaveLength(5));
+		await waitFor(() => expect(agent.result.current.data).toHaveLength(6));
 		expect(agent.result.current.data?.map((option) => option.value)).toEqual([
-			"qwen3",
+			"rt:llamacpp/qwen3",
+			"rt:vllm/qwen3-4b",
 			"ext:lan/llama",
 			"ext:hosted/big",
 			"gpt-5.5",
@@ -280,7 +287,7 @@ describe("graph workflow read hooks", () => {
 		expect(agent.result.current.data?.find((option) => option.value === "ext:lan/llama")?.isToolCapable).toBe(false);
 		await waitFor(() => expect(llm.result.current.data).toHaveLength(4));
 		expect(llm.result.current.data?.map(({ value, cloudProvider }) => ({ value, cloudProvider }))).toEqual([
-			{ value: "qwen3", cloudProvider: undefined },
+			{ value: "rt:llamacpp/qwen3", cloudProvider: undefined },
 			{ value: "ext:hosted/big", cloudProvider: "Hosted" },
 			{ value: "gpt-5.5", cloudProvider: "Codex" },
 			{ value: "my-deploy", cloudProvider: "Azure AI Foundry" },

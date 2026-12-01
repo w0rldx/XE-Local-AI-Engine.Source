@@ -27,6 +27,9 @@ public sealed class PlaybookEvalServiceTests
 {
     private const string CandidateBehavior = "Always cite a source.";
 
+    // A bare name is stale (refused before any locality check); the eval model is named by routing id.
+    private const string EvalModel = "rt:llamacpp/test-model";
+
     [Test]
     public async Task RunEvalAsync_WhenCandidateRegressesAPriorGoodCase_FailsWithOneRegression()
     {
@@ -54,7 +57,7 @@ public sealed class PlaybookEvalServiceTests
         var agentId = Guid.NewGuid();
         var actionId = Guid.NewGuid();
         var trust = Substitute.For<IModelTrustResolver>();
-        trust.ResolveAsync("test-model", Arg.Any<CancellationToken>()).Returns(ModelTrustLocality.Cloud);
+        trust.ResolveAsync(EvalModel, Arg.Any<CancellationToken>()).Returns(ModelTrustLocality.Cloud);
         var provider = Substitute.For<ILocalModelProvider>();
         provider.ProviderName.Returns("another-runtime");
         var runner = new FakePlaybookEvalAgentRunner();
@@ -486,7 +489,7 @@ public sealed class PlaybookEvalServiceTests
             {
                 MaxGoldenCases = maxGoldenCases
             }),
-            StubNodeRuntimeSettings.Create().WithPlaybookEvalModelName("test-model").Build(),
+            StubNodeRuntimeSettings.Create().WithPlaybookEvalModelName(EvalModel).Build(),
             modelTrustResolver ?? Substitute.For<IModelTrustResolver>(),
             NullLogger<PlaybookEvalService>.Instance);
     }

@@ -26,9 +26,12 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Tools;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
 
 /// <summary>
 ///     Represents invocation runner.
@@ -328,7 +331,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
         {
             invocationOutcome = exception switch
             {
-                LlamaServerModelEjectedException or OperatorEjectedException => "cancelled",
+                LlamaServerModelEjectedException or OperatorEjectedException or ManagedModelStoppedException => "cancelled",
                 ProviderCallBudgetExceededException => "stopped",
                 _ => "failed"
             };
@@ -337,14 +340,15 @@ public sealed partial class InvocationRunner : IInvocationRunner
                 // A designed bound: the budget already logged its own warning with the round count, so no stack trace here.
                 _logger.LogInformation("Invocation {InvocationId} stopped at its provider-call budget.", package.InvocationId);
             }
-            else if (exception is OperatorEjectedException or LlamaServerModelEjectedException)
+            else if (exception is OperatorEjectedException or LlamaServerModelEjectedException or ManagedModelStoppedException)
             {
                 // The model was ejected while this turn loaded or ran: an outcome, classified ModelEjected, so no stack trace.
                 _logger.LogInformation("Invocation {InvocationId} cancelled: {Reason}", package.InvocationId, exception.Message);
             }
-            else if (exception is ApprovalExpiredException)
+            else if (exception is ApprovalExpiredException or StaleModelReferenceException or ExternalProviderModelUnavailableException or ManagedModelBusyException)
             {
-                // An expected, typed outcome: nobody answered the approval in time. No stack trace; the message names the tool.
+                // An expected, typed outcome: nobody answered the approval in time, the turn named a model id the node cannot route, or the
+                // model is not offered now or its managed server is busy. No stack trace; the message names the tool, the id or the reason.
                 _logger.LogWarning("Invocation {InvocationId} failed: {Reason}", package.InvocationId, exception.Message);
             }
             else
@@ -358,7 +362,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
             var ejectCause = exception switch
             {
                 OperatorEjectedException => "operator_eject",
-                LlamaServerModelEjectedException => "model_eject",
+                LlamaServerModelEjectedException or ManagedModelStoppedException => "model_eject",
                 _ => null
             };
             if (ejectCause is not null)
@@ -501,7 +505,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
     private async Task EmitCpuFallbackNoticeAsync(StreamTransport transport, LocalRuntimePreparationResult localRuntime)
     {
         if (localRuntime.WarmFailure is not null
-            || !string.Equals(localRuntime.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(localRuntime.ProviderName, RuntimeIds.LlamaCpp, StringComparison.Ordinal))
         {
             return;
         }

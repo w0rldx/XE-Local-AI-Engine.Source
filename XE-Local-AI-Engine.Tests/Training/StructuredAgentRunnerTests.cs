@@ -180,6 +180,27 @@ public sealed class StructuredAgentRunnerTests
         AssertEx.False(client.WasCalled, "A refused teacher must never reach the transport.");
     }
 
+    /// <summary>Training uses GGUF models: a vLLM routing id is refused before the transport, though the node owns that runtime.</summary>
+    [Test]
+    public async Task AVllmTeacher_IsRejected_AsNotAGgufModel()
+    {
+        const string teacherModel = "rt:vllm/qwen3.5-9b-nvfp4";
+        var capabilities = Substitute.For<IModelCapabilityResolver>();
+        _ = capabilities.ResolveAsync(teacherModel, Arg.Any<CancellationToken>())
+                        .Returns(new ModelCapabilitySnapshot(false, true, false));
+        var runner = new StructuredAgentRunner(capabilities, NullLoggerFactory.Instance, new EmptyServiceProvider());
+        using var client = new RecordingChatClient(SampleJson);
+
+        var exception = await AssertEx.ThrowsAsync<TrainingValidationException>(() =>
+            runner.RunAsync(client, Request(TeacherOutputMode.ValidateAfter) with
+            {
+                ModelName = teacherModel
+            }));
+
+        AssertEx.Contains(exception.Message, "training uses GGUF models");
+        AssertEx.False(client.WasCalled, "A refused teacher must never reach the transport.");
+    }
+
     private static StructuredAgentRequest Request(TeacherOutputMode mode) =>
         new()
         {

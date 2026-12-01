@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -352,6 +353,7 @@ class MemoryJobRestoreTests(unittest.TestCase):
         class Session:
             entry = {"thinkingOff": "template"}
             model = "probe-model"
+            model_id = "rt:llamacpp/probe-model"
             client = Client()
 
             def turn(self, *_args: object, **_kwargs: object) -> dict:
@@ -368,11 +370,157 @@ class MemoryJobRestoreTests(unittest.TestCase):
             with self.subTest(previous=previous):
                 self.assertEqual(
                     self.restore_puts(previous),
-                    [{"memoryExtractionModelName": "probe-model"}, {"memoryExtractionModelName": None}],
+                    [{"memoryExtractionModelName": "rt:llamacpp/probe-model"}, {"memoryExtractionModelName": None}],
                 )
 
     def test_a_set_memory_model_is_restored_as_it_was(self) -> None:
         self.assertEqual(self.restore_puts("qwen3:8b")[-1], {"memoryExtractionModelName": "qwen3:8b"})
+
+
+class LaunchOptionTests(unittest.TestCase):
+    """`run --launch-option <id>=threads:<n>`: the value is parsed strictly, set through the runtimes API before the
+    model's checks and reset after them, and the spawn lines the host logged meanwhile are the evidence."""
+
+    MODEL = "org/m-GGUF:Q4_K_M"
+
+    def test_one_threads_value_per_model_is_parsed(self) -> None:
+        self.assertEqual(driver.parse_launch_options(["a=threads:4", "b=threads:12"], ["a", "b"]), {"a": 4, "b": 12})
+        self.assertEqual(driver.parse_launch_options([], ["a"]), {})
+
+    def test_a_malformed_value_is_refused(self) -> None:
+        for value in (
+            "a",
+            "a=4",
+            "a=threads:",
+            "a=threads:0",
+            "a=threads:-1",
+            "a=threads:2.5",
+            "a=threads:²",
+            "a=ctx:4",
+            "a=threads:4 ",
+            "a=--threads:4",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                driver.parse_launch_options([value], ["a"])
+
+    def test_a_model_outside_the_run_or_named_twice_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            driver.parse_launch_options(["c=threads:2"], ["a"])
+        with self.assertRaises(ValueError):
+            driver.parse_launch_options(["a=threads:2", "a=threads:3"], ["a"])
+
+    def test_a_bad_launch_option_exits_2_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "models.json"
+            manifest.write_text(json.dumps(MANIFEST), encoding="utf-8")
+            first = MANIFEST["models"][0]["id"]
+            with mock.patch.object(driver, "connect") as connect:
+                code = driver.main(
+                    [
+                        "run",
+                        "--base-url",
+                        "http://127.0.0.1:1",
+                        "--manifest",
+                        str(manifest),
+                        "--ids",
+                        first,
+                        "--evidence",
+                        str(Path(directory) / "e"),
+                        "--models-dir",
+                        directory,
+                        "--launch-option",
+                        "not-in-run=threads:2",
+                    ]
+                )
+        self.assertEqual(code, 2)
+        connect.assert_not_called()
+
+    def test_spawn_plans_are_read_for_the_model_only(self) -> None:
+        prefix = "[2026-11-30 10:00:00.000 +01:00 INF] [trace: span:] llama-server"
+        log = "\n".join(
+            [
+                f'{prefix} spawned for model {self.MODEL} role "Chat" (pid 1, port 2) [ctx=4096, threads=4/-].',
+                f'{prefix} spawned for model org/other:Q4_K_M role "Chat" (pid 3, port 4) [ctx=8192, threads=8/8].',
+                f'{prefix} spawned for model {self.MODEL} role "Chat" (pid 5, port 6).',
+                f'{prefix} ready for model {self.MODEL} role "Chat".',
+            ]
+        )
+        self.assertEqual(driver.spawn_plans(log, self.MODEL), ["ctx=4096, threads=4/-", ""])
+
+    def setUp(self) -> None:
+        """A stub client with no checks to run, and a temp host log directory holding a spawn from before the run."""
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.models, self.logs = self.directory / "models", self.directory / "logs"
+        self.models.mkdir()
+        self.logs.mkdir()
+        (self.models / "m.gguf.xe-model.json").write_text(
+            json.dumps({"ModelName": self.MODEL, "LocalFileName": "m.gguf"})
+        )
+        self.log = self.logs / "xe-node-20261130.log"
+        self.log.write_text(f'llama-server spawned for model {self.MODEL} role "Chat" (pid 1, port 2) [ctx=4096].\n')
+        self.client = mock.Mock()
+        self.client.get.side_effect = lambda path, allowed=(): (
+            {"items": [{"modelName": f"rt:llamacpp/{self.MODEL}"}]} if path == "/models" else {}
+        )
+
+    def run_model(self, threads: int | None) -> dict:
+        entry = {"id": "model-a", "modelName": self.MODEL, "thinkingOff": None}
+        with mock.patch.object(driver, "SlotWatcher"), mock.patch.object(driver, "HOST_LOG_DIR", self.logs):
+            return driver.run_model(
+                self.client, driver.Evidence(self.directory / "evidence"), entry, self.models, "cpu", [], threads
+            )
+
+    def spawn_after_the_set(self, *_args: object) -> tuple[int, dict]:
+        """The model's next spawn, as the host logs it once the option is stored."""
+        with self.log.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f'llama-server spawned for model {self.MODEL} role "Chat" (pid 7, port 8) [ctx=4096, threads=3/-].\n'
+            )
+        return 200, {}
+
+    def test_the_option_is_set_before_the_checks_and_reset_after_them_with_the_new_spawn_plans_as_evidence(
+        self,
+    ) -> None:
+        self.client.put.side_effect = self.spawn_after_the_set
+
+        result = self.run_model(3)
+
+        model_id = f"rt:llamacpp/{self.MODEL}"
+        self.client.put.assert_called_once_with(
+            "/runtimes/models/options", {"modelId": model_id, "values": {"threads": {"wholeNumber": 3}}}
+        )
+        self.client.delete.assert_called_once_with(
+            f"/runtimes/models/options?modelId={urllib.parse.quote(model_id, safe='')}"
+        )
+        names = [call[0] for call in self.client.method_calls]
+        self.assertLess(names.index("eject_all"), names.index("put"))
+        self.assertLess(names.index("put"), names.index("delete"))
+        # The spawn from before the run is not evidence of this run's value.
+        self.assertEqual(
+            result["launchOption"], {"threads": 3, "spawnPlans": ["ctx=4096, threads=3/-"], "applied": True}
+        )
+        evidence = (self.directory / "evidence" / "model-a" / "launch-option.jsonl").read_text(encoding="utf-8")
+        self.assertIn('"applied": true', evidence)
+
+    def test_a_spawn_without_the_value_is_recorded_as_not_applied(self) -> None:
+        result = self.run_model(5)
+
+        self.assertEqual(result["launchOption"], {"threads": 5, "spawnPlans": [], "applied": False})
+
+    def test_the_option_is_reset_even_when_its_set_fails(self) -> None:
+        self.client.put.side_effect = driver.gsd.DriverError("HTTP 400")
+
+        with self.assertRaises(driver.gsd.DriverError):
+            self.run_model(2)
+
+        self.client.delete.assert_called_once()
+
+    def test_without_an_option_nothing_is_set_or_reset(self) -> None:
+        result = self.run_model(None)
+
+        self.client.put.assert_not_called()
+        self.client.delete.assert_not_called()
+        self.assertNotIn("launchOption", result)
 
 
 class OwnedServerTests(unittest.TestCase):
@@ -1175,7 +1323,9 @@ class HttpLogTests(unittest.TestCase):
         """One model's thinking-off check through run_model: the failed turn lands in turns.jsonl and checks.jsonl."""
         entry = {"id": "model-a", "modelName": "m", "thinkingOff": "template"}
         routes: dict[tuple[str, str], object] = {
-            ("GET", "/models"): {"items": [{"modelName": "m"}]},
+            ("GET", "/models"): {
+                "items": [{"modelName": "rt:llamacpp/m", "runtimeId": "llamacpp", "artifactKey": "m"}]
+            },
             ("GET", "/model-fit/running"): {"items": []},
             ("GET", "/node-settings"): {},
             ("POST", "/chat/conversations"): {"conversationId": "c-1"},
@@ -1196,6 +1346,16 @@ class HttpLogTests(unittest.TestCase):
             }
         self.assertEqual(result["checks"]["thinking-off"]["verdict"], "fail")
         self.assertIn("HTTP 404: Missing", written["checks.jsonl"])
+        # The manifest's artifact key is listed and chatted under its routing id; a bare name would be refused as stale.
+        sent = [
+            json.loads(line)["send"]
+            for name, text in written.items()
+            if name.startswith("stream-")
+            for line in text.splitlines()
+            if "send" in json.loads(line)
+        ]
+        self.assertTrue(sent)
+        self.assertEqual({body["model"] for body in sent}, {"rt:llamacpp/m"})
         for name in ("checks.jsonl", "http.jsonl", "turns.jsonl"):
             self.assert_no_hub_secret(written[name])
 

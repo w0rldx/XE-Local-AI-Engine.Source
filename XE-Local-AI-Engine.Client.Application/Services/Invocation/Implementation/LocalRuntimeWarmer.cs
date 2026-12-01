@@ -8,9 +8,11 @@ using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
@@ -30,15 +32,15 @@ public sealed class LocalRuntimeWarmer
     private readonly IActiveCloudChatClientFactory _activeCloudFactory;
     private readonly ICloudModelResolver _cloudModelResolver;
     private readonly ILogger<LocalRuntimeWarmer> _logger;
-    private readonly IManagedExternalEndpoint? _managedEndpoint;
     private readonly IModelTrustResolver _modelTrustResolver;
     private readonly ILocalModelProviderResolver _providerResolver;
+    private readonly InferenceRuntimeRegistry _runtimes;
     private readonly TimeProvider _timeProvider;
     private readonly LocalModelPerfLog? _perfLog;
 
     /// <param name="perfLog">Why a model is unloaded and how long its last load took, for the loading phase's detail; null reports none.</param>
-    /// <param name="managedEndpoint">The node's managed server, leased for an engine-managed model's turn; null when none runs here.</param>
     public LocalRuntimeWarmer(ILocalModelProviderResolver providerResolver,
+        InferenceRuntimeRegistry runtimes,
         IActiveCloudChatClientFactory activeCloudFactory,
         IModelTrustResolver modelTrustResolver,
         ICloudModelResolver cloudModelResolver,
@@ -46,11 +48,9 @@ public sealed class LocalRuntimeWarmer
         TimeProvider timeProvider,
         IGpuWorkGate gpuWorkGate,
         IGpuIdleHolderPreemption idlePreemption,
-        LocalModelPerfLog? perfLog = null,
-        IManagedExternalEndpoint? managedEndpoint = null)
+        LocalModelPerfLog? perfLog = null)
     {
         _perfLog = perfLog;
-        _managedEndpoint = managedEndpoint;
         ArgumentNullException.ThrowIfNull(gpuWorkGate);
         _gpuWorkGate = gpuWorkGate;
         ArgumentNullException.ThrowIfNull(idlePreemption);
@@ -60,12 +60,14 @@ public sealed class LocalRuntimeWarmer
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(modelTrustResolver);
         ArgumentNullException.ThrowIfNull(providerResolver);
+        ArgumentNullException.ThrowIfNull(runtimes);
         ArgumentNullException.ThrowIfNull(timeProvider);
         _activeCloudFactory = activeCloudFactory;
         _cloudModelResolver = cloudModelResolver;
         _logger = logger;
         _modelTrustResolver = modelTrustResolver;
         _providerResolver = providerResolver;
+        _runtimes = runtimes;
         _timeProvider = timeProvider;
     }
 
@@ -74,7 +76,7 @@ public sealed class LocalRuntimeWarmer
     ///     the supervisor's own size-aware window instead of dying to the shorter no-first-chunk watchdog.
     /// </summary>
     /// <remarks>
-    ///     Cloud and external models are a no-op; an engine-managed one is leased instead (<see cref="AcquireManagedAsync" />). It
+    ///     Cloud and external models are a no-op; a runtime model that needs a turn lease is leased instead (<see cref="AcquireManagedAsync" />). It
     ///     reports the phase and records readiness on <see cref="NodeMetrics" />. INVARIANT: this wait is decoupled from the load's
     ///     lifetime — a cancellation abandons the WAIT and rethrows while the load keeps going, leaving the model warm for the next
     ///     send. An operator-eject veto rethrows too. A warm FAILURE is swallowed so the streaming send surfaces the classified
@@ -98,12 +100,20 @@ public sealed class LocalRuntimeWarmer
             stream.ModelReadyTimestamp = turnStartedTimestamp;
             var registration = await FindExternalOrNullAsync(resolvedModel, invocationId, cancellationToken);
             var declaredContextTokens = registration?.Model.ContextLength is > 0 ? registration.Model.ContextLength : null;
-            var managedLease = registration is { Connection.EngineManaged: true } && _managedEndpoint is { } endpoint
-                ? await AcquireManagedAsync(endpoint, registration, dispatcher, invocationId, stream, cancellationToken)
-                : null;
-            return new LocalRuntimePreparationResult(declaredContextTokens, ExternalProviderConstants.ProviderName, WarmFailure: null)
+            return new LocalRuntimePreparationResult(declaredContextTokens, ExternalProviderConstants.ProviderName, WarmFailure: null);
+        }
+
+        // A runtime that holds its server for the whole turn is leased, not warmed; its window is the one the runtime serves the model with.
+        if (_runtimes.TryFindForModel(resolvedModel, out var leasedRuntime, out var leasedKey) && leasedRuntime.Descriptor.RequiresTurnLease)
+        {
+            stream.ProviderTag = "local";
+            stream.ModelReadyTimestamp = turnStartedTimestamp;
+            var serving = leasedRuntime.Get<IRuntimeServing>();
+            var behaviour = await serving.GetBehaviourAsync(leasedKey, cancellationToken);
+            var turnLease = await AcquireManagedAsync(ct => serving.AcquireTurnLeaseAsync(leasedKey, ct), dispatcher, invocationId, stream, cancellationToken);
+            return new LocalRuntimePreparationResult(behaviour?.MaxContextTokens, leasedRuntime.RuntimeId, WarmFailure: null)
             {
-                ManagedLease = managedLease
+                ManagedLease = turnLease
             };
         }
 
@@ -126,7 +136,7 @@ public sealed class LocalRuntimeWarmer
 
         // Phase: preparing runtime → loading model. Both fire BEFORE the stream-idle watchdog is armed.
         await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.PreparingRuntime);
-        await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.LoadingModel, LoadingDetail(resolvedModel));
+        await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.LoadingModel, LoadingDetail(ArtifactKeyOf(resolvedModel)));
         if (GpuWorkHolderNotice.ForModelLoad(_gpuWorkGate, _idlePreemption, invocationId) is { } gpuWorkNotice)
         {
             // The load waits for the exclusive job; without this the loading state carries no reason.
@@ -157,7 +167,7 @@ public sealed class LocalRuntimeWarmer
             readinessActivity?.SetTag("outcome", "failed");
             _logger.LogWarning(exception, "Model warm failed for invocation {InvocationId}; the streaming send will surface the classified failure.", invocationId);
             return new LocalRuntimePreparationResult(EffectiveContextTokens: null,
-                provider.ProviderName,
+                RuntimeIds.LlamaCpp,
                 ExceptionDispatchInfo.Capture(exception));
         }
 
@@ -175,15 +185,14 @@ public sealed class LocalRuntimeWarmer
         // Read the effective per-slot window the model actually loaded, so the budgeters and the num_ctx side channel
         // size against llama.cpp's real -c. Best-effort: a null keeps the default, a cancellation propagates.
         var effectiveContextTokens = await ResolveEffectiveContextTokensAsync(provider, resolvedModel, invocationId, cancellationToken);
-        return new LocalRuntimePreparationResult(effectiveContextTokens, provider.ProviderName, WarmFailure: null);
+        return new LocalRuntimePreparationResult(effectiveContextTokens, RuntimeIds.LlamaCpp, WarmFailure: null);
     }
 
     /// <summary>
-    ///     Leases the engine-managed server for the turn, starting it when it must, BEFORE the stream-idle watchdog is armed: a
-    ///     cold start takes minutes. Every failure propagates.
+    ///     Leases the managed server for the turn, starting it when it must, BEFORE the stream-idle watchdog is armed: a
+    ///     cold start takes minutes. Every failure propagates; a runtime that answers no lease leaves the turn unleased.
     /// </summary>
-    private async Task<IManagedExternalLease> AcquireManagedAsync(IManagedExternalEndpoint endpoint,
-        ExternalProviderModelRegistration registration,
+    private async Task<IManagedExternalLease?> AcquireManagedAsync(Func<CancellationToken, ValueTask<IManagedExternalLease?>> acquire,
         IWorkerEventDispatcher dispatcher,
         Guid invocationId,
         InvocationRunner.StreamState stream,
@@ -191,7 +200,11 @@ public sealed class LocalRuntimeWarmer
     {
         await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.PreparingRuntime);
         await dispatcher.ReportInvocationPhaseAsync(invocationId, InvocationRuntimePhase.LoadingModel);
-        var lease = await endpoint.AcquireAsync(registration.Model.WireId, cancellationToken);
+        if (await acquire(cancellationToken) is not { } lease)
+        {
+            return null;
+        }
+
         try
         {
             stream.ModelReadyTimestamp = Stopwatch.GetTimestamp();
@@ -326,7 +339,10 @@ public sealed class LocalRuntimeWarmer
     /// </remarks>
     public bool IsRemoteModel(string resolvedModel)
     {
-        return ExternalModelId.HasExternalScheme(resolvedModel) || _activeCloudFactory.IsCloudProviderSelected(resolvedModel);
+        // A runtime model other than llama.cpp streams like a remote server does, so its round must end on a finish reason as an external one does.
+        return ExternalModelId.HasExternalScheme(resolvedModel)
+               || (_runtimes.TryFindForModel(resolvedModel, out var runtime, out _) && !string.Equals(runtime.RuntimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal))
+               || _activeCloudFactory.IsCloudProviderSelected(resolvedModel);
     }
 
     public async Task<ILocalModelProvider?> ResolveWarmableProviderAsync(string resolvedModel, Guid invocationId, CancellationToken cancellationToken)
@@ -338,9 +354,9 @@ public sealed class LocalRuntimeWarmer
             return null;
         }
 
-        // An external model is served by a process the node does not own, so there is nothing to warm. Checked here as
-        // well as at the caller so any other entry point into this method inherits the skip.
-        if (ExternalModelId.HasExternalScheme(resolvedModel))
+        // Only a llama.cpp routing id pays a cold load here: an external, leased-runtime or stale id has nothing to warm (a stale one is
+        // refused at send with the shared text). Checked here as well as at the caller so any other entry point inherits the skip.
+        if (ArtifactKeyOf(resolvedModel) is null)
         {
             return null;
         }
@@ -348,7 +364,7 @@ public sealed class LocalRuntimeWarmer
         try
         {
             var provider = await _providerResolver.ResolveProviderForModelAsync(resolvedModel, cancellationToken);
-            return provider is not null && string.Equals(provider.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
+            return provider is not null && string.Equals(provider.ProviderName, EngineRuntimeModelProvider.Name, StringComparison.OrdinalIgnoreCase)
                 ? provider
                 : null;
         }
@@ -371,14 +387,14 @@ public sealed class LocalRuntimeWarmer
     ///     No history means this process never loaded the model. A history whose model is still loaded, or was lost in a
     ///     way the supervisor did not cause, has no reason: the warm then returns at once or the cause is unknown.
     /// </remarks>
-    internal InvocationRuntimePhaseDetail? LoadingDetail(string resolvedModel)
+    internal InvocationRuntimePhaseDetail? LoadingDetail(string? artifactKey)
     {
-        if (_perfLog is null)
+        if (_perfLog is null || artifactKey is null)
         {
             return null;
         }
 
-        if (_perfLog.FindLoadHistory(resolvedModel, ModelRole.Chat) is not { } history)
+        if (_perfLog.FindLoadHistory(artifactKey, ModelRole.Chat) is not { } history)
         {
             return new InvocationRuntimePhaseDetail
             {
@@ -399,6 +415,12 @@ public sealed class LocalRuntimeWarmer
             LastLoadMs = history.LastReadyLoadMs
         };
     }
+
+    /// <summary>The GGUF registry key of a llama.cpp routing id, or <see langword="null" /> for any other id.</summary>
+    private string? ArtifactKeyOf(string resolvedModel) =>
+        _runtimes.TryFindForModel(resolvedModel, out var runtime, out var artifactKey) && string.Equals(runtime.RuntimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+            ? artifactKey
+            : null;
 
     /// <summary>Records the model-readiness duration + outcome on <see cref="NodeMetrics" /> and returns the elapsed milliseconds.</summary>
     private double RecordReadiness(DateTimeOffset startedUtc, string outcome)

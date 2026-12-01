@@ -11,14 +11,18 @@ public sealed class VllmServerLease : IManagedExternalLease
 {
     private Func<ValueTask>? _release;
 
-    internal VllmServerLease(long generation, Func<ValueTask> release)
+    internal VllmServerLease(long generation, string? launchKey, Func<ValueTask> release)
     {
         Generation = generation;
+        LaunchKey = launchKey;
         _release = release;
     }
 
     /// <summary>The server generation this lease holds; <see cref="VllmServerCoordinator.ConnectAsync" /> dials only this one.</summary>
     public long Generation { get; }
+
+    /// <summary>The verification key of the launch this generation runs, or <see langword="null" /> when it had none: what a load test of it records.</summary>
+    public string? LaunchKey { get; }
 
     public ValueTask DisposeAsync() =>
         Interlocked.Exchange(ref _release, null)?.Invoke() ?? ValueTask.CompletedTask;

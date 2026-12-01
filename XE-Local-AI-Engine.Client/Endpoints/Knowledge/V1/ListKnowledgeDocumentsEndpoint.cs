@@ -46,7 +46,7 @@ public sealed class ListKnowledgeDocumentsEndpoint : Endpoint<ListKnowledgeDocum
                 TotalCount = listing.TotalCount,
                 HasStaleDocuments = listing.HasStaleDocuments,
                 HasSearchableDocuments = listing.HasSearchableDocuments,
-                EmbeddingModel = listing.Embedding.Name,
+                EmbeddingModel = listing.Embedding.ArtifactKey,
                 EmbeddingModelAvailable = listing.Embedding.IsConfident
             },
             ct);

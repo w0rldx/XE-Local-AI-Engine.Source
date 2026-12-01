@@ -17,10 +17,12 @@ vi.mock("@/core/ui/components/CodeEditor/CodeEditor", () => ({ CodeEditor: () =>
 
 setupMswServer();
 
-function model(provider: string): LocalModelViewModel {
+function model(runtimeId: string | null): LocalModelViewModel {
 	return {
-		modelName: "org/Tiny-GGUF:Q4_K_M",
-		provider,
+		modelName: runtimeId === null ? "gpt-5.6-sol" : `rt:${runtimeId}/org/Tiny-GGUF:Q4_K_M`,
+		displayName: runtimeId === null ? "gpt-5.6-sol" : "org/Tiny-GGUF:Q4_K_M",
+		runtimeId,
+		artifactKey: "org/Tiny-GGUF:Q4_K_M",
 		origin: null,
 		sizeLabel: "",
 		modifiedDateLabel: "",
@@ -35,15 +37,18 @@ function model(provider: string): LocalModelViewModel {
 	};
 }
 
-function renderDialog(provider: string): void {
+function renderDialog(runtimeId: string | null): void {
 	renderWithProviders(
 		<ModelDetailsDialog
 			opened={true}
 			onClose={vi.fn()}
-			model={model(provider)}
-			installedModels={[model(provider)]}
+			model={model(runtimeId)}
+			installedModels={[model(runtimeId)]}
 			details={undefined}
 			detailsLoading={false}
+			detailsError={null}
+			showLaunchOptions={false}
+			offered={true}
 			isActionPending={false}
 			modelFitEnabled={false}
 			onSetKind={vi.fn()}
@@ -90,7 +95,7 @@ describe("ModelDetailsDialog inspect tab", () => {
 	});
 
 	it("offers no Inspect tab for a model with no file to read", async () => {
-		renderDialog("CodexOAuth");
+		renderDialog(null);
 
 		await screen.findAllByRole("tab");
 		expect(screen.queryByRole("tab", { name: "Inspect" })).toBeNull();

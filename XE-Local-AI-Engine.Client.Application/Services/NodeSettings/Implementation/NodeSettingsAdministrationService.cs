@@ -2,15 +2,15 @@ namespace XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
 
 using System.Globalization;
 using System.Text.Json;
-using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
-using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp.Options;
 
@@ -21,6 +21,9 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
 
     private const string BackgroundModelNotLocalMessage =
         "The model must be an installed node-local GGUF model, or blank to use the default model.";
+
+    /// <summary>The refusal for a keep-warm model of another runtime; the settings page marks a stored one with the same words.</summary>
+    internal const string KeepWarmLlamaCppOnlyMessage = "Keep-warm supports llama.cpp models only.";
 
     private const string EmbeddingModelNotInstalledMessage =
         "The knowledge-base embedding model must name an installed embedding model; null clears the pin only while no document is indexed.";
@@ -36,6 +39,19 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
     // sides use the same instance; it is deliberately NOT the store's (private) one.
     private static readonly JsonSerializerOptions ComparisonSerializerOptions = JsonSerializerOptions.Web;
 
+    // The settings that hold a routing id. ToolCapableModels may hold cloud names and its stale entries are inert; the
+    // draft and reranker settings hold artifact keys, so none of those is stale-checked.
+    private static readonly RoutingModelField[] RoutingModelFields =
+    [
+        new(NodeSettingsField.DefaultModelName, static settings => settings.DefaultModelName),
+        new(NodeSettingsField.KeepModelWarmModelName, static settings => settings.KeepModelWarmModelName),
+        new(NodeSettingsField.AutoEffortFastModelName, static settings => settings.AutoEffortFastModelName),
+        new(NodeSettingsField.PlaybookAnalysisModelName, static settings => settings.PlaybookAnalysisModelName),
+        new(NodeSettingsField.PlaybookEvalModelName, static settings => settings.PlaybookEvalModelName),
+        new(NodeSettingsField.MemoryExtractionModelName, static settings => settings.MemoryExtractionModelName),
+        new(NodeSettingsField.KnowledgeEmbeddingModelName, static settings => settings.KnowledgeEmbeddingModelName)
+    ];
+
     // Commit and apply are one step, so the running process limits always come from the LAST committed record.
     private readonly SemaphoreSlim _commitGate = new(initialCount: 1, maxCount: 1);
     private readonly DefaultModelSelectionPolicy _defaultModelSelectionPolicy;
@@ -44,7 +60,6 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
     private readonly IModelTrustResolver _modelTrustResolver;
     private readonly ILogger<NodeSettingsAdministrationService> _logger;
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly KnowledgeBaseOptions _knowledgeOptions;
     private readonly IKnowledgeModelPrewarmer _knowledgeModelPrewarmer;
     private readonly INodeRuntimeSettings _runtimeSettings;
     private readonly INodeSettingsStore _store;
@@ -57,7 +72,6 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
         IGgufModelStore ggufModelStore,
         IModelTrustResolver modelTrustResolver,
         ILocalModelProviderResolver localModelProviderResolver,
-        IOptions<KnowledgeBaseOptions> knowledgeOptions,
         IKnowledgeModelPrewarmer knowledgeModelPrewarmer,
         IServiceScopeFactory scopeFactory,
         LlamaServerSupervisorOptions llamaSupervisorOptions,
@@ -70,8 +84,6 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
         _imageRuntimeOptions = imageRuntimeOptions;
         ArgumentNullException.ThrowIfNull(scopeFactory);
         _scopeFactory = scopeFactory;
-        ArgumentNullException.ThrowIfNull(knowledgeOptions);
-        _knowledgeOptions = knowledgeOptions.Value;
         ArgumentNullException.ThrowIfNull(knowledgeModelPrewarmer);
         _knowledgeModelPrewarmer = knowledgeModelPrewarmer;
         ArgumentNullException.ThrowIfNull(defaultModelSelectionPolicy);
@@ -187,6 +199,54 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
         return result;
     }
 
+    public async Task<IReadOnlyList<StaleModelSetting>> FindStaleModelSettingsAsync(StoredNodeSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var staleFields = RoutingModelFields.Where(field => StaleModelReference.IsStale(field.Read(settings), _modelTrustResolver)).ToArray();
+        if (staleFields.Length == 0)
+        {
+            return [];
+        }
+
+        // One listing for every flagged field: each read of the settings would otherwise list every runtime once per stale field.
+        var models = await _localModelProviderResolver.DefaultProvider.ListModelsAsync(cancellationToken);
+        return
+        [
+            .. staleFields.Select(field => new StaleModelSetting
+            {
+                Field = JsonNamingPolicy.CamelCase.ConvertName(field.Field.ToString()),
+                Value = field.Read(settings)!,
+                Suggestion = StaleModelReference.FindSuggestion(field.Read(settings), models)
+            })
+        ];
+    }
+
+    // Shown next to the refusal, never applied.
+    private Task<string?> FindSuggestionAsync(string value, CancellationToken cancellationToken) =>
+        StaleModelReference.FindSuggestionAsync(value, _localModelProviderResolver.DefaultProvider, cancellationToken);
+
+    /// <summary>The first CHANGED routing-id field holding a stale value, refused in the shared words; an unchanged stale value never blocks a save.</summary>
+    private async Task<NodeSettingsValidationError?> FindChangedStaleModelSettingAsync(StoredNodeSettings settings,
+        StoredNodeSettings previous,
+        CancellationToken cancellationToken)
+    {
+        foreach (var field in RoutingModelFields)
+        {
+            var value = field.Read(settings);
+            if (!string.Equals(value, field.Read(previous), StringComparison.Ordinal) && StaleModelReference.IsStale(value, _modelTrustResolver))
+            {
+                return new NodeSettingsValidationError
+                {
+                    Field = field.Field,
+                    Message = StaleModelReference.Describe($"node setting {field.Field}", value!, await FindSuggestionAsync(value!, cancellationToken))
+                };
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     ///     Validates the record <paramref name="apply" /> produces from the loaded snapshot, then persists the SAME
     ///     projection re-applied to the record the store holds at write time, re-validating when that record turns out
@@ -207,6 +267,28 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
         for (var attempt = 1; attempt <= MaxSaveAttempts; attempt++)
         {
             var settings = apply(validatedAgainst);
+
+            // The stale check runs before every locality gate below, so a stale id gets the shared text, never "not node-local".
+            if (await FindChangedStaleModelSettingAsync(settings, validatedAgainst, cancellationToken) is { } staleField)
+            {
+                return NodeSettingsAdministrationResult.Rejected(settings, [staleField]);
+            }
+
+            // Only on a CHANGE: a stored keep-warm of another runtime is a no-op the page marks, never a block on an unrelated save.
+            if (!string.Equals(settings.KeepModelWarmModelName, validatedAgainst.KeepModelWarmModelName, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(settings.KeepModelWarmModelName)
+                && !(RuntimeModelId.TryParse(settings.KeepModelWarmModelName, out var keepWarmRuntimeId, out _)
+                     && string.Equals(keepWarmRuntimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)))
+            {
+                return NodeSettingsAdministrationResult.Rejected(settings,
+                [
+                    new NodeSettingsValidationError
+                    {
+                        Field = NodeSettingsField.KeepModelWarmModelName,
+                        Message = KeepWarmLlamaCppOnlyMessage
+                    }
+                ]);
+            }
 
             // Enforcement point 1 of the node-locality gate, on BOTH save paths: a cloud id or an `ext:` id here would carry
             // turn data somewhere no egress gate authorized. Only on a CHANGE — point 2 (the dispatcher) re-checks per turn. Wiki 08.
@@ -417,19 +499,17 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
 
     private readonly record struct FieldChange(NodeSettingsField Field, string? Value, string? Previous);
 
+    private readonly record struct RoutingModelField(NodeSettingsField Field, Func<StoredNodeSettings, string?> Read);
+
     private async Task<bool> IsNodeLocalModelAsync(string modelName, CancellationToken cancellationToken)
     {
-        if (ExternalModelId.HasExternalScheme(modelName)
-            || await _modelTrustResolver.ResolveAsync(modelName, cancellationToken) != ModelTrustLocality.Local)
-        {
-            return false;
-        }
-
-        // Membership is the load-bearing check: both resolvers call an unknown id local, so only an installed model passes.
-        return await _ggufModelStore.ExistsAsync(modelName, cancellationToken);
+        // The background steps' own predicate, plus membership: only an installed model of a pooled runtime passes.
+        return await BackgroundModelLocalityGuard.IsNodeLocalAsync(modelName, _modelTrustResolver, cancellationToken)
+               && RuntimeModelId.TryParse(modelName, out _, out var artifactKey)
+               && await _ggufModelStore.ExistsAsync(artifactKey, cancellationToken);
     }
 
-    // The same match the embedding resolver makes (exact, case-insensitive, on the knowledge embedding provider), plus the
+    // The same match the embedding resolver makes (exact, case-insensitive, on the engine's embedding-serving models), plus the
     // embedding-name check so a chat or reranker model cannot be pinned. An unreachable provider cannot confirm it: refused.
     private async Task<bool> IsInstalledEmbeddingModelAsync(string modelName, CancellationToken cancellationToken)
     {
@@ -440,9 +520,9 @@ internal sealed class NodeSettingsAdministrationService : INodeSettingsAdministr
 
         try
         {
-            var provider = _localModelProviderResolver.ResolveProvider(_knowledgeOptions.EmbeddingProviderName);
+            var provider = _localModelProviderResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             var installed = await provider.ListModelsAsync(cancellationToken);
-            return installed.Any(descriptor => string.Equals(descriptor.ModelName, modelName, StringComparison.OrdinalIgnoreCase));
+            return installed.Any(descriptor => descriptor.ServesEmbeddings && string.Equals(descriptor.ModelName, modelName, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidOperationException)
         {

@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.ModelFit;
 
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
@@ -75,7 +74,7 @@ public sealed class KnowledgeCompanionReserveTests
         var harness = new Harness
         {
             RerankerModelName = string.Empty,
-            EmbeddingProviderName = "external"
+            EmbedderRuntimeId = "vllm"
         };
 
         var reserve = await harness.ResolveAsync();
@@ -172,7 +171,7 @@ public sealed class KnowledgeCompanionReserveTests
     {
         public HardwareProfile Profile { get; init; } = MeasuredProfile;
         public string RerankerModelName { get; init; } = Reranker;
-        public string EmbeddingProviderName { get; init; } = LlamaServerProviderConstants.ProviderName;
+        public string EmbedderRuntimeId { get; init; } = "llamacpp";
         public bool EmbedderConfident { get; init; } = true;
         public ModelFootprint RerankerFootprint { get; init; } = ModelFootprint.Known(new ResourceFootprint(1300 * Mib, RamBytes: 0));
         public IReadOnlyList<LlamaServerRunningProcess> Resident { get; init; } = [];
@@ -195,7 +194,8 @@ public sealed class KnowledgeCompanionReserveTests
             embeddingResolver.ResolveAsync(provider, Arg.Any<CancellationToken>())
                              .Returns(Task.FromResult(new EmbeddingModelResolution
                              {
-                                 Name = Embedder,
+                                 RoutingModelId = $"rt:{EmbedderRuntimeId}/{Embedder}",
+                                 ArtifactKey = Embedder,
                                  IsConfident = EmbedderConfident
                              }));
 
@@ -203,10 +203,6 @@ public sealed class KnowledgeCompanionReserveTests
                 supervisor,
                 providerResolver,
                 embeddingResolver,
-                Options.Create(new KnowledgeBaseOptions
-                {
-                    EmbeddingProviderName = EmbeddingProviderName
-                }),
                 new StubNodeRuntimeSettings().WithRerankerModelName(RerankerModelName).Build(),
                 NullLogger<KnowledgeCompanionReserve>.Instance);
         }

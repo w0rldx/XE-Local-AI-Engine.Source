@@ -20,6 +20,7 @@ using XE_Local_AI_Engine.Client.Services.Integrations.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.WorkSessions.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 
@@ -586,10 +587,19 @@ internal sealed partial class IntegrationExecutionCoordinator : BackgroundServic
         // 3. The effective model, and the locality gate. A cloud model is rejected UP FRONT, before the lease and before the capacity decision, unless
         //    the operator lets cloud models run unattended. The capacity decision itself is step 7b2, after the lease.
         var nodeSettings = await services.GetRequiredService<INodeSettingsStore>().LoadAsync(runToken);
-        var localDefaultModel = await services.GetRequiredService<ILocalDefaultChatModelResolver>()
-                                              .ResolveAsync(nodeSettings.DefaultModelName, runToken);
         var pinnedModel = string.IsNullOrWhiteSpace(definition.ModelProfile) ? null : definition.ModelProfile;
-        var effectiveModel = pinnedModel ?? localDefaultModel;
+        string? effectiveModel;
+        try
+        {
+            effectiveModel = pinnedModel ?? await services.GetRequiredService<ILocalDefaultChatModelResolver>()
+                                                          .ResolveAsync(nodeSettings.DefaultModelName, runToken);
+        }
+        catch (StaleModelReferenceException exception)
+        {
+            await TerminalizeBeforeRunAsync(context, IntegrationFailureCategories.TriggerUnavailable, exception.Message);
+            return null;
+        }
+
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             await TerminalizeBeforeRunAsync(context, IntegrationFailureCategories.TriggerUnavailable, "No local chat model is available to run the trigger's agent.");

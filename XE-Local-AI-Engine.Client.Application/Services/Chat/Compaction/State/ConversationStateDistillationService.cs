@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Client.Services.Chat.Compaction.State;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 
 /// <summary>Brings a conversation's distilled state up to date with its completed messages on a node-local model.</summary>
@@ -156,7 +157,22 @@ internal sealed class ConversationStateDistillationService : IConversationStateD
 
         // Node-local only, resolved exactly as compaction resolves its fold model.
         var preferred = string.IsNullOrWhiteSpace(requestedModel) ? nodeSettings.DefaultModelName : requestedModel;
-        var model = await _localDefaultChatModelResolver.ResolveAsync(preferred, operationToken);
+        string? model;
+        try
+        {
+            model = await _localDefaultChatModelResolver.ResolveAsync(preferred, operationToken);
+        }
+        catch (StaleModelReferenceException exception)
+        {
+            // A stale id never falls back to another model: log once and skip, as with no model at all. The resolver names the node
+            // default; the id may be this conversation's own.
+            var surface = string.IsNullOrWhiteSpace(requestedModel) ? exception.Surface : "this conversation";
+            _logger.LogInformation("Distillation skipped for conversation {ConversationId}: {StaleReason}",
+                conversationId,
+                StaleModelReference.Describe(surface, exception.Value, exception.Suggestion));
+            model = null;
+        }
+
         if (string.IsNullOrWhiteSpace(model))
         {
             _logger.LogInformation("Distillation skipped for conversation {ConversationId}: no installed local chat model.", conversationId);

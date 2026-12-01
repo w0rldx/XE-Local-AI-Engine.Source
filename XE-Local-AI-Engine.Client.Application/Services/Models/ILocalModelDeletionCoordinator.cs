@@ -11,6 +11,12 @@ public sealed record CommittedModelDeletion
     public required IReadOnlyList<string> RemovedModelNames { get; init; }
 
     public required GgufDeletionStageReceipt StageReceipt { get; init; }
+
+    /// <summary>
+    ///     True when the removed names' per-model state was dropped under the delete's own mutation lease; otherwise the purge
+    ///     keeps the journal for startup reconciliation to finish that cleanup.
+    /// </summary>
+    public bool PerModelStateForgotten { get; init; }
 }
 
 public interface ILocalModelDeletionCoordinator

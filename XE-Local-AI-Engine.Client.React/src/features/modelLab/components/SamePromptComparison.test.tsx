@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DirectInferenceEvent, DirectInferenceRequest } from "@/core/directInference/DirectInferenceModels";
 import { SamePromptComparison } from "@/features/modelLab/components/SamePromptComparison";
+import { holdAnimationFrames } from "@/test/HoldAnimationFrames";
 import { localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
-import { holdAnimationFrames } from "@/test/HoldAnimationFrames";
 import { renderWithProviders } from "@/test/RenderWithProviders";
 import { setupMswServer } from "@/test/UseMswServer";
 
@@ -87,7 +87,9 @@ function stubModels(): void {
 					isReasoningCapable: false,
 					isToolCapable: true,
 					isOverridden: false,
-					provider,
+					...(provider === "llamacpp"
+						? { modelName: `rt:llamacpp/${modelName}`, provider: "engine", runtimeId: "llamacpp", artifactKey: modelName }
+						: { provider }),
 				})),
 			}),
 		),
@@ -159,8 +161,16 @@ describe("SamePromptComparison", () => {
 	it("runs both in order with one seed and the same settings, and shows each side's output and counts", async () => {
 		stubModels();
 		hub.state.events = {
-			"model-a": [{ type: "delta", textDelta: "from a" }, { type: "usage", usage: { outputTokens: 2 } }, { type: "done" }],
-			"model-b": [{ type: "delta", textDelta: "from b" }, { type: "usage", usage: { outputTokens: 7 } }, { type: "done" }],
+			"rt:llamacpp/model-a": [
+				{ type: "delta", textDelta: "from a" },
+				{ type: "usage", usage: { outputTokens: 2 } },
+				{ type: "done" },
+			],
+			"rt:llamacpp/model-b": [
+				{ type: "delta", textDelta: "from b" },
+				{ type: "usage", usage: { outputTokens: 7 } },
+				{ type: "done" },
+			],
 		} satisfies Record<string, DirectInferenceEvent[]>;
 		renderWithProviders(<SamePromptComparison />);
 
@@ -168,7 +178,7 @@ describe("SamePromptComparison", () => {
 
 		await waitFor(() => expect(column(1).getByTestId("direct-inference-output").textContent).toBe("from b"));
 		const [first, second] = hub.state.requests;
-		expect([first?.modelId, second?.modelId]).toEqual(["model-a", "model-b"]);
+		expect([first?.modelId, second?.modelId]).toEqual(["rt:llamacpp/model-a", "rt:llamacpp/model-b"]);
 		expect(first?.prompt).toBe(second?.prompt);
 		expect(first?.samplingOptions?.seed).toMatch(/^\d+$/);
 		expect(second?.samplingOptions).toEqual(first?.samplingOptions);
@@ -181,8 +191,8 @@ describe("SamePromptComparison", () => {
 
 	it("still runs the second model when the first fails, and shows the failure on its side", async () => {
 		stubModels();
-		hub.state.refuses.add("model-a");
-		hub.state.events = { "model-b": [{ type: "delta", textDelta: "from b" }, { type: "done" }] };
+		hub.state.refuses.add("rt:llamacpp/model-a");
+		hub.state.events = { "rt:llamacpp/model-b": [{ type: "delta", textDelta: "from b" }, { type: "done" }] };
 		renderWithProviders(<SamePromptComparison />);
 
 		await fillAndRun();
@@ -193,8 +203,8 @@ describe("SamePromptComparison", () => {
 
 	it("Stop during the first run cancels it, keeps its partial output and never starts the second", async () => {
 		stubModels();
-		hub.state.hangs.add("model-a");
-		hub.state.events = { "model-a": [{ type: "delta", textDelta: "partial" }] };
+		hub.state.hangs.add("rt:llamacpp/model-a");
+		hub.state.events = { "rt:llamacpp/model-a": [{ type: "delta", textDelta: "partial" }] };
 		renderWithProviders(<SamePromptComparison />);
 
 		await fillAndRun();
@@ -205,7 +215,7 @@ describe("SamePromptComparison", () => {
 
 		await waitFor(() => expect(hub.dispose).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(hub.handle.release).toHaveBeenCalledTimes(1));
-		expect(hub.state.requests.map((request) => request.modelId)).toEqual(["model-a"]);
+		expect(hub.state.requests.map((request) => request.modelId)).toEqual(["rt:llamacpp/model-a"]);
 		expect(column(0).getByTestId("direct-inference-output").textContent).toBe("partial");
 		expect(column(1).getByText("Not run: stopped before this model started.")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
@@ -213,10 +223,10 @@ describe("SamePromptComparison", () => {
 
 	it("Stop during the second run cancels that one and keeps the first result", async () => {
 		stubModels();
-		hub.state.hangs.add("model-b");
+		hub.state.hangs.add("rt:llamacpp/model-b");
 		hub.state.events = {
-			"model-a": [{ type: "delta", textDelta: "from a" }, { type: "done" }],
-			"model-b": [{ type: "delta", textDelta: "partial b" }],
+			"rt:llamacpp/model-a": [{ type: "delta", textDelta: "from a" }, { type: "done" }],
+			"rt:llamacpp/model-b": [{ type: "delta", textDelta: "partial b" }],
 		};
 		renderWithProviders(<SamePromptComparison />);
 
@@ -233,8 +243,8 @@ describe("SamePromptComparison", () => {
 	it("shows each side's last streamed events when the runs complete, without waiting for a frame", async () => {
 		stubModels();
 		hub.state.events = {
-			"model-a": [{ type: "delta", textDelta: "from " }, { type: "delta", textDelta: "a" }, { type: "done" }],
-			"model-b": [{ type: "delta", textDelta: "from " }, { type: "delta", textDelta: "b" }, { type: "done" }],
+			"rt:llamacpp/model-a": [{ type: "delta", textDelta: "from " }, { type: "delta", textDelta: "a" }, { type: "done" }],
+			"rt:llamacpp/model-b": [{ type: "delta", textDelta: "from " }, { type: "delta", textDelta: "b" }, { type: "done" }],
 		} satisfies Record<string, DirectInferenceEvent[]>;
 		renderWithProviders(<SamePromptComparison />);
 		holdAnimationFrames();
@@ -248,9 +258,9 @@ describe("SamePromptComparison", () => {
 
 	it("shows the events no frame committed yet when Stop ends the run", async () => {
 		stubModels();
-		hub.state.hangs.add("model-a");
+		hub.state.hangs.add("rt:llamacpp/model-a");
 		hub.state.events = {
-			"model-a": [
+			"rt:llamacpp/model-a": [
 				{ type: "delta", textDelta: "par" },
 				{ type: "delta", textDelta: "tial" },
 			],
@@ -271,17 +281,17 @@ describe("SamePromptComparison", () => {
 
 	it("a new run shows nothing a stopped run left in an unpainted frame", async () => {
 		stubModels();
-		hub.state.hangs.add("model-b");
+		hub.state.hangs.add("rt:llamacpp/model-b");
 		hub.state.events = {
-			"model-a": [{ type: "delta", textDelta: "from a" }, { type: "done" }],
-			"model-b": [{ type: "delta", textDelta: "partial b" }],
+			"rt:llamacpp/model-a": [{ type: "delta", textDelta: "from a" }, { type: "done" }],
+			"rt:llamacpp/model-b": [{ type: "delta", textDelta: "partial b" }],
 		};
 		renderWithProviders(<SamePromptComparison />);
 		holdAnimationFrames();
 
 		await fillAndRun();
 		await waitFor(() => expect(hub.connection.stream).toHaveBeenCalledTimes(2));
-		hub.state.hangs.add("model-a");
+		hub.state.hangs.add("rt:llamacpp/model-a");
 		hub.state.events = {};
 
 		fireEvent.click(screen.getByRole("button", { name: "Stop" }));
@@ -310,7 +320,7 @@ describe("SamePromptComparison", () => {
 
 	it("leaving mid-run cancels it and never starts the next", async () => {
 		stubModels();
-		hub.state.hangs.add("model-a");
+		hub.state.hangs.add("rt:llamacpp/model-a");
 		const { unmount } = renderWithProviders(<SamePromptComparison />);
 
 		await fillAndRun();
@@ -320,7 +330,7 @@ describe("SamePromptComparison", () => {
 
 		await waitFor(() => expect(hub.dispose).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(hub.handle.release).toHaveBeenCalledTimes(1));
-		expect(hub.state.requests.map((request) => request.modelId)).toEqual(["model-a"]);
+		expect(hub.state.requests.map((request) => request.modelId)).toEqual(["rt:llamacpp/model-a"]);
 	});
 
 	it("says when the models could not be loaded", async () => {
@@ -339,7 +349,7 @@ describe("SamePromptComparison", () => {
 
 	it("uses a typed seed for both runs", async () => {
 		stubModels();
-		hub.state.events = { "model-a": [{ type: "done" }], "model-b": [{ type: "done" }] };
+		hub.state.events = { "rt:llamacpp/model-a": [{ type: "done" }], "rt:llamacpp/model-b": [{ type: "done" }] };
 		renderWithProviders(<SamePromptComparison />);
 
 		fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "1234" } });

@@ -71,10 +71,6 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     private readonly LlamaServerSupervisorOptions _options;
     private readonly IInferenceProfileResolver _profileResolver;
 
-    // Per-model operator override: extra llama-server flags appended after the built spec on the normal serving path, and empty for every model
-    // with no override. The composition root injects the store-backed resolver over the provider's empty default.
-    private readonly ILlamaServerExtraLaunchArgumentsResolver _extraArgumentsResolver;
-
     // One running process per (model, role) key.
     private readonly ConcurrentDictionary<ProcessKey, RunningProcess> _processes = new();
     private readonly Task _reaperLoop;
@@ -128,7 +124,6 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         IProcessContextAllocationResolver? allocationResolver = null,
         ILlamaLayerPlacementReport? layerPlacementReport = null,
         IProcessLaunchAdmissionRegistry? launchAdmissions = null,
-        ILlamaServerExtraLaunchArgumentsResolver? extraArgumentsResolver = null,
         ILlamaServerLoadTelemetry? loadTelemetry = null,
         TaskScheduler? detachedSpawnScheduler = null,
         ProcessSpawnReceiptStore? spawnReceipts = null,
@@ -154,7 +149,6 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         _options.Validate();
         ArgumentNullException.ThrowIfNull(profileResolver);
         _profileResolver = profileResolver;
-        _extraArgumentsResolver = extraArgumentsResolver ?? new EmptyLlamaServerExtraLaunchArgumentsResolver();
         ArgumentNullException.ThrowIfNull(launchPolicy);
         _launchPolicy = launchPolicy;
         _allocationResolver = allocationResolver ?? new DefaultProcessContextAllocationResolver(new LlamaServerLaunchPolicyOptions());
@@ -493,7 +487,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         {
             if (!_launchAdmissions.TryBeginLaunch(key.ModelName, key.Role, out var admission, out launchTicket))
             {
-                throw NonRetryable("The requested local model launch conflicts with another in-flight admission.");
+                throw AdmissionRefused("The requested local model launch conflicts with another in-flight admission.");
             }
 
             var started = CreateDetachedSpawn(admission, launchTicket, capacityReservation, intent, qualifiedAtGeneration);
@@ -841,7 +835,8 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         Func<CancellationToken, Task<LlamaServerProfilingVramSnapshot>>? captureVramBeforeSpawn = null) =>
         RunExclusiveProfilingCoreAsync(modelName,
             role,
-            launchArgs,
+            (_, _) => Task.FromResult(launchArgs),
+            launchArgs.ExploreMode,
             enableMetrics,
             body,
             captureVramBeforeSpawn,
@@ -864,7 +859,8 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
 
         return RunExclusiveProfilingCoreAsync(modelName,
             role,
-            launchArgs,
+            (_, _) => Task.FromResult(launchArgs),
+            launchArgs.ExploreMode,
             enableMetrics: false,
             body,
             captureVramBeforeSpawn: null,
@@ -874,7 +870,8 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
 
     private async Task<T> RunExclusiveProfilingCoreAsync<T>(string modelName,
         ModelRole role,
-        ResolvedLaunchArguments launchArgs,
+        Func<GpuVariant, CancellationToken, Task<ResolvedLaunchArguments>> resolveArgs,
+        bool applyLaunchPolicy,
         bool enableMetrics,
         Func<LlamaServerProfilingContext, CancellationToken, Task<T>> body,
         Func<CancellationToken, Task<LlamaServerProfilingVramSnapshot>>? captureVramBeforeSpawn,
@@ -882,7 +879,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
-        ArgumentNullException.ThrowIfNull(launchArgs);
+        ArgumentNullException.ThrowIfNull(resolveArgs);
         ArgumentNullException.ThrowIfNull(body);
         _runtimeMutationGate.BeginOperation();
         try
@@ -946,17 +943,17 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
                         if (!_launchAdmissions.TryBeginLaunch(modelName, role, out var profilingAdmission, out profilingTicket)
                             || profilingAdmission is not null)
                         {
-                            throw NonRetryable("The profiling launch conflicts with another in-flight admission.");
+                            throw AdmissionRefused("The profiling launch conflicts with another in-flight admission.");
                         }
 
                         using var ownedProfilingTicket = profilingTicket;
                         profilingTicket = null;
                         var running = await SpawnCoreAsync(key,
-                                (_, _) => Task.FromResult(launchArgs),
+                                resolveArgs,
                                 startupOutput.Enqueue,
                                 fitParamsOutput.Enqueue,
                                 ensureMetrics: enableMetrics,
-                                applyLaunchPolicy: launchArgs.ExploreMode,
+                                applyLaunchPolicy,
                                 admission: null,
                                 ct,
                                 benchmarkPolicy,
@@ -1038,6 +1035,14 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         return ex;
     }
 
+    /// <summary>A non-retryable launch refusal typed so a caller can tell another in-flight admission from a real failure.</summary>
+    private static LlamaLaunchAdmissionRefusedException AdmissionRefused(string sanitizedMessage)
+    {
+        var ex = new LlamaLaunchAdmissionRefusedException(sanitizedMessage);
+        ex.Data[NonRetryableMarker] = true;
+        return ex;
+    }
+
     private static LlamaRuntimeException CapabilityIncompatible(string sanitizedMessage, bool canTrySafeFallback)
     {
         var exception = NonRetryable(sanitizedMessage);
@@ -1077,6 +1082,10 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     }
 
     /// <summary>Identifies a process by the model it serves and the role (chat vs embedding).</summary>
+    /// <remarks>
+    ///     Case-folded, like every other model lookup in the node: the GGUF registry never holds two model names equal
+    ///     ignoring case, so a folded key names one model.
+    /// </remarks>
     internal readonly record struct ProcessKey(string ModelName, ModelRole Role)
     {
         public bool Equals(ProcessKey other)

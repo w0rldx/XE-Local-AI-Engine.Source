@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 
 import { formatTime } from "@/core/formatting/TimeFormatting";
 import type { ChatMessagePart } from "@/core/models/ChatMessageParts";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import type { ChatFeedbackRating, ChatMessageModel, ChatMessageRevisionNav } from "@/features/chat/models/ChatModels";
 
 // The data-row name the node seeds its default persona with (AgentDefaults.DefaultAgentName); never localized server-side.
@@ -147,7 +148,7 @@ export function deriveChatMessageDisplay({
 	// legacy turns with no persisted model and for user turns → omitted.
 	const modelLabel =
 		assistantMessage && message.model != null && message.model.trim().length > 0
-			? t("pages.chat.messageModelLabel", "Model: {{model}}", { model: message.model })
+			? t("pages.chat.messageModelLabel", "Model: {{model}}", { model: withoutRuntimeScheme(message.model) })
 			: undefined;
 	// Reasoning effort used at generation time (ground truth from persisted metadata_json). Shown on every
 	// assistant turn where it is present, including "none" → "off". Absent for legacy/user turns → omitted.

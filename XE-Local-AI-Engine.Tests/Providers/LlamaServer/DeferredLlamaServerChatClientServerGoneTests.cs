@@ -282,7 +282,6 @@ public sealed class DeferredLlamaServerChatClientServerGoneTests
         supervisor.EnsureEndpointSequence.Enqueue(ProfilingEndpoint);
         supervisor.EnsureEndpointSequence.Enqueue(OwnEndpoint);
         supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.ProfilingOwned);
-        supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.NotRunning);
         return supervisor;
     }
 

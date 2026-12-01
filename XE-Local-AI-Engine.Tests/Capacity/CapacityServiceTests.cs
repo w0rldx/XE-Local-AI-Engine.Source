@@ -5,6 +5,7 @@ using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -26,7 +27,7 @@ public sealed class CapacityServiceTests
 {
     private const long Gb = 1024L * 1024 * 1024;
     private const string Model = "bartowski/Model-GGUF:Q4_K_M";
-    private const string Llamacpp = LlamaServerProviderConstants.ProviderName;
+    private const string Llamacpp = EngineRuntimeModelProvider.Name;
     private const string Reranker = "gpustack/bge-reranker-v2-m3-GGUF:Q4_K_M";
     private const string Embedder = "nomic-ai/nomic-embed-text-v1.5-GGUF:F16";
 
@@ -739,6 +740,36 @@ public sealed class CapacityServiceTests
         harness.FootprintProvider.Received(1)
                .TryCommitAdmissionFootprint(adjusted, out Arg.Any<ModelFootprint>());
         decision.Reservation?.Dispose();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Capacity_WhenACloudDeploymentSharesALocalKey_TheLlamaRoutingIdStillMeetsTheMemoryCheck(bool supervisorRequest)
+    {
+        // The cloud factory accepts every name, standing in for an Azure deployment named like the GGUF key; the local model does not fit.
+        var harness = new Harness
+        {
+            CloudSelected = true,
+            Profile = GpuProfile(8 * Gb),
+            Footprint = AdmissionFootprint(20 * Gb, 65536)
+        };
+        var service = harness.Build();
+
+        var decision = supervisorRequest
+            ? await service.DecideAsync(new CapacityRequest
+            {
+                ModelName = "rt:llamacpp/" + Model,
+                Role = ModelRole.Chat,
+                AllowAdmissionDownTier = false,
+                SupervisorEnforcesProcessCap = true
+            }, CancellationToken.None)
+            : await service.DecideAsync("rt:llamacpp/" + Model, ModelRole.Chat, CancellationToken.None);
+
+        AssertEx.Equal(CapacityVerdict.RejectInsufficient, decision.Verdict, decision.Reason);
+        AssertEx.True(decision.IsMemoryShortfall);
+        await harness.FootprintProvider.Received(1)
+                     .ResolveFootprintAsync(Model, ModelRole.Chat, Arg.Any<HardwareProfile>(), Arg.Any<int?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -1761,7 +1792,7 @@ public sealed class CapacityServiceTests
 
             HardwareProfiler.GetProfileAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Profile));
             return new CapacityService(cloud,
-                resolver,
+                FakeInferenceRuntime.Registry(),
                 RuntimeAudit,
                 Supervisor,
                 FootprintProvider,

@@ -7,6 +7,7 @@ using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ModelFit;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 
 public sealed class RemoveLlamaCppSourceBuildEndpoint : EndpointWithoutRequest<LlamaCppRuntimeStatusResponse>
 {
@@ -60,7 +61,7 @@ public sealed class RemoveLlamaCppSourceBuildEndpoint : EndpointWithoutRequest<L
             return;
         }
 
-        _localChatClientCacheInvalidator.ClearClientCache();
+        _localChatClientCacheInvalidator.ClearClientCache(EngineRuntimeModelProvider.LlamaCppIdPrefix);
         var recommendedTag = await _nodeRuntimeSettings.GetRecommendedLlamaCppTagAsync(ct);
         var installed = await _runtime.ReadInstalledRuntimeAsync(ct);
         await Send.OkAsync(_runtime.CurrentUpdateSnapshot.ToRuntimeStatusResponse(installed,

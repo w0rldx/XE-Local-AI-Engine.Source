@@ -39,7 +39,7 @@ public sealed class ExternalProviderAdministrationServiceTests
 
         // An API-key or base-URL edit changes neither the provider map nor the allow-list, so reconciliation reports
         // no drift — and the router is still holding a client built against the previous key.
-        fixture.ChatClientCache.Received(1).ClearClientCache();
+        fixture.ChatClientCache.Received(1).ClearClientCache("ext:");
     }
 
     [Test]
@@ -50,7 +50,7 @@ public sealed class ExternalProviderAdministrationServiceTests
 
         _ = await fixture.Service.SaveConnectionAsync(ExternalProviderStoreTests.Request());
 
-        fixture.ChatClientCache.DidNotReceive().ClearClientCache();
+        fixture.ChatClientCache.DidNotReceive().ClearClientCache(Arg.Any<string>());
     }
 
     [Test]
@@ -66,7 +66,7 @@ public sealed class ExternalProviderAdministrationServiceTests
         AssertEx.True(result is ExternalProviderWriteResult.Superseded);
         fixture.RegistryCache.DidNotReceive().Invalidate();
         _ = fixture.Reconciler.DidNotReceive().ReconcileAsync(Arg.Any<CancellationToken>());
-        fixture.ChatClientCache.DidNotReceive().ClearClientCache();
+        fixture.ChatClientCache.DidNotReceive().ClearClientCache(Arg.Any<string>());
     }
 
     [Test]
@@ -77,7 +77,7 @@ public sealed class ExternalProviderAdministrationServiceTests
         _ = await fixture.Service.DeleteConnectionAsync("unsloth-box", expectedRevision: null);
 
         _ = fixture.Reconciler.Received(1).ReconcileAsync(Arg.Any<CancellationToken>());
-        fixture.ChatClientCache.Received(1).ClearClientCache();
+        fixture.ChatClientCache.Received(1).ClearClientCache("ext:");
     }
 
     [Test]
@@ -90,23 +90,6 @@ public sealed class ExternalProviderAdministrationServiceTests
             await fixture.Service.SaveConnectionAsync(ExternalProviderStoreTests.Request()));
 
         fixture.RegistryCache.DidNotReceive().Invalidate();
-    }
-
-    [Test]
-    public async Task RefreshManagedAsync_InvalidatesThenReconciles_AndNeverClearsTheChatClientCache()
-    {
-        var fixture = new Fixture();
-
-        await fixture.Service.RefreshManagedAsync();
-
-        Received.InOrder(() =>
-        {
-            fixture.RegistryCache.Invalidate();
-            _ = fixture.Reconciler.ReconcileAsync(Arg.Any<CancellationToken>());
-        });
-
-        // ClearClientCache disposes every cached chat client, which would abort turns that have nothing to do with the managed models.
-        fixture.ChatClientCache.DidNotReceive().ClearClientCache();
     }
 
     private sealed class Fixture

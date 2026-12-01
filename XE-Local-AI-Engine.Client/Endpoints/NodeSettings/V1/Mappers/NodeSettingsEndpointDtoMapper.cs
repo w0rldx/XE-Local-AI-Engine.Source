@@ -16,6 +16,14 @@ internal static class NodeSettingsEndpointDtoMapper
         };
     }
 
+    public static StaleModelSettingDto ToDto(this StaleModelSetting setting) =>
+        new()
+        {
+            Field = setting.Field,
+            Value = setting.Value,
+            Suggestion = setting.Suggestion
+        };
+
     /// <summary>Maps the stored record; the migrated switches and retention windows come from <paramref name="effective" />.</summary>
     public static NodeSettingsResponse ToResponse(this StoredNodeSettings settings, NodeSettingsEffectiveValues effective)
     {

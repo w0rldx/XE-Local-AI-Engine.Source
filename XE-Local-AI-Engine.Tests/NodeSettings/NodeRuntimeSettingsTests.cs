@@ -952,6 +952,8 @@ public sealed class NodeRuntimeSettingsTests
         // The stored default may be a cloud or ext: id (the chat policy admits them); a background step must not follow it off-node.
         var trust = Substitute.For<IModelTrustResolver>();
         trust.ResolveAsync(storedDefault, Arg.Any<CancellationToken>()).Returns(locality);
+        // The stale rule reads the synchronous classification: an unstubbed Classify reads Local, which would call the cloud name stale.
+        trust.Classify(storedDefault).Returns(locality);
         var sut = CreateSut(new StoredNodeSettings
             {
                 DefaultModelName = storedDefault
@@ -974,6 +976,7 @@ public sealed class NodeRuntimeSettingsTests
     {
         var trust = Substitute.For<IModelTrustResolver>();
         trust.ResolveAsync("gpt-5-codex", Arg.Any<CancellationToken>()).Returns(ModelTrustLocality.Cloud);
+        trust.Classify("gpt-5-codex").Returns(ModelTrustLocality.Cloud);
         var sut = CreateSut(new StoredNodeSettings
             {
                 DefaultModelName = "gpt-5-codex",

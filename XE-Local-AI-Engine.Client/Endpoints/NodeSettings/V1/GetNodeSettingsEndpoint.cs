@@ -33,6 +33,7 @@ public sealed class GetNodeSettingsEndpoint : EndpointWithoutRequest<NodeSetting
     public override async Task HandleAsync(CancellationToken ct)
     {
         var settings = await _administrationService.GetTrustedSettingsAsync(ct);
-        await Send.OkAsync(settings.ToResponse(_runtimeSettings.ResolveEffectiveValues(settings), _pendingRestart), ct);
+        var stale = await _administrationService.FindStaleModelSettingsAsync(settings, ct);
+        await Send.OkAsync(settings.ToResponse(_runtimeSettings.ResolveEffectiveValues(settings), _pendingRestart) with { StaleModelSettings = [.. stale.Select(static setting => setting.ToDto())] }, ct);
     }
 }

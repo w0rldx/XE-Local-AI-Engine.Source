@@ -2443,12 +2443,13 @@
 				"cloudGroupAzure": "Cloud (Azure AI Foundry)",
 				"externalEgressCueCloud": "Sent to {{name}}",
 				"externalEgressCueLocal": "Local network",
-				"externalEgressCueThisNode": "This node",
 				"externalGroup": "External · {{name}}",
 				"hint": "Choose a model installed on the local node.",
 				"noChatModels": "No chat-capable models",
 				"noResults": "No models found",
-				"search": "Search models…"
+				"runtimeGroup": "{{name}} (this node)",
+				"search": "Search models…",
+				"unavailableInList": "Unavailable in the current list"
 			},
 			"nativeReasoningLabel": "Native reasoning",
 			"newConversation": "New chat",
@@ -3469,7 +3470,7 @@
 				"entriesNote": "Entries are not tokens. Multi-byte text can merge several tokens into one entry, whose values belong to its last token, and entries can be missing, especially with thinking on. So the list may not match the text or the token counts.",
 				"explanation": "Probabilities the model assigned before sampling. They are model output, not an explanation of its reasoning, and a sampled pick can look unlikely.",
 				"field": "Token probabilities",
-				"fieldDescription": "Alternatives to show per entry, 1 to {{max}}. Leave empty for none. For installed llama.cpp models only.",
+				"fieldDescription": "Alternatives to show per entry, 1 to {{max}}. Leave empty for none.",
 				"leftOutAnswer": "Answer: showing the first {{kept}} entries; {{leftOut}} more were left out.",
 				"leftOutReasoning": "Thinking: showing the first {{kept}} entries; {{leftOut}} more were left out.",
 				"none": "The server returned no probabilities for this request.",
@@ -5538,6 +5539,7 @@
 				"aria": "Search the knowledge base",
 				"degradation": {
 					"embedderChanged": "The embedding model changed since some documents were indexed, or the pinned embedding model is not installed. Those results come from keyword matching only until the documents are reindexed with the pinned model.",
+					"embedderStale": "The embedding model selected in Node Settings can no longer be used under its saved name. Re-select it in Node Settings; the indexed documents stay valid when it is the same model. Until then these results come from keyword matching only.",
 					"lexicalOnly": "The embedding model is unavailable, so these results come from keyword matching only.",
 					"rerankerUnavailable": "The reranker is not ready yet, so results are in their unreranked order. It starts in the background; search again shortly."
 				},
@@ -6059,6 +6061,7 @@
 				"family": "Family: {{value}}",
 				"fitDisabled": "Model-fit recommendations are disabled on this node.",
 				"license": "License",
+				"loadError": "Could not load this model's details.",
 				"origin": "{{label}}: {{value}}",
 				"parameterSize": "Parameter size: {{value}}",
 				"quantization": "Quantization: {{value}}",
@@ -6066,6 +6069,7 @@
 				"tabs": {
 					"fit": "Fit",
 					"license": "License & template",
+					"options": "Launch options",
 					"overview": "Overview"
 				},
 				"template": "Template",
@@ -6073,59 +6077,12 @@
 				"unknown": "Unknown"
 			},
 			"gguf": {
-				"browse": {
-					"clearSearch": "Clear search",
-					"columns": {
-						"action": "Action",
-						"downloads": "Downloads",
-						"license": "License",
-						"likes": "Likes",
-						"repo": "Repository",
-						"updated": "Updated"
-					},
-					"download": "Download",
-					"downloadOtherQuant": "Other quant",
-					"empty": "No GGUF repositories matched that search.",
-					"error": "Could not search repositories.",
-					"gated": "Gated",
-					"loading": "Searching…",
-					"noGguf": "No GGUF",
-					"search": "Search",
-					"searchLabel": "Search repositories",
-					"searchPlaceholder": "e.g. llama 3.1 8b",
-					"tested": {
-						"columns": {
-							"model": "Model",
-							"notes": "Notes",
-							"size": "Size",
-							"testedQuant": "Tested quant"
-						},
-						"fitHint": "Compares the tested file's size with this machine's free memory. The Model Recommendations page does the detailed sizing, including context.",
-						"fitHintWontFit": "The tested quant does not fit this machine. Download opens the picker, which offers smaller quants.",
-						"hint": "These models passed the authors' live scenario checks. Pick one to choose a quantization that fits this machine, or search Hugging Face above.",
-						"installed": "Installed",
-						"title": "Tested by the authors"
-					},
-					"title": "Browse Hugging Face GGUF",
-					"untrustedPublisher": "Unverified publisher",
-					"untrustedPublisherHint": "This publisher is not a known GGUF packager — review the repo before downloading."
-				},
 				"download": {
 					"alreadyInFlight": "That download is already in progress.",
 					"bytesOf": "{{completed}} / {{total}}",
 					"cancel": "Cancel",
 					"cancelError": "Could not cancel the download.",
 					"cancelled": "Download cancelled.",
-					"columns": {
-						"fit": "Fit",
-						"quant": "Quant",
-						"size": "Size"
-					},
-					"confirm": "Download",
-					"defaultFallback": "Download default quant (Q4_K_M)",
-					"draft": "Draft model",
-					"draftHint": "Speculative-decoding drafter — not a chat model",
-					"dynamic": "Dynamic",
 					"error": "Could not start the download.",
 					"errors": {
 						"DestinationConflict": "The download destination is already in use.",
@@ -6149,26 +6106,12 @@
 						"wontFit": "Won't fit"
 					},
 					"inProgress": "Downloading…",
-					"inspectError": "Could not load this repository's files.",
-					"inspecting": "Loading quants…",
-					"noFiles": "No downloadable GGUF files found.",
 					"progressAriaLabel": "Download progress",
 					"progressLabel": "{{pct}}%",
 					"projector": {
-						"description": "Clear this to install the weights only. The model stays text-only, and only a text-only model can be used as a benchmark judge. To add the projector later, delete the model and download it again.",
-						"label": "Include vision projector ({{size}})"
+						"description": "Clear this to install the weights only. The model stays text-only, and only a text-only model can be used as a benchmark judge. To add the projector later, delete the model and download it again."
 					},
-					"quality": {
-						"balanced": "Balanced",
-						"minimal": "Smallest / lowest quality",
-						"nearLossless": "Highest quality",
-						"small": "Smaller / faster",
-						"sweetSpot": "Recommended quality"
-					},
-					"recommended": "Recommended",
-					"selectQuant": "Select a quant to download",
 					"speed": "{{value}}/s",
-					"started": "Download started.",
 					"title": "Downloads in progress"
 				},
 				"import": {
@@ -6276,35 +6219,28 @@
 				"typeBytes": "Bytes per tensor type",
 				"unknownType": "type {{id}}"
 			},
-			"launchArgs": {
-				"description": "Space-separated flags, for example ",
-				"descriptionSuffix": ". The model path, host and port are managed by the app and cannot be set here.",
-				"label": "Extra llama.cpp arguments",
-				"loadError": "Failed to load launch arguments",
-				"reset": "Reset to default",
-				"resetError": "Failed to reset launch arguments",
-				"resetSuccess": "Launch arguments reset to defaults.",
-				"save": "Save",
-				"saveError": "Failed to save launch arguments",
-				"saved": "Launch arguments saved. They apply the next time this model loads.",
-				"tab": "Advanced",
-				"warning": "Advanced: these raw flags are passed to llama.cpp when this model loads. An invalid flag can stop the model from starting — it only affects this model, and clearing the override restores the defaults. Changes take effect the next time the model loads."
-			},
 			"local": {
 				"actions": {
 					"deleteAria": "Delete {{name}}",
+					"resume": "Resume download",
+					"resumeAria": "Resume the download of {{name}}",
 					"setDefault": "Set as default model",
 					"setDefaultAria": "Set {{name}} as default",
+					"verify": "Verify on this node",
+					"verifyAria": "Verify {{name}} on this node",
 					"viewDetails": "View details",
 					"viewDetailsAria": "View {{name}} details"
 				},
+				"budgetSupported": "Thinking budget supported",
 				"columns": {
 					"actions": "Actions",
 					"family": "Family",
 					"modified": "Modified",
 					"name": "Name",
 					"quantization": "Quantization",
-					"size": "Size"
+					"runtime": "Runtime",
+					"size": "Size",
+					"state": "State"
 				},
 				"defaultBadge": "Default",
 				"delete": {
@@ -6312,6 +6248,7 @@
 					"title": "Delete model"
 				},
 				"deleteSuccess": "Model {{name}} deleted.",
+				"downloadProgress": "{{done}} of {{total}}",
 				"empty": "No local models found.",
 				"errors": {
 					"unexpected": "Unexpected local model error"
@@ -6324,9 +6261,154 @@
 					"label": "Origin",
 					"legacy": "Legacy / unknown"
 				},
+				"resumeError": "Could not resume the download.",
+				"resumeStarted": "Download resumed.",
 				"setDefaultSuccess": "Default local model set to {{name}}.",
+				"stateLoading": "Reading the model state…",
+				"states": {
+					"Deleting": "Deleting",
+					"Downloaded": "Downloaded",
+					"Downloading": "Downloading",
+					"Interrupted": "Interrupted",
+					"Invalid": "Invalid",
+					"Missing": "Missing"
+				},
 				"subtitle": "List, select, and delete installed local models.",
-				"title": "Model management"
+				"title": "Model management",
+				"unrecorded": {
+					"remedy": "A directory may belong to another node that shares this models directory: use Delete on that node, or give this node its own models directory. Delete one by hand only if no other node uses it.",
+					"title": "Unrecorded model directories. The node never deletes these."
+				},
+				"verified": "Verified on this node",
+				"verifiedAt": "Verified {{time}}",
+				"verifyError": "Could not start the verification.",
+				"verifyStarted": "Verification started. The list updates when it finishes.",
+				"verifyToUse": "Verify to use",
+				"verifying": "Verifying…"
+			},
+			"options": {
+				"automatic": "Automatic",
+				"choices": {
+					"Reasoning": "Reasoning",
+					"ThinkingBudgetCandidate": "Thinking budget",
+					"ThinkingSwitch": "Thinking switch",
+					"Tools": "Tool calls",
+					"Vision": "Images"
+				},
+				"fields": {
+					"capabilities": {
+						"info": "What chats may use with this model: tool calls, images, thinking.\n\nTurn a capability off when the model's chat template does not support it; tool calls need a tool-call parser and thinking needs a reasoning parser. Verification proves each one before the model is offered.",
+						"label": "Offered capabilities"
+					},
+					"gpu-memory-gib": {
+						"info": "The GPU memory vLLM reserves for this model: weights, overhead and the KV cache.\n\nEmpty uses the estimate for the context and sequences above. A lower value leaves more GPU memory for llama.cpp but may fail the load test; a higher one gives a larger KV cache. Set it only when verification fails for memory or the estimate is visibly off.",
+						"label": "GPU memory (GiB)"
+					},
+					"max-model-len": {
+						"info": "The longest prompt plus answer one request may have.\n\nLowering it shrinks the KV cache and the GPU memory the model needs; raising it allows longer conversations up to the model's native maximum. 16384 is typical; lower it when the model does not fit.",
+						"label": "Context length (tokens)"
+					},
+					"max-num-seqs": {
+						"info": "How many requests the server runs at the same time.\n\nEach one adds its own KV cache, so fewer sequences need less GPU memory and more serve parallel chats faster. 4 is typical; use 1 when the model barely fits.",
+						"label": "Parallel sequences"
+					},
+					"reasoning-parser": {
+						"info": "How vLLM separates the model's thinking from its answer.\n\nPick the parser of the model's family (qwen3 for Qwen3 fine-tunes). None leaves thinking text in the answer. Change it only when the auto-picked value is wrong for this model.",
+						"label": "Reasoning parser"
+					},
+					"threads": {
+						"info": "The CPU threads llama-server generates with (-t) for this model.\n\nEmpty uses the node's automatic choice. More threads speed up generation on the CPU up to the physical cores; fewer leave cores free for other work. Set it only when generation is slow or the machine stutters.",
+						"label": "Generation threads"
+					},
+					"threads-batch": {
+						"info": "The CPU threads llama-server reads the prompt with (-tb) for this model.\n\nEmpty uses the node's automatic choice. More threads process long prompts faster, up to the logical cores; fewer leave cores free. Set it only when prompt processing is slow.",
+						"label": "Prompt threads"
+					},
+					"tool-parser": {
+						"info": "How vLLM reads tool calls out of the model's output.\n\nPick the parser of the model's chat format (hermes for Qwen <tool_call>, llama3_json for Llama 3). None means chat only. Change it only when the auto-picked value is wrong for this model.",
+						"label": "Tool-call parser"
+					}
+				},
+				"loadError": "Could not load the launch options.",
+				"none": "This runtime has no launch options for this model.",
+				"off": "Off",
+				"on": "On",
+				"readOnly": "These options are fixed: a recommended model keeps its tested configuration. Only a model you added yourself can be edited.",
+				"reset": "Reset to automatic",
+				"resetDone": "Launch options reset.",
+				"resetError": "Could not reset the launch options.",
+				"save": "Save options",
+				"saveError": "Could not save the launch options.",
+				"saved": "Launch options saved."
+			},
+			"runtimes": {
+				"add": "Add",
+				"addAria": "Add {{repo}} to {{runtime}}",
+				"addError": "Could not add the model.",
+				"added": "The model was added and its download started.",
+				"catalog": {
+					"hint": "Models the authors tested, with the tested configuration per runtime. Everything else is offered with its limits; the load test on this node is the proof.",
+					"installed": "Installed",
+					"title": "Recommended models",
+					"vllmFacts": "{{repo}} · {{size}} download · {{gib}} GiB GPU memory · compute capability {{capability}} or newer"
+				},
+				"clearSearch": "Clear search",
+				"columns": {
+					"action": "Action",
+					"downloads": "Downloads",
+					"license": "License",
+					"likes": "Likes",
+					"repo": "Repository",
+					"updated": "Updated"
+				},
+				"compatibility": {
+					"InspectionRequired": "Check required",
+					"NotServable": "Not compatible",
+					"Servable": "Compatible"
+				},
+				"gated": "Gated",
+				"inspect": {
+					"add": "Add and download",
+					"addWithSize": "Add and download ({{size}})",
+					"alreadyAdded": "This repository is already added as {{model}}.",
+					"confirmPublisher": "I reviewed this repository and trust its publisher; its chat template and tokenizer run inside the engine.",
+					"curated": "This repository is a recommended model; adding it uses its tested configuration.",
+					"draft": "Draft model",
+					"draftHint": "Speculative-decoding drafter — not a chat model",
+					"dynamic": "Dynamic",
+					"error": "Could not check the repository.",
+					"license": "License: {{license}}",
+					"loading": "Checking the repository…",
+					"projector": "Include the vision projector",
+					"projectorWithSize": "Include the vision projector ({{size}})",
+					"quality": {
+						"balanced": "Balanced",
+						"minimal": "Smallest / lowest quality",
+						"nearLossless": "Highest quality",
+						"small": "Smaller / faster",
+						"sweetSpot": "Recommended quality"
+					},
+					"recommended": "Recommended",
+					"refused": "This repository cannot be added",
+					"title": "Add {{repo}} ({{runtime}})",
+					"untrustedPublisherWarning": "The engine does not know this publisher. Review the repo before downloading; adding it needs an extra confirmation.",
+					"variant": "Variant to download"
+				},
+				"noHits": "No repositories matched for this runtime.",
+				"search": "Search",
+				"searchError": "Could not search for models.",
+				"searchLabel": "Search Hugging Face",
+				"searchPlaceholder": "e.g. qwen3 8b",
+				"setUpInSettings": "Set up in Settings",
+				"setupLine": "{{runtime}} is not set up on this node.",
+				"state": {
+					"notSetUp": "Not set up",
+					"ready": "Ready",
+					"unsupported": "Not supported here: {{reason}}"
+				},
+				"testedConfiguration": "Tested configuration",
+				"title": "Find and add models",
+				"untrustedPublisher": "Unverified publisher"
 			},
 			"type": {
 				"capability": {
@@ -6654,6 +6736,7 @@
 					"format": "Must match the format b<number> (e.g. b9692).",
 					"invalid": "One or more entries are invalid.",
 					"keepWarmCapacity": "Keep model warm requires at least two loaded-process slots.",
+					"keepWarmLlamaCppOnly": "Keep-warm supports llama.cpp models only.",
 					"mode": "Unknown speculative decoding mode.",
 					"positive": "Enter a positive whole number.",
 					"range": "Enter a whole number within the allowed range.",
@@ -7487,6 +7570,78 @@
 				"title_one": "{{count}} setting waits for a node restart",
 				"title_other": "{{count}} settings wait for a node restart"
 			},
+			"runtimeCards": {
+				"actionError": "The action on {{runtime}} failed.",
+				"cancel": "Cancel install",
+				"descriptions": {
+					"llamacpp": "Runs GGUF models. It is downloaded the first time a model starts; its version, updates and source builds are in the cards below.",
+					"vllm": "An optional second inference runtime for models llama.cpp cannot run, such as safetensors-only NVFP4 releases, newer architectures and vision. Linux x64 with one NVIDIA GPU only."
+				},
+				"diskFootprint": "Disk space needed: {{footprint}}",
+				"install": "Install",
+				"installFailed": "Install failed",
+				"loadError": "Could not load the runtimes.",
+				"loading": "Loading the runtimes…",
+				"mismatches": "The installed runtime differs from what this release expects",
+				"modelsNote": "Add, download, verify and delete this runtime's models under Models › Installed.",
+				"phases": {
+					"AcquiringUv": "Downloading uv",
+					"DetectingGpu": "Detecting the GPU",
+					"Downloading": "Downloading",
+					"Extracting": "Extracting",
+					"Failed": "Failed",
+					"Idle": "Idle",
+					"InstallingPackages": "Installing packages",
+					"Ready": "Ready",
+					"Removing": "Removing",
+					"Verifying": "Checking the environment"
+				},
+				"prerequisites": {
+					"c-compiler": "C compiler",
+					"free-disk": "Free disk space",
+					"lockfile": "Runtime lockfile",
+					"nvidia-driver": "NVIDIA driver",
+					"nvidia-gpu": "NVIDIA GPU",
+					"platform": "Platform"
+				},
+				"prerequisitesTitle": "Prerequisites",
+				"remove": "Remove",
+				"removeConfirm": "Remove runtime",
+				"removeConfirmBody": "The {{runtime}} environment is deleted from disk. Downloaded models stay. Using it again means installing it again.",
+				"removeConfirmTitle": "Remove {{runtime}}?",
+				"server": {
+					"forceStopConfirm": "Stop anyway",
+					"forceStopConfirmBody": "A chat turn or verification is using the {{runtime}} server right now. Stopping it ends that work.",
+					"forceStopConfirmTitle": "Stop the busy server?",
+					"lastFailure": "Last failure",
+					"phases": {
+						"Draining": "Stopping",
+						"Ready": "Running",
+						"Starting": "Starting",
+						"StopUnverified": "Stop not confirmed",
+						"Stopped": "Stopped"
+					},
+					"running_one": "Serving {{model}} · {{count}} active turn",
+					"running_other": "Serving {{model}} · {{count}} active turns",
+					"starting": "Starting {{model}} · {{seconds}} s",
+					"stop": "Stop",
+					"tail": "Process output",
+					"title": "Server"
+				},
+				"states": {
+					"Failed": "Failed",
+					"Installing": "Installing",
+					"NotInstalled": "Not installed",
+					"Ready": "Ready",
+					"Removing": "Removing",
+					"RepairRequired": "Repair required",
+					"Unsupported": "Unsupported",
+					"UpdateAvailable": "Update available",
+					"UpdateRequired": "Update required"
+				},
+				"unsupportedTitle": "Unsupported on this platform",
+				"update": "Update"
+			},
 			"sandboxProfile": {
 				"description": "Decides whether the boundaries a workload asks for are preferences or requirements. A change applies to the next sandbox.",
 				"effective": "Effective profile: {{profile}}",
@@ -7550,6 +7705,11 @@
 				"times": "Signed in {{created}} · last used {{lastUsed}}",
 				"title": "Sign-in sessions",
 				"unknownClient": "Unknown client"
+			},
+			"staleModels": {
+				"row": "{{field}}: {{value}} can no longer be used. Re-select it.",
+				"rowWithSuggestion": "{{field}}: {{value}} can no longer be used. Re-select it, for example {{suggestion}}.",
+				"title": "Re-select these models"
 			},
 			"subtitle": "Tune non-secret local runtime settings stored on this worker.",
 			"title": "Node settings",
@@ -7632,179 +7792,7 @@
 				"description": "Simple shows the everyday pages only; Advanced shows every page this build offers. This changes the navigation and nothing else — every page stays reachable by its own address, and nothing is deleted.",
 				"title": "Interface mode"
 			},
-			"unexpectedError": "Unexpected node settings error",
-			"vllm": {
-				"cancel": "Cancel install",
-				"cancelError": "Could not cancel the vLLM install.",
-				"custom": {
-					"add": "Add a model from Hugging Face",
-					"addButton": "Add and download",
-					"addError": "Could not add the model.",
-					"added": "The model was added and its download started. Verify it once the download finishes.",
-					"alreadyAdded": "This repo is already added as {{model}}.",
-					"back": "Back",
-					"badge": "Custom",
-					"check": "Check",
-					"columns": {
-						"action": "Action",
-						"downloads": "Downloads",
-						"license": "License",
-						"likes": "Likes",
-						"repo": "Repository",
-						"updated": "Updated"
-					},
-					"confirmBytes": "Download {{size}} ({{bytes}} bytes) to this node.",
-					"confirmUntrusted": "This repo's chat template and tokenizer run inside the engine and shape what the model reads and which tools it calls. Add it only if you trust the publisher.",
-					"description": "Add a public safetensors text-generation repo by search or by its repo id. The node checks the repo before any weight is downloaded and pins the commit it checked.",
-					"edit": "Edit settings",
-					"editTitle": "Settings of {{model}}",
-					"empty": "No safetensors repos matched that search.",
-					"estimate": "Estimated GPU memory: {{gib}} GiB at {{context}} tokens and {{seqs}} parallel sequences.",
-					"estimateCaveat": "An estimate from the model's config; the load test on this node decides.",
-					"facts": "{{architecture}} · {{quantization}} · compute capability {{capability}} or newer · up to {{context}} tokens · License: {{license}}",
-					"gated": "Gated",
-					"inCatalog": "This repo is the catalog model {{model}}; use its row instead.",
-					"inspectError": "Could not check the repo.",
-					"inspecting": "Checking the repo…",
-					"noLicense": "not stated",
-					"notValidated": "Not yet validated on this GPU generation; the load test decides.",
-					"pasteLabel": "Repo id",
-					"pastePlaceholder": "owner/name",
-					"refused": "This repo cannot be added",
-					"save": "Save settings",
-					"saveError": "Could not save the settings.",
-					"saved": "Settings saved. Verify the model again to offer it.",
-					"search": "Search",
-					"searchError": "Could not search Hugging Face.",
-					"searchLabel": "Search Hugging Face",
-					"searchPlaceholder": "e.g. qwen3 awq",
-					"settings": {
-						"gpuMemoryGiB": "GPU memory (GiB)",
-						"gpuMemoryGiBInfo": "The GPU memory vLLM reserves for this model: weights, overhead and the KV cache.\n\nEmpty uses the estimate for the context and sequences above. A lower value leaves more GPU memory for llama.cpp but may fail the load test; a higher one gives a larger KV cache. Set it only when verification fails for memory or the estimate is visibly off.",
-						"gpuMemoryGiBPlaceholder": "Estimate: {{gib}} GiB",
-						"maxModelLen": "Context length (tokens)",
-						"maxModelLenInfo": "The longest prompt plus answer one request may have.\n\nLowering it shrinks the KV cache and the GPU memory the model needs; raising it allows longer conversations up to the model's native maximum. 16384 is typical; lower it when the model does not fit.",
-						"maxNumSeqs": "Parallel sequences",
-						"maxNumSeqsInfo": "How many requests the server runs at the same time.\n\nEach one adds its own KV cache, so fewer sequences need less GPU memory and more serve parallel chats faster. 4 is typical; use 1 when the model barely fits.",
-						"none": "None",
-						"reasoningParser": "Reasoning parser",
-						"reasoningParserInfo": "How vLLM separates the model's thinking from its answer.\n\nPick the parser of the model's family (qwen3 for Qwen3 fine-tunes). None leaves thinking text in the answer. Change it only when the auto-picked value is wrong for this model.",
-						"thinking": "Offer thinking",
-						"thinkingInfo": "Offers the thinking switch in chat; it needs a reasoning parser and a chat template that reads enable_thinking.\n\nTurn it off for a model whose template has no thinking switch. Verification proves it works before the model is offered.",
-						"toolParser": "Tool-call parser",
-						"toolParserInfo": "How vLLM reads tool calls out of the model's output.\n\nPick the parser of the model's chat format (hermes for Qwen <tool_call>, llama3_json for Llama 3). None means chat only. Change it only when the auto-picked value is wrong for this model.",
-						"tools": "Offer tool calls",
-						"toolsInfo": "Lets chats give this model tools; it needs a tool-call parser.\n\nTurn it off for a model whose chat template has no tool format. Verification proves tool calls work before the model is offered."
-					},
-					"showModel": "Show the model",
-					"trustedPublisher": "Known publisher",
-					"untrustedPublisher": "Unverified publisher",
-					"warnings": "Review before adding"
-				},
-				"description": "An optional second inference runtime for models llama.cpp cannot run, such as safetensors-only NVFP4 releases, newer architectures and vision. Linux x64 with one NVIDIA GPU only.",
-				"diskFootprint": "Disk space needed: {{footprint}}",
-				"install": "Install",
-				"installError": "Could not start the vLLM install.",
-				"installFailed": "Install failed",
-				"installed": "vLLM {{vllm}} · torch {{torch}} (CUDA {{cuda}}) · Python {{python}}",
-				"loadError": "Could not load the vLLM status.",
-				"loading": "Loading the vLLM status…",
-				"models": {
-					"budgetSupported": "Thinking budget supported",
-					"connectionSuppressed": "An external connection named xe-vllm hides the managed vLLM models; rename it.",
-					"delete": "Delete",
-					"deleteConfirm": "Delete model",
-					"deleteConfirmBody": "The downloaded files of {{model}} are deleted from disk. Using it again means downloading and verifying it again.",
-					"deleteConfirmTitle": "Delete the model?",
-					"deleteCustomConfirmBody": "The files and settings of {{model}} are deleted from disk. Using it again means adding it again from Hugging Face.",
-					"deleteError": "Could not delete the model.",
-					"download": "Download",
-					"downloadError": "Could not start the download.",
-					"facts": "{{size}} download · {{vram}} GiB GPU memory · License: {{license}}",
-					"missingHint": "The model's files are not on disk, so it is not offered; its verification is kept. Reconnect or restore the models directory to offer it again, or delete the model.",
-					"needsComputeCapability": "Needs a GPU with compute capability {{capability}} or newer.",
-					"notVerified": "Not verified",
-					"pickerNote": "A model is offered in chat only after it passes verification on this node. Verified models appear in the chat model picker as \"vLLM (this node)\".",
-					"progress": "{{done}} of {{total}}",
-					"recordsError": "The model records could not be read. No model is offered and nothing is deleted until this is fixed.",
-					"retryDelete": "Retry delete",
-					"states": {
-						"Deleting": "Deleting",
-						"Downloaded": "Downloaded",
-						"Downloading": "Downloading",
-						"Interrupted": "Download interrupted",
-						"Invalid": "Invalid settings",
-						"Missing": "Files missing",
-						"NotDownloaded": "Not downloaded",
-						"Superseded": "Older revision"
-					},
-					"supersededHint": "This node holds an older revision of the model than this release pins, so it is not offered. Delete it, then download the new revision.",
-					"title": "Models",
-					"unrecorded": "Unrecorded model directories. The node never deletes these.",
-					"unrecordedRemedy": "A directory may belong to another node that shares this models directory: use Delete on that node, or give this node its own models directory. Delete one by hand only if no other node uses it.",
-					"verified": "Verified",
-					"verify": "Verify",
-					"verifyError": "Could not start the verification.",
-					"verifyFailed": "Verification failed",
-					"verifying": "Verifying"
-				},
-				"phases": {
-					"AcquiringUv": "Downloading uv",
-					"Failed": "Failed",
-					"Idle": "Idle",
-					"InstallingPackages": "Installing packages",
-					"Ready": "Ready",
-					"Removing": "Removing",
-					"Verifying": "Checking the environment"
-				},
-				"prerequisites": {
-					"c-compiler": "C compiler",
-					"free-disk": "Free disk space",
-					"lockfile": "Runtime lockfile",
-					"nvidia-driver": "NVIDIA driver",
-					"nvidia-gpu": "NVIDIA GPU",
-					"platform": "Platform"
-				},
-				"prerequisitesTitle": "Prerequisites",
-				"remove": "Remove",
-				"removeConfirm": "Remove runtime",
-				"removeConfirmBody": "The vLLM environment is deleted from disk. Downloaded models stay. Using vLLM again means installing it again, which downloads about 19 GB.",
-				"removeConfirmTitle": "Remove the vLLM runtime?",
-				"removeError": "Could not remove the vLLM runtime.",
-				"server": {
-					"forceStopConfirm": "Stop anyway",
-					"forceStopConfirmBody": "A chat turn or verification is using the vLLM server right now. Stopping it ends that work.",
-					"forceStopConfirmTitle": "Stop the busy server?",
-					"lastFailure": "Last failure",
-					"phases": {
-						"Draining": "Stopping",
-						"Ready": "Running",
-						"Starting": "Starting",
-						"StopUnverified": "Stop not confirmed",
-						"Stopped": "Stopped"
-					},
-					"running_one": "Serving {{model}} · {{count}} active turn",
-					"running_other": "Serving {{model}} · {{count}} active turns",
-					"starting": "Starting {{model}} · {{seconds}} s",
-					"stop": "Stop",
-					"stopError": "Could not stop the vLLM server.",
-					"tail": "Process output",
-					"title": "Server"
-				},
-				"states": {
-					"Failed": "Failed",
-					"Installing": "Installing",
-					"NotInstalled": "Not installed",
-					"Ready": "Ready",
-					"Removing": "Removing",
-					"RepairRequired": "Repair required",
-					"Unsupported": "Unsupported",
-					"UpdateRequired": "Update required"
-				},
-				"title": "vLLM runtime",
-				"unsupportedTitle": "Unsupported on this platform",
-				"update": "Update"
-			}
+			"unexpectedError": "Unexpected node settings error"
 		},
 		"notFound": {
 			"backToHomeText": "Take me back to home page",
@@ -8501,7 +8489,7 @@
 					"totalTokens": "Total tokens"
 				},
 				"external": "External",
-				"local": "Local (llama.cpp)",
+				"local": "This node",
 				"noTokens": "No token usage recorded for any provider in this range.",
 				"ollama": "Ollama",
 				"title": "Usage by provider",

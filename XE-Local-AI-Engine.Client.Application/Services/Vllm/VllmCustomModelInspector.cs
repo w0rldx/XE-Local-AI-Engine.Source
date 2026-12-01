@@ -247,7 +247,16 @@ public sealed class VllmCustomModelInspector
         {
             throw Stop(IssueCode.PickleWeights, "The repo ships pickle files (.bin, .pt, .pth, .pkl or .ckpt) at its root, which the engine never loads.");
         }
+
+        // The whole list, not the root: the checkpoint resolve drops subfolders, so weights there would pass unseen beside usable root ones.
+        if (files.Any(static file => file.FileName.Contains('/', StringComparison.Ordinal) && IsWeightFile(file.FileName)))
+        {
+            throw Stop(IssueCode.BadWeights, "The repo ships weight files in a subfolder, which the engine never loads.");
+        }
     }
+
+    private static bool IsWeightFile(string name) =>
+        name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || Array.Exists(PickleExtensions, extension => name.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
     // Every non-weight manifest file, read one at a time under its cap and hashed; the parsed ones land in kept.
     private async Task<List<ManifestFile>> ReadNonWeightFilesAsync(Inspection state, BaseCheckpointManifest manifest, Dictionary<string, byte[]> kept, CancellationToken ct)
@@ -267,9 +276,8 @@ public sealed class VllmCustomModelInspector
                 throw Stop(IssueCode.FileTooLarge, $"The file {VllmModelConfigReader.Quote(file.FileName)} is larger than {cap / MiB} MiB or has no declared size.");
             }
 
-            // The config reader checks its own files (nested too); every other small .json gets the download's root auto_map rule here.
-            var json = file.FileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && file.SizeBytes <= ParsedConfigCapBytes
-                                                                                           && !ParsedConfigNames.Contains(file.FileName, StringComparer.Ordinal);
+            // The config reader checks its own files; every other .json, at any size its cap admits, gets the download's auto_map rule (at any depth) here.
+            var json = file.FileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !ParsedConfigNames.Contains(file.FileName, StringComparer.Ordinal);
             var content = await ReadFileAsync(state, file, cap, keep || json, ct);
             if (file.Sha256 is { } published && !string.Equals(published, content.Sha256, StringComparison.OrdinalIgnoreCase))
             {
@@ -307,7 +315,7 @@ public sealed class VllmCustomModelInspector
 
         using (document)
         {
-            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("auto_map", out _))
+            if (VllmModelConfigReader.ContainsAutoMap(document.RootElement))
             {
                 throw Stop(IssueCode.RemoteCode, $"The file {VllmModelConfigReader.Quote(fileName)} declares auto_map: it names remote code, which the engine never runs.");
             }

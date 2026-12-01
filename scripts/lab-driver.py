@@ -138,23 +138,26 @@ def command_settings_ensure(args: argparse.Namespace) -> int:
 
 
 def command_model_ensure(args: argparse.Namespace) -> int:
+    """``--model`` is the GGUF artifact key: the listing, the default and select use its routing id, the running rows
+    and their eject the artifact key. ``previouslySelected`` and ``selected`` are the node's routing ids."""
     client = client_for(args)
+    model_id = gsd.llamacpp_model_id(args.model)
     listing = client.get("/models")
     items = listing.get("items")
     if not isinstance(items, list):
         raise gsd.DriverError("models did not return an items array")
-    installed = any(isinstance(i, dict) and i.get("modelName") == args.model for i in items)
+    installed = any(isinstance(i, dict) and i.get("modelName") == model_id for i in items)
     emit("installed", installed)
     if not installed:
         # No llama.cpp row at all means the node sees NO GGUF (e.g. a models dir of symlinks, which the sidecar
-        # validation rejects), which is a different problem from one missing model. Cloud rows do not count.
-        if not any(isinstance(i, dict) and i.get("provider") == "llamacpp" for i in items):
+        # validation rejects), which is a different problem from one missing model. Cloud and vLLM rows do not count.
+        if not any(isinstance(i, dict) and i.get("runtimeId") == gsd.LLAMACPP_RUNTIME_ID for i in items):
             emit("noGguf", True)
         return 0
     previous = str(client.get("/node-settings").get("defaultModelName") or "")
     emit("previouslySelected", previous)
-    if previous != args.model:
-        previous = client.send("POST", "/models/select", {"modelName": args.model}).get("selectedModelName")
+    if previous != model_id:
+        previous = client.send("POST", "/models/select", {"modelName": model_id}).get("selectedModelName")
     emit("selected", previous)
     if args.eject_others:
         # Only chat servers compete with the selected model; embedding/reranker servers back retrieval and stay.
@@ -263,7 +266,12 @@ def command_first_turn(args: argparse.Namespace) -> int:
     if not conversation_id:
         raise gsd.DriverError("chat/conversations returned no conversationId")
     emit("conversationId", conversation_id)
-    body = {"conversationId": conversation_id, "content": args.prompt, "model": args.model, "useLocalTools": args.tools}
+    body = {
+        "conversationId": conversation_id,
+        "content": args.prompt,
+        "model": gsd.llamacpp_model_id(args.model),
+        "useLocalTools": args.tools,
+    }
     answer, failed, tool_calls, tool_completed = "", None, 0, 0
     with gsd.HubStream(client, f"{API}/chat/hub") as stream:
         for event in stream.invoke_stream("SendMessage", [body], args.stream_timeout):

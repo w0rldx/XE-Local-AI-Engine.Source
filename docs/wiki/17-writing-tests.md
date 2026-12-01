@@ -296,7 +296,7 @@ Mark it with a `// real-timer:` comment naming why, so a later reader does not "
 Unless `RUN_LOCAL_INTEGRATION=true`, the fixture starts a `FakeOpenAiGatewayServer` with
 `FakeGatewayLocalModelProvider.DefaultOptions()`: the models `qwen3.5:0.8b` and `fake-embed:test`, any other
 model id served too (`AllowUnlistedModels`), and an unscripted reply that echoes the last user message after
-`EchoPrefix`. `FakeGatewayLocalModelProvider` registers as the host's `llamacpp` provider and builds real
+`EchoPrefix`. `FakeGatewayLocalModelProvider` registers as the host's `engine` provider, serves `rt:llamacpp/` ids and builds real
 OpenAI-compatible clients over real HTTP; warming and unloading are no-ops, because there is no process.
 
 The two factories differ in what they expose. `XENodeE2EWebApplicationFactory.FakeGatewayState` gives a browser

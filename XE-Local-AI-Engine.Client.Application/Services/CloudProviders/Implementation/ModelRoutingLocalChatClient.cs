@@ -5,8 +5,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     The single local-branch <see cref="IChatClient" />: per request it reads <see cref="ChatOptions.ModelId" />,
@@ -95,13 +96,15 @@ public sealed class ModelRoutingLocalChatClient : IChatClient, ILocalChatClientC
     }
 
     /// <inheritdoc />
-    public void ClearClientCache()
+    public void ClearClientCache(string modelIdPrefix)
     {
-        // Atomically swap out the cached deferred clients and dispose them: a cleared one holds an inner adapter pointed at
-        // an endpoint that may be gone (the operator switched the llama.cpp runtime variant). The next send re-resolves against the current binary; the supervisor's processes are unaffected.
+        ArgumentException.ThrowIfNullOrEmpty(modelIdPrefix);
+
+        // Remove and dispose only the matching clients: a cleared one holds an inner adapter pointed at an endpoint that may be gone
+        // (the operator switched the llama.cpp runtime variant), while another runtime's in-flight sends keep their clients.
         foreach (var key in _clientsByProviderAndModel.Keys)
         {
-            if (_clientsByProviderAndModel.TryRemove(key, out var removed))
+            if (key.Model.StartsWith(modelIdPrefix, StringComparison.Ordinal) && _clientsByProviderAndModel.TryRemove(key, out var removed))
             {
                 removed.Dispose();
             }
@@ -116,7 +119,9 @@ public sealed class ModelRoutingLocalChatClient : IChatClient, ILocalChatClientC
         var providerName = await _resolver.ResolveProviderNameForModelAsync(modelName, cancellationToken);
         if (NodeManagedLlamaRoutingScope.CurrentModel is { } requiredModel
             && (!string.Equals(modelName, requiredModel, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(providerName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)))
+                || !string.Equals(providerName, EngineRuntimeModelProvider.Name, StringComparison.OrdinalIgnoreCase)
+                // An id that does not parse is stale: the engine refuses it with the shared text instead.
+                || (RuntimeModelId.TryParse(modelName, out var runtimeId, out _) && !string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal))))
         {
             throw new InvalidOperationException("The invocation model is no longer routed through the node-managed llama provider.");
         }

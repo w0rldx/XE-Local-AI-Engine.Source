@@ -20,7 +20,7 @@ public static class ExternalOpenAiModelProviderServiceCollectionExtensions
     ///     fallback. An empty-registry stand-in would let the provider register on a node whose external store is
     ///     missing or unreadable and quietly report zero models — which is indistinguishable, from the operator's side,
     ///     from "my connections were silently dropped". Composition roots therefore call this only once a real registry
-    ///     is in the container. An <see cref="IManagedExternalEndpoint" /> is optional: without one, engine-managed connections fail closed.
+    ///     is in the container.
     /// </remarks>
     public static IServiceCollection AddExternalOpenAiModelProvider(this IServiceCollection services)
     {
@@ -28,9 +28,7 @@ public static class ExternalOpenAiModelProviderServiceCollectionExtensions
 
         _ = services.AddSingleton<ILocalModelProvider>(serviceProvider =>
             new ExternalOpenAiModelProvider(serviceProvider.GetRequiredService<IExternalProviderRegistry>(),
-                serviceProvider.GetRequiredService<TimeProvider>(),
-                transportHandlerFactory: null,
-                serviceProvider.GetService<IManagedExternalEndpoint>()));
+                serviceProvider.GetRequiredService<TimeProvider>()));
         return services;
     }
 }

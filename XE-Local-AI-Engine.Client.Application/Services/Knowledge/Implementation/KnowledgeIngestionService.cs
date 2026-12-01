@@ -296,7 +296,7 @@ public sealed class KnowledgeIngestionService : IKnowledgeIngestionService
         if (indexed)
         {
             _logger.LogInformation("Knowledge document {DocumentId} indexed.", documentId);
-            await PinEmbeddingModelIfUnsetAsync(embeddingResult.ResolvedModel, cancellationToken);
+            await PinEmbeddingModelIfUnsetAsync(embeddingResult.RoutingModelId, cancellationToken);
             await _notifier.NotifyDocumentChangedAsync(documentId, KnowledgeDocumentStatus.Indexed, cancellationToken);
         }
     }
@@ -378,6 +378,7 @@ public sealed class KnowledgeIngestionService : IKnowledgeIngestionService
         {
             Vectors = vectors,
             ResolvedModel = descriptor.ResolvedModel,
+            RoutingModelId = descriptor.RoutingModelId,
             VectorIdentity = descriptor.VectorIdentity,
             Dimension = descriptor.Dimension
         };

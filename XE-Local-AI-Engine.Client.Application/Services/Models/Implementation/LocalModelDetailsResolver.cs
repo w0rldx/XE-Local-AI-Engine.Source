@@ -2,32 +2,31 @@ namespace XE_Local_AI_Engine.Client.Services.Models.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <inheritdoc />
 internal sealed class LocalModelDetailsResolver : ILocalModelDetailsResolver
 {
-    /// <summary>The provider key a llama.cpp-served GGUF resolves to.</summary>
-    /// <remarks>
-    ///     Mirrors <c>LocalModelProviders.LlamaCpp</c>, which is an endpoint-layer wire constant this project cannot reference; the same
-    ///     literal is already the default in the provider resolver's own registration.
-    /// </remarks>
-    private const string LlamaCppProviderName = "llamacpp";
-
     private readonly ICloudModelResolver _cloudModelResolver;
     private readonly IGgufModelStore _ggufModelStore;
     private readonly ILogger<LocalModelDetailsResolver> _logger;
     private readonly IModelTrustResolver _modelTrustResolver;
     private readonly ILocalModelProviderResolver _providerResolver;
+    private readonly InferenceRuntimeRegistry _runtimes;
 
     public LocalModelDetailsResolver(ILocalModelProviderResolver providerResolver,
         IGgufModelStore ggufModelStore,
         ICloudModelResolver cloudModelResolver,
         IModelTrustResolver modelTrustResolver,
+        InferenceRuntimeRegistry runtimes,
         ILogger<LocalModelDetailsResolver> logger)
     {
+        ArgumentNullException.ThrowIfNull(runtimes);
+        _runtimes = runtimes;
         ArgumentNullException.ThrowIfNull(cloudModelResolver);
         ArgumentNullException.ThrowIfNull(ggufModelStore);
         ArgumentNullException.ThrowIfNull(logger);
@@ -62,15 +61,31 @@ internal sealed class LocalModelDetailsResolver : ILocalModelDetailsResolver
                 : new LocalModelDetailsResolution.Cloud(window.ContextTokens);
         }
 
-        return await ResolveGgufAsync(modelName, cancellationToken);
+        // A llama.cpp routing id has GGUF details; another runtime's model has its launched window; a stale id has none.
+        if (!_runtimes.TryFindForModel(modelName, out var runtime, out var artifactKey))
+        {
+            return new LocalModelDetailsResolution.NoLocalDetails();
+        }
+
+        if (runtime.RuntimeId == RuntimeIds.LlamaCpp)
+        {
+            return await ResolveGgufAsync(modelName, artifactKey, cancellationToken);
+        }
+
+        return await runtime.Get<IRuntimeServing>().GetBehaviourAsync(artifactKey, cancellationToken) is { } behaviour
+            ? new LocalModelDetailsResolution.Runtime
+            {
+                ContextLength = behaviour.MaxContextTokens
+            }
+            : new LocalModelDetailsResolution.NoLocalDetails();
     }
 
-    // Details for a llama.cpp-served GGUF come from the installed-model registry. A model that is not in that registry
-    // (a stale map row, or one removed on disk) has no details.
-    private async Task<LocalModelDetailsResolution> ResolveGgufAsync(string modelName, CancellationToken cancellationToken)
+    // Details for a llama.cpp-served GGUF come from the installed-model registry, by artifact key. A model that is not in that registry
+    // (one removed on disk) has no details.
+    private async Task<LocalModelDetailsResolution> ResolveGgufAsync(string modelName, string artifactKey, CancellationToken cancellationToken)
     {
         var installed = await _ggufModelStore.ListInstalledModelsAsync(cancellationToken);
-        var descriptor = installed.FirstOrDefault(model => string.Equals(model.ModelName, modelName, StringComparison.OrdinalIgnoreCase));
+        var descriptor = installed.FirstOrDefault(model => string.Equals(model.ModelName, artifactKey, StringComparison.OrdinalIgnoreCase));
         if (descriptor is null)
         {
             return new LocalModelDetailsResolution.NoLocalDetails();
@@ -88,7 +103,7 @@ internal sealed class LocalModelDetailsResolver : ILocalModelDetailsResolver
     {
         try
         {
-            var provider = _providerResolver.ResolveProvider(LlamaCppProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             return await provider.GetRuntimeInfoAsync(modelName, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

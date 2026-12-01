@@ -15,7 +15,8 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class GraphWorkflowNativeDecisionTests
 {
-    private const string Model = GraphWorkflowSystemOneHostFixture.DecisionModel;
+    // The node pins the routing id; the decision client is asked by the artifact key.
+    private const string Model = "rt:llamacpp/" + GraphWorkflowSystemOneHostFixture.DecisionModel;
 
     [ClassDataSource<GraphWorkflowSystemOneHostFixture>(Shared = SharedType.PerClass)]
     public required GraphWorkflowSystemOneHostFixture Host { get; init; }
@@ -58,7 +59,7 @@ public sealed class GraphWorkflowNativeDecisionTests
 
         // What production sent: the bound input as the state, the question only as the instructions, the criteria verbatim.
         var request = AssertEx.NotNull(Host.Client.RequestFor(question));
-        AssertEx.Equal(Model, request.ModelName);
+        AssertEx.Equal(GraphWorkflowSystemOneHostFixture.DecisionModel, request.ModelName);
         AssertEx.Equal(LlamaServerSystemOneQuestionType.Choice, request.QuestionType);
         AssertEx.Contains(request.State, "my card was charged twice");
         AssertEx.False(request.State.Contains(question, StringComparison.Ordinal), "the question is not duplicated into the state.");
@@ -175,7 +176,7 @@ public sealed class GraphWorkflowNativeDecisionTests
         var decide = await FailedDecideAsync(harness, Graph(question, """ "labels": ["billing", "shipping"] """));
 
         AssertEx.Equal(GraphWorkflowFailureClass.ValidationFailed, decide.FailureClass, "a retry would ask the same wrong model.");
-        AssertEx.Contains(decide.Error, Model);
+        AssertEx.Contains(decide.Error, GraphWorkflowSystemOneHostFixture.DecisionModel, message: "the decision client names the model by its artifact key.");
         AssertEx.Contains(decide.Error!, "not a decision model");
     }
 
@@ -237,7 +238,7 @@ public sealed class GraphWorkflowNativeDecisionTests
         const string question = "native-chat-model";
         await using var harness = new GraphWorkflowHarness(Host);
 
-        var decide = await FailedDecideAsync(harness, Graph(question, """ "labels": ["billing", "shipping"] """, model: GraphWorkflowSystemOneHostFixture.ChatModel));
+        var decide = await FailedDecideAsync(harness, Graph(question, """ "labels": ["billing", "shipping"] """, model: "rt:llamacpp/" + GraphWorkflowSystemOneHostFixture.ChatModel));
 
         AssertEx.Equal(GraphWorkflowFailureClass.ValidationFailed, decide.FailureClass);
         AssertEx.Contains(decide.Error, "not classified as a decision model");

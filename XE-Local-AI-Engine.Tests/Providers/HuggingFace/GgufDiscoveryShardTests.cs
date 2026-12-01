@@ -103,8 +103,10 @@ public sealed class GgufDiscoveryShardTests
         AssertEx.Equal(expected: 2, result.Files.Count);
         var group = result.Files.Single(f => f.FileName == shard1);
         AssertEx.Equal(expected: 5000000000L + 4200000000L, group.SizeBytes);
+        AssertEx.True(group.IsSplit);
         var untouched = result.Files.Single(f => f.FileName == plain);
         AssertEx.Equal(expected: 3000000000L, untouched.SizeBytes);
+        AssertEx.False(untouched.IsSplit);
     }
 
     [Test]

@@ -39,7 +39,20 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
             throw new ArgumentException("The repository id is required.", nameof(request));
         }
 
-        var detail = await _discovery.ListRepoFilesAsync(request.RepoId, cancellationToken).ConfigureAwait(false);
+        // A pinned request lists that commit, so a retry still finds the confirmed files after the default branch moves on.
+        var detail = await _discovery.ListRepoFilesAsync(request.RepoId, request.Revision, cancellationToken).ConfigureAwait(false);
+        // An approved request names the canonical id its inspection confirmed and needs the Hub to confirm it again; only a caller that
+        // inspected nothing keeps the fallback to the requested name.
+        var ownerMatches = request.ApprovedWeight is not null
+            ? string.Equals(detail.CanonicalId, request.RepoId, StringComparison.Ordinal)
+            : request.Revision is null || string.Equals(detail.RepoId, request.RepoId, StringComparison.OrdinalIgnoreCase);
+        if (!ownerMatches)
+        {
+            // The repository moved to another owner since the add was confirmed: its publisher needs a new inspection and confirmation.
+            throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.NotFound,
+                "The repository now belongs to another publisher. Inspect it again before downloading.");
+        }
+
         var selected = ResolveFile(detail.Files, request, _options.DefaultQuant);
         EnsureSafeSource(selected.FileName, selected.SizeBytes, selected.Sha256, selected.Revision);
         HuggingFaceGgufDiscovery.EnsureSingleFile(selected.FileName);
@@ -59,7 +72,7 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
         // vision-capable repo resolves to exactly the artifact set a text-only repo does.
         if (role != GgufRole.Draft && request.IncludeProjector)
         {
-            var discoveredProjector = await _discovery.FindProjectorAsync(request.RepoId, cancellationToken).ConfigureAwait(false);
+            var discoveredProjector = await _discovery.FindProjectorAsync(request.RepoId, revision, cancellationToken).ConfigureAwait(false);
             if (discoveredProjector is not null)
             {
                 EnsureSafeSource(discoveredProjector.FileName,
@@ -75,10 +88,21 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
                 projector = new ResolvedGgufProjectorDownload
                 {
                     SourceDisplayName = Path.GetFileName(discoveredProjector.FileName),
+                    SourcePath = discoveredProjector.FileName,
                     SourceSizeBytes = discoveredProjector.SizeBytes,
                     SourceSha256 = NormalizeSha256(discoveredProjector.Sha256!)
                 };
             }
+        }
+
+        if (request.ApprovedWeight is not null
+            && (!Approved(request.ApprovedWeight, selected.FileName, selected.SizeBytes, selected.Sha256)
+                || !(projector is null
+                    ? request.ApprovedProjector is null
+                    : Approved(request.ApprovedProjector, projector.SourcePath!, projector.SourceSizeBytes, projector.SourceSha256))))
+        {
+            throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.HashMismatch,
+                "The repository changed since the inspection. Inspect it again.");
         }
 
         return new ResolvedGgufDownload
@@ -88,12 +112,19 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
             RepoId = request.RepoId,
             ResolvedRevision = revision,
             SourceDisplayName = Path.GetFileName(selected.FileName),
+            SourcePath = selected.FileName,
             SourceSizeBytes = selected.SizeBytes,
             SourceSha256 = NormalizeSha256(selected.Sha256!),
             Role = role,
             Projector = projector
         };
     }
+
+    private static bool Approved(GgufApprovedMember? approved, string path, long sizeBytes, string? sha256) =>
+        approved is not null
+        && string.Equals(approved.Path, path, StringComparison.Ordinal)
+        && approved.SizeBytes == sizeBytes
+        && string.Equals(approved.Sha256, sha256, StringComparison.OrdinalIgnoreCase);
 
     public async Task<PreparedGgufDownload> PrepareAsync(ResolvedGgufDownload source,
         GgufDownloadDestination destination,
@@ -148,7 +179,7 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
                 }),
                 cancellationToken).ConfigureAwait(false);
             var weightResult = await _downloadClient.DownloadAsync(source.RepoId,
-                source.SourceDisplayName,
+                source.SourcePath ?? source.SourceDisplayName,
                 source.ResolvedRevision,
                 destination.CanonicalModelName,
                 paths.TemporaryWeight,
@@ -172,7 +203,7 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
             if (source.Projector is not null)
             {
                 _ = await _downloadClient.DownloadAsync(source.RepoId,
-                    source.Projector.SourceDisplayName,
+                    source.Projector.SourcePath ?? source.Projector.SourceDisplayName,
                     source.ResolvedRevision,
                     $"{destination.CanonicalModelName} projector",
                     paths.TemporaryProjector!,
@@ -627,7 +658,11 @@ internal sealed class HuggingFaceGgufDownloadTransaction : IGgufDownloadTransact
     {
         if (request.FileName is not null)
         {
-            return files.FirstOrDefault(file => string.Equals(file.FileName, request.FileName, StringComparison.OrdinalIgnoreCase))
+            // The exact name first: Hub paths are case-sensitive, so a case-distinct sibling is another file. A case-only mismatch is
+            // accepted only when it names one file.
+            var caseless = files.Where(file => string.Equals(file.FileName, request.FileName, StringComparison.OrdinalIgnoreCase)).ToList();
+            return caseless.Find(file => string.Equals(file.FileName, request.FileName, StringComparison.Ordinal))
+                   ?? (caseless.Count == 1 ? caseless[0] : null)
                    ?? throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.NotFound,
                        "The requested model file was not found in the repository.");
         }

@@ -69,7 +69,7 @@ async function recordAttentionAfterCheck(checked: Record<string, unknown>): Prom
 				isAvailable: true,
 				items: [
 					{
-						modelName: gguf,
+						modelName: `rt:llamacpp/${gguf}`,
 						displayLabel: null,
 						isSelected: false,
 						kind: "Chat",
@@ -78,7 +78,9 @@ async function recordAttentionAfterCheck(checked: Record<string, unknown>): Prom
 						isReasoningCapable: false,
 						isToolCapable: true,
 						isOverridden: false,
-						provider: "llamacpp",
+						provider: "engine",
+						runtimeId: "llamacpp",
+						artifactKey: gguf,
 					},
 				],
 			}),

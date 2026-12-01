@@ -7,6 +7,7 @@ using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -233,14 +234,16 @@ public sealed class DefaultReasoningEffortDispatcher : IReasoningEffortDispatche
             // Enforcement point 2 of the node-locality gate, the SAME predicate the save ran, re-run because a model
             // can be uninstalled or re-declared since. An uninstalled fast model degrades HERE, by name, not at warm.
             if (!await NodeLocalModelGate
-                    .IsInstalledNodeLocalLlamaModelAsync(fastModel, _ggufModelStore, _modelTrustResolver, _localModelProviderResolver, cancellationToken))
+                    .IsInstalledNodeLocalLlamaModelAsync(fastModel, _ggufModelStore, _modelTrustResolver, _localModelProviderResolver, cancellationToken)
+                || !RuntimeModelId.TryParse(fastModel.Trim(), out _, out var fastKey))
             {
                 return SwapResolution.Refused(ReasoningDispatchReasons.FastModelNotLocal);
             }
 
+            // Capacity takes the routing id (a cloud deployment named like the key never exempts it); the supervisor knows the artifact key.
             var capacity = await _capacityService.DecideAsync(new CapacityRequest
             {
-                ModelName = fastModel,
+                ModelName = fastModel.Trim(),
                 Role = ModelRole.Chat
             }, cancellationToken);
             return capacity.Verdict switch
@@ -251,7 +254,7 @@ public sealed class DefaultReasoningEffortDispatcher : IReasoningEffortDispatche
 
                 // The model is resident or another caller's admission is loading it, and neither means "can serve this turn".
                 // The lease answers that; take it, read the shape, release — the send re-takes. A load still in flight has no lease.
-                CapacityVerdict.QueueSameModel => ProbeRunningProcess(fastModel),
+                CapacityVerdict.QueueSameModel => ProbeRunningProcess(fastModel, fastKey),
                 _ => SwapResolution.Refused(ReasoningDispatchReasons.FastModelNoCapacity)
             };
         }
@@ -271,9 +274,9 @@ public sealed class DefaultReasoningEffortDispatcher : IReasoningEffortDispatche
     ///     FAST model's process can actually serve a turn. Every other shape means the process exists but is not ours
     ///     to send to.
     /// </summary>
-    private SwapResolution ProbeRunningProcess(string fastModel)
+    private SwapResolution ProbeRunningProcess(string fastModel, string fastKey)
     {
-        var acquisition = _processSupervisor.TryAcquireInferenceLease(fastModel, ModelRole.Chat);
+        var acquisition = _processSupervisor.TryAcquireInferenceLease(fastKey, ModelRole.Chat);
         if (acquisition.Lease is null)
         {
             return SwapResolution.Refused(ReasoningDispatchReasons.FastModelUnavailable);

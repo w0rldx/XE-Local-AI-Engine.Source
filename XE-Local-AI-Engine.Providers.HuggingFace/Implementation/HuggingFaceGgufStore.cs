@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 
 /// <summary>
@@ -18,9 +19,8 @@ using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 /// </remarks>
 internal sealed class HuggingFaceGgufStore : IGgufModelStore
 {
-    // The Hugging Face provider must not depend on the LlamaServer project; the descriptor provider name is the agreed
-    // constant for the host-process llama-server runtime (LlamaServerProviderConstants.ProviderName).
-    private const string ProviderName = "llamacpp";
+    // The descriptor provider name is the llama.cpp runtime id; the engine lists these descriptors under their routing ids.
+    private const string ProviderName = RuntimeIds.LlamaCpp;
 
     // Capability token surfaced for a model with a local mmproj projector — mirrors the tokens the GGUF
     // capability detector emits (completion/tools/thinking) so a vision model classifies consistently across the system.
@@ -46,9 +46,9 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     ///     the file.
     /// </summary>
     /// <remarks>
-    ///     Keyed by <c>(LocalPath, SizeBytes, DownloadedAtUtc)</c> so a re-download (new size/timestamp) naturally
-    ///     invalidates the entry. A null/empty result is cached too — a model whose header carries no metadata must not
-    ///     be re-read on every list.
+    ///     Keyed by the registry row and the live file's length and last write (<see cref="HeaderFactsCacheKey" />), so a
+    ///     re-download or an in-place replacement invalidates the entry. A header read with no metadata is cached too — a model whose header carries none must
+    ///     not be re-read on every list; a file that could not be read at all is not, so a transient failure is not kept as "no capabilities".
     /// </remarks>
     private readonly ConcurrentDictionary<HeaderFactsCacheKey, GgufHeaderFacts> _headerFactsCache = new();
 
@@ -58,7 +58,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// </summary>
     /// <remarks>
     ///     Keyed identically to the header-facts cache so a re-download (new size/timestamp) naturally invalidates the
-    ///     entry; a null-bearing result is cached too, so a header that carries no estimator inputs is read at most once.
+    ///     entry; a null-bearing result is cached too, so a header that carries no estimator inputs is read at most once (a file that could not be read is not).
     /// </remarks>
     private readonly ConcurrentDictionary<HeaderFactsCacheKey, GgufHeaderFootprintInputs> _footprintFactsCache = new();
 
@@ -96,7 +96,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// <inheritdoc />
     public async Task<string?> ResolveModelFilePathAsync(string modelName, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ThrowIfNullOrRoutingId(modelName);
 
         var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
         if (entry is null || !File.Exists(entry.LocalPath))
@@ -110,7 +110,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// <inheritdoc />
     public async Task<string?> ResolveProjectorFilePathAsync(string modelName, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ThrowIfNullOrRoutingId(modelName);
 
         var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
         if (entry?.ProjectorLocalPath is null || !File.Exists(entry.ProjectorLocalPath))
@@ -124,7 +124,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// <inheritdoc />
     public async Task<GgufAdapterLaunch?> ResolveAdapterLaunchAsync(string modelName, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ThrowIfNullOrRoutingId(modelName);
 
         var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
         if (entry?.AdapterFileName is null || !File.Exists(entry.LocalPath))
@@ -154,7 +154,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// <inheritdoc />
     public async Task<GgufModelFootprintFacts?> ResolveModelFootprintFactsAsync(string modelName, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ThrowIfNullOrRoutingId(modelName);
 
         var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
         if (entry is null || !File.Exists(entry.LocalPath))
@@ -197,11 +197,18 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         var descriptors = new List<LocalModelDescriptor>(entries.Count);
         foreach (var entry in entries)
         {
-            descriptors.Add(await ToDescriptorAsync(entry, ct).ConfigureAwait(false));
+            descriptors.Add(await ToDescriptorAsync(entry, ServedHeaderEntry(entry, entries), ct).ConfigureAwait(false));
         }
 
         return descriptors;
     }
+
+    // The child loads an adapter's base as its model and serves the base's chat template, so an adapter's header facts are
+    // the base's (as ResolveAdapterLaunchAsync finds it); an adapter without its base installed has none, as its launch fails.
+    private static GgufModelRegistryEntry? ServedHeaderEntry(GgufModelRegistryEntry entry, IReadOnlyList<GgufModelRegistryEntry> entries) =>
+        entry.AdapterFileName is null
+            ? entry
+            : entries.FirstOrDefault(candidate => string.Equals(candidate.ModelName, entry.BaseModelName, StringComparison.Ordinal));
 
     /// <inheritdoc />
     public async Task<string> ResolveModelNameAsync(GgufModelRequest request, CancellationToken ct)
@@ -377,15 +384,25 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// <inheritdoc />
     public Task DeleteModelAsync(string modelName, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ThrowIfNullOrRoutingId(modelName);
         ct.ThrowIfCancellationRequested();
         throw new NotSupportedException("Installed GGUF deletion must use the coordinated journaled deletion service.");
+    }
+
+    // A complete routing id reaching the artifact store is a missed conversion, never "not installed"; keys such as rt:Q4_K_M do not parse as one.
+    private static void ThrowIfNullOrRoutingId(string modelName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        if (RuntimeModelId.TryParse(modelName, out _, out _))
+        {
+            throw new ArgumentException($"'{modelName}' is a routing id; the GGUF store takes the model's artifact key.", nameof(modelName));
+        }
     }
 
     /// <inheritdoc />
     public async Task<bool> ExistsAsync(string modelName, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ThrowIfNullOrRoutingId(modelName);
 
         var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
         return entry is not null && File.Exists(entry.LocalPath);
@@ -535,9 +552,9 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     private static string? NormalizeSha256(string? sha256) =>
         sha256?.ToLowerInvariant();
 
-    private async Task<LocalModelDescriptor> ToDescriptorAsync(GgufModelRegistryEntry entry, CancellationToken ct)
+    private async Task<LocalModelDescriptor> ToDescriptorAsync(GgufModelRegistryEntry entry, GgufModelRegistryEntry? headerEntry, CancellationToken ct)
     {
-        var facts = await ResolveHeaderFactsAsync(entry, ct).ConfigureAwait(false);
+        var facts = headerEntry is null ? GgufHeaderFacts.Empty : await ResolveHeaderFactsAsync(headerEntry, ct).ConfigureAwait(false);
 
         // A model is multimodal (accepts image input) exactly when its mmproj projector companion is present locally — the same file that gates the llama-server --mmproj argument, so the flag never
         // over-claims. Surface the vision capability token too, alongside the chat-template-derived tokens.
@@ -572,7 +589,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     }
 
     // Reads (and caches) the GGUF header facts (context_length + chat-template-derived capabilities) for one installed model in a SINGLE header read. A read failure for one model must never fail the
-    // whole list — any error yields the empty facts (unknown context window, no extra capabilities).
+    // whole list — any error yields the empty facts (unknown context window, no capabilities at all, not even completion), uncached.
     private async Task<GgufHeaderFacts> ResolveHeaderFactsAsync(GgufModelRegistryEntry entry, CancellationToken ct)
     {
         if (!File.Exists(entry.LocalPath))
@@ -580,7 +597,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             return GgufHeaderFacts.Empty;
         }
 
-        var key = new HeaderFactsCacheKey(entry.LocalPath, entry.SizeBytes, entry.DownloadedAtUtc);
+        var key = HeaderFactsCacheKey.For(entry);
         if (_headerFactsCache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -589,7 +606,12 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         GgufHeaderFacts resolved;
         try
         {
-            var metadata = await _headerReader.ReadHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false);
+            // Unread now (held open exclusively, say) is not "no template": answered empty but not cached, so the next list reads again.
+            if (await _headerReader.FindHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false) is not { } metadata)
+            {
+                return GgufHeaderFacts.Empty;
+            }
+
             var capabilities = GgufCapabilityDetector.Detect(metadata.ChatTemplate);
             resolved = new GgufHeaderFacts(ClampContextLength(metadata.ContextLength),
                 capabilities.IsToolCapable,
@@ -605,7 +627,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         {
             // Defense in depth — the reader is already tolerant, but never let one model's header sink the list.
             _logger.LogDebug(ex, "Failed to read GGUF header for an installed model; reporting unknown context window and no extra capabilities.");
-            resolved = GgufHeaderFacts.Empty;
+            return GgufHeaderFacts.Empty;
         }
 
         _headerFactsCache[key] = resolved;
@@ -622,7 +644,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     /// </remarks>
     private async Task<GgufHeaderFootprintInputs> ResolveFootprintInputsAsync(GgufModelRegistryEntry entry, CancellationToken ct)
     {
-        var key = new HeaderFactsCacheKey(entry.LocalPath, entry.SizeBytes, entry.DownloadedAtUtc);
+        var key = HeaderFactsCacheKey.For(entry);
         if (_footprintFactsCache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -631,7 +653,12 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         GgufHeaderFootprintInputs resolved;
         try
         {
-            var metadata = await _headerReader.ReadHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false);
+            // Unread now is answered empty but not cached, as for the header facts.
+            if (await _headerReader.FindHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false) is not { } metadata)
+            {
+                return GgufHeaderFootprintInputs.Empty;
+            }
+
             resolved = new GgufHeaderFootprintInputs
             {
                 ParamCount = metadata.ParamCount,
@@ -655,7 +682,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Failed to read GGUF header for an installed model's footprint inputs; degrading to file-size weights.");
-            resolved = GgufHeaderFootprintInputs.Empty;
+            return GgufHeaderFootprintInputs.Empty;
         }
 
         _footprintFactsCache[key] = resolved;
@@ -696,7 +723,17 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
 
     // Identity for a downloaded GGUF file: a re-download changes the size and/or download timestamp, so a stale header
     // result (e.g. for a replaced quant at the same path) can never be served from the cache.
-    private readonly record struct HeaderFactsCacheKey(string LocalPath, long SizeBytes, DateTimeOffset DownloadedAtUtc);
+    /// <summary>The registry row and the live file's length and last write: a file replaced in place under an unchanged row is read afresh.</summary>
+    private readonly record struct HeaderFactsCacheKey(string LocalPath, long SizeBytes, DateTimeOffset DownloadedAtUtc, long FileLength, long FileLastWriteTicks)
+    {
+        public static HeaderFactsCacheKey For(GgufModelRegistryEntry entry)
+        {
+            var file = new FileInfo(entry.LocalPath);
+            return file.Exists
+                ? new HeaderFactsCacheKey(entry.LocalPath, entry.SizeBytes, entry.DownloadedAtUtc, file.Length, file.LastWriteTimeUtc.Ticks)
+                : new HeaderFactsCacheKey(entry.LocalPath, entry.SizeBytes, entry.DownloadedAtUtc, FileLength: -1, FileLastWriteTicks: 0);
+        }
+    }
 
     private sealed record ProjectorDownloadResult
     {

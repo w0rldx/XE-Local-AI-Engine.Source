@@ -131,7 +131,8 @@ public static partial class VllmModelConfigReader
         return document;
     }
 
-    private static bool ContainsAutoMap(JsonElement element) =>
+    /// <summary>Whether <c>auto_map</c> is a property name anywhere under <paramref name="element" />; the parse's depth cap bounds the walk.</summary>
+    internal static bool ContainsAutoMap(JsonElement element) =>
         element.ValueKind switch
         {
             JsonValueKind.Object => element.EnumerateObject().Any(static property => string.Equals(property.Name, "auto_map", StringComparison.Ordinal) || ContainsAutoMap(property.Value)),

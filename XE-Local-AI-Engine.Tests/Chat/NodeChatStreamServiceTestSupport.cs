@@ -36,7 +36,7 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 internal static partial class NodeChatStreamServiceTestSupport
 {
     /// <summary>A model the stubbed resolver and the send agree on.</summary>
-    internal const string ToolCapableModel = "tool-capable-model";
+    internal const string ToolCapableModel = "rt:llamacpp/tool-capable-model";
 
     /// <summary>A tool-enabled send service over the resolver and offer the test hands it.</summary>
     internal static NodeChatStreamService CreateServiceWithResolver(INodeChatPersistenceService persistence,
@@ -710,7 +710,7 @@ internal static partial class NodeChatStreamServiceTestSupport
     internal static IModelCapabilityResolver CreateModelCapabilityResolver(IGgufModelCapabilityResolver? gguf = null,
         FakeModelTrustResolver? trustResolver = null)
     {
-        return new ModelCapabilityResolver(gguf ?? CreateGgufModelCapabilityResolver(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false)),
+        return new ModelCapabilityResolver(FakeInferenceRuntime.Registry(FakeInferenceRuntime.LlamaFromGguf(gguf ?? CreateGgufModelCapabilityResolver(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false)))),
             trustResolver ?? new FakeModelTrustResolver());
     }
 

@@ -10,7 +10,8 @@ import {
 	listLocalModelsOptions,
 } from "@/core/api/generated/@tanstack/react-query.gen";
 import type { FeedOptions } from "@/core/api/QueryKeys";
-import { EXTERNAL_PROVIDER, LLAMACPP_PROVIDER } from "@/core/models/LocalModelProviders";
+import { EXTERNAL_PROVIDER, LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 
 /**
  * The tools a Tool node may name. Already filtered server-side to the runnable envelope (`ReadLocal` and no composed
@@ -73,7 +74,7 @@ function toGraphWorkflowModelOption(model: LocalModelResponse) {
 	const cloudProvider = cloudProviderOf(model);
 	return {
 		value: model.modelName ?? "",
-		label: model.displayLabel ?? model.modelName ?? "",
+		label: model.displayLabel ?? withoutRuntimeScheme(model.modelName ?? ""),
 		isToolCapable: model.isToolCapable,
 		...(cloudProvider === undefined ? {} : { cloudProvider }),
 	};
@@ -103,7 +104,7 @@ export function useGraphWorkflowLlmModelOptions(options: FeedOptions = {}) {
 		select: (data) =>
 			(data.items ?? [])
 				.filter(
-					(model) => model.kind === "Chat" && (model.provider === LLAMACPP_PROVIDER || cloudProviderOf(model) !== undefined),
+					(model) => model.kind === "Chat" && (model.runtimeId === LLAMACPP_RUNTIME_ID || cloudProviderOf(model) !== undefined),
 				)
 				.map(toGraphWorkflowModelOption),
 	});
@@ -119,7 +120,7 @@ export function useGraphWorkflowDecisionModelOptions(options: FeedOptions = {}) 
 		enabled: options.enabled ?? true,
 		select: (data) =>
 			(data.items ?? [])
-				.filter((model) => model.kind === "Decision" && model.provider === LLAMACPP_PROVIDER)
+				.filter((model) => model.kind === "Decision" && model.runtimeId === LLAMACPP_RUNTIME_ID)
 				.map(toGraphWorkflowModelOption),
 	});
 }

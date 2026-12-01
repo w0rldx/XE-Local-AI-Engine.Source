@@ -216,8 +216,8 @@ function TensorTypeBytes({ tensors }: { tensors: TensorDto[] }) {
 	);
 }
 
-// Read-only GGUF inspector: header metadata plus the tensor list grouped per transformer block. Self-contained like
-// ModelLaunchArgumentsPanel, and mounted only while its tab is active, so the file is read on demand.
+// Read-only GGUF inspector: header metadata plus the tensor list grouped per transformer block. Self-contained, and
+// mounted only while its tab is active, so the file is read on demand.
 export function ModelInspectPanel({ modelName, compareCandidates }: ModelInspectPanelProps) {
 	const { t } = useTranslation();
 	const query = useQuery(getModelGgufInspectionOptions({ path: { modelName } }));

@@ -25,9 +25,11 @@ function localDefaultOption(): ModelOption {
 
 function ggufOption(): ModelOption {
 	return {
-		value: "unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M",
-		label: "unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M",
-		provider: "llamacpp",
+		value: "rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M",
+		label: "rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M",
+		provider: "engine",
+		runtimeId: "llamacpp",
+		artifactKey: "unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M",
 		statusLabel: "8B · Q4_K_M",
 	};
 }
@@ -44,7 +46,7 @@ describe("ModelSelectorCard trigger", () => {
 	});
 
 	it("names the model on line one and what it weighs on line two", () => {
-		renderPicker("unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		renderPicker("rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		// The publisher prefix, the -GGUF marker and the quant tag are gone from the name — clamped to one line, they
 		// are exactly the characters that used to survive while the model itself was cut off.
@@ -53,7 +55,7 @@ describe("ModelSelectorCard trigger", () => {
 	});
 
 	it("offers the untruncated identity as a tooltip on the trigger", async () => {
-		renderPicker("unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		renderPicker("rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		// The BUTTON, not the paper around it: the tooltip wraps the button so the paper can stay Popover.Target's
 		// direct child (the target clones its child to attach the popover anchor ref, and a tooltip in between
@@ -64,11 +66,13 @@ describe("ModelSelectorCard trigger", () => {
 	});
 
 	it("still opens the picker when the trigger is clicked, tooltip and all", async () => {
-		renderPicker("unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		renderPicker("rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		fireEvent.click(screen.getByTestId("chat-model-selector-trigger"));
 
-		expect(await screen.findByTestId("chat-model-selector-option-unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M")).toBeTruthy();
+		expect(
+			await screen.findByTestId("chat-model-selector-option-rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M"),
+		).toBeTruthy();
 	});
 
 	it("shows no second line for a selection that has nothing to say on one", () => {
@@ -110,21 +114,21 @@ describe("ModelSelectorCard trigger below the theme sm breakpoint", () => {
 
 	it("keeps the model name — the control must never go back to a nameless icon", () => {
 		setViewportWidth(sm - 1);
-		renderPicker("unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		renderPicker("rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		expect(screen.getByTestId("chat-model-selector-trigger-name").textContent).toBe("Qwen3-8B-Instruct");
 	});
 
 	it("drops the second line, which is what buys the width back", () => {
 		setViewportWidth(sm - 1);
-		renderPicker("unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		renderPicker("rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		expect(screen.queryByTestId("chat-model-selector-trigger-detail")).toBeNull();
 	});
 
 	it("keeps both lines at exactly the breakpoint", () => {
 		setViewportWidth(sm);
-		renderPicker("unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		renderPicker("rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		expect(screen.getByTestId("chat-model-selector-trigger-detail").textContent).toBe("8B · Q4_K_M");
 	});
@@ -139,7 +143,7 @@ describe("ModelSelectorCard option rows", () => {
 		renderPicker(localDefaultModelValue);
 
 		fireEvent.click(screen.getByTestId("chat-model-selector-trigger"));
-		const row = await screen.findByTestId("chat-model-selector-option-unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
+		const row = await screen.findByTestId("chat-model-selector-option-rt:llamacpp/unsloth/Qwen3-8B-Instruct-GGUF:Q4_K_M");
 
 		expect(row.textContent).toContain("Qwen3-8B-Instruct");
 		expect(row.textContent).toContain("8B · Q4_K_M");

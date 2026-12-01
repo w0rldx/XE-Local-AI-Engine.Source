@@ -132,27 +132,28 @@ appsettings-only tuning; the operator-editable disconnect grace is a stored node
 
 `NodeChatStreamService.ResolveTurnAsync` computes the active model with the same precedence the model list/picker uses:
 
-1. Explicit `request.Model` (any picked model) — honored unchanged, and never substituted when it is missing: it fails in its provider.
-2. Otherwise the operator's persisted node default (`StoredNodeSettings.DefaultModelName`).
+1. Explicit `request.Model` — honored unchanged, never substituted: it fails in its provider. A runtime-reserved id (`rt:` any case, or the retired `ext:xe-vllm/…` slug) never yields a cloud selection; the browser sends a pick missing from the list as itself, marked "Unavailable in the current list".
+2. Otherwise the operator's persisted node default (`StoredNodeSettings.DefaultModelName`). A stale one (bare GGUF name, malformed `rt:`) is refused with the shared `StaleModelReference` text, also under a Codex session ([ADR 0027](../adr/0027-unified-model-runtimes.md) §5).
 3. Otherwise (the **"Local runtime default"** case, `request.Model` null/blank) → resolved through `ILocalDefaultChatModelResolver`.
 
 ### Local-default → installed GGUF chat model
 
-`LocalDefaultChatModelResolver` (`Services/Chat/Implementation/LocalDefaultChatModelResolver.cs`) resolves the local default from **installed GGUF (llama.cpp) models only**. Rules:
+`LocalDefaultChatModelResolver` resolves the local default from **installed GGUF (llama.cpp) models only** and returns its routing id `rt:llamacpp/<key>`. Rules:
 
 - Enumerates installed models via `IGgufModelStore.ListInstalledModelsAsync`.
 - Keeps only models `LocalGgufModelKindClassifier.IsChatModel` calls Chat, the same rule the model picker reads: a native decision model (the descriptor's header `DecisionType`) or a draft quant never qualifies, otherwise the operator's `OverrideKind` wins over the offline name rules. So the default is always a model the picker lists.
-- Pick order: a chat model that a llama.cpp **Chat-role process already serves** wins first (`ILlamaServerProcessSupervisor.ListRunningProcesses`, an in-memory read: the persisted default if it is among the resident models, else the most recently used, tie-break by name), so a default send reuses loaded weights instead of asking the capacity gate for a second process. With nothing resident: the operator's persisted default **iff** it is an installed GGUF chat model, else the most-recently-modified chat model (tie-break by name, case-insensitive). Explicit model picks are unaffected.
+- Pick order: a chat model that a llama.cpp **Chat-role process already serves** wins first (`ILlamaServerProcessSupervisor.ListRunningProcesses`, an in-memory read: the persisted default if it is among the resident models, else the most recently used, tie-break by name), so a default send reuses loaded weights instead of asking the capacity gate for a second process. With nothing resident: the operator's persisted default **iff** it is an installed GGUF chat model, else the most-recently-modified chat model (tie-break by name). Explicit picks unaffected.
+- A stale persisted default throws `StaleModelReferenceException`, never falls back to another GGUF.
 - Returns `null` when nothing qualifies. The stream service flags `RequiresInstalledChatModel`, and `RunInvocationAsync` throws `NoChatModelInstalledException` *before* any provider call, surfacing a `FailureCategory.ModelNotInstalled` terminal with an actionable "pull a model" message instead of routing a stale id to a dead provider.
 
-Design note (`LocalDefaultChatModelResolver.cs`): this reads **only** `IModelClassificationStore` (a plain DB read), so the send path runs no runtime probe. `DetectedKind` is a leftover on upgraded rows: nothing writes it or reads it for eligibility now.
+Design note: this reads **only** `IModelClassificationStore`, so the send path runs no runtime probe; nothing reads `DetectedKind` for eligibility.
 
 ### Capability resolution (thinking / tools)
 
 `ChatTurnResolver.ResolveAsync` asks `IModelCapabilityResolver.ResolveAsync` (`ModelCapabilityResolver`) once per turn for a `ModelCapabilitySnapshot` — `SupportsThinking`, `SupportsTools` and the provider locality `IsCloud` — gating the `think` field, the tool offer and the egress gates. It resolves again only when an agent pin makes the effective model differ from the capability model. The orchestration path's per-participant resolution goes through the same resolver:
 
-- A Codex (cloud) model → declared matrix (`CodexProviderCapabilities.V0`): thinking on, tool-calling per matrix. It is never probed.
-- A local model (a GGUF) → capabilities detected **offline from the chat template** via `IGgufModelCapabilityResolver` (no probe, no network).
+- A Codex (cloud) model → declared matrix (`CodexProviderCapabilities.V0`): thinking on, tool-calling per matrix, never probed.
+- A runtime model (`rt:` id) → its runtime's `IRuntimeServing.GetBehaviourAsync`; a GGUF is read **offline from the chat template** (`IGgufModelCapabilityResolver`, no probe).
 - An external OpenAI-compatible model (`ext:` id) → the operator's declared capabilities and locality, never a probe; an unresolved one is cloud and not capable.
 - A model the trust resolver classifies cloud past the Codex branch (an Azure Foundry deployment the routing snapshot selects) → the declared matrix; an `Unresolved` answer (a routing read failure) fails closed to cloud and not capable.
 - Any miss → NOT-capable for both: omits `think` and withholds tools, while still allowing a plain chat.

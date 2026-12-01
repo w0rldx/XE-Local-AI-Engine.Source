@@ -23,7 +23,8 @@ public sealed class KnowledgeEmbeddingPrefixerTests
     {
         var resolution = new EmbeddingModelResolution
         {
-            Name = modelName,
+            RoutingModelId = $"rt:llamacpp/{modelName}",
+            ArtifactKey = modelName,
             IsConfident = true
         };
 

@@ -41,13 +41,13 @@ export function AssistActions({ surface, existing, onApply, onDiscard }: AssistA
 	// Same predicate the chat picker uses: installed, classified Chat, non-cloud provider.
 	const models = useMemo(() => (modelsData?.items ?? []).filter(isLocalChatModel), [modelsData]);
 	// Each picker entry is checked against the supervisor's live chat processes (an exited or embedding process cannot
-	// serve the draft).
+	// serve the draft). A process is named by the model's artifact key, the entry by its routing id.
 	const loadedModelNames = useMemo(() => {
 		const runningNames = (runningModelsQuery.data ?? [])
 			.filter((model) => model.role === "chat" && model.detailCode !== "exited")
 			.map((model) => model.modelName);
 		return models
-			.filter((model) => runningNames.some((name) => isSameModelName(name, model.modelName)))
+			.filter((model) => runningNames.some((name) => isSameModelName(name, model.artifactKey ?? model.modelName)))
 			.map((model) => model.modelName ?? "");
 	}, [models, runningModelsQuery.data]);
 

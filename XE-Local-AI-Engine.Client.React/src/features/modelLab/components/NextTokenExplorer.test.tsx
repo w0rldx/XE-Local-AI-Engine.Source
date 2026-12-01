@@ -10,8 +10,8 @@ import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { DirectInferenceEvent, DirectInferenceRequest } from "@/core/directInference/DirectInferenceModels";
 import { listLocalModelsOptions } from "@/core/api/generated/@tanstack/react-query.gen";
+import type { DirectInferenceEvent, DirectInferenceRequest } from "@/core/directInference/DirectInferenceModels";
 import { NextTokenExplorer } from "@/features/modelLab/components/NextTokenExplorer";
 import { localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
@@ -70,6 +70,7 @@ const promptTokens = {
 	],
 	tokenCount: 4,
 	truncated: false,
+	measuredBy: "llamacpp",
 };
 
 function stubPromptTokens(respond: () => Response | Promise<Response> = () => HttpResponse.json(promptTokens)): void {
@@ -81,8 +82,48 @@ function stubPromptTokens(respond: () => Response | Promise<Response> = () => Ht
 	);
 }
 
+// What `GET runtimes/models` reports for the node-run models: every downloaded one reads prompt tokens and pre-sampling
+// probabilities; the vLLM model is named on the page by its routing id.
+const vllmModel = "rt:vllm/qwen-v";
+
+function runtimeModel(routingModelId: string, reasoning: boolean) {
+	const [runtimeId = "", artifactKey = ""] = routingModelId.replace(/^rt:/, "").split("/");
+	return {
+		routingModelId,
+		runtimeId,
+		artifactKey,
+		displayName: artifactKey,
+		state: "Downloaded",
+		tested: false,
+		directInference: {
+			usage: true,
+			timings: runtimeId === "llamacpp",
+			logprobs: "PreSampling",
+			maxTopLogprobs: 20,
+			thinkingSwitch: reasoning,
+			reasoningBudget: false,
+			defaultOutputCap: null,
+			tokenize: true,
+			tokenSpecialMarks: runtimeId === "llamacpp",
+		},
+	};
+}
+
 function stubModels(reasoningModels: readonly string[] = []): void {
 	stubPromptTokens();
+	server.use(
+		http.get(localApiPath("runtimes/models"), () =>
+			HttpResponse.json({
+				runtimes: [],
+				models: [
+					...["model-a", "model-b", "embedder"].map((name) =>
+						runtimeModel(`rt:llamacpp/${name}`, reasoningModels.includes(name)),
+					),
+					runtimeModel(vllmModel, false),
+				],
+			}),
+		),
+	);
 	server.use(
 		http.get(localApiPath("models"), () =>
 			HttpResponse.json({
@@ -90,6 +131,7 @@ function stubModels(reasoningModels: readonly string[] = []): void {
 					["model-a", "llamacpp"],
 					["model-b", "llamacpp"],
 					["embedder", "llamacpp", "Embedding"],
+					["qwen-v", "vllm"],
 					["gpt-6", "CodexOAuth"],
 					["ext:lan/qwen3", "external"],
 				].map(([modelName, provider, kind = "Chat"]) => ({
@@ -102,7 +144,9 @@ function stubModels(reasoningModels: readonly string[] = []): void {
 					isReasoningCapable: modelName !== undefined && reasoningModels.includes(modelName),
 					isToolCapable: true,
 					isOverridden: false,
-					provider,
+					...(provider === "llamacpp" || provider === "vllm"
+						? { modelName: `rt:${provider}/${modelName}`, provider: "engine", runtimeId: provider, artifactKey: modelName }
+						: { provider }),
 				})),
 			}),
 		),
@@ -148,7 +192,7 @@ function Host({ jumps = false }: { jumps?: boolean }) {
 		<>
 			{loaded && (
 				<select aria-label="Page model" value={model ?? ""} onChange={(event) => setModel(event.currentTarget.value || null)}>
-					{["", "model-a", "model-b", "embedder"].map((name) => (
+					{["", "model-a", "model-b", "embedder", vllmModel].map((name) => (
 						<option key={name} value={name}>
 							{name}
 						</option>
@@ -212,7 +256,7 @@ describe("NextTokenExplorer", () => {
 		expect(honesty).toContain("leaves out the last step");
 	});
 
-	it("runs llama.cpp chat models only: another GGUF gets the reason and no Run", async () => {
+	it("runs chat models whose runtime reads prompt tokens: another GGUF gets the reason and no Run", async () => {
 		stubModels();
 		renderWithProviders(<Host />);
 		await choose("embedder");
@@ -220,7 +264,7 @@ describe("NextTokenExplorer", () => {
 
 		const reason = await screen.findByTestId("model-lab-next-token-not-runnable");
 		expect(reason.textContent).toBe(
-			"Next token runs llama.cpp chat models only, and embedder is not one. Choose a chat model above.",
+			"Next token runs chat models whose runtime reports token probabilities and prompt tokens, and embedder is not one. Choose a chat model above.",
 		);
 		expect(screen.getByRole("button", { name: "Run" })).toHaveProperty("disabled", true);
 		expect(screen.getByRole("button", { name: "Run" }).getAttribute("aria-describedby")).toBe(reason.id);
@@ -229,6 +273,59 @@ describe("NextTokenExplorer", () => {
 		expect(screen.queryByTestId("model-lab-next-token-not-runnable")).toBeNull();
 		expect(screen.getByRole("button", { name: "Run" })).toHaveProperty("disabled", false);
 		expect(screen.getByRole("button", { name: "Run" }).getAttribute("aria-describedby")).toBeNull();
+	});
+
+	it("runs a vLLM model by its routing id and reads its prompt tokens with that id", async () => {
+		stubModels();
+		hub.state.events = [{ type: "delta", textDelta: "Hello" }, logprobs, { type: "done" }];
+		renderWithProviders(<Host />);
+		await choose(vllmModel);
+		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Say hello." } });
+
+		expect(screen.queryByTestId("model-lab-next-token-not-runnable")).toBeNull();
+		fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+		await waitFor(() => expect(tokenizeBodies).toHaveLength(1));
+		expect(hub.state.requests[0]).toMatchObject({ modelId: vllmModel, topLogprobs: 20 });
+		expect(tokenizeBodies[0]).toMatchObject({ modelName: vllmModel });
+	});
+
+	it("names vLLM, never llama.cpp, as what measured a vLLM run's step candidates", async () => {
+		stubModels();
+		server.use(
+			http.get(localApiPath("runtimes"), () =>
+				HttpResponse.json({
+					runtimes: [
+						{
+							runtimeId: "vllm",
+							displayName: "vLLM",
+							formats: ["Safetensors"],
+							residency: "FixedFootprintTenant",
+							requiresTurnLease: true,
+							verification: "RequiredBeforeOffer",
+							canManage: true,
+						},
+					],
+				}),
+			),
+		);
+		hub.state.events = [logprobs, { type: "done" }];
+		renderWithProviders(<Host />);
+		await choose(vllmModel);
+		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Say hello." } });
+		fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+		fireEvent.click(await within(await screen.findByRole("group", { name: "Answer" })).findByRole("button", { name: '"Hello"' }));
+
+		const measured = within(screen.getByTestId("model-lab-next-token-measured"));
+		expect(await measured.findByText("Measured by vLLM")).toBeTruthy();
+		expect(measured.queryByText("Measured by llama.cpp")).toBeNull();
+		// The banner and the sampler notes name vLLM too, never llama-server's defaults.
+		expect(screen.getByTestId("model-lab-next-token-honesty").textContent).toContain(
+			"The bars show the probabilities vLLM computed before sampling",
+		);
+		expect(screen.getByTestId("model-lab-next-token-server-defaults").textContent).toBe(
+			"Sampling values a run leaves empty use vLLM's defaults or the model's own generation settings, which this simulation does not know, so it may then differ from the server.",
+		);
+		expect(screen.getByTestId("model-lab-next-token-sim-label").textContent).toContain("vLLM can apply them in another order");
 	});
 
 	it("keeps the reason when a later refresh of the model list fails", async () => {
@@ -288,7 +385,8 @@ describe("NextTokenExplorer", () => {
 		await run();
 
 		expect(hub.state.requests[0]?.topLogprobs).toBe(20);
-		expect(hub.state.requests[0]?.modelId).toBe("model-a");
+		// The page names the GGUF by its artifact key; the request carries its routing id.
+		expect(hub.state.requests[0]?.modelId).toBe("rt:llamacpp/model-a");
 		expect(stepButtons()).toEqual(['"Hello"', '" there"']);
 
 		fireEvent.click(screen.getByRole("switch", { name: "Show thinking steps" }));
@@ -565,7 +663,7 @@ describe("NextTokenExplorer prompt tokens", () => {
 			"The model read 4 tokens: your prompt with the chat template applied.",
 		);
 		expect(tokenizeBodies).toEqual([
-			{ modelName: "model-a", systemPrompt: "Be brief.", prompt: "Say hello there.", disableThinking: true },
+			{ modelName: "rt:llamacpp/model-a", systemPrompt: "Be brief.", prompt: "Say hello there.", disableThinking: true },
 		]);
 		expect(panel.getByTestId("model-lab-explain-basis").textContent).toBe("Measured by llama.cpp");
 		expect(panel.queryByTestId("model-lab-prompt-tokens-truncated")).toBeNull();
@@ -621,7 +719,7 @@ describe("NextTokenExplorer prompt tokens", () => {
 			"The model was unloaded, or its server stopped, before its prompt tokens could be read. Run again to see them.",
 		);
 		expect(screen.queryByTestId("model-lab-prompt-tokens-failed")).toBeNull();
-		expect(tokenizeBodies).toEqual([{ modelName: "model-a", prompt: "Say hello.", disableThinking: false }]);
+		expect(tokenizeBodies).toEqual([{ modelName: "rt:llamacpp/model-a", prompt: "Say hello.", disableThinking: false }]);
 	});
 
 	it("says it is reading while the request is still out", async () => {
@@ -842,6 +940,6 @@ describe("NextTokenExplorer when the page's model changes", () => {
 		expect(screen.getByTestId("model-lab-next-token-result-model").textContent).toBe(
 			"The result below is from model-a, not the model chosen above.",
 		);
-		expect(tokenizeBodies).toEqual([{ modelName: "model-a", prompt: "Say hello.", disableThinking: false }]);
+		expect(tokenizeBodies).toEqual([{ modelName: "rt:llamacpp/model-a", prompt: "Say hello.", disableThinking: false }]);
 	});
 });

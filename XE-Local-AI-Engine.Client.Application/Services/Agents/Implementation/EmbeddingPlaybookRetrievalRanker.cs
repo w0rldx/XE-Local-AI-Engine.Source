@@ -117,13 +117,13 @@ public sealed class EmbeddingPlaybookRetrievalRanker : IPlaybookRetrievalRanker
         string model,
         CancellationToken cancellationToken)
     {
-        // Route to the runtime named by EmbeddingProviderName, which stands up an embedding process on first use.
-        // An unavailable process or an unregistered name throws a caught type, so retrieval degrades to lexical.
-        var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+        // Route by the model's routing id; its runtime stands up an embedding process on first use.
+        // An unavailable process or a stale id throws a caught type, so retrieval degrades to lexical.
+        var provider = await _providerResolver.ResolveProviderForModelAsync(model, cancellationToken);
         using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
         {
             ModelName = model,
-            ProviderName = _options.EmbeddingProviderName,
+            ProviderName = provider.ProviderName,
             ResidencyIntent = UnattendedRunScope.IsActive ? ModelResidencyIntent.Background : ModelResidencyIntent.Interactive
         });
 

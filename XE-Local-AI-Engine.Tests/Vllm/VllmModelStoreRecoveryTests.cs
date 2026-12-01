@@ -3,17 +3,8 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
-using XE_Local_AI_Engine.Client.Services.Models;
-using XE_Local_AI_Engine.Client.Services.Models.Implementation;
-using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Providers.Vllm;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmModelStoreHarness;
@@ -122,8 +113,6 @@ public sealed class VllmModelStoreRecoveryTests
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var node = new ManagedDefault();
-        _ = await node.ReconcileAsync(harness.Store);
         File.Delete(harness.RecordsPath);
         if (content == "directory")
         {
@@ -135,12 +124,10 @@ public sealed class VllmModelStoreRecoveryTests
         }
 
         var restarted = await harness.RestartAsync();
-        var report = await node.ReconcileAsync(restarted);
 
         AssertEx.NotNull(restarted.GetStatus().RecordsError);
-        AssertEx.Empty(restarted.Current);
-        AssertEx.False(report.DefaultModelCleared, "The managed default was cleared by a records path without a document.");
-        node.AssertKept();
+        AssertEx.Empty(restarted.ListOffered());
+        AssertDefaultKept(harness);
         AssertEx.True(Directory.Exists(harness.ModelDirectory), "Nothing is deleted.");
     }
 
@@ -162,18 +149,14 @@ public sealed class VllmModelStoreRecoveryTests
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var node = new ManagedDefault();
-        _ = await node.ReconcileAsync(harness.Store);
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
         var target = form == "repo unlistable" ? harness.RepoDirectory : harness.Store.Root;
         VllmModelStore unavailable;
-        ExternalProviderReconciliationReport whileUnavailable;
         try
         {
             // Without read the repo cannot be listed; without execute the root cannot be entered.
             File.SetUnixFileMode(target, form == "repo unlistable" ? UnixFileMode.UserWrite | UnixFileMode.UserExecute : UnixFileMode.UserRead | UnixFileMode.UserWrite);
             unavailable = await harness.RestartAsync();
-            whileUnavailable = await node.ReconcileAsync(unavailable);
         }
         finally
         {
@@ -181,14 +164,12 @@ public sealed class VllmModelStoreRecoveryTests
         }
 
         var recovered = await harness.RestartAsync();
-        _ = await node.ReconcileAsync(recovered);
 
-        AssertEx.Empty(unavailable.Current, "A models directory that cannot be listed offers nothing.");
+        AssertEx.Empty(unavailable.ListOffered(), "A models directory that cannot be listed offers nothing.");
         AssertEx.Contains(unavailable.GetStatus().RecordsError, "models directory");
-        AssertEx.False(whileUnavailable.DefaultModelCleared, "The managed default was cleared while the models directory could not be listed.");
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath), "A record was dropped.");
-        node.AssertKept();
-        AssertEx.Equal(Entry.Id, recovered.Current.Single().WireId);
+        AssertDefaultKept(harness);
+        AssertEx.Equal(Entry.Id, recovered.ListOffered().Single().WireId);
     }
 
     /// <summary>
@@ -203,13 +184,10 @@ public sealed class VllmModelStoreRecoveryTests
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var node = new ManagedDefault();
-        _ = await node.ReconcileAsync(harness.Store);
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
         var root = harness.Store.Root;
         Directory.Move(root, root + ".away");
         VllmModelStore whileAway;
-        ExternalProviderReconciliationReport report;
         VllmServerStartException start;
         try
         {
@@ -219,7 +197,6 @@ public sealed class VllmModelStoreRecoveryTests
             }
 
             whileAway = await harness.RestartAsync();
-            report = await node.ReconcileAsync(whileAway);
             start = await AssertEx.ThrowsAsync<VllmServerStartException>(() => whileAway.CreateStartRequestAsync(Entry.Id, generation: 1, CancellationToken.None));
         }
         finally
@@ -236,16 +213,15 @@ public sealed class VllmModelStoreRecoveryTests
         AssertEx.Equal("Missing", row.State.ToString());
         AssertEx.False(row.Verified);
         AssertEx.Null(whileAway.GetStatus().RecordsError);
-        AssertEx.Empty(whileAway.Current, "A model without its files was offered.");
+        AssertEx.Empty(whileAway.ListOffered(), "A model without its files was offered.");
         AssertEx.Equal(VllmServerStartFailure.Busy, start.Failure);
-        AssertEx.False(report.DefaultModelCleared, "The managed default was cleared while the model's files were away.");
-        node.AssertKept();
+        AssertDefaultKept(harness);
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath), "The record or its verification changed.");
 
         _ = await whileAway.RefreshGpuAsync(CancellationToken.None);
-        AssertEx.Equal(Entry.Id, whileAway.Current.Single().WireId, "A status poll after the files returned did not offer the model.");
+        AssertEx.Equal(Entry.Id, whileAway.ListOffered().Single().WireId, "A status poll after the files returned did not offer the model.");
         var restarted = await harness.RestartAsync();
-        AssertEx.Equal(Entry.Id, restarted.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, restarted.ListOffered().Single().WireId);
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath));
     }
 
@@ -261,7 +237,7 @@ public sealed class VllmModelStoreRecoveryTests
         _ = Directory.CreateDirectory(root);
         var store = await harness.RestartAsync();
         var state = store.GetStatus().Rows.Single().State.ToString();
-        var offered = store.Current.Count;
+        var offered = store.ListOffered().Count;
 
         var deleted = await store.DeleteAsync(Entry.Id, CancellationToken.None);
 
@@ -269,16 +245,16 @@ public sealed class VllmModelStoreRecoveryTests
         AssertEx.Equal(0, offered);
         AssertEx.Equal(VllmActionOutcome.Completed, deleted.Outcome, deleted.Message);
         AssertEx.Empty(harness.ReadRecords());
-        AssertEx.Equal(Entry.Id, harness.Refreshes[^1].Forgot);
+        AssertEx.Equal(Entry.Id, harness.Refreshes.Last(static refresh => refresh.Forgot is not null).Forgot);
         AssertEx.True(File.Exists(Path.Combine(root + ".away", "org--tiny", Revision, "model.safetensors")), "The delete reached the away files.");
     }
 
     /// <summary>
-    ///     A missing model's files return while another model downloads: that download's record write finds them and re-projects,
-    ///     so chat resolves the returned model at once instead of after an unrelated invalidation or a restart.
+    ///     A missing model's files return while another model downloads: that download's record write finds them, offers the model and
+    ///     syncs the tool allow-list at once, instead of after an unrelated change or a restart.
     /// </summary>
     [Test]
-    public async Task FilesReturningDuringAnotherDownload_AreReprojected_ByThatDownloadsRecordWrite()
+    public async Task FilesReturningDuringAnotherDownload_AreOfferedAndSynced_ByThatDownloadsRecordWrite()
     {
         await using var harness = await CreateAsync();
         var other = Entry with
@@ -289,12 +265,10 @@ public sealed class VllmModelStoreRecoveryTests
         var store = await harness.RestartAsync(catalog: [Entry, other]);
         await harness.DownloadToEndAsync(store);
         await harness.VerifyAsync(store);
-        var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(), store);
-        harness.Registry = registry;
-        var modelId = ManagedExternalTestData.ModelIdFor(Entry.Id);
         Directory.Move(harness.ModelDirectory, harness.ModelDirectory + ".away");
         _ = await store.RefreshGpuAsync(CancellationToken.None);
-        var whileAway = await registry.FindRegistrationAsync(modelId, CancellationToken.None);
+        var whileAway = store.ListOffered().Any(static model => model.WireId == Entry.Id);
+        var syncedWhileAway = harness.Refreshes.Count;
 
         using var hub = new ManualResetEventSlim();
         harness.HubGate = hub;
@@ -321,8 +295,9 @@ public sealed class VllmModelStoreRecoveryTests
             AssertEx.NotNull(ended, "The download did not end.");
         }
 
-        AssertEx.Null(whileAway, "The registry resolved a model whose files were away.");
-        AssertEx.NotNull(await registry.FindRegistrationAsync(modelId, CancellationToken.None), "Chat did not resolve the returned model after the record write.");
+        AssertEx.False(whileAway, "The store offered a model whose files were away.");
+        AssertEx.Equal(Entry.Id, store.ListOffered().Single().WireId, "The returned model was not offered after the record write.");
+        AssertEx.True(harness.Refreshes.Count > syncedWhileAway, "The record write that found the files did not sync the allow-list.");
     }
 
     /// <summary>
@@ -453,13 +428,10 @@ public sealed class VllmModelStoreRecoveryTests
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var node = new ManagedDefault();
-        _ = await node.ReconcileAsync(harness.Store);
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
         File.Delete(Path.Combine(harness.ModelDirectory, ".xe-owner"));
 
         var deleted = await harness.Store.DeleteAsync(Entry.Id, CancellationToken.None);
-        var report = await node.ReconcileAsync(harness.Store);
 
         AssertEx.Equal(VllmActionOutcome.Failed, deleted.Outcome, "A delete that cannot remove the files reported completion.");
         AssertEx.Contains(deleted.Message, "owner marker");
@@ -467,9 +439,8 @@ public sealed class VllmModelStoreRecoveryTests
         AssertEx.False(harness.Refreshes.Any(static refresh => refresh.Forgot is not null), "The refused delete forgot the model's routing.");
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath), "The refused delete changed the record.");
         AssertEx.True(File.Exists(Path.Combine(harness.ModelDirectory, "model.safetensors")), "The refused delete removed the files.");
-        AssertEx.Equal(Entry.Id, harness.Store.Current.Single().WireId);
-        AssertEx.False(report.DefaultModelCleared);
-        node.AssertKept();
+        AssertEx.Equal(Entry.Id, harness.Store.ListOffered().Single().WireId);
+        AssertDefaultKept(harness);
     }
 
     /// <summary>
@@ -488,8 +459,6 @@ public sealed class VllmModelStoreRecoveryTests
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var node = new ManagedDefault();
-        _ = await node.ReconcileAsync(harness.Store);
         var records = await File.ReadAllTextAsync(harness.RecordsPath);
         var sibling = Entry with
         {
@@ -498,12 +467,10 @@ public sealed class VllmModelStoreRecoveryTests
         };
         var siblingRepo = Directory.CreateDirectory(Path.Combine(harness.Store.Root, "org--sibling")).FullName;
         VllmModelStore restarted;
-        ExternalProviderReconciliationReport report;
         try
         {
             File.SetUnixFileMode(siblingRepo, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             restarted = await harness.RestartAsync(catalog: [Entry, sibling], asHost: true);
-            report = await node.ReconcileAsync(restarted);
         }
         finally
         {
@@ -511,9 +478,8 @@ public sealed class VllmModelStoreRecoveryTests
         }
 
         AssertEx.Contains(restarted.GetStatus().RecordsError, "models directory");
-        AssertEx.Empty(restarted.Current);
-        AssertEx.False(report.DefaultModelCleared, "The managed default was cleared after a failed startup scan.");
-        node.AssertKept();
+        AssertEx.Empty(restarted.ListOffered());
+        AssertDefaultKept(harness);
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath), "A record was dropped.");
     }
 
@@ -527,8 +493,6 @@ public sealed class VllmModelStoreRecoveryTests
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
         await harness.VerifyAsync();
-        var node = new ManagedDefault();
-        _ = await node.ReconcileAsync(harness.Store);
         harness.Runtime.Report = new VllmRuntimePrerequisiteReport
         {
             Supported = false,
@@ -537,15 +501,13 @@ public sealed class VllmModelStoreRecoveryTests
         };
 
         var restarted = await harness.RestartAsync();
-        var report = await node.ReconcileAsync(restarted);
-        AssertEx.Empty(restarted.Current, "No GPU seen, nothing offered.");
+        AssertEx.Empty(restarted.ListOffered(), "No GPU seen, nothing offered.");
         var refreshed = harness.Refreshes.Count;
         harness.Runtime.Report = VllmRuntimeHarness.SupportedReport();
         _ = await restarted.RefreshGpuAsync(CancellationToken.None);
 
-        AssertEx.False(report.DefaultModelCleared, "The managed default was cleared after a GPU probe saw no GPU.");
-        node.AssertKept();
-        AssertEx.Equal(Entry.Id, restarted.Current.Single().WireId);
+        AssertDefaultKept(harness);
+        AssertEx.Equal(Entry.Id, restarted.ListOffered().Single().WireId);
         AssertEx.True(harness.Refreshes.Count > refreshed, "The model came back without a re-projection.");
     }
 
@@ -569,15 +531,15 @@ public sealed class VllmModelStoreRecoveryTests
         harness.Runtime.Report = failed;
 
         _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
-        AssertEx.Equal(Entry.Id, harness.Store.Current.Single().WireId, "A failed query hid a model on a confirmed GPU.");
+        AssertEx.Equal(Entry.Id, harness.Store.ListOffered().Single().WireId, "A failed query hid a model on a confirmed GPU.");
 
         var restarted = await harness.RestartAsync();
-        AssertEx.Empty(restarted.Current, "No GPU was confirmed at startup.");
+        AssertEx.Empty(restarted.ListOffered(), "No GPU was confirmed at startup.");
         harness.Runtime.Report = VllmRuntimeHarness.SupportedReport();
-        var facade = new VllmFacade(harness.Runtime.Service, restarted, new FakeExternalProviderStore(), restarted);
+        var facade = new VllmFacade(harness.Runtime.Service, restarted);
         _ = await facade.GetStatusAsync(CancellationToken.None);
 
-        AssertEx.Equal(Entry.Id, restarted.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, restarted.ListOffered().Single().WireId);
     }
 
     /// <summary>
@@ -613,9 +575,9 @@ public sealed class VllmModelStoreRecoveryTests
         AssertEx.Null(modelLock);
         AssertEx.Equal(VllmActionOutcome.Failed, delete.Outcome);
         AssertEx.Contains(delete.Message, "offline");
-        AssertEx.Empty(whileAway.Current);
+        AssertEx.Empty(whileAway.ListOffered());
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath), "A record was dropped.");
-        AssertEx.Equal(Entry.Id, remounted.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, remounted.ListOffered().Single().WireId);
     }
 
     /// <summary>
@@ -656,7 +618,7 @@ public sealed class VllmModelStoreRecoveryTests
         AssertEx.Contains(download.Message, "offline");
         AssertEx.False(rootCreated, "The download created a replacement models root.");
         AssertEx.Equal(records, await File.ReadAllTextAsync(harness.RecordsPath), "A record was dropped.");
-        AssertEx.Equal(Entry.Id, remounted.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, remounted.ListOffered().Single().WireId);
     }
 
     /// <summary>
@@ -804,34 +766,10 @@ public sealed class VllmModelStoreRecoveryTests
         AssertEx.True(File.Exists(Path.Combine(tree, "config.json")), "Another node's tree was touched.");
     }
 
-    /// <summary>The operator's choice of a managed model: its node default, allow-list entry and map row, and the real reconciler over them.</summary>
-    private sealed class ManagedDefault
-    {
-        private readonly ModelProviderMapLeaseCoordinator _leases = new(new KeyedCompositeLockDomain());
-        private readonly InMemoryCoordinatedModelProviderMapStore _map = new();
-        private readonly string _modelId = ManagedExternalTestData.ModelIdFor(Entry.Id);
-        private readonly FakeNodeSettingsStore _settings;
-
-        public ManagedDefault()
-        {
-            _settings = new FakeNodeSettingsStore(new StoredNodeSettings
-            {
-                DefaultModelName = _modelId
-            });
-        }
-
-        public async Task<ExternalProviderReconciliationReport> ReconcileAsync(VllmModelStore store)
-        {
-            using var gate = new ExternalProviderReconciliationGate();
-            return await new ExternalProviderReconciler(new FakeExternalProviderStore(), _map, _leases, Substitute.For<ILocalModelProviderResolver>(),
-                Substitute.For<ILocalChatClientCacheInvalidator>(), _settings, NullLogger<ExternalProviderReconciler>.Instance, gate, store).ReconcileAsync();
-        }
-
-        public void AssertKept()
-        {
-            AssertEx.Equal(_modelId, _settings.Current.DefaultModelName);
-            AssertEx.Contains(_settings.Current.ToolCapableModels!, _modelId);
-            AssertEx.Equal("external", _map.Mappings[_modelId].ProviderName);
-        }
-    }
+    /// <summary>
+    ///     The operator's choice of a vLLM model as the node default is cleared only by that model's delete: a transient
+    ///     unoffered state (unreadable records, files offline, no GPU seen) never reaches the reference cleaner.
+    /// </summary>
+    private static void AssertDefaultKept(VllmModelStoreHarness harness) =>
+        AssertEx.False(harness.Refreshes.Any(static refresh => refresh.Forgot is not null), "A store without a delete cleared the settings naming the model.");
 }

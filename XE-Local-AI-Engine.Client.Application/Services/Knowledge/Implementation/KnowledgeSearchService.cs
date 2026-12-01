@@ -12,6 +12,7 @@ using XE_Local_AI_Engine.Client.Common.Telemetry;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using static Chat.Implementation.NodeChatPersistenceSql;
 
@@ -143,7 +144,7 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
         var ftsRanked = (await ftsArm)
                         .Select(hit => new RankFusionInput(hit.ChunkId, -hit.Bm25Score))
                         .ToList();
-        var (queryVector, resolvedModel, vectorIdentity, pinnedModelMissing) = await embedArm;
+        var (queryVector, resolvedModel, vectorIdentity, pinnedModelMissing, pinnedModelStale) = await embedArm;
 
         var vectorRanked = new List<RankFusionInput>();
         if (!queryVector.IsEmpty)
@@ -252,6 +253,11 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
         if (embedderChanged)
         {
             degradations.Add(KnowledgeSearchDegradation.EmbedderChanged);
+        }
+
+        if (pinnedModelStale)
+        {
+            degradations.Add(KnowledgeSearchDegradation.EmbedderStale);
         }
 
         return new KnowledgeSearchResult
@@ -488,18 +494,18 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
     {
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
 
-            // Resolve ONCE: the same name embeds the query AND filters the stored chunk vectors, which the ingestion lane
-            // stamped with it. Confidence is irrelevant here — any embedding failure degrades search to lexical-only.
+            // Resolve ONCE: the routing id embeds the query AND the artifact key filters the stored chunk vectors, which the ingestion
+            // lane stamped with it. Confidence is irrelevant here — any embedding failure degrades search to lexical-only.
             var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
-            var embeddingModelName = resolution.Name;
+            var embeddingModelName = resolution.ArtifactKey;
             if (!resolution.IsConfident)
             {
                 // No installed embedder: a generator here only reaches a capacity admission and a failing spawn on every search.
                 NoEmbedderInstalled(_logger, embeddingModelName);
                 return new QueryEmbedding(ReadOnlyMemory<float>.Empty, embeddingModelName, KnowledgeEmbeddingVectorPolicy.LegacyIdentity,
-                    resolution.PinnedModelMissing);
+                    resolution.PinnedModelMissing, resolution.PinnedModelStale);
             }
 
             var cacheFamilyIdentity = KnowledgeEmbeddingVectorPolicy.CreateCacheFamilyIdentity(resolution, _options.EmbeddingVectorMode);
@@ -514,8 +520,8 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
 
             using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
             {
-                ModelName = embeddingModelName,
-                ProviderName = _options.EmbeddingProviderName
+                ModelName = resolution.RoutingModelId,
+                ProviderName = EngineRuntimeModelProvider.Name
             });
 
             // Prefix with the query intent so an asymmetric embedding model builds a query vector, not a passage vector.
@@ -713,8 +719,12 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
     }
 
     // The query vector (empty on the degrade path), the resolved model and identity scoping the stored vectors it may meet,
-    // and whether the degrade came from a pinned embedder that is not installed (reported as EmbedderChanged).
-    private sealed record QueryEmbedding(ReadOnlyMemory<float> Vector, string ResolvedModel, string VectorIdentity, bool PinnedModelMissing = false);
+    // and whether the degrade came from a pinned embedder that is not installed (EmbedderChanged) or whose id is stale (EmbedderStale).
+    private sealed record QueryEmbedding(ReadOnlyMemory<float> Vector,
+        string ResolvedModel,
+        string VectorIdentity,
+        bool PinnedModelMissing = false,
+        bool PinnedModelStale = false);
 
     [LoggerMessage(EventId = QueryEmbeddingUnavailableEventId, Level = LogLevel.Warning,
         Message = "Knowledge search query embedding unavailable; returning lexical results only. Exception type: {ExceptionType}.")]

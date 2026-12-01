@@ -2,7 +2,6 @@ namespace XE_Local_AI_Engine.Tests.Testing;
 
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Models;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 
 internal sealed class InMemoryCoordinatedModelProviderMapStore : ICoordinatedModelProviderMapStore
 {
@@ -43,25 +42,6 @@ internal sealed class InMemoryCoordinatedModelProviderMapStore : ICoordinatedMod
         Validate(lease, modelName, mutation: false);
         _ = Interlocked.Increment(ref _readCount);
         return Task.FromResult(_mappings.TryGetValue(modelName, out var mapping) ? mapping : null);
-    }
-
-    public Task<ProviderMapClaimResult> TryClaimLlamaCppAsync(IModelProviderMapMutationLease lease,
-        string modelName,
-        CancellationToken cancellationToken = default)
-    {
-        Validate(lease, modelName, mutation: true);
-        if (_mappings.TryGetValue(modelName, out var current))
-        {
-            ProviderMapClaimResult result = string.Equals(current.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
-                ? new ProviderMapClaimResult.CompatibleExisting(current)
-                : new ProviderMapClaimResult.Conflict(current.ProviderName);
-            return Task.FromResult(result);
-        }
-
-        var inserted = Create(modelName, LlamaServerProviderConstants.ProviderName);
-        _mappings[modelName] = inserted;
-        MutationCount++;
-        return Task.FromResult<ProviderMapClaimResult>(new ProviderMapClaimResult.Created(new ProviderMapMutationReceipt(modelName, Prior: null, Mutation: inserted, WasRemoval: false)));
     }
 
     public Task<ProviderMapMutationResult> TryUpsertAsync(IModelProviderMapMutationLease lease,

@@ -5,14 +5,18 @@ using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Tests.Testing;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
@@ -169,7 +173,7 @@ public sealed class RetrievalEvalLiveTests : IDisposable
             new LocalModelDescriptor
             {
                 ModelName = embedName,
-                ProviderName = LlamaServerProviderConstants.ProviderName,
+                ProviderName = RuntimeIds.LlamaCpp,
                 IsAvailable = true,
                 SizeBytes = new FileInfo(settings.EmbedModelPath).Length,
                 ModifiedAt = DateTimeOffset.UnixEpoch,
@@ -177,7 +181,11 @@ public sealed class RetrievalEvalLiveTests : IDisposable
                 Capabilities = []
             }
         ]));
-        var embeddingProvider = new LlamaServerLocalModelProvider(supervisor, store, TimeProvider.System);
+        // The knowledge base embeds through the engine, which routes rt:llamacpp/ ids to the llama-server adapter as on a node.
+        var embeddingProvider = new EngineRuntimeModelProvider(
+            new InferenceRuntimeRegistry([new LlamaCppRuntime(), new LlamaCppServing(new LlamaServerLocalModelProvider(supervisor, store, TimeProvider.System))]),
+            TimeProvider.System,
+            NullLogger<EngineRuntimeModelProvider>.Instance);
 
         // Shipped KnowledgeBaseOptions defaults throughout: chunk window, vector mode and the configured embedding name,
         // which the resolver maps to the installed GGUF exactly as on a node.
@@ -193,15 +201,15 @@ public sealed class RetrievalEvalLiveTests : IDisposable
         var resolution =
             await new EmbeddingModelResolver(Microsoft.Extensions.Options.Options.Create(new KnowledgeBaseOptions()), new FakeNodeSettingsStore(new StoredNodeSettings()))
                 .ResolveAsync(embeddingProvider, ct);
-        var productionPooling = EmbeddingModelProfile.For(resolution.Name).Pooling;
+        var productionPooling = EmbeddingModelProfile.For(resolution.ArtifactKey).Pooling;
         if (!string.Equals(embedServer.Pooling, productionPooling, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"The embedder launched with --pooling {embedServer.Pooling ?? "(none)"}, but production pools '{resolution.Name}' with {productionPooling}: the run measures vectors no node builds.");
+                $"The embedder launched with --pooling {embedServer.Pooling ?? "(none)"}, but production pools '{resolution.ArtifactKey}' with {productionPooling}: the run measures vectors no node builds.");
         }
 
         record.IngestionChunkCount = (await fixture.ReadVectorShapesAsync(ct)).Sum(static shape => shape.Count);
-        record.EmbeddingVectors = $"resolved '{resolution.Name}' ({(resolution.IsConfident ? "confident" : "NOT confident: no vector policy applies")}); "
+        record.EmbeddingVectors = $"resolved '{resolution.ArtifactKey}' ({(resolution.IsConfident ? "confident" : "NOT confident: no vector policy applies")}); "
                                   + $"pooling {productionPooling}; " + await RequireProductionVectorPolicyAsync(fixture, resolution, ct);
 
         var runner = new ConfigRunner(fixture, corpus, settings.K, _degrades, _queryEmbeddingDegrades);
@@ -425,7 +433,7 @@ public sealed class RetrievalEvalLiveTests : IDisposable
 
         if (!KnowledgeEmbeddingVectorPolicy.MatchesCurrentPolicy(shapes[0].Identity, (int)shapes[0].Dim, resolution, new KnowledgeBaseOptions().EmbeddingVectorMode))
         {
-            throw new InvalidOperationException($"The stored vectors do not carry the identity production stores for '{resolution.Name}': {described}");
+            throw new InvalidOperationException($"The stored vectors do not carry the identity production stores for '{resolution.ArtifactKey}': {described}");
         }
 
         return described;

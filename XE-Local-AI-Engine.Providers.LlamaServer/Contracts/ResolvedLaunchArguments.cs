@@ -55,6 +55,16 @@ public sealed record ResolvedLaunchArguments
     public bool FlashAttn { get; private init; }
 
     /// <summary>
+    ///     The operator's per-model generation thread count (<c>-t</c>), both modes; <see langword="null" /> leaves
+    ///     the launch policy's own choice.
+    /// </summary>
+    /// <remarks>Never persisted: the profile resolver stamps it from the model's launch options on every resolve.</remarks>
+    public int? CpuThreadsOverride { get; private init; }
+
+    /// <summary>The per-model prompt-batch thread count (<c>-tb</c>); otherwise as <see cref="CpuThreadsOverride" />.</summary>
+    public int? CpuThreadsBatchOverride { get; private init; }
+
+    /// <summary>
     ///     Explore mode: the supervisor emits <c>--fit on</c> + <c>--metrics</c> so llama.cpp auto-fits placement and
     ///     obtains the fitted replay arguments separately from <c>llama-fit-params</c>. The default a self-satisfying
     ///     resolver returns when no profile exists.
@@ -135,6 +145,16 @@ public sealed record ResolvedLaunchArguments
             KvTypeK = null,
             KvTypeV = null,
             FlashAttn = false
+        };
+    }
+
+    /// <summary>This argument set with the per-model thread counts replaced; <c>(null, null)</c> clears them.</summary>
+    public ResolvedLaunchArguments WithCpuThreads(int? threads, int? threadsBatch)
+    {
+        return this with
+        {
+            CpuThreadsOverride = threads,
+            CpuThreadsBatchOverride = threadsBatch
         };
     }
 }

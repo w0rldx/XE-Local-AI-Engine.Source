@@ -177,7 +177,6 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		setSelectedModel,
 		setReasoningEffort,
 	} = useChatModelSelection({
-		isScoped,
 		pinnedAgentId: scope?.pinnedAgentId,
 		pinnedAgentModelProfile,
 		scopedModelPending,
@@ -300,8 +299,6 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		resolveSendConversation,
 		selectedConversationId,
 		displayConversations,
-		modelOptions,
-		cloudModelOptions,
 		agentModeEnabled: sendAgentModeEnabled,
 		selectedAgentId,
 		agentOptions,

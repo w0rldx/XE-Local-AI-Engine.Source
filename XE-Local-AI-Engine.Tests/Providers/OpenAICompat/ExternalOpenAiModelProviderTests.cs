@@ -1,12 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 
 using System.Net;
-using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -184,53 +182,6 @@ public sealed class ExternalOpenAiModelProviderTests
         var health = await Build(registry, recorder).CheckHealthAsync(CancellationToken.None);
 
         AssertEx.False(health.IsHealthy);
-    }
-
-    [Test]
-    public async Task CheckHealthAsync_NeverProbesAnEngineManagedConnection()
-    {
-        var recorder = new OpenAiWireRecorder();
-        var endpoint = new SpyManagedExternalEndpoint();
-        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
-        var provider = new ExternalOpenAiModelProvider(registry, TimeProvider.System, recorder.CreateHandler, endpoint);
-
-        var health = await provider.CheckHealthAsync(CancellationToken.None);
-
-        AssertEx.True(health.IsHealthy);
-        AssertEx.Empty(recorder.Requests);
-        AssertEx.Equal(0, endpoint.Acquires + endpoint.Connects);
-    }
-
-    [Test]
-    public async Task WarmModelAsync_ForAnEngineManagedModel_StartsNothing()
-    {
-        // Keep-warm calls this for the selected model; a lease here would respawn a vLLM server that yielded the GPU.
-        var endpoint = new SpyManagedExternalEndpoint();
-        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
-        var provider = new ExternalOpenAiModelProvider(registry, TimeProvider.System, transportHandlerFactory: null, endpoint);
-
-        await provider.WarmModelAsync(ManagedExternalTestData.ModelId, CancellationToken.None);
-
-        AssertEx.Equal(0, endpoint.Acquires);
-    }
-
-    [Test]
-    public async Task CreateChatClient_ForAnEngineManagedModel_SendsThroughTheManagedEndpoint()
-    {
-        var recorder = new OpenAiWireRecorder();
-        var endpoint = new SpyManagedExternalEndpoint();
-        var registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model());
-        var provider = new ExternalOpenAiModelProvider(registry, TimeProvider.System, recorder.CreateHandler, endpoint);
-        using var client = provider.CreateChatClient(new LocalModelSelection
-        {
-            ModelName = ManagedExternalTestData.ModelId,
-            ProviderName = "external"
-        });
-
-        _ = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options: null, CancellationToken.None);
-
-        AssertEx.Equal(1, endpoint.Acquires);
-        AssertEx.Equal(0, endpoint.Held);
     }
 
     private static ExternalOpenAiModelProvider Build(IExternalProviderRegistry registry, OpenAiWireRecorder? recorder = null)

@@ -29,13 +29,15 @@ public sealed class GetGgufDownloadStatusEndpoint : Endpoint<GetGgufDownloadStat
     {
         Get(LocalApiRoutes.ModelFit.DownloadStatus);
         Policies(NodeAuthorizationPolicies.Operator);
+        // A llama.cpp-only route: another runtime's id or a malformed reserved id is a 409 (ModelRouteName.DecodeArtifactKey).
+        Description(static builder => builder.ProducesConflictProblemDetails());
     }
 
     public override async Task HandleAsync(GetGgufDownloadStatusRequest req, CancellationToken ct)
     {
         // Decode FIRST: the bound route value may still contain literal %2F (see ModelRouteName), so validate and probe
         // the decoded canonical name so model names with slashes (e.g. hf.co/org/repo:quant) resolve correctly.
-        var modelName = ModelRouteName.Decode(req.ModelName)?.Trim();
+        var modelName = ModelRouteName.DecodeArtifactKey(req.ModelName)?.Trim();
         if (string.IsNullOrWhiteSpace(modelName))
         {
             AddError("A model name is required.");

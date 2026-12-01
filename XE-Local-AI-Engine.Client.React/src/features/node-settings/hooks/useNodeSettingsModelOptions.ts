@@ -2,8 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { listGraphWorkflowDefinitionsOptions, listLocalModelsOptions } from "@/core/api/generated/@tanstack/react-query.gen";
+import {
+	getNodeSettingsOptions,
+	listGraphWorkflowDefinitionsOptions,
+	listLocalModelsOptions,
+} from "@/core/api/generated/@tanstack/react-query.gen";
 import { toChatModelOptions, toDraftModelOptions } from "@/core/models/ChatModelOptions";
+import { LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
+import { runtimeIdOf, withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import type { NodeSettingsFieldsForm } from "@/features/node-settings/models/NodeSettingsFieldsModel";
 
 /**
@@ -15,55 +21,77 @@ export function useNodeSettingsModelOptions(form: NodeSettingsFieldsForm, errors
 	const { data: localModels } = useQuery(listLocalModelsOptions());
 	// A node with graph workflows off answers an error here; the picker then offers "none" and any stored id only.
 	const { data: graphDefinitions } = useQuery(listGraphWorkflowDefinitionsOptions());
+	// The page's own settings query: its stale-model list says which stored values the node can no longer route.
+	const { data: settings } = useQuery(getNodeSettingsOptions());
+	// The draft and reranker settings hold a llama.cpp artifact key, so their options carry the key as the value.
 	const draftModelOptions = useMemo(
 		() =>
 			toDraftModelOptions(localModels?.items ?? []).map((option) => ({
 				value: option.value,
-				label: option.label,
+				label: option.artifactKey ?? option.value,
 			})),
 		[localModels],
 	);
+	// Keep-warm, the fast model and the learning models run on llama.cpp only, so they offer its chat models alone.
 	const installedKeepWarmModelOptions = useMemo(
 		() =>
-			toChatModelOptions((localModels?.items ?? []).filter((model) => (model.provider ?? "").toLowerCase() === "llamacpp")).map(
-				(option) => ({ value: option.value, label: option.label }),
-			),
+			toChatModelOptions((localModels?.items ?? []).filter((model) => model.runtimeId === LLAMACPP_RUNTIME_ID)).map((option) => ({
+				value: option.value,
+				// The value is the routing id; no picker shows its `rt:` scheme.
+				label: option.artifactKey ?? withoutRuntimeScheme(option.value),
+			})),
 		[localModels],
 	);
 	const selectedKeepWarmModel = form.keepModelWarmModelName.trim();
+	// A stored value the node flags stale (a bare llama.cpp key, say): the page's re-select notice names it with its suggestion,
+	// and the server saves it unchanged, so the field adds no marker of its own and never blocks the save.
+	const keepWarmModelStale =
+		selectedKeepWarmModel.length > 0 &&
+		(settings?.staleModelSettings ?? []).some(
+			(stale) => stale.field === "keepModelWarmModelName" && stale.value.trim() === selectedKeepWarmModel,
+		);
+	// Anything else but a llama.cpp routing id (another runtime's, an external id, a bare cloud deployment or Codex model): the
+	// server keeps it as a no-op and refuses choosing it, so the field marks a stored one and it never blocks saving the other fields.
+	const keepWarmModelNotLlamaCpp =
+		!keepWarmModelStale && selectedKeepWarmModel.length > 0 && runtimeIdOf(selectedKeepWarmModel) !== LLAMACPP_RUNTIME_ID;
 	const keepWarmModelUnavailable =
 		localModels !== undefined &&
 		form.keepModelWarmEnabled &&
 		selectedKeepWarmModel.length > 0 &&
+		!keepWarmModelStale &&
+		!keepWarmModelNotLlamaCpp &&
 		!installedKeepWarmModelOptions.some((option) => option.value === selectedKeepWarmModel);
-	const keepWarmModelOptions = useMemo(
-		() =>
-			keepWarmModelUnavailable
-				? [
-						...installedKeepWarmModelOptions,
-						{
-							value: selectedKeepWarmModel,
-							label: t("pages.nodeSettings.fields.keepModelWarm.unavailableOption", "{{model}} (not installed)", {
-								model: selectedKeepWarmModel,
-							}),
-						},
-					]
-				: installedKeepWarmModelOptions,
-		[installedKeepWarmModelOptions, keepWarmModelUnavailable, selectedKeepWarmModel, t],
-	);
-	// Every installed node-local chat model; cloud and external entries are excluded.
-	const backgroundModelOptions = useMemo(
-		() =>
-			toChatModelOptions(localModels?.items ?? []).map((option) => ({
-				value: option.value,
-				label: option.label,
-			})),
-		[localModels],
-	);
+	const keepWarmModelOptions = useMemo(() => {
+		if (keepWarmModelStale || keepWarmModelNotLlamaCpp) {
+			return [
+				...installedKeepWarmModelOptions,
+				{ value: selectedKeepWarmModel, label: withoutRuntimeScheme(selectedKeepWarmModel) },
+			];
+		}
+		return keepWarmModelUnavailable
+			? [
+					...installedKeepWarmModelOptions,
+					{
+						value: selectedKeepWarmModel,
+						label: t("pages.nodeSettings.fields.keepModelWarm.unavailableOption", "{{model}} (not installed)", {
+							model: withoutRuntimeScheme(selectedKeepWarmModel),
+						}),
+					},
+				]
+			: installedKeepWarmModelOptions;
+	}, [
+		installedKeepWarmModelOptions,
+		keepWarmModelStale,
+		keepWarmModelNotLlamaCpp,
+		keepWarmModelUnavailable,
+		selectedKeepWarmModel,
+		t,
+	]);
 	const rerankerModelOptions = useMemo(
 		() =>
 			(localModels?.items ?? [])
-				.map((model) => ({ value: model.modelName ?? "", label: model.modelName ?? "" }))
+				.filter((model) => model.runtimeId === LLAMACPP_RUNTIME_ID)
+				.map((model) => ({ value: model.artifactKey ?? "", label: model.artifactKey ?? "" }))
 				.filter((option) => option.value.length > 0),
 		[localModels],
 	);
@@ -73,7 +101,10 @@ export function useNodeSettingsModelOptions(form: NodeSettingsFieldsForm, errors
 		() =>
 			(localModels?.items ?? [])
 				.filter((model) => model.kind === "Embedding")
-				.map((model) => ({ value: model.modelName ?? "", label: model.modelName ?? "" }))
+				.map((model) => ({
+					value: model.modelName ?? "",
+					label: model.artifactKey ?? withoutRuntimeScheme(model.modelName ?? ""),
+				}))
 				.filter((option) => option.value.length > 0),
 		[localModels],
 	);
@@ -98,8 +129,12 @@ export function useNodeSettingsModelOptions(form: NodeSettingsFieldsForm, errors
 		autoEffortFastModelOptions: installedKeepWarmModelOptions,
 		rerankerModelOptions,
 		embeddingModelOptions,
-		backgroundModelOptions,
+		backgroundModelOptions: installedKeepWarmModelOptions,
 		keepWarmModelUnavailable,
-		visibleErrors: keepWarmModelUnavailable ? { ...errors, keepModelWarmModelName: "unavailableKeepWarmModel" } : errors,
+		visibleErrors: keepWarmModelUnavailable
+			? { ...errors, keepModelWarmModelName: "unavailableKeepWarmModel" }
+			: keepWarmModelNotLlamaCpp && errors["keepModelWarmModelName"] === undefined
+				? { ...errors, keepModelWarmModelName: "keepWarmLlamaCppOnly" }
+				: errors,
 	};
 }

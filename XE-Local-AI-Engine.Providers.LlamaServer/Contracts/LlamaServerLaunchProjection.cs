@@ -199,8 +199,8 @@ public sealed record LlamaServerLaunchProjection
             KvCacheTypeK = kvCacheTypeK,
             KvCacheTypeV = kvCacheTypeV,
             FlashAttentionMode = kvCacheTypeK is null ? FlashAttentionAuto : FlashAttentionOn,
-            Threads = isGpu ? null : plan?.CpuThreads,
-            ThreadsBatch = isGpu ? null : plan?.CpuThreadsBatch,
+            Threads = plan?.CpuThreads,
+            ThreadsBatch = plan?.CpuThreadsBatch,
             BatchSize = batchSize,
             UbatchSize = batchSize,
             Parallel = parallel,
@@ -223,10 +223,9 @@ public sealed record LlamaServerLaunchProjection
     /// </summary>
     /// <remarks>
     ///     <see cref="From" /> describes what a spawn INTENDED before the capability gate ran; the gate can drop
-    ///     optional flags a runtime does not advertise and an operator's extra arguments are appended after it, so the
-    ///     intended shape can name a flag the process never received, or miss one it did. Re-reading the final argv is
-    ///     the only description that is a fact rather than a derivation, last-wins for a repeated scalar flag as
-    ///     llama.cpp is. Tolerant and pure: unknown arguments and anything addressable are ignored.
+    ///     optional flags a runtime does not advertise, so the intended shape can name a flag the process never
+    ///     received. Re-reading the final argv is the only description that is a fact rather than a derivation,
+    ///     last-wins for a repeated scalar flag as llama.cpp is. Tolerant and pure: unknown arguments and anything addressable are ignored.
     /// </remarks>
     /// <param name="arguments">The final argument vector handed to the process.</param>
     /// <returns>

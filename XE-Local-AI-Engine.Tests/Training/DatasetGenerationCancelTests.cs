@@ -10,6 +10,7 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -107,6 +108,7 @@ public sealed class DatasetGenerationCancelTests
         _ = services.AddScoped(_ => resolver);
         _ = services.AddScoped(_ => Substitute.For<ISampleValidationPipeline>());
         _ = services.AddScoped(_ => events);
+        _ = services.AddSingleton<IModelTrustResolver>(new FakeModelTrustResolver());
         _ = services.AddScoped<IDatasetGenerationExecutor, DatasetGenerationExecutor>();
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
@@ -116,7 +118,7 @@ public sealed class DatasetGenerationCancelTests
     {
         var body = new DatasetDefinitionBodyV1
         {
-            TeacherModelName = "teacher",
+            TeacherModelName = "rt:llamacpp/teacher",
             SystemInstructions = "produce examples",
             SampleKinds = [new DatasetSampleKindTargetV1("tool-call", 1, TrainingSampleLabel.Good)]
         };

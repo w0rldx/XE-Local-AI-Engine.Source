@@ -12,13 +12,13 @@ public sealed class KnowledgeEmbeddingPrefixer : IKnowledgeEmbeddingPrefixer
     {
         ArgumentNullException.ThrowIfNull(resolution);
         ArgumentNullException.ThrowIfNull(content);
-        return string.Concat(EmbeddingModelProfile.For(resolution.Name).DocumentPrefix, content);
+        return string.Concat(EmbeddingModelProfile.For(resolution.ArtifactKey).DocumentPrefix, content);
     }
 
     public string ForQuery(EmbeddingModelResolution resolution, string query)
     {
         ArgumentNullException.ThrowIfNull(resolution);
         ArgumentNullException.ThrowIfNull(query);
-        return string.Concat(EmbeddingModelProfile.For(resolution.Name).QueryPrefix, query);
+        return string.Concat(EmbeddingModelProfile.For(resolution.ArtifactKey).QueryPrefix, query);
     }
 }

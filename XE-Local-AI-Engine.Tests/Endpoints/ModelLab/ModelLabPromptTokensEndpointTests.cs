@@ -153,7 +153,8 @@ public sealed class ModelLabPromptTokensEndpointTests
                        }
                    ],
                    TokenCount = 5,
-                   Truncated = true
+                   Truncated = true,
+                   MeasuredBy = "llamacpp"
                });
         await using var factory = CreateFactory(service);
         using var client = factory.CreateClient();
@@ -172,15 +173,60 @@ public sealed class ModelLabPromptTokensEndpointTests
         AssertEx.Equal("<|im_start|>user\nhi", body.RenderedPrompt);
         AssertEx.Equal(5, body.TokenCount);
         AssertEx.True(body.Truncated);
+        AssertEx.Equal("llamacpp", body.MeasuredBy);
         AssertEx.Equal(2, body.Tokens.Count);
         AssertEx.Equal(151644, body.Tokens[0].Id);
         AssertEx.Equal("<|im_start|>", body.Tokens[0].Piece);
-        AssertEx.True(body.Tokens[0].Special);
-        AssertEx.False(body.Tokens[1].Special);
+        AssertEx.Equal<bool?>(true, body.Tokens[0].Special);
+        AssertEx.Equal<bool?>(false, body.Tokens[1].Special);
         await service.Received(1).GetPromptTokensAsync(Arg.Is<ModelLabPromptTokensQuery>(static query => query.ModelName == Model
                                                                                                          && query.SystemPrompt == "be brief"
                                                                                                          && query.Prompt == "hi"
                                                                                                          && query.DisableThinking),
+            Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>A runtime that returns no rendered prompt, pieces or marks (vLLM) answers them as JSON nulls, never as empty strings or false.</summary>
+    [Test]
+    public async Task AVllmAnswer_MapsItsMissingFieldsToNull()
+    {
+        var service = Substitute.For<IModelLabPromptTokensService>();
+        service.GetPromptTokensAsync(Arg.Any<ModelLabPromptTokensQuery>(), Arg.Any<CancellationToken>())
+               .Returns(new ModelLabPromptTokens
+               {
+                   RenderedPrompt = null,
+                   Tokens =
+                   [
+                       new ModelLabPromptToken
+                       {
+                           Id = 9707,
+                           Piece = null,
+                           Special = null
+                       }
+                   ],
+                   TokenCount = 1,
+                   Truncated = false,
+                   MeasuredBy = "vllm"
+               });
+        await using var factory = CreateFactory(service);
+        using var client = factory.CreateClient();
+
+        using var request = Authorized(factory, new
+        {
+            modelName = "rt:vllm/tiny-nvfp4",
+            prompt = "hi"
+        });
+        using var response = await client.SendAsync(request);
+
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        AssertEx.Equal(JsonValueKind.Null, body.RootElement.GetProperty("renderedPrompt").ValueKind);
+        AssertEx.Equal("vllm", body.RootElement.GetProperty("measuredBy").GetString());
+        var token = body.RootElement.GetProperty("tokens")[0];
+        AssertEx.Equal(9707, token.GetProperty("id").GetInt32());
+        AssertEx.Equal(JsonValueKind.Null, token.GetProperty("piece").ValueKind);
+        AssertEx.Equal(JsonValueKind.Null, token.GetProperty("special").ValueKind);
+        await service.Received(1).GetPromptTokensAsync(Arg.Is<ModelLabPromptTokensQuery>(static query => query.ModelName == "rt:vllm/tiny-nvfp4"),
             Arg.Any<CancellationToken>());
     }
 

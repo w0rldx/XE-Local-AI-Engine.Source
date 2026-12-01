@@ -22,12 +22,14 @@ public sealed class GetModelLabArchitectureEndpoint : Endpoint<GetModelLabArchit
     {
         Get(LocalApiRoutes.ModelLab.Architecture);
         Policies(NodeAuthorizationPolicies.Operator);
+        // A llama.cpp-only route: another runtime's id or a malformed reserved id is a 409 (ModelRouteName.DecodeArtifactKey).
+        Description(static builder => builder.ProducesConflictProblemDetails());
     }
 
     public override async Task HandleAsync(GetModelLabArchitectureRequest req, CancellationToken ct)
     {
         // The validator ran the grammar over the decoded name; inspect that same decoded name. See ModelRouteName.
-        var modelName = ModelRouteName.Decode(req.ModelName)!.Trim();
+        var modelName = ModelRouteName.DecodeArtifactKey(req.ModelName)!.Trim();
         var inspection = await _inspectionService.InspectAsync(modelName, ct);
         await Send.OkAsync(ModelLabArchitectureBuilder.Build(modelName, inspection), ct);
     }

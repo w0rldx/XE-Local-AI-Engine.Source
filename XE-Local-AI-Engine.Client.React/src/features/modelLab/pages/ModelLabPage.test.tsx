@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { applyModelLabPatch, type ModelLabSearch } from "@/features/modelLab/models/ModelLabNavigation";
 import { ModelLabPage } from "@/features/modelLab/pages/ModelLabPage";
-import { localApiPath } from "@/test/msw/Handlers";
+import { jsonRoute, localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { renderWithProviders } from "@/test/RenderWithProviders";
 import { setupMswServer } from "@/test/UseMswServer";
@@ -26,7 +26,8 @@ vi.mock("@/core/api/signalr/SharedHubConnection", () => ({
 vi.mock("@/features/modelLab/components/TraceExperiments", () => ({ TraceExperiments: () => null }));
 vi.mock("@/core/ui/components/CodeEditor/CodeEditor", () => ({ CodeEditor: () => null }));
 
-setupMswServer();
+// Ambient: the page picker also lists other runtimes' models that read prompt tokens; none unless a test says so.
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
 
 const inspection = {
 	modelName: "org/Tiny-GGUF:Q4_K_M",
@@ -83,7 +84,9 @@ function modelItem(modelName: string, provider: string, kind = "Chat", displayLa
 		isReasoningCapable: false,
 		isToolCapable: true,
 		isOverridden: false,
-		provider,
+		...(provider === "llamacpp"
+			? { modelName: `rt:llamacpp/${modelName}`, provider: "engine", runtimeId: "llamacpp", artifactKey: modelName }
+			: { provider }),
 	};
 }
 
@@ -319,9 +322,156 @@ describe("ModelLabPage model picker", () => {
 		fireEvent.click(screen.getByRole("tab", { name: "Next token" }));
 
 		expect((await screen.findByTestId("model-lab-next-token-not-runnable")).textContent).toBe(
-			"Next token runs llama.cpp chat models only, and org/Tiny-GGUF:Q4_K_M is not one. Choose a chat model above.",
+			"Next token runs chat models whose runtime reports token probabilities and prompt tokens, and org/Tiny-GGUF:Q4_K_M is not one. Choose a chat model above.",
 		);
 		expect(screen.getByRole("button", { name: "Run" })).toHaveProperty("disabled", true);
+	});
+
+	it("lists a vLLM model that reads prompt tokens, runs it in Next token, and keeps the GGUF-only tabs off without a request", async () => {
+		const vllm = "rt:vllm/qwen-v";
+		const seen = stubRoutes(() => HttpResponse.json(inspection));
+		const llamaOnly: string[] = [];
+		server.events.on("request:start", ({ request }) => {
+			const path = new URL(request.url).pathname;
+			if (path.includes("gguf-inspection") || path.includes("model-lab/architecture")) {
+				llamaOnly.push(path);
+			}
+		});
+		server.use(
+			http.get(localApiPath("models"), () =>
+				HttpResponse.json({
+					items: [
+						modelItem("org/Tiny-GGUF:Q4_K_M", "llamacpp", "Chat"),
+						{
+							...modelItem("qwen-v", "vllm", "Chat"),
+							modelName: vllm,
+							provider: "engine",
+							runtimeId: "vllm",
+							artifactKey: "qwen-v",
+						},
+					],
+				}),
+			),
+			jsonRoute("get", "runtimes/models", {
+				runtimes: [],
+				models: [
+					{
+						routingModelId: vllm,
+						runtimeId: "vllm",
+						artifactKey: "qwen-v",
+						displayName: "Qwen V",
+						state: "Downloaded",
+						tested: false,
+						directInference: {
+							usage: true,
+							timings: false,
+							logprobs: "PreSampling",
+							maxTopLogprobs: 20,
+							thinkingSwitch: false,
+							reasoningBudget: false,
+							defaultOutputCap: null,
+							tokenize: true,
+							tokenSpecialMarks: false,
+						},
+					},
+				],
+			}),
+		);
+		await renderPage();
+
+		await pickModel("Qwen V");
+		expect(screen.getByRole("tab", { name: "Architecture" })).toHaveProperty("disabled", true);
+		expect(screen.getByRole("tab", { name: "Inspect" })).toHaveProperty("disabled", true);
+		expect(screen.getByTestId("model-lab-gguf-tabs-off").textContent).toBe(
+			"Architecture and Inspect read a GGUF file, so they are off for Qwen V. Next token runs it.",
+		);
+		fireEvent.click(screen.getByRole("tab", { name: "Next token" }));
+		const nextToken = within(screen.getByRole("tabpanel", { name: "Next token" }));
+		fireEvent.change(nextToken.getByLabelText("Prompt"), { target: { value: "Hi" } });
+		await waitFor(() => expect(nextToken.getByRole("button", { name: "Run" })).toHaveProperty("disabled", false));
+		expect(screen.queryByTestId("model-lab-next-token-not-runnable")).toBeNull();
+		expect(seen.architectures).toEqual([]);
+		expect(seen.inspections).toBe(0);
+		expect(llamaOnly).toEqual([]);
+		server.events.removeAllListeners();
+	});
+});
+
+describe("ModelLabPage unverified vLLM model", () => {
+	it("shows a downloaded model the list does not offer as verify to use, and does not let it be chosen", async () => {
+		stubRoutes(() => HttpResponse.json(inspection));
+		server.use(
+			jsonRoute("get", "runtimes/models", {
+				runtimes: [],
+				models: [
+					{
+						routingModelId: "rt:vllm/qwen-v",
+						runtimeId: "vllm",
+						artifactKey: "qwen-v",
+						displayName: "Qwen V",
+						state: "Downloaded",
+						tested: false,
+						verification: { verified: false, running: false, budgetSupported: false },
+						directInference: {
+							usage: true,
+							timings: false,
+							logprobs: "PreSampling",
+							maxTopLogprobs: 20,
+							thinkingSwitch: false,
+							reasoningBudget: false,
+							defaultOutputCap: null,
+							tokenize: true,
+							tokenSpecialMarks: false,
+						},
+					},
+				],
+			}),
+		);
+		await renderPage();
+
+		const dropdown = await openModelDropdown();
+		const option = await dropdown.findByRole("option", { name: "Qwen V (verify to use)", hidden: true });
+		expect(option.getAttribute("aria-disabled") ?? option.getAttribute("data-combobox-disabled")).toBeTruthy();
+	});
+});
+
+describe("ModelLabPage model list not answered", () => {
+	it("marks no other runtime's model as verify to use while the model list has failed", async () => {
+		stubRoutes(() => HttpResponse.json(inspection));
+		server.use(
+			http.get(localApiPath("models"), () => HttpResponse.json({ title: "down" }, { status: 500 })),
+			jsonRoute("get", "runtimes/models", {
+				runtimes: [],
+				models: [
+					{
+						routingModelId: "rt:vllm/qwen-v",
+						runtimeId: "vllm",
+						artifactKey: "qwen-v",
+						displayName: "Qwen V",
+						state: "Downloaded",
+						tested: false,
+						verification: { verified: true, running: false, budgetSupported: false },
+						directInference: {
+							usage: true,
+							timings: false,
+							logprobs: "PreSampling",
+							maxTopLogprobs: 20,
+							thinkingSwitch: false,
+							reasoningBudget: false,
+							defaultOutputCap: null,
+							tokenize: true,
+							tokenSpecialMarks: false,
+						},
+					},
+				],
+			}),
+		);
+		await renderPage();
+
+		const dropdown = await openModelDropdown();
+		const option = await dropdown.findByRole("option", { name: "Qwen V", hidden: true });
+		expect(option.getAttribute("aria-disabled") ?? option.getAttribute("data-combobox-disabled")).toBeFalsy();
+		expect(dropdown.queryByRole("option", { name: "Qwen V (verify to use)", hidden: true })).toBeNull();
 	});
 });
 

@@ -123,6 +123,12 @@ public sealed class LlamaCppRuntimeOrchestrationService
         return _supervisor.TryAcquireInferenceLease(modelName, role);
     }
 
+    /// <summary>Whether <c>(model, role)</c> is a configured external attachment, which no supervised process backs and no lease covers. Verbatim pass-through.</summary>
+    public bool IsExternallyAttached(string modelName, ModelRole role)
+    {
+        return _supervisor.IsExternallyAttached(modelName, role);
+    }
+
     /// <summary>How many <c>llama-server</c> processes are alive — what an eject-first refusal reports back.</summary>
     public int CountRunningProcesses()
     {

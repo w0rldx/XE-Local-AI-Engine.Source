@@ -220,7 +220,6 @@ public sealed class MemorySemanticDeduplicatorTests
         var options = Options.Create(new MemoryExtractionOptions
         {
             SemanticDedupEnabled = true,
-            SemanticDedupEmbeddingProviderName = MapEmbeddingProvider.ProviderKey,
             SemanticDedupSimilarityThreshold = threshold,
             SemanticDedupEmbeddingCacheMaxEntries = 512
         });
@@ -274,7 +273,7 @@ public sealed class MemorySemanticDeduplicatorTests
     // construction and total texts embedded so the cache / re-embed assertions can observe the round-trips.
     private sealed class MapEmbeddingProvider : ILocalModelProvider
     {
-        public const string ProviderKey = "fake-memdedup";
+        public const string ProviderKey = "engine";
         private readonly VectorMap _vectors;
 
         public MapEmbeddingProvider(VectorMap vectors)
@@ -421,7 +420,8 @@ public sealed class MemorySemanticDeduplicatorTests
         {
             return Task.FromResult(new EmbeddingModelResolution
             {
-                Name = ResolvedModel,
+                RoutingModelId = $"rt:llamacpp/{ResolvedModel}",
+                ArtifactKey = ResolvedModel,
                 IsConfident = _isConfident
             });
         }

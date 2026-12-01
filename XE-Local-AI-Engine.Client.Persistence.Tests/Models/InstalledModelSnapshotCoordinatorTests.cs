@@ -9,7 +9,7 @@ using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.Validation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 [Category(TestCategories.Unit)]
 public sealed class InstalledModelSnapshotCoordinatorTests
@@ -19,7 +19,7 @@ public sealed class InstalledModelSnapshotCoordinatorTests
     {
         var fixture = CreateCurrentFixture();
         var map = new ReadOnlyMapStore(new ModelProviderMapRecord(fixture.Snapshot.ModelName,
-            LlamaServerProviderConstants.ProviderName,
+            RuntimeIds.LlamaCpp,
             UpdatedAtUtc: 1,
             Revision: "map-r1"));
         var coordinator = new InstalledModelSnapshotCoordinator(new KeyedCompositeLockDomain(), fixture.Store, map);
@@ -32,7 +32,7 @@ public sealed class InstalledModelSnapshotCoordinatorTests
         AssertEx.Equal(fixture.Snapshot.PhysicalMemberSetHash, lease.Snapshot.PhysicalMemberSetHash);
         AssertEx.Equal(fixture.Snapshot.ModelContentFingerprint, lease.Snapshot.ModelContentFingerprint);
         AssertEx.Equal(LocalModelOrigin.HuggingFace, lease.Snapshot.Origin);
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, lease.Snapshot.ProviderName);
+        AssertEx.Equal(RuntimeIds.LlamaCpp, lease.Snapshot.ProviderName);
         AssertEx.Equal("map-r1", lease.Snapshot.ProviderMappingRevision);
         AssertEx.Equal(expected: 2, lease.Snapshot.Members.Count);
         AssertEx.Equal(expected: 1, lease.Snapshot.RegistryAliases.Count);
@@ -63,11 +63,10 @@ public sealed class InstalledModelSnapshotCoordinatorTests
 
     /// <summary>
     ///     A GGUF merely FOUND on disk (reinstall, reset, moved folders) has no <c>model_provider_map</c> row. Chat
-    ///     routes it to llama.cpp, so the snapshot must too, or benchmarks refuse a model chat runs. A row naming
-    ///     another provider still wins.
+    ///     routes it to llama.cpp, so the snapshot must too, or benchmarks refuse a model chat runs. A row never reroutes it.
     /// </summary>
     [Test]
-    public async Task ReadSnapshot_ReadsAnUnmappedRegistryGgufAsLlamaCppAndKeepsAForeignClaim()
+    public async Task ReadSnapshot_ReadsARegistryGgufAsLlamaCppWhateverItsMapRowNames()
     {
         var unmapped = CreateCurrentFixture();
         var claimed = CreateCurrentFixture();
@@ -81,9 +80,10 @@ public sealed class InstalledModelSnapshotCoordinatorTests
         await using var unmappedLease = await unmappedCoordinator.AcquireReadSnapshotAsync(unmapped.Snapshot.ModelName);
         await using var claimedLease = await claimedCoordinator.AcquireReadSnapshotAsync(claimed.Snapshot.ModelName);
 
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, unmappedLease.Snapshot.ProviderName);
+        AssertEx.Equal(RuntimeIds.LlamaCpp, unmappedLease.Snapshot.ProviderName);
         AssertEx.Null(unmappedLease.Snapshot.ProviderMappingRevision);
-        AssertEx.Equal("external", claimedLease.Snapshot.ProviderName);
+        AssertEx.Equal(RuntimeIds.LlamaCpp, claimedLease.Snapshot.ProviderName);
+        AssertEx.Equal("map-r1", claimedLease.Snapshot.ProviderMappingRevision);
     }
 
     /// <summary>
@@ -110,7 +110,7 @@ public sealed class InstalledModelSnapshotCoordinatorTests
 
         AssertEx.Equal(expected: 0, fixture.Store.LoadCount);
         AssertEx.Equal(fixture.Snapshot.ModelName, facts.ModelName);
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, facts.ProviderName);
+        AssertEx.Equal(RuntimeIds.LlamaCpp, facts.ProviderName);
         AssertEx.Equal(GgufRole.Chat, facts.Role);
         AssertEx.Equal(LocalModelOrigin.HuggingFace, facts.Origin);
         AssertEx.Equal(fingerprint, facts.ModelContentFingerprint);
@@ -123,7 +123,7 @@ public sealed class InstalledModelSnapshotCoordinatorTests
         var current = CreateCurrentFixture();
         var legacy = CreateLegacyFixture();
         var map = new ReadOnlyMapStore(new ModelProviderMapRecord(identity.CanonicalModelName,
-            LlamaServerProviderConstants.ProviderName,
+            RuntimeIds.LlamaCpp,
             UpdatedAtUtc: 1,
             Revision: "map-r1"));
         var probe = new GgufAcquisitionStateProbe();
@@ -147,7 +147,7 @@ public sealed class InstalledModelSnapshotCoordinatorTests
         var identity = CreateIdentity();
         var fixture = CreateCurrentFixture();
         var map = new ReadOnlyMapStore(new ModelProviderMapRecord(identity.CanonicalModelName,
-            LlamaServerProviderConstants.ProviderName,
+            RuntimeIds.LlamaCpp,
             UpdatedAtUtc: 1,
             Revision: "map-r1"));
         var coordinator = new InstalledModelSnapshotCoordinator(new KeyedCompositeLockDomain(), fixture.Store, map);
@@ -181,7 +181,7 @@ public sealed class InstalledModelSnapshotCoordinatorTests
         // The weights-only download option is not a second identity scheme: a repo installed one way and re-requested
         // the other way is an ordinary Conflict (HTTP 409), which is why there is no in-place "add the projector" path.
         var map = new ReadOnlyMapStore(new ModelProviderMapRecord("foo:Q4_K_M",
-            LlamaServerProviderConstants.ProviderName,
+            RuntimeIds.LlamaCpp,
             UpdatedAtUtc: 1,
             Revision: "map-r1"));
         var probe = new GgufAcquisitionStateProbe();
@@ -463,11 +463,6 @@ public sealed class InstalledModelSnapshotCoordinatorTests
             AssertEx.True(lease.ContainsModel(modelName));
             return Task.FromResult(_mapping);
         }
-
-        public Task<ProviderMapClaimResult> TryClaimLlamaCppAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
 
         public Task<ProviderMapMutationResult> TryUpsertAsync(IModelProviderMapMutationLease lease,
             string modelName,

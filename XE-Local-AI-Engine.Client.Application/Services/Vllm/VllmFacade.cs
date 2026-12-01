@@ -1,7 +1,5 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using static VllmActionRefusal;
@@ -19,21 +17,15 @@ public sealed class VllmFacade
     /// <summary>Measured with vLLM 0.34.0; the uv cache sits on the same volume by default and is hardlinked into the venv.</summary>
     public const string DiskFootprint = "About 19 GB; up to about 29 GB if the uv cache is on another filesystem.";
 
-    private readonly IManagedExternalRegistrations _managed;
     private readonly IVllmRuntimePrerequisiteProbe _probe;
     private readonly IVllmRuntimeService _runtime;
-    private readonly IExternalProviderStore _store;
 
-    public VllmFacade(IVllmRuntimeService runtime, IVllmRuntimePrerequisiteProbe probe, IExternalProviderStore store, IManagedExternalRegistrations managed)
+    public VllmFacade(IVllmRuntimeService runtime, IVllmRuntimePrerequisiteProbe probe)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(probe);
-        ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(managed);
         _runtime = runtime;
         _probe = probe;
-        _store = store;
-        _managed = managed;
     }
 
     public async Task<VllmStatus> GetStatusAsync(CancellationToken ct)
@@ -47,11 +39,7 @@ public sealed class VllmFacade
             Reason = ReasonFor(state, report, runtime),
             DiskFootprint = DiskFootprint,
             Runtime = runtime,
-            Prerequisites = report,
-            // The reconciler's own predicate; no store read while nothing is verified. An unreadable store claims no collision it cannot see.
-            ManagedConnectionSuppressed = _managed.Current.Count > 0
-                                          && (await _store.ReadForWriteAsync(ct)).AuthoritativeConfigOrNull() is { } config
-                                          && ExternalProviderConfigProjection.HoldsReservedId(config)
+            Prerequisites = report
         };
     }
 

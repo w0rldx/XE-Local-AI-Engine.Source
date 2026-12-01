@@ -7,6 +7,7 @@ using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.ModelFit;
 using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -23,7 +24,8 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 [Category(TestCategories.Unit)]
 public sealed class FirstRunModelProvisioningServiceTests
 {
-    private const string DefaultGguf = "unsloth/granite-4.1-3b-GGUF:Q4_K_M";
+    // First run writes the routing id of the GGUF it provisioned, never the bare artifact key.
+    private const string DefaultGguf = "rt:llamacpp/unsloth/granite-4.1-3b-GGUF:Q4_K_M";
 
     // A path-shaped fragment planted in a probe exception message, so the sanitization assertion has something concrete
     // to prove was stripped rather than merely checking the text is non-empty.
@@ -219,6 +221,29 @@ public sealed class FirstRunModelProvisioningServiceTests
 
         AssertEx.Equal(expected: 0, coordinator.StartCalls.Count);
         AssertEx.Null(settingsStore.Saved);
+    }
+
+    // D5 (I4): a stale stored default equal to the configured default is still an operator's pick. Startup never
+    // provisions because of it and never replaces it; only a well-formed routing id equal to the default may be.
+    [Test]
+    public async Task StaleDefaultEqualToTheConfiguredDefault_NoOps_AndKeepsTheStoredValue()
+    {
+        var coordinator = new FakeDownloadCoordinator(GgufDownloadPhase.Completed);
+        var settingsStore = new FakeNodeSettingsStore(new StoredNodeSettings
+        {
+            DefaultModelName = "qwen3:0.6b"
+        });
+        using var service = BuildService(isDesktop: true,
+            [],
+            new RecordingBinaryManager(),
+            coordinator,
+            settingsStore);
+
+        await RunAsync(service);
+
+        AssertEx.Equal(expected: 0, coordinator.StartCalls.Count);
+        AssertEx.Null(settingsStore.Saved);
+        AssertEx.Equal("qwen3:0.6b", settingsStore.Current.DefaultModelName);
     }
 
     [Test]
@@ -837,7 +862,7 @@ public sealed class FirstRunModelProvisioningServiceTests
                                                               .Select(static name => new LocalModelDescriptor
                                                               {
                                                                   ModelName = name,
-                                                                  ProviderName = LlamaServerProviderConstants.ProviderName,
+                                                                  ProviderName = EngineRuntimeModelProvider.Name,
                                                                   IsAvailable = true,
                                                                   SizeBytes = null,
                                                                   ModifiedAt = null,

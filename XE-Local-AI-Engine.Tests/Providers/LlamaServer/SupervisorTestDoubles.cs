@@ -1,8 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 
 using System.Collections.Concurrent;
+using NSubstitute;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
@@ -221,6 +223,12 @@ internal sealed class FakeBinaryManager : ILlamaCppBinaryManager
         });
     }
 
+    /// <summary>Serving selects the one executable this double serves.</summary>
+    public Task<string?> FindSelectedServerPathAsync(GpuVariant variant, CancellationToken ct)
+    {
+        return Task.FromResult<string?>(_serverExecutablePath);
+    }
+
     public Task<LlamaBinary> InstallTagAsync(string tag, string assetName, string digestSha256, long expectedSize, GpuVariant variant, CancellationToken ct)
     {
         return Task.FromResult(new LlamaBinary
@@ -359,7 +367,7 @@ internal sealed class FakeProcessSupervisor : ILlamaServerProcessSupervisor
     public FakeProcessSupervisor(params LlamaServerProcessHealth[] running)
     {
         _running = running ?? [];
-        LeaseAcquisition = LlamaServerLeaseAcquisition.NotRunning;
+        LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>());
         LeaseSequence = new Queue<LlamaServerLeaseAcquisition>();
         EnsureEndpointSequence = new Queue<Uri>();
         LeasedRoles = [];
@@ -375,10 +383,18 @@ internal sealed class FakeProcessSupervisor : ILlamaServerProcessSupervisor
     public int EnsureParallelSlots { get; set; } = 1;
 
     /// <summary>
-    ///     The acquisition <see cref="TryAcquireInferenceLease" /> returns. Defaults to
-    ///     <see cref="LlamaServerLeaseAcquisition.NotRunning" /> (no lease, not evicting).
+    ///     The acquisition <see cref="TryAcquireInferenceLease" /> returns. Defaults to a grant that reports no endpoint, which is
+    ///     what a live process answers right after its ensure; the caller then keeps the ensured address.
     /// </summary>
     public LlamaServerLeaseAcquisition LeaseAcquisition { get; set; }
+
+    /// <summary>What <see cref="IsExternallyAttached" /> answers for every key: a configured external endpoint with no process to lease.</summary>
+    public bool ExternallyAttached { get; set; }
+
+    public bool IsExternallyAttached(string modelName, ModelRole role)
+    {
+        return ExternallyAttached;
+    }
 
     /// <summary>
     ///     Acquisitions handed out in order, one per call, before falling back to <see cref="LeaseAcquisition" />. Lets a
@@ -572,7 +588,7 @@ internal sealed class FakeModelStore : IGgufModelStore
                                                           .Select(name => new LocalModelDescriptor
                                                           {
                                                               ModelName = name,
-                                                              ProviderName = LlamaServerProviderConstants.ProviderName,
+                                                              ProviderName = RuntimeIds.LlamaCpp,
                                                               IsAvailable = true,
                                                               SizeBytes = null,
                                                               ModifiedAt = null,

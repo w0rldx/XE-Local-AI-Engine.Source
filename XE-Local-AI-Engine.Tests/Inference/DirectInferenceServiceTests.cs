@@ -15,24 +15,29 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.Chat;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Events.Implementation;
 using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
-using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
+using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
+using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Tests.Capacity;
 using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
+using XE_Local_AI_Engine.Tests.Vllm;
 // OpenAI.Chat also declares ChatMessage and ChatFinishReason; this file speaks MEAI's.
 using ChatFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     What Direct Inference sends and relays, over the real invocation slot and GPU gate; only the provider is substituted.
@@ -40,12 +45,22 @@ using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 [Category(TestCategories.Unit)]
 public sealed class DirectInferenceServiceTests
 {
-    private const string ModelId = "qwen3.5-9b";
+    // The GGUF store and the capability resolver are artifact-domain: they answer for the key, never the routing id.
+    private const string ModelKey = "qwen3.5-9b";
+    private const string ModelId = "rt:llamacpp/" + ModelKey;
     private const string CodexModelId = "gpt-6";
     private const string AzureDeploymentName = "my-azure-deployment";
     private const string LocalExternalModelId = "ext:lan/qwen3";
     private const string CloudExternalModelId = "ext:hosted/qwen3";
     private const string UnknownModelId = "no-such-model";
+
+    // A registered runtime without a direct-inference facet: its models get no capability at all.
+    private const string FacetlessRuntimeId = "fakert";
+    private const string FacetlessModelId = "rt:" + FacetlessRuntimeId + "/" + ModelKey;
+
+    // A registered runtime whose direct-inference facet a test scripts.
+    private const string FacetedRuntimeId = "fakedi";
+    private const string FacetedModelId = "rt:" + FacetedRuntimeId + "/" + ModelKey;
 
     // Shaped from a captured b12014 chunk: the merged entry's alternatives are the last token's, and -3.4028235E+38 is what llama-server sends for a zero probability.
     private const string MultiByteChunkJson = """
@@ -55,6 +70,13 @@ public sealed class DirectInferenceServiceTests
                                                  "top_logprobs":[{"id":237,"token":"�","bytes":[143],"logprob":-0.5},
                                                                  {"id":243,"token":"�","bytes":[149],"logprob":-3.4028235E+38}]}]}}]}
                                               """;
+
+    // A llama-server final chunk: its timings object rides beside the choices.
+    private const string TimingsChunkJson = """
+                                            {"id":"chunk","object":"chat.completion.chunk","created":1,"model":"m",
+                                             "choices":[{"index":0,"finish_reason":"stop","delta":{}}],
+                                             "timings":{"cache_n":7,"prompt_n":123,"prompt_ms":456.5,"predicted_n":89,"predicted_ms":1011.5}}
+                                            """;
 
     [Test]
     public async Task StreamAsync_SendsSystemThenUser_WithNoTools_AndTheMappedSampling()
@@ -529,6 +551,7 @@ public sealed class DirectInferenceServiceTests
     [Arguments(LocalExternalModelId)]
     [Arguments(CloudExternalModelId)]
     [Arguments(UnknownModelId)]
+    [Arguments(FacetlessModelId)]
     public async Task StreamAsync_AModelNotServedByLlamaCppWithNoOutputLimit_SendsNoCap(string modelId)
     {
         var harness = new Harness(Updates(Text("x"), Finish()));
@@ -542,21 +565,6 @@ public sealed class DirectInferenceServiceTests
         var options = AssertEx.NotNull(harness.SentOptions);
         AssertEx.Null(options.MaxOutputTokens);
         AssertEx.False(AssertEx.NotNull(options.AdditionalProperties).ContainsKey(InvocationAgentDefinition.DefaultOutputCapMarkerKey), "no default limit, so no default-limit marker");
-    }
-
-    [Test]
-    public async Task StreamAsync_AnInstalledModelMappedToAnotherProviderWithNoOutputLimit_SendsNoCap()
-    {
-        var harness = new Harness(Updates(Text("x"), Finish()));
-        harness.Providers.ResolveProviderNameForModelAsync(ModelId, Arg.Any<CancellationToken>()).Returns("another-runtime");
-
-        _ = await harness.Service.StreamAsync(new DirectInferenceRequest
-        {
-            ModelId = ModelId,
-            Prompt = "Hi"
-        }, CancellationToken.None).ToListAsync();
-
-        AssertEx.Null(AssertEx.NotNull(harness.SentOptions).MaxOutputTokens);
     }
 
     [Test]
@@ -583,19 +591,6 @@ public sealed class DirectInferenceServiceTests
                          .ToListAsync();
 
         AssertEx.Equal(100, AssertEx.NotNull(harness.SentOptions).MaxOutputTokens);
-    }
-
-    [Test]
-    public async Task ThePageStatesTheServersDefaultCap()
-    {
-        var source = await File.ReadAllTextAsync(RepositoryPaths.Combine("XE-Local-AI-Engine.Client.React",
-            "src",
-            "core",
-            "directInference",
-            "DirectInferenceModels.ts"));
-
-        var declaration = string.Create(CultureInfo.InvariantCulture, $"directInferenceDefaultMaxOutputTokens = {DirectInferenceService.DefaultMaxOutputTokens};");
-        AssertEx.True(source.Contains(declaration, StringComparison.Ordinal), $"DirectInferenceModels.ts must declare '{declaration}'");
     }
 
     [Test]
@@ -694,7 +689,8 @@ public sealed class DirectInferenceServiceTests
     [Arguments(LocalExternalModelId)]
     [Arguments(CloudExternalModelId)]
     [Arguments(UnknownModelId)]
-    public async Task StreamAsync_TopLogprobsForAModelNotServedByLlamaCpp_IsRefusedWithoutCallingIt(string modelId)
+    [Arguments(FacetlessModelId)]
+    public async Task StreamAsync_TopLogprobsForAModelWhoseRuntimeReturnsNone_IsRefusedWithoutCallingIt(string modelId)
     {
         var harness = new Harness(Updates(Text("never")));
 
@@ -707,25 +703,96 @@ public sealed class DirectInferenceServiceTests
 
         var refusal = events.Single();
         AssertEx.Equal(DirectInferenceEventTypes.Error, refusal.Type);
-        AssertEx.Equal(DirectInferenceErrorCodes.LogprobsLocalOnly, refusal.ErrorCode);
+        AssertEx.Equal(DirectInferenceErrorCodes.CapabilityUnsupported, refusal.ErrorCode);
         AssertEx.Null(harness.SentMessages);
         AssertEx.Null(harness.Dispatcher.SlotHolder);
     }
 
+    /// <summary>The runtime's capabilities decide: none, or fewer alternatives than asked, is refused before the model is called; within them the facet shapes the send.</summary>
     [Test]
-    public async Task StreamAsync_TopLogprobsForAnInstalledModelMappedToAnotherProvider_IsRefused()
+    [Arguments(DirectInferenceLogprobs.None, 20, 1, false)]
+    [Arguments(DirectInferenceLogprobs.PreSampling, 5, 6, false)]
+    [Arguments(DirectInferenceLogprobs.PreSampling, 5, 5, true)]
+    public async Task StreamAsync_TopLogprobs_FollowTheRuntimesCapabilities(DirectInferenceLogprobs logprobs, int maxTopLogprobs, int requested, bool sent)
     {
-        var harness = new Harness(Updates(Text("never")));
-        harness.Providers.ResolveProviderNameForModelAsync(ModelId, Arg.Any<CancellationToken>()).Returns("another-runtime");
+        var facet = Substitute.For<IRuntimeDirectInference>();
+        facet.RuntimeId.Returns(FacetedRuntimeId);
+        facet.GetCapabilitiesAsync(ModelKey, Arg.Any<CancellationToken>()).Returns(CapabilitiesOf(logprobs, maxTopLogprobs));
+        facet.Shape(Arg.Any<ChatOptions>(), Arg.Any<DirectInferenceShaping>()).Returns(call => call.Arg<ChatOptions>());
+        facet.Read(Arg.Any<ChatResponseUpdate>()).Returns(new DirectInferenceSignals
+        {
+            Logprobs = []
+        });
+        var harness = new Harness(Updates(Text("x"), Finish()), [new FakeInferenceRuntime(FacetedRuntimeId), facet]);
 
         var events = await harness.Service.StreamAsync(new DirectInferenceRequest
         {
-            ModelId = ModelId,
+            ModelId = FacetedModelId,
             Prompt = "Hi",
-            TopLogprobs = 3
+            TopLogprobs = requested
         }, CancellationToken.None).ToListAsync();
 
-        AssertEx.Equal(DirectInferenceErrorCodes.LogprobsLocalOnly, events.Single().ErrorCode);
+        AssertEx.Equal(sent, harness.SentMessages is not null);
+        AssertEx.Equal(sent ? DirectInferenceEventTypes.Done : DirectInferenceEventTypes.Error, events[^1].Type);
+        AssertEx.Equal<string?>(sent ? null : DirectInferenceErrorCodes.CapabilityUnsupported, events[^1].ErrorCode);
+        _ = facet.Received(sent ? 1 : 0).Shape(Arg.Any<ChatOptions>(), Arg.Is<DirectInferenceShaping>(static shaping => shaping.TopLogprobs == 5));
+    }
+
+    /// <summary>Thinking off reaches the facet only where the runtime has a switch; a budget only where it can enforce one, and never with thinking off.</summary>
+    [Test]
+    [Arguments(true, true, true, null)]
+    [Arguments(false, true, false, null)]
+    [Arguments(true, false, false, 512)]
+    [Arguments(false, false, false, null)]
+    public async Task StreamAsync_ThinkingAndBudget_ReachTheFacetOnlyWhereTheRuntimeSupportsThem(bool switchable, bool disableThinking, bool expectedOff, int? expectedBudget)
+    {
+        var facet = Substitute.For<IRuntimeDirectInference>();
+        facet.RuntimeId.Returns(FacetedRuntimeId);
+        facet.GetCapabilitiesAsync(ModelKey, Arg.Any<CancellationToken>()).Returns(CapabilitiesOf(DirectInferenceLogprobs.None, 0, thinkingSwitch: switchable, reasoningBudget: switchable));
+        facet.Shape(Arg.Any<ChatOptions>(), Arg.Any<DirectInferenceShaping>()).Returns(call => call.Arg<ChatOptions>());
+        facet.Read(Arg.Any<ChatResponseUpdate>()).Returns(new DirectInferenceSignals
+        {
+            Logprobs = []
+        });
+        var harness = new Harness(Updates(Text("x"), Finish()), [new FakeInferenceRuntime(FacetedRuntimeId), facet]);
+
+        _ = await harness.Service.StreamAsync(BudgetRequest(FacetedModelId, 512, disableThinking), CancellationToken.None).ToListAsync();
+
+        _ = facet.Received(1).Shape(Arg.Any<ChatOptions>(), Arg.Is<DirectInferenceShaping>(shaping =>
+            shaping.DisableThinking == expectedOff && shaping.ReasoningBudgetTokens == expectedBudget && shaping.TopLogprobs == null));
+    }
+
+    /// <summary>
+    ///     A vLLM model now gets what its runtime declares: probabilities on the wire (old: refused as local-only) and the thinking
+    ///     switch set either way (old: never set, so the external send's absent-means-off default applied whatever was asked).
+    /// </summary>
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task StreamAsync_AVllmModel_SendsItsThinkingSwitchAndProbabilitiesOnTheWire(bool disableThinking)
+    {
+        await using var vllm = await VllmCoordinatorHarness.CreateAsync();
+        var harness = new Harness(Updates(Text("x"), Finish()), [new VllmRuntime(), new VllmDirectInference(vllm.Store, vllm.Coordinator)]);
+        var modelId = RuntimeModelId.Format(RuntimeIds.Vllm, VllmCoordinatorHarness.Entry.Id);
+
+        var events = await harness.Service.StreamAsync(new DirectInferenceRequest
+        {
+            ModelId = modelId,
+            Prompt = "Hi",
+            TopLogprobs = 5,
+            DisableThinking = disableThinking
+        }, CancellationToken.None).ToListAsync();
+
+        AssertEx.Equal(DirectInferenceEventTypes.Done, events[^1].Type, events[^1].ErrorMessage);
+        // The managed client's own per-send patches run on top of what the service sends, as they do on the real path.
+        var model = AssertEx.NotNull(vllm.Store.ServingDescriptorOrNull(VllmCoordinatorHarness.Entry.Id));
+        var sent = AssertEx.NotNull(ExternalRequestOptions.Apply(ExternalReasoningEffort.Apply(AssertEx.NotNull(harness.SentOptions), model), model));
+        using var body = JsonDocument.Parse(await LlamaGrammarToolOffer.CaptureWireBodyAsync(sent, CancellationToken.None));
+        AssertEx.Equal(!disableThinking, body.RootElement.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
+        AssertEx.True(body.RootElement.GetProperty("logprobs").GetBoolean());
+        AssertEx.Equal(5, body.RootElement.GetProperty("top_logprobs").GetInt32());
+        AssertEx.Null(harness.SentOptions!.MaxOutputTokens, "vLLM gets no default cap: its own default applies");
     }
 
     [Test]
@@ -753,11 +820,13 @@ public sealed class DirectInferenceServiceTests
     public async Task StreamAsync_ABudgetForAnEnforceableThinkingLlamaModel_SendsTheMarkerAndAddsItToTheDefaultCap()
     {
         var harness = new Harness(Updates(Text("x"), Finish()));
-        harness.Capabilities.ResolveOrNullAsync(ModelId, Arg.Any<CancellationToken>()).Returns(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false));
+        harness.Capabilities.ResolveOrNullAsync(ModelKey, Arg.Any<CancellationToken>()).Returns(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false));
 
         _ = await harness.Service.StreamAsync(BudgetRequest(ModelId, 512), CancellationToken.None).ToListAsync();
 
+        // The capability lookup is stubbed by artifact key only, so the marker proves the key reached it; the send keeps the routing id.
         var options = AssertEx.NotNull(harness.SentOptions);
+        AssertEx.Equal(ModelId, options.ModelId);
         AssertEx.True(AssertEx.NotNull(options.AdditionalProperties).TryGetValue<int>(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(512, budget);
         AssertEx.Equal(512 + 16_384, options.MaxOutputTokens, "the default cap holds the budget plus the answer");
@@ -767,7 +836,7 @@ public sealed class DirectInferenceServiceTests
     public async Task StreamAsync_ABudgetWithThinkingOff_SendsNoMarker()
     {
         var harness = new Harness(Updates(Text("x"), Finish()));
-        harness.Capabilities.ResolveOrNullAsync(ModelId, Arg.Any<CancellationToken>()).Returns(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false));
+        harness.Capabilities.ResolveOrNullAsync(ModelKey, Arg.Any<CancellationToken>()).Returns(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false));
 
         _ = await harness.Service.StreamAsync(BudgetRequest(ModelId, 512, disableThinking: true), CancellationToken.None).ToListAsync();
 
@@ -780,12 +849,14 @@ public sealed class DirectInferenceServiceTests
     [Arguments("direct-inference-unenforceable-budget-model", true)]
     [Arguments("direct-inference-non-thinking-budget-model", false)]
     [Arguments("direct-inference-unknown-capabilities-budget-model", null)]
-    public async Task StreamAsync_ABudgetThatCannotBeEnforced_SendsNoMarkerAndReportsTheSkip(string modelId, bool? supportsThinking)
+    public async Task StreamAsync_ABudgetThatCannotBeEnforced_SendsNoMarkerAndReportsTheSkip(string modelKey, bool? supportsThinking)
     {
-        var harness = new Harness(Updates(Text("x"), Finish()), installedModelId: modelId);
+        var modelId = "rt:llamacpp/" + modelKey;
+        // A key of its own per case: the budget-skip notice is once per model per process.
+        var harness = new Harness(Updates(Text("x"), Finish()));
         if (supportsThinking is { } thinking)
         {
-            harness.Capabilities.ResolveOrNullAsync(modelId, Arg.Any<CancellationToken>())
+            harness.Capabilities.ResolveOrNullAsync(modelKey, Arg.Any<CancellationToken>())
                    .Returns(new GgufModelCapabilities(thinking, SupportsTools: true, SupportsVision: false, ReasoningBudgetEnforceable: !thinking));
         }
 
@@ -832,6 +903,7 @@ public sealed class DirectInferenceServiceTests
     [Arguments(LocalExternalModelId)]
     [Arguments(CloudExternalModelId)]
     [Arguments(UnknownModelId)]
+    [Arguments(FacetlessModelId)]
     public async Task StreamAsync_DisableThinkingForAModelNotServedByLlamaCpp_IsIgnored(string modelId)
     {
         var harness = new Harness(Updates(Text("x"), Finish()));
@@ -845,22 +917,6 @@ public sealed class DirectInferenceServiceTests
 
         AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
         AssertEx.Equal(DirectInferenceEventTypes.Done, events[^1].Type, "ignored, not refused");
-    }
-
-    [Test]
-    public async Task StreamAsync_DisableThinkingForAnInstalledModelMappedToAnotherProvider_IsIgnored()
-    {
-        var harness = new Harness(Updates(Text("x"), Finish()));
-        harness.Providers.ResolveProviderNameForModelAsync(ModelId, Arg.Any<CancellationToken>()).Returns("another-runtime");
-
-        _ = await harness.Service.StreamAsync(new DirectInferenceRequest
-        {
-            ModelId = ModelId,
-            Prompt = "Hi",
-            DisableThinking = true
-        }, CancellationToken.None).ToListAsync();
-
-        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
     }
 
     [Test]
@@ -888,6 +944,22 @@ public sealed class DirectInferenceServiceTests
         AssertEx.Equal(-float.MaxValue, merged.Alternatives[1].Logprob, "llama-server's stand-in for a zero probability reads as a number");
         AssertEx.Equal(3L, AssertEx.NotNull(events.Single(static e => e.Type == DirectInferenceEventTypes.Usage).Usage).OutputTokens);
         AssertEx.Equal(DirectInferenceEventTypes.Done, events[^1].Type);
+    }
+
+    /// <summary>Preservation: a llama.cpp model still relays llama-server's timings off the final chunk, through its facet.</summary>
+    [Test]
+    public async Task StreamAsync_ALlamaModelsFinalChunk_RelaysItsTimings()
+    {
+        var harness = new Harness(Updates(Text("x"), Chunk(TimingsChunkJson)));
+
+        var events = await harness.Service.StreamAsync(Request(), CancellationToken.None).ToListAsync();
+
+        var timings = AssertEx.NotNull(events.Single(static e => e.Type == DirectInferenceEventTypes.Timings).Timings);
+        AssertEx.Equal<int?>(123, timings.PromptTokens);
+        AssertEx.Equal<double?>(456.5, timings.PromptMs);
+        AssertEx.Equal<int?>(89, timings.GenerationTokens);
+        AssertEx.Equal<double?>(1011.5, timings.GenerationMs);
+        AssertEx.Equal<int?>(7, timings.CachedPromptTokens);
     }
 
     [Test]
@@ -981,6 +1053,19 @@ public sealed class DirectInferenceServiceTests
             RawRepresentation = ModelReaderWriter.Read<StreamingChatCompletionUpdate>(BinaryData.FromString(chunkJson))
         };
 
+    private static DirectInferenceCapabilities CapabilitiesOf(DirectInferenceLogprobs logprobs, int maxTopLogprobs, bool thinkingSwitch = false, bool reasoningBudget = false) =>
+        new()
+        {
+            Usage = true,
+            Timings = false,
+            Logprobs = logprobs,
+            MaxTopLogprobs = maxTopLogprobs,
+            ThinkingSwitch = thinkingSwitch,
+            ReasoningBudget = reasoningBudget,
+            Tokenize = false,
+            TokenSpecialMarks = false
+        };
+
     private static DirectInferenceRequest BudgetRequest(string modelId, int budgetTokens, bool? disableThinking = null) =>
         new()
         {
@@ -1044,8 +1129,8 @@ public sealed class DirectInferenceServiceTests
     {
         private int _providerCalls;
 
-        // The installed id is overridable because the budget-skip notice is once per model per process.
-        public Harness(Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? stream, string installedModelId = ModelId)
+        /// <param name="extraFacets">Further runtimes' facets for the registry, beside the real llama.cpp facets and a runtime without direct inference.</param>
+        public Harness(Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? stream, IEnumerable<IRuntimeFacet>? extraFacets = null)
         {
             Stream = stream ?? (_ => AsyncEnumerable.Empty<ChatResponseUpdate>());
             Gate = new GpuWorkGate(Broker);
@@ -1063,12 +1148,10 @@ public sealed class DirectInferenceServiceTests
                 History,
                 NullLogger<WorkerEventDispatcher>.Instance,
                 TimeProvider.System);
-            // The gate is real over its seams: only ModelId is installed, and an unmapped id routes to llamacpp as in production.
-            var models = Substitute.For<IGgufModelStore>();
-            models.ExistsAsync(installedModelId, Arg.Any<CancellationToken>()).Returns(true);
-            Providers.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(LlamaServerProviderConstants.ProviderName);
-            var trust = new FakeModelTrustResolver().Register("lan", "qwen3").Register("hosted", "qwen3", ExternalProviderLocality.Cloud);
-            Service = new DirectInferenceService(chatClient, Dispatcher, Gate, Broker, Settings, models, trust, Providers, Capabilities, Time, Logger);
+            // The real registry and llama.cpp facet; streaming never tokenizes, so the facet's process seams stay unstubbed.
+            var llama = new LlamaCppDirectInference(Capabilities, Substitute.For<ILlamaServerProcessSupervisor>(), Substitute.For<ILlamaServerNativeClient>());
+            var runtimes = new InferenceRuntimeRegistry([new LlamaCppRuntime(), llama, new FakeInferenceRuntime(FacetlessRuntimeId), .. extraFacets ?? []]);
+            Service = new DirectInferenceService(chatClient, Dispatcher, Gate, Broker, Settings, runtimes, Time, Logger);
         }
 
         /// <summary>Unstubbed, it reports no GGUF capabilities (null), the safe case for a budget.</summary>
@@ -1085,8 +1168,6 @@ public sealed class DirectInferenceServiceTests
         public int ProviderCalls => Volatile.Read(ref _providerCalls);
 
         public Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>> Stream { get; set; }
-
-        public ILocalModelProviderResolver Providers { get; } = Substitute.For<ILocalModelProviderResolver>();
 
         public ManualTimeProvider Time { get; } = new();
 

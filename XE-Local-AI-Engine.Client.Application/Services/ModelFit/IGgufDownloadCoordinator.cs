@@ -28,6 +28,15 @@ public interface IGgufDownloadCoordinator
     Task<GgufDownloadTicket> StartAsync(GgufModelRequest request, CancellationToken ct);
 
     /// <summary>
+    ///     Starts the failed download <paramref name="failedOperationId" /> again with the request it was started with, only while it is still
+    ///     its model's newest download; a download of the same file in flight is rejoined.
+    /// </summary>
+    /// <returns>The restarted or rejoined download; <see langword="null" /> when the operation is gone, did not fail, kept no replayable request, or was superseded.</returns>
+    /// <remarks>A coordinator that keeps no requests retries nothing.</remarks>
+    Task<GgufDownloadTicket?> RetryAsync(Guid failedOperationId, CancellationToken ct) =>
+        Task.FromResult<GgufDownloadTicket?>(null);
+
+    /// <summary>
     ///     Requests cancellation of the in-flight download for <paramref name="modelName" />. Returns <c>true</c> when a
     ///     cancellable download was found and signaled; <c>false</c> when no in-flight download exists for that model
     ///     name (already finished, never started). Idempotent.

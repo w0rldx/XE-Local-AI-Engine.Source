@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Chat;
 
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -12,10 +13,10 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 
@@ -239,6 +240,25 @@ public sealed class ConversationCompactionServiceTests
         AssertEx.Equal("user-model", capturedInput.ModelName);
         AssertEx.Equal("user-model", result.ModelUsed);
         AssertEx.False(result.UsedFallbackModel, "The selected model was an installed local model, so no fallback occurred.");
+    }
+
+    /// <summary>The resolver words every stale id as the node default; a stale id the conversation chose is logged as the conversation's.</summary>
+    [Test]
+    public async Task CompactAsync_WhenTheConversationsModelIsStale_LogsItAsTheConversationsNotTheNodeDefault()
+    {
+        var persistence = Substitute.For<INodeChatPersistenceService>();
+        persistence.GetConversationAsync(ConversationId, Arg.Any<CancellationToken>()).Returns(Conversation(CompletedMessages(count: 12)));
+        var resolver = Substitute.For<ILocalDefaultChatModelResolver>();
+        resolver.ResolveAsync("user-model", Arg.Any<CancellationToken>())
+                .Returns<Task<string?>>(_ => throw new StaleModelReferenceException("the node default", "user-model", "rt:llamacpp/user-model"));
+        var logger = new RecordingLogger<ConversationCompactionService>();
+        var service = CreateService(persistence, Substitute.For<IConversationSummarizer>(), resolver, logger: logger);
+
+        _ = await service.CompactAsync(ConversationId, "user-model");
+
+        AssertEx.True(logger.HasEntry(LogLevel.Information,
+                "'user-model' is not a model id this node can route. Re-select the model for this conversation. Installed as rt:llamacpp/user-model."),
+            logger.AllText);
     }
 
     [Test]
@@ -497,7 +517,8 @@ public sealed class ConversationCompactionServiceTests
         persistence.GetConversationAsync(ConversationId, Arg.Any<CancellationToken>()).Returns(conversation);
         persistence.SetCompactionSummaryAsync(Arg.Any<NodeChatSetCompactionSummaryRequest>(), Arg.Any<CancellationToken>()).Returns(NodeChatGuardedWriteOutcome.Written);
         var resolver = Substitute.For<ILocalDefaultChatModelResolver>();
-        resolver.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns("local-model");
+        // Only a llama.cpp routing id has a launched window to read; the resolver returns routing ids.
+        resolver.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns("rt:llamacpp/local-model");
         var summarizer = Substitute.For<IConversationSummarizer>();
         summarizer.SummarizeAsync(Arg.Any<ConversationSummarizerInput>(), Arg.Any<CancellationToken>()).Returns("SYNOPSIS");
         var service = CreateService(persistence, summarizer, resolver, warmer: CreateWarmer(residentWindowTokens));
@@ -506,7 +527,7 @@ public sealed class ConversationCompactionServiceTests
 
         AssertEx.Equal(ConversationCompactionOutcome.Compacted, result.Outcome);
         await summarizer.Received(1)
-                        .SummarizeAsync(Arg.Is<ConversationSummarizerInput>(input => input.ModelName == "local-model" && input.EffectiveContextTokens == residentWindowTokens),
+                        .SummarizeAsync(Arg.Is<ConversationSummarizerInput>(input => input.ModelName == "rt:llamacpp/local-model" && input.EffectiveContextTokens == residentWindowTokens),
                             Arg.Any<CancellationToken>());
     }
 
@@ -855,7 +876,8 @@ public sealed class ConversationCompactionServiceTests
         TimeProvider? timeProvider = null,
         INodeSettingsStore? nodeSettingsStore = null,
         LocalRuntimeWarmer? warmer = null,
-        IConversationStateDistillationService? distillation = null)
+        IConversationStateDistillationService? distillation = null,
+        ILogger<ConversationCompactionService>? logger = null)
     {
         resolver ??= Substitute.For<ILocalDefaultChatModelResolver>();
         return new ConversationCompactionService(persistence,
@@ -870,7 +892,7 @@ public sealed class ConversationCompactionServiceTests
             StubNodeRuntimeSettings.Create().Build(),
             new HeuristicTokenEstimator(),
             timeProvider ?? TimeProvider.System,
-            NullLogger<ConversationCompactionService>.Instance);
+            logger ?? NullLogger<ConversationCompactionService>.Instance);
     }
 
     private static IConversationStateDistillationService NothingToDistill() =>
@@ -891,7 +913,7 @@ public sealed class ConversationCompactionServiceTests
     private static LocalRuntimeWarmer CreateWarmer(int? residentWindowTokens)
     {
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         provider.GetRuntimeInfoAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(new LocalModelRuntimeInfo
                 {
@@ -900,7 +922,7 @@ public sealed class ConversationCompactionServiceTests
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
         providerResolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(provider);
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
-        return new LocalRuntimeWarmer(providerResolver, cloudFactory, new FakeModelTrustResolver(), Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System,
+        return new LocalRuntimeWarmer(providerResolver, FakeInferenceRuntime.Registry(), cloudFactory, new FakeModelTrustResolver(), Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System,
             new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance);
     }
 

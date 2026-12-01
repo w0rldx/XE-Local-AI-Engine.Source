@@ -284,7 +284,6 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
             EnsureEndpoint = new Uri("http://127.0.0.1:9/v1")
         };
         supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.ProfilingOwned);
-        supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.NotRunning);
         using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, "nomic-embed-text-v1.5", TimeSpan.FromSeconds(5));
 
         await AssertEx.ThrowsAsync<Exception>(() => generator.GenerateAsync(["search_document: chunk"]));
@@ -294,13 +293,11 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
     }
 
     [Test]
-    public async Task GenerateAsync_FromACachedAdapter_ReEnsuresBeforeTrustingANotRunningLease()
+    public async Task GenerateAsync_WhenNoGrantFollowsTheEnsure_ReEnsuresBoundedThenDegradesWithoutSending()
     {
-        // This generator can serve a whole request from its cached adapter without ensuring anything, so "not running"
-        // read there is also exactly what profiling's remove-then-register window looks like — and the freed port is
-        // commonly re-handed to the measurement spawn. A 400 keeps the cache (it is not a server-gone shape), so the
-        // second call is served from cache and must re-ensure before proceeding leaseless.
-        using var server = StubServer.Returning(HttpStatusCode.BadRequest, OversizedInputBody);
+        // "Not running" after an ensure is a child gone before its lease, whose freed port another model or a measurement spawn commonly takes:
+        // proceeding leaseless sends the document text there. Bounded like the model proxy, then the lexical-fallback transport failure.
+        using var server = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.25,-0.5,0.75]"));
         var supervisor = new FakeProcessSupervisor
         {
             EnsureEndpoint = server.BaseAddress,
@@ -308,13 +305,77 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
         };
         using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, "nomic-embed-text-v1.5", TimeSpan.FromSeconds(30));
 
-        _ = await AssertEx.ThrowsAsync<HttpRequestException>(() => generator.GenerateAsync(["search_document: first"]));
-        AssertEx.Equal(expected: 1, supervisor.EnsureCalls);
+        _ = await AssertEx.ThrowsAsync<IOException>(() => generator.GenerateAsync(["search_document: chunk"]));
 
-        _ = await AssertEx.ThrowsAsync<HttpRequestException>(() => generator.GenerateAsync(["search_document: second"]));
+        AssertEx.Equal(expected: 4, supervisor.EnsureCalls, "One ensure plus the proxy's three re-ensures.");
+        AssertEx.Equal(expected: 0, server.RequestCount, "No batch may go out without a lease on a supervised key.");
+    }
 
-        AssertEx.Equal(expected: 2, supervisor.EnsureCalls,
-            "A cached adapter plus a 'not running' lease must be re-resolved, not trusted.");
+    [Test]
+    public async Task GenerateAsync_OnAConfiguredExternalAttachment_EmbedsLeaseless()
+    {
+        using var server = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.25,-0.5,0.75]"));
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = server.BaseAddress,
+            LeaseAcquisition = LlamaServerLeaseAcquisition.NotRunning,
+            ExternallyAttached = true
+        };
+        using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, "nomic-embed-text-v1.5", TimeSpan.FromSeconds(30));
+
+        AssertEx.Equal(expected: 3, (await generator.GenerateAsync(["search_document: chunk"]))[0].Vector.Length);
+        AssertEx.Equal(expected: 1, supervisor.EnsureCalls, "An external attachment has no process to lease, so nothing is retried.");
+    }
+
+    [Test]
+    public async Task GenerateAsync_WhenTheModelMovesBetweenBatches_SendsTheNextBatchToTheGrantedEndpoint()
+    {
+        // The ordinary switch: after batch one the model is ejected, another model takes its port and the model respawns elsewhere. The cached
+        // adapter still names the old port; the second batch's lease names the new one. Widths tell the two servers apart.
+        using var oldPort = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.25,-0.5,0.75]"));
+        using var newPort = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.5,-0.25]"));
+        using var lease = new RecordingInferenceLease();
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = oldPort.BaseAddress
+        };
+        supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.Granted(lease, EmbeddingEndpoint(oldPort.BaseAddress)));
+        supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.Granted(lease, EmbeddingEndpoint(newPort.BaseAddress)));
+        using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, EmbedModel, TimeSpan.FromSeconds(30));
+
+        AssertEx.Equal(expected: 3, (await generator.GenerateAsync(["batch one"]))[0].Vector.Length);
+        AssertEx.Equal(expected: 2, (await generator.GenerateAsync(["batch two"]))[0].Vector.Length);
+
+        AssertEx.Equal(expected: 1, oldPort.RequestCount, "The second batch must not reach the model now on the old port.");
+        AssertEx.Equal(expected: 1, supervisor.EnsureCalls, "The grant names the endpoint; rebinding needs no new ensure.");
+    }
+
+    [Test]
+    public async Task GenerateAsync_WhenTheModelMovesBetweenEnsureAndGrant_EmbedsAtTheGrantedEndpoint()
+    {
+        using var ensured = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.25,-0.5,0.75]"));
+        using var granted = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.5,-0.25]"));
+        using var lease = new RecordingInferenceLease();
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = ensured.BaseAddress,
+            LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(lease, EmbeddingEndpoint(granted.BaseAddress))
+        };
+        using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, EmbedModel, TimeSpan.FromSeconds(30));
+
+        AssertEx.Equal(expected: 2, (await generator.GenerateAsync(["chunk"]))[0].Vector.Length);
+        AssertEx.Equal(expected: 0, ensured.RequestCount, "The ensured address may be another model's by the grant.");
+        AssertEx.True(lease.Disposed, "The request-lifetime lease must be released when the request ends.");
+    }
+
+    private static LlamaServerEndpoint EmbeddingEndpoint(Uri address)
+    {
+        return new LlamaServerEndpoint
+        {
+            ModelName = EmbedModel,
+            Role = ModelRole.Embedding,
+            BaseAddress = address
+        };
     }
 
     [Test]
@@ -414,7 +475,8 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
         _ = supervisor.DidNotReceiveWithAnyArgs().IsBackgroundLaunchBlocked(default!, default);
     }
 
-    // A supervisor whose ensure hands out the endpoint, whose lease is granted, and whose operator eject mark is set or clear.
+    // A supervisor whose ensure hands out the endpoint, whose lease is granted (without an endpoint, so the ensured one stands), and whose
+    // operator eject mark is set or clear.
     private static ILlamaServerProcessSupervisor MarkedSupervisor(Uri endpoint, bool blocked, ILlamaServerInferenceLease? lease = null)
     {
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
@@ -427,7 +489,7 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
         supervisor.EnsureRunningAsync(EmbedModel, ModelRole.Embedding, Arg.Any<CancellationToken>()).Returns(resolved);
         supervisor.EnsureRunningAsync(EmbedModel, ModelRole.Embedding, Arg.Any<ModelResidencyIntent>(), Arg.Any<CancellationToken>()).Returns(resolved);
         supervisor.TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding)
-                  .Returns(lease is null ? LlamaServerLeaseAcquisition.NotRunning : LlamaServerLeaseAcquisition.Granted(lease));
+                  .Returns(LlamaServerLeaseAcquisition.Granted(lease ?? Substitute.For<ILlamaServerInferenceLease>()));
         supervisor.WaitForProcessExitAsync(EmbedModel, ModelRole.Embedding, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(true);
         supervisor.IsBackgroundLaunchBlocked(EmbedModel, ModelRole.Embedding).Returns(blocked);
         return supervisor;

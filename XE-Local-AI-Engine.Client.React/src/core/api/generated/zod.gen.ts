@@ -4101,8 +4101,6 @@ export const zXeLocalAiEngineClientEndpointsLocalModelsV1GetLocalModelDetailsReq
 
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1GetModelGgufInspectionRequest = z.record(z.string(), z.never());
 
-export const zXeLocalAiEngineClientEndpointsLocalModelsV1GetModelLaunchArgumentsRequest = z.record(z.string(), z.never());
-
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1ModelGgufTensorDto = z.object({
 	name: z.string(),
 	shape: z.array(z.int()),
@@ -4160,15 +4158,10 @@ export const zXeLocalAiEngineClientEndpointsLocalModelsV1ModelKindResponse = z.o
 	isOverridden: z.boolean(),
 });
 
-export const zXeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse = z.object({
-	modelName: z.string(),
-	rawArguments: z.string(),
-});
-
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1ResetModelKindRequest = z.record(z.string(), z.never());
 
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1SelectLocalModelRequest = z.object({
-	modelName: z.string().min(0).max(100),
+	modelName: z.string().min(1),
 });
 
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1SelectLocalModelResponse = z.object({
@@ -4177,10 +4170,6 @@ export const zXeLocalAiEngineClientEndpointsLocalModelsV1SelectLocalModelRespons
 
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1SetModelKindRequest = z.object({
 	kind: z.string().nullish(),
-});
-
-export const zXeLocalAiEngineClientEndpointsLocalModelsV1SetModelLaunchArgumentsRequest = z.object({
-	rawArguments: z.string().nullish(),
 });
 
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1UnloadLocalModelRequest = z.record(z.string(), z.never());
@@ -4996,8 +4985,8 @@ export const zXeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokenRespons
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	piece: z.string(),
-	special: z.boolean(),
+	piece: z.string().nullable(),
+	special: z.boolean().nullable(),
 });
 
 export const zXeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokensRequest = z.object({
@@ -5008,13 +4997,14 @@ export const zXeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokensReques
 });
 
 export const zXeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokensResponse = z.object({
-	renderedPrompt: z.string(),
+	renderedPrompt: z.string().nullable(),
 	tokens: z.array(zXeLocalAiEngineClientEndpointsModelLabV1ModelLabPromptTokenResponse),
 	tokenCount: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	truncated: z.boolean(),
+	measuredBy: z.string(),
 });
 
 export const zXeLocalAiEngineClientEndpointsModelLabV1ModelLabRoutingBlockResponse = z.object({
@@ -5122,6 +5112,12 @@ export const zXeLocalAiEngineClientEndpointsNodeSettingsV1NodeSettingsConflictRe
 	message: z.string(),
 });
 
+export const zXeLocalAiEngineClientEndpointsNodeSettingsV1StaleModelSettingDto = z.object({
+	field: z.string(),
+	value: z.string(),
+	suggestion: z.string().nullish(),
+});
+
 export const zXeLocalAiEngineClientEndpointsProxyV1LocalModelProxyApiKeyResponse = z.object({
 	prefix: z.string(),
 	createdAt: z.iso.datetime({ offset: true }),
@@ -5181,6 +5177,136 @@ export const zXeLocalAiEngineClientEndpointsPythonV1ManagedPythonToolchainRespon
 export const zXeLocalAiEngineClientEndpointsPythonV1ManagedPythonStatusResponse = z.object({
 	toolchain: zXeLocalAiEngineClientEndpointsPythonV1ManagedPythonToolchainResponse,
 	environments: z.array(zXeLocalAiEngineClientEndpointsPythonV1ManagedPythonEnvironmentResponse),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelResponse = z.object({
+	routingModelId: z.string(),
+	message: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1EstimateRuntimeFitRequest = z.object({
+	modelId: z.string().min(1),
+	contextTokens: z.int().gt(0).max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }).nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest = z.object({
+	runtimeId: z.string().min(1),
+	repo: z.string().min(0).max(200),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionMessageResponse = z.object({
+	key: z.string().nullish(),
+	message: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto = z.object({
+	wholeNumber: z.int().nullish(),
+	decimalNumber: z.number().nullish(),
+	choice: z.string().nullish(),
+	choices: z.array(z.string()).nullish(),
+	boolean: z.boolean().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeActionRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogGgufResponse = z.object({
+	repo: z.string(),
+	tested: z.boolean(),
+	testedQuant: z.string().nullish(),
+	testedSizeBytes: z.int().nullish(),
+	testedArtifactKey: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogVllmResponse = z.object({
+	artifactKey: z.string(),
+	catalogModelId: z.string().nullish(),
+	displayName: z.string(),
+	repo: z.string(),
+	approxDownloadBytes: z.int(),
+	gpuMemoryGiB: z.number(),
+	minComputeCapability: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogModelResponse = z.object({
+	catalogModelId: z.string().nullish(),
+	displayName: z.string(),
+	publisher: z.string().nullish(),
+	license: z.string().nullish(),
+	gguf: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogGgufResponse.nullish(),
+	vllm: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogVllmResponse.nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeComponentResponse = z.object({
+	name: z.string(),
+	version: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeGpuResponse = z.object({
+	computeCapability: z.string(),
+	memoryTotalMiB: z.int(),
+	driverVersion: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeInstallResponse = z.object({
+	phase: z.string(),
+	isRunning: z.boolean(),
+	logLines: z.array(z.string()),
+	sanitizedError: z.string().nullish(),
+	startedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	completedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeIssueResponse = z.object({
+	code: z.string(),
+	message: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsResponse = z.object({
+	runtimeId: z.string(),
+	listError: z.string().nullish(),
+	recordsError: z.string().nullish(),
+	unrecordedDirectories: z.array(z.string()),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeManagementAction = z.enum(["install", "remove", "cancel", "stop"]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelQueryRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest = z.object({
+	modelId: z.string().min(1),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimePrerequisiteResponse = z.object({
+	key: z.string(),
+	satisfied: z.boolean(),
+	detail: z.string(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse = z.object({
+	phase: z.string(),
+	routingModelId: z.string().nullish(),
+	leases: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	startedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	lastFailure: z.string().nullish(),
+	lastFailureTail: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse = z.object({
+	verified: z.boolean(),
+	verifiedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	running: z.boolean(),
+	budgetSupported: z.boolean(),
+	lastFailure: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1SetRuntimeModelOptionsRequest = z.object({
+	modelId: z.string().min(1),
+	values: z.record(z.string(), zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto),
 });
 
 export const zXeLocalAiEngineClientEndpointsSchedulerV1ListScheduledJobRunsRequest = z.record(z.string(), z.never());
@@ -6365,220 +6491,6 @@ export const zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryRes
 
 export const zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateResponse = z.object({
 	entries: z.array(zXeLocalAiEngineClientEndpointsTutorialStateV1TutorialStateEntryResponse),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest = z.object({
-	repoId: z.string(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsRequest = z.record(z.string(), z.never());
-
-export const zXeLocalAiEngineClientEndpointsVllmV1StopVllmServerRequest = z.record(z.string(), z.never());
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmBlockedResponse = z.object({
-	reason: z.string(),
-	message: z.string(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse = z.object({
-	id: z.string(),
-	architecture: z.string(),
-	modelType: z.string(),
-	quantization: z.string(),
-	minComputeCapability: z.string(),
-	nativeMaxContext: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	maxModelLen: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	maxNumSeqs: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	gpuMemoryGiB: z.number(),
-	toolParser: z.string().nullish(),
-	reasoningParser: z.string().nullish(),
-	capabilities: z.array(z.string()),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse = z.object({
-	code: z.string(),
-	message: z.string(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest = z.object({
-	maxModelLen: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	maxNumSeqs: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	gpuMemoryGiB: z.number().nullish(),
-	toolParser: z.string().nullish(),
-	reasoningParser: z.string().nullish(),
-	capabilities: z.array(z.string()).nullish(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest = z.object({
-	repoId: z.string(),
-	revision: z.string(),
-	manifestDigest: z.string(),
-	confirmedDownloadBytes: z.int(),
-	confirmUnverifiedPublisher: z.boolean().optional(),
-	overrides: zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest.nullish(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest = z.object({
-	overrides: zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelOverridesRequest,
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse = z.object({
-	repoId: z.string(),
-	revision: z.string().nullish(),
-	license: z.string().nullish(),
-	isGated: z.boolean(),
-	isTrustedPublisher: z.boolean(),
-	isAccepted: z.boolean(),
-	refusals: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse),
-	warnings: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelIssueResponse),
-	downloadBytes: z.int(),
-	manifestDigest: z.string().nullish(),
-	gpuTotalMiB: z.int(),
-	alreadyAddedId: z.string().nullish(),
-	inCatalogId: z.string().nullish(),
-	model: zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelDetailsResponse.nullish(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse = z.object({
-	repoId: z.string(),
-	downloads: z.int(),
-	likes: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	lastModified: z.iso.datetime({ offset: true }),
-	isGated: z.boolean(),
-	license: z.string().nullish(),
-	isTrustedPublisher: z.boolean(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse = z.object({
-	items: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelSearchHitResponse),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse = z.object({
-	computeCapability: z.string(),
-	memoryTotalMiB: z.int(),
-	driverVersion: z.string(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse = z.object({
-	pythonMinor: z.string(),
-	profileRevision: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	rid: z.string(),
-	uvVersion: z.string(),
-	pythonVersion: z.string(),
-	vllmVersion: z.string(),
-	torchVersion: z.string(),
-	torchCudaVersion: z.string(),
-	flashInferVersion: z.string(),
-	installedAtUtc: z.iso.datetime({ offset: true }),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmModelResponse = z.object({
-	id: z.string(),
-	displayName: z.string(),
-	repo: z.string(),
-	revision: z.string(),
-	license: z.string().nullish(),
-	approxDownloadBytes: z.int(),
-	gpuMemoryGiB: z.number(),
-	minComputeCapability: z.string(),
-	maxModelLen: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	maxNumSeqs: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	toolParser: z.string().nullish(),
-	reasoningParser: z.string().nullish(),
-	capabilities: z.array(z.string()),
-	supportsTools: z.boolean(),
-	supportsVision: z.boolean(),
-	supportsReasoning: z.boolean(),
-	isCustom: z.boolean(),
-	isTrustedPublisher: z.boolean(),
-	nativeMaxContext: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
-		.nullish(),
-	gpuMemoryExplicit: z.boolean(),
-	state: z.string(),
-	verified: z.boolean(),
-	verifying: z.boolean(),
-	budgetSupported: z.boolean(),
-	verifiedAtUtc: z.iso.datetime({ offset: true }).nullish(),
-	lastFailure: z.string().nullish(),
-	downloadedBytes: z.int().nullish(),
-	totalBytes: z.int().nullish(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse = z.object({
-	key: z.string(),
-	satisfied: z.boolean(),
-	detail: z.string(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmServerResponse = z.object({
-	phase: z.string(),
-	modelId: z.string().nullish(),
-	leases: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	startedAtUtc: z.iso.datetime({ offset: true }).nullish(),
-	lastFailure: z.string().nullish(),
-	lastFailureTail: z.string().nullish(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse = z.object({
-	state: z.string(),
-	reason: z.string().nullish(),
-	diskFootprint: z.string(),
-	supported: z.boolean(),
-	canInstall: z.boolean(),
-	prerequisites: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmPrerequisiteRowResponse),
-	gpu: zXeLocalAiEngineClientEndpointsVllmV1VllmGpuResponse.nullish(),
-	phase: z.string(),
-	isRunning: z.boolean(),
-	logLines: z.array(z.string()),
-	sanitizedError: z.string().nullish(),
-	installed: zXeLocalAiEngineClientEndpointsVllmV1VllmInstalledRuntimeResponse.nullish(),
-	mismatches: z.array(z.string()),
-	startedAtUtc: z.iso.datetime({ offset: true }).nullish(),
-	completedAtUtc: z.iso.datetime({ offset: true }).nullish(),
-	models: z.array(zXeLocalAiEngineClientEndpointsVllmV1VllmModelResponse),
-	unrecordedDirectories: z.array(z.string()),
-	modelRecordsError: z.string().nullish(),
-	server: zXeLocalAiEngineClientEndpointsVllmV1VllmServerResponse,
-	managedConnectionSuppressed: z.boolean(),
-});
-
-export const zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse = z.object({
-	id: z.string(),
-	warning: z.string().nullish(),
-	status: zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse,
 });
 
 export const zXeLocalAiEngineClientEndpointsWorkSessionsV1CreateWorkSessionRequest = z.object({
@@ -7905,6 +7817,7 @@ export const zXeLocalAiEngineClientServicesKnowledgeKnowledgeSearchDegradation =
 	"LexicalOnly",
 	"RerankerUnavailable",
 	"EmbedderChanged",
+	"EmbedderStale",
 ]);
 
 export const zXeLocalAiEngineClientEndpointsKnowledgeV1SearchKnowledgeResponse = z.object({
@@ -9782,6 +9695,7 @@ export const zXeLocalAiEngineClientEndpointsNodeSettingsV1NodeSettingsResponse =
 	executionPreviewsEnabled: z.boolean().optional(),
 	restartRequiredFields: z.array(z.string()).optional(),
 	pendingRestartFields: z.array(z.string()).optional(),
+	staleModelSettings: z.array(zXeLocalAiEngineClientEndpointsNodeSettingsV1StaleModelSettingDto).optional(),
 });
 
 export const zXeLocalAiEngineClientEndpointsNodeSettingsV1SaveNodeSettingsRequest = z.object({
@@ -10692,6 +10606,8 @@ export const zXeLocalAiEngineClientEndpointsLocalModelsV1LocalModelDetailsRespon
 export const zXeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse = z.object({
 	modelName: z.string(),
 	provider: z.string(),
+	runtimeId: z.string().nullish(),
+	artifactKey: z.string().nullish(),
 	displayLabel: z.string().nullish(),
 	externalConnectionId: z.string().nullish(),
 	externalConnectionName: z.string().nullish(),
@@ -10720,6 +10636,259 @@ export const zXeLocalAiEngineClientEndpointsLocalModelsV1ListLocalModelsResponse
 	selectedModelName: z.string().nullish(),
 	configuredDefaultModelName: z.string().nullish(),
 	items: z.array(zXeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesDirectInferenceLogprobs = z.enum([
+	"None",
+	"PreSampling",
+	"PostSampling",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1DirectInferenceCapabilitiesResponse = z.object({
+	usage: z.boolean(),
+	timings: z.boolean(),
+	logprobs: zXeLocalAiEngineProvidersAbstractionsRuntimesDirectInferenceLogprobs,
+	maxTopLogprobs: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	thinkingSwitch: z.boolean(),
+	reasoningBudget: z.boolean(),
+	defaultOutputCap: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	tokenize: z.boolean(),
+	tokenSpecialMarks: z.boolean(),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesLaunchOptionKind = z.enum([
+	"WholeNumber",
+	"DecimalNumber",
+	"Enum",
+	"EnumSet",
+	"Boolean",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionFieldResponse = z.object({
+	key: z.string(),
+	kind: zXeLocalAiEngineProvidersAbstractionsRuntimesLaunchOptionKind,
+	nullable: z.boolean(),
+	minimum: z.number().nullish(),
+	maximum: z.number().nullish(),
+	choices: z.array(z.string()),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse = z.object({
+	modelId: z.string(),
+	fields: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionFieldResponse),
+	values: z.record(z.string(), zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto),
+	editable: z.boolean(),
+	notices: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionMessageResponse),
+	warnings: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionMessageResponse),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeActionOutcome = z.enum([
+	"Completed",
+	"Started",
+	"Unsupported",
+	"Busy",
+	"InsufficientDisk",
+	"MissingPrerequisites",
+	"Failed",
+	"Refused",
+	"NotFound",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse = z.object({
+	outcome: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeActionOutcome,
+	message: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactCompatibility = z.enum([
+	"Servable",
+	"InspectionRequired",
+	"NotServable",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchHitResponse = z.object({
+	repo: z.string(),
+	downloads: z.int(),
+	likes: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	lastModified: z.iso.datetime({ offset: true }),
+	isGated: z.boolean(),
+	license: z.string().nullish(),
+	isTrustedPublisher: z.boolean(),
+	compatibility: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactCompatibility,
+	compatibilityReasons: z.array(z.string()),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat = z.enum(["Gguf", "Safetensors"]);
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactRole = z.enum(["Unspecified", "Chat", "Embedding"]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelRequest = z.object({
+	runtimeId: z.string().min(1),
+	catalogModelId: z.string().min(0).max(64).nullish(),
+	repo: z.string().min(0).max(200).nullish(),
+	revision: z.string().min(0).max(64).nullish(),
+	variantId: z.string().min(0).max(255).nullish(),
+	includeProjector: z.boolean().nullish(),
+	manifestDigest: z.string().min(0).max(128).nullish(),
+	confirmedDownloadBytes: z.int().gt(0).nullish(),
+	confirmUnverifiedPublisher: z.boolean().nullish(),
+	role: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactRole.nullish(),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactState = z.enum([
+	"Downloading",
+	"Interrupted",
+	"Downloaded",
+	"Missing",
+	"Invalid",
+	"Deleting",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse = z.object({
+	routingModelId: z.string(),
+	runtimeId: z.string(),
+	artifactKey: z.string(),
+	displayName: z.string(),
+	state: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactState,
+	catalogModelId: z.string().nullish(),
+	downloadedBytes: z.int().nullish(),
+	totalBytes: z.int().nullish(),
+	lastFailure: z.string().nullish(),
+	tested: z.boolean(),
+	verification: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse.nullish(),
+	directInference: zXeLocalAiEngineClientEndpointsRuntimesV1DirectInferenceCapabilitiesResponse.nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelListResponse = z.object({
+	models: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse),
+	runtimes: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsResponse),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeFitVerdict = z.enum([
+	"Unknown",
+	"WontFit",
+	"Tight",
+	"Fits",
+	"Unsupported",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeFitResponse = z.object({
+	verdict: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeFitVerdict,
+	estimatedBytes: z.int().nullish(),
+	availableBytes: z.int().nullish(),
+	contextTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	reason: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVariantResponse = z.object({
+	id: z.string(),
+	label: z.string(),
+	sizeBytes: z.int(),
+	recommended: z.boolean(),
+	fit: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeFitResponse.nullish(),
+	qualityTier: z.string().nullish(),
+	isDynamic: z.boolean().optional(),
+	isDraft: z.boolean().optional(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeInspectionResponse = z.object({
+	runtimeId: z.string(),
+	repo: z.string(),
+	revision: z.string().nullish(),
+	license: z.string().nullish(),
+	isGated: z.boolean(),
+	isTrustedPublisher: z.boolean(),
+	manifestDigest: z.string().nullish(),
+	variants: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVariantResponse),
+	hasProjector: z.boolean(),
+	projectorSizeBytes: z.int().nullish(),
+	refusals: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeIssueResponse),
+	warnings: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeIssueResponse),
+	detectedCapabilities: z.array(z.string()),
+	alreadyAddedRoutingId: z.string().nullish(),
+	catalogModelId: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass = z.enum([
+	"FitEstimatedPool",
+	"FixedFootprintTenant",
+]);
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState = z.enum([
+	"Unsupported",
+	"NotInstalled",
+	"Installing",
+	"Ready",
+	"UpdateAvailable",
+	"UpdateRequired",
+	"RepairRequired",
+	"Removing",
+	"Failed",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchSectionResponse = z.object({
+	runtimeId: z.string(),
+	displayName: z.string(),
+	formats: z.array(zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat),
+	state: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState.nullish(),
+	reason: z.string().nullish(),
+	hits: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchHitResponse),
+	searchError: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchResponse = z.object({
+	sections: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchSectionResponse),
+	catalog: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeCatalogModelResponse),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse = z.object({
+	state: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState,
+	reason: z.string().nullish(),
+	diskFootprint: z.string(),
+	supported: z.boolean(),
+	canInstall: z.boolean(),
+	prerequisites: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimePrerequisiteResponse),
+	gpu: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeGpuResponse.nullish(),
+	install: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeInstallResponse,
+	installedVersion: z.string().nullish(),
+	installedComponents: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeComponentResponse),
+	variant: z.string().nullish(),
+	mismatches: z.array(z.string()),
+	probeIndeterminate: z.boolean(),
+	server: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse.nullish(),
+});
+
+export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeVerificationPolicy = z.enum([
+	"OptionalBadge",
+	"RequiredBeforeOffer",
+]);
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse = z.object({
+	runtimeId: z.string(),
+	displayName: z.string(),
+	formats: z.array(zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat),
+	residency: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass,
+	requiresTurnLease: z.boolean(),
+	verification: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeVerificationPolicy,
+	canManage: z.boolean(),
+	setup: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse.nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeListResponse = z.object({
+	runtimes: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse),
 });
 
 export const zListAgentHomeRunsQuery = z.object({
@@ -13782,35 +13951,6 @@ export const zPutModelKindPath = z.object({
  */
 export const zPutModelKindResponse = zXeLocalAiEngineClientEndpointsLocalModelsV1ModelKindResponse;
 
-export const zDeleteModelLaunchArgumentsPath = z.object({
-	modelName: z.string(),
-});
-
-/**
- * Success
- */
-export const zDeleteModelLaunchArgumentsResponse = zXeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse;
-
-export const zGetModelLaunchArgumentsPath = z.object({
-	modelName: z.string(),
-});
-
-/**
- * Success
- */
-export const zGetModelLaunchArgumentsResponse = zXeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse;
-
-export const zPutModelLaunchArgumentsBody = zXeLocalAiEngineClientEndpointsLocalModelsV1SetModelLaunchArgumentsRequest;
-
-export const zPutModelLaunchArgumentsPath = z.object({
-	modelName: z.string(),
-});
-
-/**
- * Success
- */
-export const zPutModelLaunchArgumentsResponse = zXeLocalAiEngineClientEndpointsLocalModelsV1ModelLaunchArgumentsResponse;
-
 export const zUnloadLocalModelPath = z.object({
 	modelName: z.string(),
 });
@@ -13881,6 +14021,106 @@ export const zRepairComputePythonEnvironmentResponse = zXeLocalAiEngineClientEnd
  * Success
  */
 export const zGetManagedPythonStatusResponse = zXeLocalAiEngineClientEndpointsPythonV1ManagedPythonStatusResponse;
+
+/**
+ * Success
+ */
+export const zListRuntimesResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeListResponse;
+
+export const zEstimateRuntimeFitBody = zXeLocalAiEngineClientEndpointsRuntimesV1EstimateRuntimeFitRequest;
+
+/**
+ * Success
+ */
+export const zEstimateRuntimeFitResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeFitResponse;
+
+export const zInspectRuntimeArtifactBody = zXeLocalAiEngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest;
+
+/**
+ * Success
+ */
+export const zInspectRuntimeArtifactResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeInspectionResponse;
+
+/**
+ * Success
+ */
+export const zListRuntimeModelsResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelListResponse;
+
+export const zAddRuntimeModelBody = zXeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelRequest;
+
+/**
+ * Success
+ */
+export const zAddRuntimeModelResponse = zXeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelResponse;
+
+export const zCancelRuntimeModelDownloadBody = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest;
+
+/**
+ * Success
+ */
+export const zCancelRuntimeModelDownloadResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse;
+
+export const zDownloadRuntimeModelBody = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest;
+
+/**
+ * Success
+ */
+export const zDownloadRuntimeModelResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse;
+
+export const zResetRuntimeModelOptionsQuery = z.object({
+	modelId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zResetRuntimeModelOptionsResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse;
+
+export const zGetRuntimeModelOptionsQuery = z.object({
+	modelId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zGetRuntimeModelOptionsResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse;
+
+export const zSetRuntimeModelOptionsBody = zXeLocalAiEngineClientEndpointsRuntimesV1SetRuntimeModelOptionsRequest;
+
+/**
+ * Success
+ */
+export const zSetRuntimeModelOptionsResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelOptionsResponse;
+
+export const zVerifyRuntimeModelBody = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelRequest;
+
+/**
+ * Success
+ */
+export const zVerifyRuntimeModelResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse;
+
+export const zSearchRuntimesQuery = z.object({
+	q: z.string().nullish(),
+});
+
+/**
+ * Success
+ */
+export const zSearchRuntimesResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchResponse;
+
+export const zRunRuntimeActionPath = z.object({
+	runtimeId: z.string(),
+	action: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeManagementAction,
+});
+
+export const zRunRuntimeActionQuery = z.object({
+	force: z.boolean().nullish(),
+});
+
+/**
+ * Success
+ */
+export const zRunRuntimeActionResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse;
 
 export const zListScheduledJobsQuery = z.object({
 	includeDeleted: z.boolean(),
@@ -14815,102 +15055,6 @@ export const zGetAiAcknowledgementResponse = zXeLocalAiEngineClientEndpointsTuto
  * Success
  */
 export const zAcknowledgeAiResponse = zXeLocalAiEngineClientEndpointsTutorialStateV1AiAcknowledgementResponse;
-
-export const zAddVllmCustomModelBody = zXeLocalAiEngineClientEndpointsVllmV1AddVllmCustomModelRequest;
-
-/**
- * Success
- */
-export const zAddVllmCustomModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
-
-export const zInspectVllmCustomModelBody = zXeLocalAiEngineClientEndpointsVllmV1InspectVllmCustomModelRequest;
-
-/**
- * Success
- */
-export const zInspectVllmCustomModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelReportResponse;
-
-export const zSearchVllmCustomModelsQuery = z.object({
-	q: z.string().nullish(),
-	sort: z.string().nullish(),
-	limit: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
-		.nullish(),
-});
-
-/**
- * Success
- */
-export const zSearchVllmCustomModelsResponse = zXeLocalAiEngineClientEndpointsVllmV1SearchVllmCustomModelsResponse;
-
-export const zDeleteVllmModelPath = z.object({
-	id: z.string(),
-});
-
-/**
- * Success
- */
-export const zDeleteVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-export const zUpdateVllmCustomModelBody = zXeLocalAiEngineClientEndpointsVllmV1UpdateVllmCustomModelRequest;
-
-export const zUpdateVllmCustomModelPath = z.object({
-	id: z.string(),
-});
-
-/**
- * Success
- */
-export const zUpdateVllmCustomModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmCustomModelChangeResponse;
-
-export const zDownloadVllmModelPath = z.object({
-	id: z.string(),
-});
-
-/**
- * Success
- */
-export const zDownloadVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-export const zVerifyVllmModelPath = z.object({
-	id: z.string(),
-});
-
-/**
- * Success
- */
-export const zVerifyVllmModelResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-/**
- * Success
- */
-export const zRemoveVllmRuntimeResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-/**
- * Success
- */
-export const zCancelVllmRuntimeInstallResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-/**
- * Success
- */
-export const zInstallVllmRuntimeResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-export const zStopVllmServerQuery = z.object({
-	force: z.boolean().nullish(),
-});
-
-/**
- * Success
- */
-export const zStopVllmServerResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
-
-/**
- * Success
- */
-export const zGetVllmStatusResponse = zXeLocalAiEngineClientEndpointsVllmV1VllmStatusResponse;
 
 /**
  * Success

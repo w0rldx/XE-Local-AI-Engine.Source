@@ -19,9 +19,9 @@ using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Memory;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using XE_Local_AI_Engine.Tests.Testing.Mocks;
@@ -927,7 +927,7 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
             new NodeChatStreamCancellationRegistry(),
             offerProvider,
             CreateDefaultAgentProvider(),
-            CreateNodeSettingsStore("qwen3:8b"),
+            CreateNodeSettingsStore("rt:llamacpp/qwen3:8b"),
             CreateLocalDefaultChatModelResolver(),
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
@@ -951,7 +951,7 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
         }
 
         AssertEx.True(drained > 0, "Expected the send to stream events.");
-        _ = offerProvider.Received().GetOfferedToolsAsync("qwen3:8b", Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>());
+        _ = offerProvider.Received().GetOfferedToolsAsync("rt:llamacpp/qwen3:8b", Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>());
         _ = offerProvider.DidNotReceive().GetOfferedToolsAsync(new LocalChatAgentOptions().DefaultModel, Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>());
     }
 
@@ -1018,12 +1018,12 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
     [Test]
     public async Task SendMessage_WhenNoInstalledGgufButAgentPinsModel_RoutesThePin()
     {
-        // The server-initiated companion to the case above: the node has NO installed GGUF chat model, but the bound
-        // agent pins a (non-GGUF, e.g. external) model. The turn has a model to run, so it must route the pin instead of
+        // The server-initiated companion to the case above: the local-default resolver finds NO installed GGUF chat model,
+        // but the bound agent pins a model. The turn has a model to run, so it must route the pin instead of
         // failing with FailureCategory.ModelNotInstalled — the work-session step path, which never sets request.Model.
         // It must ALSO offer that pin's tools: capabilities keyed on the null active model would report not-capable and
         // strip the offer, leaving a work session unable to call update_work_plan/record_finding/complete_work_session.
-        const string pinnedModel = "llama3.1:8b";
+        const string pinnedModel = "rt:llamacpp/llama3.1:8b";
         var conversationId = Guid.NewGuid();
         var assistantMessageId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
@@ -1124,7 +1124,7 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
             offerProvider,
             CreateDefaultAgentProvider(),
             CreateNodeSettingsStore(),
-            CreateLocalDefaultChatModelResolver("phi-4:Q4_K_M", echoPersistedDefault: false),
+            CreateLocalDefaultChatModelResolver("rt:llamacpp/phi-4:Q4_K_M", echoPersistedDefault: false),
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
@@ -1148,7 +1148,7 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
 
         AssertEx.True(drained > 0, "Expected the send to stream events.");
         // The resolved installed GGUF — not the static config default — drives the offer-time active model.
-        _ = offerProvider.Received().GetOfferedToolsAsync("phi-4:Q4_K_M", Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>());
+        _ = offerProvider.Received().GetOfferedToolsAsync("rt:llamacpp/phi-4:Q4_K_M", Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>());
         _ = offerProvider.DidNotReceive().GetOfferedToolsAsync(new LocalChatAgentOptions().DefaultModel, Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>());
         AssertEx.Equal(InvocationStatus.Completed, dispatcher.CurrentInvocation!.Status);
     }
@@ -1229,7 +1229,7 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
     [Arguments(false)]
     public async Task SendMessageAsync_ResolvesTheSamePromptAndToolOfferAsTheContextEstimate(bool boundAgent)
     {
-        const string model = "parity-model";
+        const string model = "rt:llamacpp/parity-model";
         var conversationId = Guid.NewGuid();
         var assistantMessageId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
@@ -1287,7 +1287,7 @@ public sealed class NodeChatStreamServiceAgentResolutionTests
                        .Returns(new LocalModelDetailsResolution.Gguf(new LocalModelDescriptor
                        {
                            ModelName = model,
-                           ProviderName = LlamaServerProviderConstants.ProviderName,
+                           ProviderName = EngineRuntimeModelProvider.Name,
                            IsAvailable = true,
                            SizeBytes = null,
                            ModifiedAt = null,

@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Endpoints.ModelFit.V1.Mappers;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
@@ -374,7 +375,7 @@ public sealed class SupervisorTransientResidencyTests
         return new LocalModelSelection
         {
             ModelName = "model-a",
-            ProviderName = LlamaServerProviderConstants.ProviderName,
+            ProviderName = RuntimeIds.LlamaCpp,
             ResidencyIntent = intent
         };
     }

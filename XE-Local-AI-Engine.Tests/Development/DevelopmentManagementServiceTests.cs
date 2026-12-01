@@ -156,8 +156,8 @@ public sealed class DevelopmentManagementServiceTests
             Requirements = "Keep the operation idempotent",
             AcceptanceCriteriaJson = "[]",
             EgressPolicy = DevelopmentEgressPolicy.LocalOnly,
-            CoderModelId = "coder-model",
-            ReviewerModelId = "reviewer-model",
+            CoderModelId = "rt:llamacpp/coder-model",
+            ReviewerModelId = "rt:llamacpp/reviewer-model",
             TrustedRepositoryAcknowledged = true
         };
 
@@ -189,6 +189,23 @@ public sealed class DevelopmentManagementServiceTests
 
         _ = await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() =>
             service.StartNextActionAsync(projectId, taskId, Guid.NewGuid()));
+    }
+
+    /// <summary>A stale coder id is refused at start with the project's recovery, before the locality gates and before any attempt row.</summary>
+    [Test]
+    [Arguments("coder-model")]
+    [Arguments("ext:xe-vllm/qwen3")]
+    public async Task StartNextAction_WithAStaleCoderModel_IsRefusedWithTheRecoveryText_AndStartsNoAttempt(string coderModelId)
+    {
+        var (store, coordinator, repositoryBindings, projectId, taskId) = ExternalModelFixture(coderModelId, DevelopmentEgressPolicy.LocalOnly);
+        var service = CreateService(store, coordinator, Substitute.For<IDevelopmentAttemptExecutionSupervisor>(), repositoryBindings);
+
+        var failure = await AssertEx.ThrowsAsync<DevelopmentInvalidTransitionException>(() =>
+            service.StartNextActionAsync(projectId, taskId, Guid.NewGuid()));
+
+        AssertEx.Equal($"'{coderModelId}' is not a model id this node can route. A Development project's coder model cannot be changed: recreate the project with an rt: coder model, then start a new attempt.",
+            failure.Message);
+        _ = await coordinator.DidNotReceiveWithAnyArgs().StartAttemptAsync(default!, default);
     }
 
     [Test]
@@ -541,6 +558,7 @@ public sealed class DevelopmentManagementServiceTests
             new UnusedApplyService(),
             repositoryBindings ?? RepositoryBindings(selectedFolderId ?? Guid.NewGuid()),
             Substitute.For<IActiveCloudChatClientFactory>(),
+            Substitute.For<ILocalModelProviderResolver>(),
             modelTrustResolver ?? new FakeModelTrustResolver(),
             new GenericGitDetector(),
 
@@ -581,8 +599,8 @@ public sealed class DevelopmentManagementServiceTests
             BaseBranch = "main",
             Status = DevelopmentProjectStatus.Active,
             EgressPolicy = DevelopmentEgressPolicy.LocalOnly,
-            CoderModelId = "coder-model",
-            ReviewerModelId = "reviewer-model",
+            CoderModelId = "rt:llamacpp/coder-model",
+            ReviewerModelId = "rt:llamacpp/reviewer-model",
             MaxTokens = null,
             MaxDurationSeconds = null,
             ConfigurationVersion = 1,

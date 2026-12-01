@@ -29,9 +29,11 @@ using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Decisions;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
 using XE_Local_AI_Engine.Client.Services.Workspace;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 
 /// <summary>
@@ -410,12 +412,15 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
             // 2. The EFFECTIVE model: what the node pins, else what the agent pins, else the node's local default. The same settings carry
             //    MaxMessageRequestTimeoutSeconds, deliberately NOT read — step 6 says why: the runner must end before the deadline stage.
             var nodeSettings = await services.GetRequiredService<INodeSettingsStore>().LoadAsync(cancellationToken);
-            var localDefault = await services.GetRequiredService<ILocalDefaultChatModelResolver>()
-                                             .ResolveAsync(nodeSettings.DefaultModelName, cancellationToken);
-            var effectiveModel = agentConfig.Model ?? pinnedModel ?? localDefault;
+            var effectiveModel = agentConfig.Model ?? pinnedModel ?? await LocalDefaultOrStaleAsync(services, nodeSettings.DefaultModelName, cancellationToken);
             if (string.IsNullOrWhiteSpace(effectiveModel))
             {
                 return Invalid("No local chat model is available to run this agent node. Install a local model or pin one to the agent.");
+            }
+
+            if (await StaleRefusalOrNullAsync(services, node, effectiveModel, cancellationToken) is { } staleAgentModel)
+            {
+                return Invalid(staleAgentModel);
             }
 
             // 3. LOCALITY GATE. Classified on the EFFECTIVE model and refused before capacity and before any invocation: a graph workflow run is
@@ -602,11 +607,15 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
             await using var scope = _scopeFactory.CreateAsyncScope();
             var services = scope.ServiceProvider;
             var nodeSettings = await services.GetRequiredService<INodeSettingsStore>().LoadAsync(cancellationToken);
-            var effectiveModel = config.Model ?? await services.GetRequiredService<ILocalDefaultChatModelResolver>()
-                                                               .ResolveAsync(nodeSettings.DefaultModelName, cancellationToken);
+            var effectiveModel = config.Model ?? await LocalDefaultOrStaleAsync(services, nodeSettings.DefaultModelName, cancellationToken);
             if (string.IsNullOrWhiteSpace(effectiveModel))
             {
                 return Invalid($"No local chat model is available to run this {callName} node. Install a local chat model or pin one on the node.");
+            }
+
+            if (await StaleRefusalOrNullAsync(services, node, effectiveModel, cancellationToken) is { } staleCallModel)
+            {
+                return Invalid(staleCallModel);
             }
 
             // A Local model must be an installed node-managed GGUF chat model; any other locality (Unresolved included) runs on its
@@ -615,7 +624,8 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
             var isLocal = locality == ModelTrustLocality.Local;
             if (isLocal)
             {
-                if (!await NodeLocalModelGate.IsInstalledNodeLocalLlamaModelAsync(effectiveModel,
+                // The gate passes only a llama routing id; the classification and GGUF reads below take its artifact key.
+                if (!RuntimeModelId.TryParse(effectiveModel.Trim(), out _, out var callKey) || !await NodeLocalModelGate.IsInstalledNodeLocalLlamaModelAsync(effectiveModel,
                         services.GetRequiredService<IGgufModelStore>(),
                         services.GetRequiredService<IModelTrustResolver>(),
                         services.GetRequiredService<ILocalModelProviderResolver>(),
@@ -625,9 +635,8 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
                         $"Graph workflow {callName} nodes on a local model require an installed node-managed GGUF chat model; node '{node.NodeKey}' would run '{effectiveModel}', which is not one.");
                 }
 
-                var classification = await services.GetRequiredService<IModelClassificationStore>().GetByNameAsync(effectiveModel, cancellationToken);
-                var decisionType = await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(services.GetRequiredService<IGgufModelStore>(), effectiveModel, cancellationToken);
-                if (!LocalGgufModelKindClassifier.IsChatModel(effectiveModel, classification, decisionType))
+                var classification = await services.GetRequiredService<IModelClassificationStore>().GetByNameAsync(callKey, cancellationToken);
+                if (!LocalGgufModelKindClassifier.IsChatModel(callKey, classification, await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(services.GetRequiredService<IGgufModelStore>(), callKey, cancellationToken)))
                 {
                     return Invalid($"Graph workflow {callName} nodes require a model classified for chat.");
                 }
@@ -829,6 +838,11 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
             var services = scope.ServiceProvider;
             var trust = services.GetRequiredService<IModelTrustResolver>();
             var ggufModels = services.GetRequiredService<IGgufModelStore>();
+            if (await StaleRefusalOrNullAsync(services, node, model, cancellationToken) is { } staleDecisionModel)
+            {
+                return Invalid(staleDecisionModel);
+            }
+
             if (await trust.ResolveAsync(model, cancellationToken) != ModelTrustLocality.Local
                 || !await NodeLocalModelGate.IsInstalledNodeLocalLlamaModelAsync(model,
                     ggufModels,
@@ -839,7 +853,9 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
                 return Invalid($"Graph workflow '{provider.Name}' decision nodes require an installed node-managed GGUF decision model; node '{node.NodeKey}' names '{model}', which is not one.");
             }
 
-            if (string.IsNullOrWhiteSpace(await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(ggufModels, model, cancellationToken)))
+            // The gate admitted only a llama.cpp routing id; the registry and the decision client know the model by its artifact key.
+            var artifactKey = RuntimeModelId.TryParse(model, out _, out var parsedKey) ? parsedKey : model;
+            if (string.IsNullOrWhiteSpace(await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(ggufModels, artifactKey, cancellationToken)))
             {
                 return Invalid($"Node '{node.NodeKey}' names '{model}', which is not classified as a decision model: its GGUF declares no decision type.");
             }
@@ -858,7 +874,7 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
 
             var decision = await provider.DecideAsync(new NativeDecisionRequest
                 {
-                    ModelName = model,
+                    ModelName = artifactKey,
                     State = state,
                     Config = config
                 },
@@ -1279,6 +1295,25 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
 
     private static GraphWorkflowAgentTurn Invalid(string reason) =>
         Failure(GraphWorkflowFailureClass.ValidationFailed, reason);
+
+    // A stale effective model ends the node in the shared words, before any locality, unattended or capacity gate could describe it.
+    private static async Task<string?> StaleRefusalOrNullAsync(IServiceProvider services, GraphWorkflowGraphNode node, string model, CancellationToken cancellationToken) =>
+        StaleModelReference.IsStale(model, services.GetRequiredService<IModelTrustResolver>())
+            ? await StaleModelReference.DescribeAsync($"node '{node.NodeKey}'", model, services.GetRequiredService<ILocalModelProviderResolver>().DefaultProvider, cancellationToken)
+            : null;
+
+    // The node default never falls back past a stale stored value: the value itself comes back for StaleRefusalOrNullAsync to refuse.
+    private static async Task<string?> LocalDefaultOrStaleAsync(IServiceProvider services, string? storedDefault, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await services.GetRequiredService<ILocalDefaultChatModelResolver>().ResolveAsync(storedDefault, cancellationToken);
+        }
+        catch (StaleModelReferenceException exception)
+        {
+            return exception.Value;
+        }
+    }
 
     private static GraphWorkflowAgentTurn Failure(GraphWorkflowFailureClass failureClass, string reason) =>
         new()

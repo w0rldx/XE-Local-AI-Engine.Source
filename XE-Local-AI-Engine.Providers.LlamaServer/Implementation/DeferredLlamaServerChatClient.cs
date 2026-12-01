@@ -41,9 +41,12 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     // re-ensure. Retryable by nature — the measurement ends on its own.
     private const string ModelProfilingMessage = "The model is being profiled by a benchmark right now; this request was not started. Try again shortly.";
 
-    // How many times a request re-ensures around a profiling spawn before giving up. ONE normally suffices; the extra rounds cover back-to-back measurements, and
-    // the bound is what stops an unbroken benchmark queue from parking an interactive request indefinitely.
-    private const int MaxProfilingReEnsures = 3;
+    // User-safe terminal message when every bounded re-ensure ended with no live process to lease: the same retryable refusal the model proxy answers.
+    private const string ModelUnavailableMessage = "The local model runtime is temporarily unavailable; this request was not started. Try again shortly.";
+
+    // How many times a request re-ensures around a profiling spawn or a child gone before its lease, before giving up: the model proxy's limit. ONE normally
+    // suffices; the extra rounds cover back-to-back measurements, and the bound is what stops an unbroken benchmark queue from parking a request indefinitely.
+    private const int MaxReEnsures = 3;
 
     // In-process marker, duplicated from InvocationAgentFactory.LlamaDisableThinkingMarkerKey because AI.Agent does not reference this assembly. Present and true means
     // reasoning is OFF on a thinking-capable model, so the outbound request must carry the enable-thinking switch. See wiki 03, section Deferred chat / embedding clients.
@@ -121,35 +124,9 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         var appliedBudget = ResolveAppliedReasoningBudget(options);
         options = ApplyToolSchemaCompatibility(ApplyResponseSchemaPassthrough(ApplySamplingPassthrough(ApplyReasoningBudget(ApplyThinkingSwitch(options)))));
         var healed = false;
-        var profilingReEnsures = 0;
         while (true)
         {
-            var resolved = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
-
-            // Hold an inference lease for the duration of the request so a graceful operator eject waits for it to finish before teardown. A refused lease is
-            // CLASSIFIED, never ignored; only a genuinely absent or exited process proceeds leaseless. See wiki 03, "Deferred chat / embedding clients".
-            ILlamaServerInferenceLease? lease = null;
-            if (!resolved.Bound)
-            {
-                var acquisition = TryAcquireLease();
-                if (acquisition.ProcessEvicting)
-                {
-                    _calibrationScheduler.Invalidate(_modelName);
-                    throw new LlamaServerModelEjectedException(ModelEjectingMessage);
-                }
-
-                if (acquisition.ProcessProfiling)
-                {
-                    if (!TryBeginProfilingReEnsure(ref profilingReEnsures))
-                    {
-                        throw new LlamaRuntimeException(ModelProfilingMessage);
-                    }
-
-                    continue;
-                }
-
-                lease = acquisition.Lease;
-            }
+            var (resolved, lease) = await EnsureLeasedInnerAsync(cancellationToken).ConfigureAwait(false);
 
             // Never from a bound endpoint: that is the benchmark's transient profiling port, and seeding the
             // calibration target with it queues a probe against a process that is about to be torn down.
@@ -206,35 +183,10 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         options = ApplyToolSchemaCompatibility(ApplyResponseSchemaPassthrough(ApplySamplingPassthrough(ApplyReasoningControl(ApplyReasoningBudget(ApplyThinkingSwitch(options))))));
         var reasoningControlArmed = IsReasoningControlArmed(options);
         var healed = false;
-        var profilingReEnsures = 0;
         while (true)
         {
-            var resolved = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
-
-            // Same refusal classification as the non-streaming path: an eject-in-progress fails the request before the
-            // stream opens; only an absent/exited process streams leaseless and relies on the pre-first-chunk self-heal.
-            ILlamaServerInferenceLease? lease = null;
-            if (!resolved.Bound)
-            {
-                var acquisition = TryAcquireLease();
-                if (acquisition.ProcessEvicting)
-                {
-                    _calibrationScheduler.Invalidate(_modelName);
-                    throw new LlamaServerModelEjectedException(ModelEjectingMessage);
-                }
-
-                if (acquisition.ProcessProfiling)
-                {
-                    if (!TryBeginProfilingReEnsure(ref profilingReEnsures))
-                    {
-                        throw new LlamaRuntimeException(ModelProfilingMessage);
-                    }
-
-                    continue;
-                }
-
-                lease = acquisition.Lease;
-            }
+            // Same lease classification as the non-streaming path: every refusal fails or re-ensures before the stream opens.
+            var (resolved, lease) = await EnsureLeasedInnerAsync(cancellationToken).ConfigureAwait(false);
 
             // Never from a bound endpoint: that is the benchmark's transient profiling port, and seeding the
             // calibration target with it queues a probe against a process that is about to be torn down.
@@ -740,12 +692,76 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         return patched;
     }
 
+    /// <summary>The adapter to send through and the request-lifetime lease over its process, or no lease for a bound endpoint or an external attachment.</summary>
+    /// <remarks>
+    ///     Provisioning and leasing are not atomic: by the grant the ensured process may be gone and its port another model's, so the
+    ///     request goes to the endpoint on the granted lease, as <c>LocalModelProxyForwarder.ForwardAsync</c> does. A draining eject is
+    ///     refused; a profiling spawn owning the key, or no live process behind a supervised key, re-ensures, bounded, and then fails
+    ///     retryably. A bound benchmark endpoint and a configured external attachment have no process to lease. See wiki 03,
+    ///     "Deferred chat / embedding clients".
+    /// </remarks>
+    private async Task<LeasedChatClient> EnsureLeasedInnerAsync(CancellationToken ct)
+    {
+        var reEnsures = 0;
+        while (true)
+        {
+            var resolved = await EnsureInnerAsync(ct).ConfigureAwait(false);
+            if (resolved.Bound)
+            {
+                return new LeasedChatClient(resolved, Lease: null);
+            }
+
+            var acquisition = TryAcquireLease();
+            if (acquisition.ProcessEvicting)
+            {
+                _calibrationScheduler.Invalidate(_modelName);
+                throw new LlamaServerModelEjectedException(ModelEjectingMessage);
+            }
+
+            if (acquisition.Lease is { } lease)
+            {
+                if (acquisition.Endpoint is not { } granted)
+                {
+                    return new LeasedChatClient(resolved, lease);
+                }
+
+                try
+                {
+                    return new LeasedChatClient(await BindInnerAsync(granted, bound: false, ct).ConfigureAwait(false), lease);
+                }
+                catch
+                {
+                    lease.Dispose();
+                    throw;
+                }
+            }
+
+            if (!acquisition.ProcessProfiling && _supervisor.IsExternallyAttached(_modelName, ModelRole.Chat))
+            {
+                return new LeasedChatClient(resolved, Lease: null);
+            }
+
+            // A profiling spawn commonly holds the freed port, so the cached adapter would send INTO the measurement; the next ensure parks on the
+            // per-key gate profiling holds through teardown. InvalidateInner also invalidates the calibration target.
+            InvalidateInner();
+            if (++reEnsures > MaxReEnsures)
+            {
+                throw new LlamaRuntimeException(acquisition.ProcessProfiling ? ModelProfilingMessage : ModelUnavailableMessage);
+            }
+        }
+    }
+
     private async Task<ResolvedChatClient> EnsureInnerAsync(CancellationToken ct)
     {
         // Resolve the CURRENT endpoint for every real request. Besides allowing the supervisor to cheaply confirm the
         // process is live, this is the request-triggered due check for calibration; no timer ever polls a cached target.
         var (endpoint, bound) = await ResolveEndpointCoreAsync(ct).ConfigureAwait(false);
+        return await BindInnerAsync(endpoint, bound, ct).ConfigureAwait(false);
+    }
 
+    // Returns the cached adapter when it already talks to the endpoint's address, otherwise replaces it with one that does.
+    private async Task<ResolvedChatClient> BindInnerAsync(LlamaServerEndpoint endpoint, bool bound, CancellationToken ct)
+    {
         await _initGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -808,22 +824,6 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             ? _supervisor.TryAcquireInferenceLease(_modelName, ModelRole.Chat)
             : _supervisor.TryAcquireInferenceLease(_modelName, ModelRole.Chat, _residencyIntent);
 
-    /// <summary>
-    ///     Prepares one more attempt around a profiling spawn that owns this model's key, or reports that the bounded
-    ///     budget is spent.
-    /// </summary>
-    /// <remarks>
-    ///     The cached adapter is dropped either way, because reusing it would send this request INTO the measurement,
-    ///     contaminating it and dying to its teardown. The next <c>EnsureInnerAsync</c> parks on the per-key gate
-    ///     profiling holds through teardown and comes back with a process of our own. See wiki 03.
-    /// </remarks>
-    private bool TryBeginProfilingReEnsure(ref int attempts)
-    {
-        // InvalidateInner already invalidates the calibration target.
-        InvalidateInner();
-        return ++attempts <= MaxProfilingReEnsures;
-    }
-
     // Drops the cached adapter so the next EnsureInnerAsync re-resolves the endpoint and re-spawns the server via the
     // supervisor. Idempotent and safe under concurrency (the loser of the swap simply disposes nothing).
     private void InvalidateInner()
@@ -836,6 +836,9 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
 
     /// <summary><see cref="Bound" /> marks an endpoint that came from the endpoint binding — see ResolveEndpointCoreAsync.</summary>
     private readonly record struct ResolvedChatClient(IChatClient Client, Uri BaseAddress, bool Bound, int ParallelSlots);
+
+    /// <summary>The adapter to send through and the lease held for the request, if one was taken.</summary>
+    private readonly record struct LeasedChatClient(ResolvedChatClient Resolved, ILlamaServerInferenceLease? Lease);
 
     /// <summary>The endpoint to talk to; <see cref="Bound" /> as on <see cref="ResolvedChatClient" />.</summary>
     private readonly record struct ResolvedEndpoint(LlamaServerEndpoint Endpoint, bool Bound);

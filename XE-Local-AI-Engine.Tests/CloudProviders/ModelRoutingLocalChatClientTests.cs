@@ -2,11 +2,8 @@ namespace XE_Local_AI_Engine.Tests.CloudProviders;
 
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
-using XE_Local_AI_Engine.Client.Services.Models;
-using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
@@ -21,9 +18,9 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 [Category(TestCategories.Unit)]
 public sealed class ModelRoutingLocalChatClientTests
 {
-    private const string DefaultModel = "default-chat";
+    private const string DefaultModel = "rt:llamacpp/default-chat";
 
-    private const string LlamaProvider = "llamacpp";
+    private const string LlamaProvider = "engine";
     private const string ExternalProvider = "external";
 
     private static ChatMessage[] Message => [new(ChatRole.User, "hi")];
@@ -33,29 +30,24 @@ public sealed class ModelRoutingLocalChatClientTests
     {
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
         var external = new RecordingLocalModelProvider(ExternalProvider);
-        // "remote-model" is mapped to the external provider; "gguf-model" has no row → routes to the default provider (llamacpp).
-        var resolver = BuildResolver([llamacpp, external],
-            LlamaProvider,
-            new Dictionary<string, string>
-            {
-                ["remote-model"] = ExternalProvider
-            });
+        // The ext: id routes to the external provider; the rt: id routes to the default provider (the engine).
+        var resolver = BuildResolver([llamacpp, external], LlamaProvider);
         using var router = new ModelRoutingLocalChatClient(resolver, StoredDefault(DefaultModel));
 
         await router.GetResponseAsync(Message, new ChatOptions
         {
-            ModelId = "gguf-model"
+            ModelId = "rt:llamacpp/gguf-model"
         });
         await router.GetResponseAsync(Message, new ChatOptions
         {
-            ModelId = "remote-model"
+            ModelId = "ext:box/remote-model"
         });
 
-        // Each model id reached the provider the map (or default) names, with the model carried through the selection.
+        // Each model id reached the provider its scheme names, with the model carried through the selection.
         AssertEx.Equal(expected: 1, llamacpp.CreatedClients.Count);
-        AssertEx.Equal("gguf-model", llamacpp.CreatedClients[0].ModelName);
+        AssertEx.Equal("rt:llamacpp/gguf-model", llamacpp.CreatedClients[0].ModelName);
         AssertEx.Equal(expected: 1, external.CreatedClients.Count);
-        AssertEx.Equal("remote-model", external.CreatedClients[0].ModelName);
+        AssertEx.Equal("ext:box/remote-model", external.CreatedClients[0].ModelName);
 
         // The two sends reached two DISTINCT per-model clients (distinct processes) — a model switch mid-session does
         // not reuse the previous model's client.
@@ -67,16 +59,16 @@ public sealed class ModelRoutingLocalChatClientTests
     public async Task GetResponse_WhenSameModelSentTwice_ReusesOneCachedClientPerProviderAndModel()
     {
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
-        var resolver = BuildResolver([llamacpp], LlamaProvider, new Dictionary<string, string>());
+        var resolver = BuildResolver([llamacpp], LlamaProvider);
         using var router = new ModelRoutingLocalChatClient(resolver, StoredDefault(DefaultModel));
 
         await router.GetResponseAsync(Message, new ChatOptions
         {
-            ModelId = "chat-a"
+            ModelId = "rt:llamacpp/chat-a"
         });
         await router.GetResponseAsync(Message, new ChatOptions
         {
-            ModelId = "chat-a"
+            ModelId = "rt:llamacpp/chat-a"
         });
 
         // One CreateChatClient for two sends of the same model — the (provider, model) cache held.
@@ -89,7 +81,7 @@ public sealed class ModelRoutingLocalChatClientTests
     public async Task GetResponse_WhenModelIdOmitted_FallsBackToDefaultModel()
     {
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
-        var resolver = BuildResolver([llamacpp], LlamaProvider, new Dictionary<string, string>());
+        var resolver = BuildResolver([llamacpp], LlamaProvider);
         using var router = new ModelRoutingLocalChatClient(resolver, StoredDefault(DefaultModel));
 
         await router.GetResponseAsync(Message);
@@ -104,7 +96,7 @@ public sealed class ModelRoutingLocalChatClientTests
         // The node rewrites its own default after boot (first-run provisioning, the ext: reconciler, "Set default"), so a
         // request with no model must reach the default stored NOW, not the one this singleton was built with.
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
-        var resolver = BuildResolver([llamacpp], LlamaProvider, new Dictionary<string, string>());
+        var resolver = BuildResolver([llamacpp], LlamaProvider);
         var stored = new StoredNodeSettings
         {
             DefaultModelName = DefaultModel
@@ -114,30 +106,25 @@ public sealed class ModelRoutingLocalChatClientTests
         await router.GetResponseAsync(Message);
         stored = stored with
         {
-            DefaultModelName = "provisioned-chat"
+            DefaultModelName = "rt:llamacpp/provisioned-chat"
         };
         await router.GetResponseAsync(Message);
 
-        AssertEx.Equal(DefaultModel + ",provisioned-chat", string.Join(',', llamacpp.CreatedClients.Select(client => client.ModelName)));
+        AssertEx.Equal(DefaultModel + ",rt:llamacpp/provisioned-chat", string.Join(',', llamacpp.CreatedClients.Select(client => client.ModelName)));
     }
 
     [Test]
-    public async Task GetResponse_WhenRequiredModelWasRemappedAwayFromLlama_RefusesBeforeClientSelection()
+    public async Task GetResponse_WhenTheRequiredModelIsNotALlamaModel_RefusesBeforeClientSelection()
     {
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
         var external = new RecordingLocalModelProvider("external");
-        var resolver = BuildResolver([llamacpp, external],
-            LlamaProvider,
-            new Dictionary<string, string>
-            {
-                ["gguf-model"] = "external"
-            });
+        var resolver = BuildResolver([llamacpp, external], LlamaProvider);
         using var router = new ModelRoutingLocalChatClient(resolver, StoredDefault(DefaultModel));
-        using var scope = NodeManagedLlamaRoutingScope.Begin("gguf-model");
+        using var scope = NodeManagedLlamaRoutingScope.Begin("rt:vllm/gguf-model");
 
         await AssertEx.ThrowsAsync<InvalidOperationException>(() => router.GetResponseAsync(Message, new ChatOptions
         {
-            ModelId = "gguf-model"
+            ModelId = "rt:vllm/gguf-model"
         }));
 
         AssertEx.Empty(llamacpp.CreatedClients);
@@ -145,27 +132,22 @@ public sealed class ModelRoutingLocalChatClientTests
     }
 
     [Test]
-    public async Task GetStreamingResponse_WhenRequiredModelWasRemappedAwayFromLlama_RefusesBeforeClientSelection()
+    public async Task GetStreamingResponse_WhenTheRequiredModelIsNotALlamaModel_RefusesBeforeClientSelection()
     {
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
         var external = new RecordingLocalModelProvider("external");
-        var resolver = BuildResolver([llamacpp, external],
-            LlamaProvider,
-            new Dictionary<string, string>
-            {
-                ["gguf-model"] = "external"
-            });
+        var resolver = BuildResolver([llamacpp, external], LlamaProvider);
         using var router = new ModelRoutingLocalChatClient(resolver, StoredDefault(DefaultModel));
-        using var scope = NodeManagedLlamaRoutingScope.Begin("gguf-model");
+        using var scope = NodeManagedLlamaRoutingScope.Begin("rt:vllm/gguf-model");
 
         await AssertEx.ThrowsAsync<InvalidOperationException>(async () =>
         {
             await foreach (var _ in router.GetStreamingResponseAsync(Message, new ChatOptions
                            {
-                               ModelId = "gguf-model"
+                               ModelId = "rt:vllm/gguf-model"
                            }))
             {
-                AssertEx.True(false, "A remapped node-managed model must be rejected before streaming starts.");
+                AssertEx.True(false, "A required node-managed llama model served by another runtime must be rejected before streaming starts.");
             }
         });
 
@@ -177,12 +159,12 @@ public sealed class ModelRoutingLocalChatClientTests
     public async Task Dispose_DisposesCachedClients_ButNeverDuringASend()
     {
         var llamacpp = new RecordingLocalModelProvider(LlamaProvider);
-        var resolver = BuildResolver([llamacpp], LlamaProvider, new Dictionary<string, string>());
+        var resolver = BuildResolver([llamacpp], LlamaProvider);
         var router = new ModelRoutingLocalChatClient(resolver, StoredDefault(DefaultModel));
 
         await router.GetResponseAsync(Message, new ChatOptions
         {
-            ModelId = "chat-a"
+            ModelId = "rt:llamacpp/chat-a"
         });
         var resolvedDuringSend = llamacpp.CreatedClients[0];
         AssertEx.False(resolvedDuringSend.IsDisposed, "The resolved adapter must survive the send (router never disposes per-call).");
@@ -192,6 +174,27 @@ public sealed class ModelRoutingLocalChatClientTests
         AssertEx.True(resolvedDuringSend.IsDisposed, "Disposing the router disposes the clients it cached.");
     }
 
+    [Test]
+    public async Task ClearClientCache_ForTheLlamaPrefix_LeavesAnotherRuntimesCachedClientUndisposed()
+    {
+        // A llama.cpp variant switch clears llama clients only: a cached rt:vllm client may be mid-send on its own runtime.
+        var engine = new RecordingLocalModelProvider(LlamaProvider);
+        using var router = new ModelRoutingLocalChatClient(BuildResolver([engine], LlamaProvider), StoredDefault(DefaultModel));
+        await router.GetResponseAsync(Message, new ChatOptions
+        {
+            ModelId = "rt:llamacpp/chat-a"
+        });
+        await router.GetResponseAsync(Message, new ChatOptions
+        {
+            ModelId = "rt:vllm/chat-b"
+        });
+
+        router.ClearClientCache("rt:llamacpp/");
+
+        AssertEx.True(engine.CreatedClients[0].IsDisposed, "The llama client must be cleared.");
+        AssertEx.False(engine.CreatedClients[1].IsDisposed, "The vLLM client must survive a llama cache clear.");
+    }
+
     // The real stored-else-seed default resolution over a fixed stored default.
     private static INodeRuntimeSettings StoredDefault(string modelName) =>
         SeededNodeRuntimeSettings.Create(stored: () => new StoredNodeSettings
@@ -199,22 +202,9 @@ public sealed class ModelRoutingLocalChatClientTests
             DefaultModelName = modelName
         });
 
-    private static ILocalModelProviderResolver BuildResolver(IEnumerable<ILocalModelProvider> providers,
-        string defaultProviderName,
-        IReadOnlyDictionary<string, string> mappings)
+    private static ILocalModelProviderResolver BuildResolver(IEnumerable<ILocalModelProvider> providers, string defaultProviderName)
     {
-        var services = new ServiceCollection();
-        var mapStore = new InMemoryCoordinatedModelProviderMapStore();
-        foreach (var mapping in mappings)
-        {
-            mapStore.Seed(mapping.Key, mapping.Value);
-        }
-
-        services.AddSingleton<IModelProviderMapLeaseCoordinator>(new ModelProviderMapLeaseCoordinator(new KeyedCompositeLockDomain()));
-        services.AddScoped<ICoordinatedModelProviderMapStore>(_ => mapStore);
-        var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
-
-        return new LocalModelProviderResolver(providers, scopeFactory, defaultProviderName, timeProvider: TimeProvider.System);
+        return new LocalModelProviderResolver(providers, defaultProviderName);
     }
 
     /// <summary>

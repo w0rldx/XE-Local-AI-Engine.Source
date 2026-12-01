@@ -1,13 +1,12 @@
 namespace XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using XE_Local_AI_Engine.Client.Common;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 
 /// <summary>
 ///     Default <see cref="IGgufDownloadCoordinator" />: starts each download on a detached task wired to a per-model
@@ -90,6 +89,28 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
     public async Task<GgufDownloadTicket> StartAsync(GgufModelRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        return await StartTimedAsync(request, expectedNewestId: null, ct) ?? throw new UnreachableException("Only a retry's registration can be refused.");
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    ///     Only a request that names approved members is replayed: the transaction re-checks those members against the pinned listing, so the
+    ///     replay needs no fresh add. The newest-operation check runs at registration, after the resolve, so a newer start (even one already
+    ///     cancelled or already installed) wins over a retry that was still resolving; an installed completion is recorded under the same check.
+    /// </remarks>
+    public async Task<GgufDownloadTicket?> RetryAsync(Guid failedOperationId, CancellationToken ct)
+    {
+        var failed = _operations.GetStatus(failedOperationId);
+        if (failed is not { OperationKind: GgufAcquisitionOperationKind.Download, Phase: GgufAcquisitionPhase.Failed, DownloadRequest: { ApprovedWeight: not null } request })
+        {
+            return null;
+        }
+
+        return await StartTimedAsync(request, failedOperationId, ct);
+    }
+
+    private async Task<GgufDownloadTicket?> StartTimedAsync(GgufModelRequest request, Guid? expectedNewestId, CancellationToken ct)
+    {
         _ = _interruptedRecorded.Value;
 
         // One timing line per start, on every exit including a 409: the request blocks on all three phases, and only
@@ -97,7 +118,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
         var timing = new StartPhaseTiming(_timeProvider);
         try
         {
-            return await StartCoreAsync(request, timing, ct);
+            return await StartCoreAsync(request, expectedNewestId, timing, ct);
         }
         finally
         {
@@ -111,7 +132,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
         }
     }
 
-    private async Task<GgufDownloadTicket> StartCoreAsync(GgufModelRequest request, StartPhaseTiming timing, CancellationToken ct)
+    private async Task<GgufDownloadTicket?> StartCoreAsync(GgufModelRequest request, Guid? expectedNewestId, StartPhaseTiming timing, CancellationToken ct)
     {
         var source = await _downloadTransaction.ResolveAsync(request, ct);
         timing.ResolveMs = timing.Lap();
@@ -146,11 +167,13 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             var totalBytes = checked(source.SourceSizeBytes + (source.Projector?.SourceSizeBytes ?? 0));
             if (reservation.Disposition is GgufAcquisitionDisposition.VerifiedInstalled)
             {
-                var completed = await CompleteVerifiedInstalledAsync(reservation.Identity.CanonicalModelName,
-                    totalBytes,
-                    reservation.Lease,
-                    ct);
+                var completed = CompleteVerifiedInstalled(reservation.Identity.CanonicalModelName, totalBytes, expectedNewestId);
                 timing.CompleteMs = timing.Lap();
+                if (completed is null)
+                {
+                    return null;
+                }
+
                 BroadcastStatus(completed, isInitialOrTerminal: true);
                 return new GgufDownloadTicket
                 {
@@ -160,7 +183,15 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
                 };
             }
 
-            var registration = _operations.Start(GgufAcquisitionOperationKind.Download, reservation.Identity.CanonicalModelName, totalBytes, request);
+            var modelName = reservation.Identity.CanonicalModelName;
+            var registration = expectedNewestId is { } expected
+                ? _operations.StartAfter(expected, GgufAcquisitionOperationKind.Download, modelName, totalBytes, request)
+                : _operations.Start(GgufAcquisitionOperationKind.Download, modelName, totalBytes, request);
+            if (registration is null)
+            {
+                return null;
+            }
+
             if (registration.AlreadyInFlight)
             {
                 return new GgufDownloadTicket
@@ -270,83 +301,12 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
         }
     }
 
-    private async Task<GgufAcquisitionStatus> CompleteVerifiedInstalledAsync(string modelName,
-        long totalBytes,
-        InstalledModelMutationLease lease,
-        CancellationToken cancellationToken)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var mapStore = scope.ServiceProvider.GetRequiredService<ICoordinatedModelProviderMapStore>();
-        ProviderMapMutationReceipt? mapReceipt = null;
-        try
-        {
-            var claim = await mapStore.TryClaimLlamaCppAsync(lease, modelName, cancellationToken);
-            if (claim is ProviderMapClaimResult.Conflict)
-            {
-                throw new GgufAcquisitionConflictException();
-            }
-
-            mapReceipt = (claim as ProviderMapClaimResult.Created)?.Receipt;
-            var providerResolver = scope.ServiceProvider.GetRequiredService<ILocalModelProviderResolver>();
-            providerResolver.InvalidateModelProviderMap();
-            var resolvedProvider = await providerResolver.ResolveProviderNameForModelAsync(modelName, lease, cancellationToken);
-            if (!string.Equals(resolvedProvider, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new GgufAcquisitionConflictException();
-            }
-
-            return _operations.RecordTerminal(GgufAcquisitionOperationKind.Download,
-                modelName,
-                GgufAcquisitionPhase.Completed,
-                totalBytes,
-                totalBytes);
-        }
-        catch (Exception exception)
-        {
-            var compensationFailure = await RestoreVerifiedInstalledRoutingAsync(mapStore,
-                scope.ServiceProvider.GetService<ILocalModelProviderResolver>(),
-                mapReceipt,
-                lease,
-                modelName);
-            if (compensationFailure is not null)
-            {
-                throw new AggregateException("Verified-installed download routing could not be finalized or safely restored.",
-                    exception,
-                    compensationFailure);
-            }
-
-            throw;
-        }
-    }
-
-    private async Task<Exception?> RestoreVerifiedInstalledRoutingAsync(ICoordinatedModelProviderMapStore mapStore,
-        ILocalModelProviderResolver? providerResolver,
-        ProviderMapMutationReceipt? mapReceipt,
-        InstalledModelMutationLease lease,
-        string modelName)
-    {
-        if (mapReceipt is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            var restore = await mapStore.TryRestoreAsync(lease, mapReceipt, CancellationToken.None);
-            providerResolver?.InvalidateModelProviderMap();
-            if (restore == ProviderMapRestoreResult.Superseded)
-            {
-                return new InvalidOperationException("Provider routing changed before verified-installed compensation could be proven.");
-            }
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(exception, "Could not restore provider routing for verified-installed model {ModelName}.", modelName);
-            return exception;
-        }
-
-        return null;
-    }
+    // A verified, already installed model needs no transfer; routing reads no map, so nothing else is written. A retry records its
+    // completion only while its failed operation is still the newest, as a transfer registers (null: superseded, nothing recorded).
+    private GgufAcquisitionStatus? CompleteVerifiedInstalled(string modelName, long totalBytes, Guid? expectedNewestId) =>
+        expectedNewestId is { } expected
+            ? _operations.RecordTerminalAfter(expected, GgufAcquisitionOperationKind.Download, modelName, GgufAcquisitionPhase.Completed, totalBytes, totalBytes)
+            : _operations.RecordTerminal(GgufAcquisitionOperationKind.Download, modelName, GgufAcquisitionPhase.Completed, totalBytes, totalBytes);
 
     // Records the status in the registry unconditionally — so the list endpoint always serves the freshest bytes — and
     // broadcasts it, throttled to one Running push per ProgressPushInterval per model; initial and terminal pushes bypass it.
@@ -429,7 +389,6 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
 
         PreparedGgufDownload? prepared = null;
         GgufDownloadCommitReceipt? committed = null;
-        ProviderMapMutationReceipt? mapReceipt = null;
         await using (lease)
         {
             try
@@ -451,18 +410,6 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
                 committed = await _downloadTransaction.CommitAsync(prepared, CancellationToken.None);
                 token.ThrowIfCancellationRequested();
 
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var mapStore = scope.ServiceProvider.GetRequiredService<ICoordinatedModelProviderMapStore>();
-                var claim = await mapStore.TryClaimLlamaCppAsync(lease, modelName, CancellationToken.None);
-                if (claim is ProviderMapClaimResult.Conflict)
-                {
-                    throw new GgufAcquisitionConflictException();
-                }
-
-                mapReceipt = (claim as ProviderMapClaimResult.Created)?.Receipt;
-                token.ThrowIfCancellationRequested();
-                scope.ServiceProvider.GetService<ILocalModelProviderResolver>()?.InvalidateModelProviderMap();
-                token.ThrowIfCancellationRequested();
                 var completedBytes = checked(source.SourceSizeBytes + (source.Projector?.SourceSizeBytes ?? 0));
                 SetStatus(operationId, GgufAcquisitionPhase.Completed, completedBytes, completedBytes, isInitialOrTerminal: true);
                 _logger.LogInformation("GGUF download completed for {ModelName} ({CompletedBytes} bytes{Projector}).",
@@ -473,7 +420,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             }
             catch (OperationCanceledException)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, modelName))
+                if (!await CompensateAsync(prepared, committed, modelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -490,7 +437,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             catch (GgufDownloadCommitException exception)
             {
                 committed = exception.CommitReceipt;
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, modelName))
+                if (!await CompensateAsync(prepared, committed, modelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -504,7 +451,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             }
             catch (HuggingFaceDownloadException exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, modelName))
+                if (!await CompensateAsync(prepared, committed, modelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -515,7 +462,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             }
             catch (InsufficientDiskSpaceException exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, modelName))
+                if (!await CompensateAsync(prepared, committed, modelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -526,7 +473,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             }
             catch (GgufAcquisitionConflictException exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, modelName))
+                if (!await CompensateAsync(prepared, committed, modelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -541,7 +488,7 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
             }
             catch (Exception exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, modelName))
+                if (!await CompensateAsync(prepared, committed, modelName))
                 {
                     PublishCompensationFailure(operationId);
                     _logger.LogWarning(exception, "GGUF download failed for {ModelName} and compensation was incomplete.", modelName);
@@ -564,44 +511,14 @@ public sealed class GgufDownloadCoordinator : IGgufDownloadCoordinator
 
     private async Task<bool> CompensateAsync(PreparedGgufDownload? prepared,
         GgufDownloadCommitReceipt? committed,
-        ProviderMapMutationReceipt? mapReceipt,
-        InstalledModelMutationLease lease,
         string modelName)
     {
         var compensationSucceeded = true;
-        var mayRollbackCommittedArtifacts = true;
-        try
-        {
-            if (mapReceipt is not null)
-            {
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var mapStore = scope.ServiceProvider.GetRequiredService<ICoordinatedModelProviderMapStore>();
-                var restore = await mapStore.TryRestoreAsync(lease, mapReceipt, CancellationToken.None);
-                scope.ServiceProvider.GetService<ILocalModelProviderResolver>()?.InvalidateModelProviderMap();
-                if (restore == ProviderMapRestoreResult.Superseded)
-                {
-                    compensationSucceeded = false;
-                    mayRollbackCommittedArtifacts = false;
-                    _logger.LogError("Provider mapping changed while compensating download for {ModelName}; committed artifacts were preserved.",
-                        modelName);
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            compensationSucceeded = false;
-            mayRollbackCommittedArtifacts = false;
-            _logger.LogError(exception, "Could not restore provider routing while compensating download for {ModelName}.", modelName);
-        }
-
         try
         {
             if (committed is not null)
             {
-                if (mayRollbackCommittedArtifacts)
-                {
-                    await _downloadTransaction.RollbackCommittedAsync(committed, CancellationToken.None);
-                }
+                await _downloadTransaction.RollbackCommittedAsync(committed, CancellationToken.None);
             }
             else if (prepared is not null)
             {

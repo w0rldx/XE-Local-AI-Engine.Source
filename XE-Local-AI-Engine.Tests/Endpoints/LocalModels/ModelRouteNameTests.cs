@@ -1,6 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Endpoints.LocalModels;
 
 using XE_Local_AI_Engine.Client.Endpoints.LocalModels.V1;
+using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -46,5 +48,30 @@ public sealed class ModelRouteNameTests
     {
         // Decoding restores the dangerous characters so ModelNameValidator's "..", "\\" and "://" guards can reject them.
         AssertEx.Equal(expected, ModelRouteName.Decode(encoded));
+    }
+
+    [Test]
+    [Arguments("rt:llamacpp%2Fhf.co%2Forg%2Frepo-GGUF:Q4_K_M", "hf.co/org/repo-GGUF:Q4_K_M")]
+    [Arguments("org%2Frepo-GGUF:Q4_K_M", "org/repo-GGUF:Q4_K_M")]
+    public void DecodeArtifactKey_ALlamaIdOrABareKey_IsTheRegistryKey(string routeValue, string expected)
+    {
+        AssertEx.Equal(expected, ModelRouteName.DecodeArtifactKey(routeValue));
+    }
+
+    [Test]
+    [Arguments("rt:vllm%2Forg%2Fmodel")]
+    [Arguments("rt:sglang%2Fx")]
+    public void DecodeArtifactKey_AnotherRuntimesId_IsRefusedAsUnsupported(string routeValue)
+    {
+        AssertEx.Throws<ModelOperationNotSupportedByProviderException>(() => ModelRouteName.DecodeArtifactKey(routeValue));
+    }
+
+    [Test]
+    [Arguments("RT:llamacpp%2Fx")]
+    [Arguments("rt:%2Fx")]
+    [Arguments("ext:xe-vllm%2Fx")]
+    public void DecodeArtifactKey_AReservedButMalformedId_IsStale(string routeValue)
+    {
+        AssertEx.Throws<StaleModelReferenceException>(() => ModelRouteName.DecodeArtifactKey(routeValue));
     }
 }

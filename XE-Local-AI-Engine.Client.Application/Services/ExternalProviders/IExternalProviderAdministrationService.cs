@@ -20,16 +20,4 @@ public interface IExternalProviderAdministrationService
 
     /// <summary>Deletes one connection, its models' routing, its allow-list entries, and — when it was selected — the node default.</summary>
     Task<ExternalProviderWriteResult> DeleteConnectionAsync(string connectionId, string? expectedRevision, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    ///     Re-projects the engine-managed models after a verify, delete or runtime change: drops the registry snapshot and
-    ///     reconciles. Never clears the chat-client cache, which would dispose clients serving unrelated turns.
-    /// </summary>
-    Task RefreshManagedAsync(CancellationToken cancellationToken = default);
-
-    /// <summary>
-    ///     After an operator deleted the engine-managed model <paramref name="wireId" />: drops the registry snapshot and removes
-    ///     exactly that model's routing, allow-list entry and node default (<see cref="IExternalProviderReconciler.ForgetManagedModelAsync" />).
-    /// </summary>
-    Task<ManagedModelForgetOutcome> ForgetManagedModelAsync(string wireId, CancellationToken cancellationToken = default);
 }

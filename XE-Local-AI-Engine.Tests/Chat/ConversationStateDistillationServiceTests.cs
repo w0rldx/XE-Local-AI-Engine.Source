@@ -340,7 +340,7 @@ public sealed class ConversationStateDistillationServiceTests
             var provider = Substitute.For<ILocalModelProvider>();
             var providerResolver = Substitute.For<ILocalModelProviderResolver>();
             providerResolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(provider);
-            return new LocalRuntimeWarmer(providerResolver, Substitute.For<IActiveCloudChatClientFactory>(), new FakeModelTrustResolver(), Substitute.For<ICloudModelResolver>(),
+            return new LocalRuntimeWarmer(providerResolver, FakeInferenceRuntime.Registry(), Substitute.For<IActiveCloudChatClientFactory>(), new FakeModelTrustResolver(), Substitute.For<ICloudModelResolver>(),
                 NullLogger<LocalRuntimeWarmer>.Instance,
                 TimeProvider.System, new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance);
         }

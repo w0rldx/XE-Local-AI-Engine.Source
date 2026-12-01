@@ -8,14 +8,14 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 /// </summary>
 /// <remarks>
 ///     The seams are <see cref="IActiveCloudChatClientFactory.ResolveActiveCloudProviderName" /> (codex/azure) and
-///     <see cref="ILocalModelProviderResolver.ResolveProviderNameForModelAsync(string, CancellationToken)" /> (llamacpp). Correctness of
+///     <see cref="ILocalModelProviderResolver.ResolveProviderNameForModelAsync(string, CancellationToken)" /> (the engine). Correctness of
 ///     terminalization outranks attribution accuracy, so every failure path swallows to
 ///     <see cref="AgentUsageProviders.Unknown" /> and the local lookup is bounded by a short timeout: a dead runtime
 ///     probe can never stall the write.
 /// </remarks>
 internal sealed class UsageProviderResolver : IUsageProviderResolver
 {
-    // Bounds the local per-model→provider lookup (a scoped SQLite read) so a stalled probe can never block terminalization.
+    // Bounds the local per-model→provider lookup so a stalled probe can never block terminalization.
     private static readonly TimeSpan ResolutionTimeout = TimeSpan.FromSeconds(2);
 
     private readonly IActiveCloudChatClientFactory _cloudFactory;
@@ -72,7 +72,7 @@ internal sealed class UsageProviderResolver : IUsageProviderResolver
             return UsageProviderClassifier.Classify(cloudProviderName, localProviderName: null);
         }
 
-        // Local: which runtime serves the model. Bounded so a stalled scoped read can never hang
+        // Local: which provider serves the model. Bounded so a stalled lookup can never hang
         // terminalization; any failure/timeout degrades to unknown.
         string? localProviderName;
         try

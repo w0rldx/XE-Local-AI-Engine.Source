@@ -11,7 +11,7 @@ public static class DirectInferenceEventTypes
     /// <summary>The provider's token usage for the request.</summary>
     public const string Usage = "usage";
 
-    /// <summary>llama-server's own prompt/generation timings; never sent for a model that is not served by llama-server.</summary>
+    /// <summary>The runtime's own prompt/generation timings; sent only by a runtime that reports them (llama-server).</summary>
     public const string Timings = "timings";
 
     /// <summary>Probability entries of the text just streamed; only for a request that set <see cref="DirectInferenceRequest.TopLogprobs" />.</summary>
@@ -30,8 +30,8 @@ public static class DirectInferenceErrorCodes
     /// <summary>A training run, evaluation or export holds the GPU exclusively.</summary>
     public const string GpuWorkExclusive = "GpuWorkExclusive";
 
-    /// <summary>Token probabilities were requested for a model that is not an installed llama.cpp model.</summary>
-    public const string LogprobsLocalOnly = "LogprobsLocalOnly";
+    /// <summary>The request asked for something the model's runtime cannot do, such as token probabilities for a model on no runtime.</summary>
+    public const string CapabilityUnsupported = "CapabilityUnsupported";
 }
 
 /// <summary>One explicit prompt to one model: no agent, tools, history, persona, memory or knowledge base.</summary>
@@ -47,10 +47,10 @@ public sealed class DirectInferenceRequest
     /// <summary>Optional overrides, in the same ranges chat accepts; an out-of-range value is refused, not skipped.</summary>
     public SamplingOptions? SamplingOptions { get; init; }
 
-    /// <summary>Alternatives per probability entry, 1 to 20; null requests none. For an installed llama.cpp model only.</summary>
+    /// <summary>Alternatives per probability entry, 1 to 20; null requests none. Refused for a model whose runtime returns none.</summary>
     public int? TopLogprobs { get; init; }
 
-    /// <summary>True turns a reasoning model's thinking off; null or false keeps the model's default. For an installed llama.cpp model only, ignored otherwise.</summary>
+    /// <summary>True turns a reasoning model's thinking off; null or false keeps the model's default. Ignored for a model whose runtime has no thinking switch.</summary>
     public bool? DisableThinking { get; init; }
 }
 
@@ -86,7 +86,7 @@ public sealed class DirectInferenceEvent
     public string? ErrorMessage { get; init; }
 }
 
-/// <summary>One entry of llama-server's pre-sampling probabilities. Not a token: see <c>LlamaServerLogprobs</c>.</summary>
+/// <summary>One entry of the runtime's pre-sampling probabilities. On llama-server not always a token: see <c>LlamaServerLogprobs</c>.</summary>
 public sealed class DirectInferenceLogprobEntry
 {
     public string? Text { get; init; }

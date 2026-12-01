@@ -83,7 +83,7 @@ public sealed class ModelTrustResolverTests
         var resolver = new ModelTrustResolver(registry,
             Substitute.For<IExternalProviderRegistryCache>(),
             Substitute.For<IActiveCloudChatClientFactory>(),
-            NullLogger<ModelTrustResolver>.Instance);
+            FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         // The gates that call this have to reach a decision; a corrupt store earns "withhold", not an exception on the
         // chat path.
@@ -108,7 +108,22 @@ public sealed class ModelTrustResolverTests
         _ = cloudFactory.IsCloudProviderSelected("qwen3-27b.gguf").Returns(false);
 
         AssertEx.Equal(ModelTrustLocality.Cloud, await resolver.ResolveAsync("gpt-5.6-terra"));
-        AssertEx.Equal(ModelTrustLocality.Local, await resolver.ResolveAsync("qwen3-27b.gguf"));
+        // A bare name the cloud does not claim names nothing the node serves: it is a stale id, never local.
+        AssertEx.Equal(ModelTrustLocality.Unresolved, await resolver.ResolveAsync("qwen3-27b.gguf"));
+    }
+
+    [Test]
+    public async Task ResolveAsync_ForARuntimeReservedId_IsLocalOnlyForAWellFormedIdOfARegisteredRuntime()
+    {
+        var resolver = Build(out var cloudFactory, ExternalProviderLocality.Local);
+        // Even a cloud selection claiming the name never makes a runtime-reserved id cloud: the reserved prefix is classified first.
+        _ = cloudFactory.IsCloudProviderSelected(Arg.Any<string>()).Returns(true);
+
+        AssertEx.Equal(ModelTrustLocality.Local, await resolver.ResolveAsync("rt:llamacpp/qwen3-27b.gguf"));
+        AssertEx.Equal(ModelTrustLocality.Local, resolver.Classify("rt:llamacpp/qwen3-27b.gguf"));
+        AssertEx.Equal(ModelTrustLocality.Unresolved, await resolver.ResolveAsync("rt:unknown/qwen3-27b.gguf"));
+        AssertEx.Equal(ModelTrustLocality.Unresolved, await resolver.ResolveAsync("RT:llamacpp/qwen3-27b.gguf"));
+        AssertEx.Equal(ModelTrustLocality.Unresolved, resolver.Classify("RT:llamacpp/qwen3-27b.gguf"));
     }
 
     [Test]
@@ -141,7 +156,7 @@ public sealed class ModelTrustResolverTests
         await registry.PrimeAsync();
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
         _ = cloudFactory.IsCloudProviderSelected("azure-gpt").Returns(true);
-        var resolver = new ModelTrustResolver(registry, registry, cloudFactory, NullLogger<ModelTrustResolver>.Instance);
+        var resolver = new ModelTrustResolver(registry, registry, cloudFactory, FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         // One gates the send, the other the tools offered to that same send: they must never disagree.
         foreach (var modelId in new[]
@@ -167,7 +182,7 @@ public sealed class ModelTrustResolverTests
         var resolver = new ModelTrustResolver(new FakeExternalProviderRegistry(),
             registryCache,
             Substitute.For<IActiveCloudChatClientFactory>(),
-            NullLogger<ModelTrustResolver>.Instance);
+            FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         AssertEx.Equal(ModelTrustLocality.Unresolved, resolver.Classify(ExternalProviderTestData.ModelId));
     }
@@ -211,7 +226,7 @@ public sealed class ModelTrustResolverTests
         var resolver = new ModelTrustResolver(new FakeExternalProviderRegistry(),
             registryCache,
             Substitute.For<IActiveCloudChatClientFactory>(),
-            NullLogger<ModelTrustResolver>.Instance);
+            FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         // The pre-boot window. Withholding is the only safe answer, and the startup reconciliation pass primes the
         // snapshot so it is the only window in which this fires.
@@ -224,7 +239,7 @@ public sealed class ModelTrustResolverTests
         var registry = new ExternalProviderRegistry(new FakeExternalProviderStore(ExternalProviderRegistryTests.Connection("local-box", ["qwen3"]),
             ExternalProviderRegistryTests.Connection("cloud-box", ["qwen3"], locality: ExternalProviderLocality.Cloud)));
         await registry.PrimeAsync();
-        var resolver = new ModelTrustResolver(registry, registry, Substitute.For<IActiveCloudChatClientFactory>(), NullLogger<ModelTrustResolver>.Instance);
+        var resolver = new ModelTrustResolver(registry, registry, Substitute.For<IActiveCloudChatClientFactory>(), FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         AssertEx.Equal(ModelTrustLocality.Local, resolver.ClassifyExternalCached("ext:local-box/qwen3"));
         AssertEx.Equal(ModelTrustLocality.Cloud, resolver.ClassifyExternalCached("ext:cloud-box/qwen3"));
@@ -267,7 +282,7 @@ public sealed class ModelTrustResolverTests
         var resolver = new ModelTrustResolver(new FakeExternalProviderRegistry(),
             registryCache,
             Substitute.For<IActiveCloudChatClientFactory>(),
-            NullLogger<ModelTrustResolver>.Instance);
+            FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         AssertEx.Equal(ExternalProviderCloudGrants.None, resolver.ClassifyCloudGrants("ext:cloud-box/qwen3"));
     }
@@ -281,7 +296,7 @@ public sealed class ModelTrustResolverTests
         var resolver = new ModelTrustResolver(registry,
             Substitute.For<IExternalProviderRegistryCache>(),
             Substitute.For<IActiveCloudChatClientFactory>(),
-            NullLogger<ModelTrustResolver>.Instance);
+            FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
 
         AssertEx.Equal(ExternalProviderCloudGrants.None, await resolver.ResolveCloudGrantsAsync(ExternalProviderTestData.ModelId));
     }
@@ -327,7 +342,7 @@ public sealed class ModelTrustResolverTests
         await registry.PrimeAsync();
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
         _ = cloudFactory.IsCloudProviderSelected("azure-gpt").Returns(true);
-        return new ModelTrustResolver(registry, registry, cloudFactory, NullLogger<ModelTrustResolver>.Instance);
+        return new ModelTrustResolver(registry, registry, cloudFactory, FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
     }
 
     private static ModelTrustResolver Build(out IActiveCloudChatClientFactory cloudFactory, ExternalProviderLocality locality)
@@ -335,6 +350,6 @@ public sealed class ModelTrustResolverTests
         var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(locality: locality),
             ExternalProviderTestData.Model());
         cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
-        return new ModelTrustResolver(registry, Substitute.For<IExternalProviderRegistryCache>(), cloudFactory, NullLogger<ModelTrustResolver>.Instance);
+        return new ModelTrustResolver(registry, Substitute.For<IExternalProviderRegistryCache>(), cloudFactory, FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
     }
 }

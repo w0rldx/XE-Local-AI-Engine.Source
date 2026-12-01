@@ -19,7 +19,22 @@ public interface IInferenceInvalidationEvaluator
     ///     rather than reporting stale, when an input is unknown: an unreadable free VRAM never reports pressure, while a
     ///     timed-out GPU probe reports pressure for a GPU row, so it can neither demote nor replay one.
     /// </remarks>
-    Task<InferenceProfileValidity> EvaluateAsync(InferenceProfileRecord profile, CancellationToken ct);
+    /// <param name="profile">The frozen profile to judge.</param>
+    /// <param name="modelThreads">The per-model thread pair the caller read and launches with; the launch-policy check hashes it.</param>
+    /// <param name="ct">Cancels the evaluation.</param>
+    Task<InferenceProfileValidity> EvaluateAsync(InferenceProfileRecord profile, ModelThreadValues modelThreads, CancellationToken ct);
+
+    /// <summary>
+    ///     The same judgement without the transient axis: never <see cref="InferenceProfileValidity.UnderPressure" />, so it
+    ///     names the launch serving makes whenever no pressure bypasses the profile.
+    /// </summary>
+    /// <remarks>
+    ///     Low free VRAM or a timed-out GPU probe leaves placement (and, for the probe, hardware) unjudged and answers
+    ///     <see cref="InferenceProfileValidity.Valid" />; nothing is logged as a bypass, since nothing launches. A read: the
+    ///     launch-policy check uses only the installed runtime and never acquires one (none installed is
+    ///     <see cref="InferenceProfileValidity.Stale" />).
+    /// </remarks>
+    Task<InferenceProfileValidity> EvaluateIgnoringPressureAsync(InferenceProfileRecord profile, ModelThreadValues modelThreads, CancellationToken ct);
 
     /// <summary>
     ///     Returns <see langword="true" /> when replaying <paramref name="profile" /> would CONTRADICT today's

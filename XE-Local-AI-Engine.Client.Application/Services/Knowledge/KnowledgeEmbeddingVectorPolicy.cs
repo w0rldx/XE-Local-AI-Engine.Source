@@ -39,7 +39,7 @@ public static class KnowledgeEmbeddingVectorPolicy
             return new KnowledgeEmbeddingVector
             {
                 Values = native,
-                Identity = CreateIdentity(resolution.Name, resolution.RevisionFingerprint, NativeAlgorithm, native.Length)
+                Identity = CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, NativeAlgorithm, native.Length)
             };
         }
 
@@ -87,7 +87,7 @@ public static class KnowledgeEmbeddingVectorPolicy
         return new KnowledgeEmbeddingVector
         {
             Values = transformed,
-            Identity = CreateIdentity(resolution.Name, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
+            Identity = CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
         };
     }
 
@@ -106,7 +106,7 @@ public static class KnowledgeEmbeddingVectorPolicy
     {
         ArgumentNullException.ThrowIfNull(resolution);
         return ShouldApplyMatryoshka(resolution, mode)
-            ? CreateIdentity(resolution.Name, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
+            ? CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
             : null;
     }
 
@@ -118,8 +118,8 @@ public static class KnowledgeEmbeddingVectorPolicy
     {
         ArgumentNullException.ThrowIfNull(resolution);
         return ShouldApplyMatryoshka(resolution, mode)
-            ? CreateIdentity(resolution.Name, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
-            : CreateIdentityStem(resolution.Name, resolution.RevisionFingerprint, NativeAlgorithm);
+            ? CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
+            : CreateIdentityStem(resolution.ArtifactKey, resolution.RevisionFingerprint, NativeAlgorithm);
     }
 
     /// <summary>Checks whether a persisted identity belongs to the currently resolved model and configured policy.</summary>
@@ -141,7 +141,7 @@ public static class KnowledgeEmbeddingVectorPolicy
         }
 
         return string.Equals(storedIdentity,
-            CreateIdentity(resolution.Name, resolution.RevisionFingerprint, NativeAlgorithm, storedWidth),
+            CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, NativeAlgorithm, storedWidth),
             StringComparison.Ordinal);
     }
 
@@ -149,7 +149,7 @@ public static class KnowledgeEmbeddingVectorPolicy
     {
         return mode == KnowledgeEmbeddingVectorMode.Matryoshka512
                && resolution.IsConfident
-               && IsNomicV15(resolution.Name);
+               && IsNomicV15(resolution.ArtifactKey);
     }
 
     private static bool IsNomicV15(string resolvedModel)

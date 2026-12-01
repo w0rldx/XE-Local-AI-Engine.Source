@@ -94,9 +94,9 @@ internal static class CanvasGraphs
                                              "startText": "Ship it?",
                                              "nodes": [
                                                { "id": "start", "kind": "Start" },
-                                               { "id": "agent-1", "kind": "Agent", "instructions": "Prepare the change.", "model": "qwen3:8b" },
+                                               { "id": "agent-1", "kind": "Agent", "instructions": "Prepare the change.", "model": "rt:llamacpp/qwen3:8b" },
                                                { "id": "pause-1", "kind": "Pause", "label": "Sign off" },
-                                               { "id": "agent-2", "kind": "Agent", "instructions": "Announce it.", "model": "qwen3:8b" },
+                                               { "id": "agent-2", "kind": "Agent", "instructions": "Announce it.", "model": "rt:llamacpp/qwen3:8b" },
                                                { "id": "end", "kind": "End" }
                                              ],
                                              "edges": [

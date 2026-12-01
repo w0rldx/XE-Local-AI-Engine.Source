@@ -1,7 +1,9 @@
 namespace XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
 
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Default <see cref="IToolCapableModelRegistrar" /> over <see cref="IGgufModelStore" /> +
@@ -14,22 +16,61 @@ using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 ///     gate compares with <see cref="StringComparison.Ordinal" />. Storing the descriptor's own casing is what makes the
 ///     stored entry match the model id the chat path actually presents.
 /// </remarks>
-internal sealed class ToolCapableModelRegistrar : IToolCapableModelRegistrar
+internal sealed class ToolCapableModelRegistrar : IToolCapableModelRegistrar, IDisposable
 {
     private readonly IGgufModelStore _ggufModelStore;
     private readonly ILogger<ToolCapableModelRegistrar> _logger;
+    private readonly InferenceRuntimeRegistry _runtimes;
     private readonly INodeSettingsStore _settingsStore;
+
+    // One runtime sync at a time, read through write: a sync that read an older state can never land after a newer one.
+    private readonly SemaphoreSlim _syncGate = new(1, 1);
 
     public ToolCapableModelRegistrar(IGgufModelStore ggufModelStore,
         INodeSettingsStore settingsStore,
+        InferenceRuntimeRegistry runtimes,
         ILogger<ToolCapableModelRegistrar> logger)
     {
         ArgumentNullException.ThrowIfNull(ggufModelStore);
         _ggufModelStore = ggufModelStore;
         ArgumentNullException.ThrowIfNull(settingsStore);
         _settingsStore = settingsStore;
+        ArgumentNullException.ThrowIfNull(runtimes);
+        _runtimes = runtimes;
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+    }
+
+    public void Dispose() =>
+        _syncGate.Dispose();
+
+    public async Task SyncRuntimeAsync(string runtimeId, CancellationToken cancellationToken = default)
+    {
+        var serving = (_runtimes.Find(runtimeId) ?? throw new ArgumentException($"No runtime '{runtimeId}' is registered.", nameof(runtimeId))).Get<IRuntimeServing>();
+        var prefix = RuntimeModelId.Scheme + runtimeId + "/";
+        await _syncGate.WaitAsync(cancellationToken);
+        try
+        {
+            var offered = await serving.ListOfferableAsync(cancellationToken);
+            string[] desired = [.. offered.Where(static model => model.IsToolCapable).Select(static model => model.ModelName).Distinct(StringComparer.Ordinal)];
+            if (Synced((await _settingsStore.LoadAsync(cancellationToken)).ToolCapableModels, prefix, desired) is null)
+            {
+                return;
+            }
+
+            _ = await _settingsStore.UpdateAsync(latest => Synced(latest.ToolCapableModels, prefix, desired) is { } merged
+                    ? latest with
+                    {
+                        ToolCapableModels = merged
+                    }
+                    : latest,
+                cancellationToken);
+            _logger.LogInformation("Synced the tool-capable model list with the {RuntimeId} runtime: {Count} of its model(s) listed.", runtimeId, desired.Length);
+        }
+        finally
+        {
+            _syncGate.Release();
+        }
     }
 
     public async Task<bool> RegisterIfToolCapableAsync(string modelName, CancellationToken cancellationToken = default)
@@ -39,16 +80,18 @@ internal sealed class ToolCapableModelRegistrar : IToolCapableModelRegistrar
             return false;
         }
 
+        // A routing id names its GGUF by artifact key; the download path hands the key itself. Another runtime's model is not a GGUF.
+        var artifactKey = ArtifactKeyOf(modelName);
         var installed = await _ggufModelStore.ListInstalledModelsAsync(cancellationToken);
         var descriptor = installed.FirstOrDefault(model =>
-            string.Equals(model.ModelName, modelName, StringComparison.OrdinalIgnoreCase));
+            string.Equals(model.ModelName, artifactKey, StringComparison.OrdinalIgnoreCase));
 
         if (descriptor is not { IsToolCapable: true })
         {
             return false;
         }
 
-        var added = await AddAsync([descriptor.ModelName], cancellationToken);
+        var added = await AddAsync([RoutingId(descriptor.ModelName)], cancellationToken);
         if (added > 0)
         {
             _logger.LogInformation("Model {ModelName} advertises tool calling in its chat template; added it to the tool-capable model list.",
@@ -61,9 +104,8 @@ internal sealed class ToolCapableModelRegistrar : IToolCapableModelRegistrar
     public async Task<int> BackfillInstalledAsync(CancellationToken cancellationToken = default)
     {
         var installed = await _ggufModelStore.ListInstalledModelsAsync(cancellationToken);
-        var capable = installed.Where(model => model.IsToolCapable)
-                               .Select(model => model.ModelName)
-                               .Where(name => !string.IsNullOrWhiteSpace(name))
+        var capable = installed.Where(model => model.IsToolCapable && !string.IsNullOrWhiteSpace(model.ModelName))
+                               .Select(model => RoutingId(model.ModelName))
                                .ToArray();
 
         if (capable.Length == 0)
@@ -79,6 +121,20 @@ internal sealed class ToolCapableModelRegistrar : IToolCapableModelRegistrar
 
         return added;
     }
+
+    private static string? ArtifactKeyOf(string modelName)
+    {
+        if (!RuntimeModelId.TryParse(modelName, out var runtimeId, out var key))
+        {
+            return modelName;
+        }
+
+        return string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal) ? key : null;
+    }
+
+    // The allow-list holds routing ids, the ids a turn names its model by.
+    private static string RoutingId(string artifactKey) =>
+        RuntimeModelId.Format(RuntimeIds.LlamaCpp, artifactKey);
 
     /// <summary>
     ///     Unions <paramref name="modelNames" /> into the stored allow-list and saves only when something changed.
@@ -133,5 +189,17 @@ internal sealed class ToolCapableModelRegistrar : IToolCapableModelRegistrar
     {
         var present = new HashSet<string>(existing ?? [], StringComparer.OrdinalIgnoreCase);
         return candidates.Where(present.Add).ToList();
+    }
+
+    /// <summary>
+    ///     <paramref name="existing" /> with exactly <paramref name="desired" /> among its entries that start with <paramref name="prefix" />
+    ///     (ordinal), or <see langword="null" /> when it already has them. Every other entry keeps its spelling and position.
+    /// </summary>
+    private static List<string>? Synced(IReadOnlyList<string>? existing, string prefix, IReadOnlyList<string> desired)
+    {
+        var current = existing ?? [];
+        var merged = current.Where(entry => !entry.StartsWith(prefix, StringComparison.Ordinal) || desired.Contains(entry, StringComparer.Ordinal)).ToList();
+        merged.AddRange(desired.Where(model => !merged.Contains(model, StringComparer.Ordinal)));
+        return merged.SequenceEqual(current, StringComparer.Ordinal) ? null : merged;
     }
 }

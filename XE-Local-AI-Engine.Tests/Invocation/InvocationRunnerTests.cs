@@ -25,8 +25,8 @@ using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using static InvocationRunnerTestSupport;
@@ -772,7 +772,7 @@ public sealed class InvocationRunnerTests
         var package = RuntimePackageBuilder.Valid().WithModel("gguf-model").RequiringNodeManagedLlama().Build();
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
         providerResolver.ResolveProviderNameForModelAsync("gguf-model", Arg.Any<CancellationToken>())
-                        .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                        .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
 
         await RunAsync(CreateRunner(factory, providerResolver: providerResolver), package);
 
@@ -1121,7 +1121,7 @@ public sealed class InvocationRunnerTests
         var events = new ConcurrentQueue<string>();
 
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         provider.WarmModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(_ =>
                 {
@@ -1131,7 +1131,7 @@ public sealed class InvocationRunnerTests
 
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(provider));
 
@@ -1156,12 +1156,12 @@ public sealed class InvocationRunnerTests
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
 
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         provider.WarmModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
 
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(provider));
 
@@ -1387,9 +1387,9 @@ public sealed class InvocationRunnerTests
     ///     cap after its deferred load, so it takes the ceiling; a cloud or external participant stays uncapped like such a turn.
     /// </summary>
     [Test]
-    [Arguments("cold-model", "cap", 16_384)]
-    [Arguments("cold-model", "notice", null)]
-    [Arguments("cold-model", "off", null)]
+    [Arguments("rt:llamacpp/cold-model", "cap", 16_384)]
+    [Arguments("rt:llamacpp/cold-model", "notice", null)]
+    [Arguments("rt:llamacpp/cold-model", "off", null)]
     [Arguments(CloudModel, "cap", null)]
     [Arguments("ext:provider/remote-model", "cap", null)]
     public async Task RunAsync_ForAnOrchestration_CapsAParticipantWithAnUnknownWindowOnlyWhenItIsLocal(string specialistModel, string mode, int? expectedSpecialistCap)
@@ -1423,8 +1423,8 @@ public sealed class InvocationRunnerTests
     }
 
     [Test]
-    [Arguments("small-model")]
-    [Arguments("cold-model")]
+    [Arguments("rt:llamacpp/small-model")]
+    [Arguments("rt:llamacpp/cold-model")]
     public async Task RunAsync_ForAFrozenBenchmarkOrchestration_UsesTheFrozenLadderAndNoCap(string specialistModel)
     {
         var definition = await CaptureOrchestrationDefinitionAsync(new ChatOutputCap
@@ -1755,7 +1755,7 @@ public sealed class InvocationRunnerTests
         // decision the send makes, so a cloud-selected model warms nothing local.
 
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(provider));

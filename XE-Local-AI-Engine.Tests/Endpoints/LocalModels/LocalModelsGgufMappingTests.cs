@@ -9,7 +9,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
 ///     The chat model list aggregates installed GGUF models (served by the bundled llama.cpp runtime, tagged
-///     <see cref="LocalModelProviders.LlamaCpp" />) and classifies them <c>Chat</c> WITHOUT a runtime probe, so they
+///     <see cref="LocalModelProviders.Engine" />) and classifies them <c>Chat</c> WITHOUT a runtime probe, so they
 ///     satisfy the React <c>kind === "Chat"</c> picker filter.
 /// </summary>
 [Category(TestCategories.Unit)]
@@ -29,7 +29,7 @@ public sealed class LocalModelsGgufMappingTests
         return new LocalModelDescriptor
         {
             ModelName = modelName,
-            ProviderName = LocalModelProviders.LlamaCpp,
+            ProviderName = LocalModelProviders.Engine,
             IsAvailable = true,
             SizeBytes = sizeBytes,
             ModifiedAt = DateTimeOffset.UnixEpoch,
@@ -98,12 +98,12 @@ public sealed class LocalModelsGgufMappingTests
             ],
             selectedModelName: null, NoClassifications);
 
-        var declared = response.Single(static model => model.ModelName.StartsWith("bartowski", StringComparison.Ordinal));
+        var declared = response.Single(static model => model.ArtifactKey!.StartsWith("bartowski", StringComparison.Ordinal));
         AssertEx.Equal("qwen2", declared.Family);
         AssertEx.Equal("7B", declared.ParameterSize);
         AssertEx.Equal("Q4_K_M", declared.QuantizationLevel);
 
-        var undeclared = response.Single(static model => model.ModelName.StartsWith("nomic", StringComparison.Ordinal));
+        var undeclared = response.Single(static model => model.ArtifactKey!.StartsWith("nomic", StringComparison.Ordinal));
         AssertEx.True(undeclared.ParameterSize is null, "a GGUF without a size label reports no parameter size");
         AssertEx.Equal("nomic-bert", undeclared.Family);
     }
@@ -155,7 +155,7 @@ public sealed class LocalModelsGgufMappingTests
             selectedModelName: null, NoClassifications);
 
         AssertEx.Equal(expected: 1, gguf.Count);
-        AssertEx.Equal(LocalModelProviders.LlamaCpp, gguf[0].Provider);
+        AssertEx.Equal(LocalModelProviders.Engine, gguf[0].Provider);
         // Chat WITHOUT a capability probe — this is the crux for the React `kind === "Chat"` picker filter.
         AssertEx.Equal(ModelKind.Chat.ToString(), gguf[0].Kind);
         AssertEx.Equal(ModelKind.Chat.ToString(), gguf[0].DetectedKind);
@@ -226,11 +226,20 @@ public sealed class LocalModelsGgufMappingTests
     public void ToLlamaCppModelResponses_MarksTheSelectedModel()
     {
         var gguf = LocalModelsMapper.ToLlamaCppModelResponses([Gguf("repo-a:Q4_K_M"), Gguf("repo-b:Q4_K_M")],
-            "repo-b:Q4_K_M",
+            "rt:llamacpp/repo-b:Q4_K_M",
             NoClassifications);
 
         AssertEx.ContainsSingle(gguf, static m => m.IsSelected);
-        AssertEx.Contains(gguf, static m => m.ModelName == "repo-b:Q4_K_M" && m.IsSelected);
+        AssertEx.Contains(gguf, static m => m is { ModelName: "rt:llamacpp/repo-b:Q4_K_M", RuntimeId: "llamacpp", ArtifactKey: "repo-b:Q4_K_M", IsSelected: true });
+    }
+
+    [Test]
+    public void ToLlamaCppModelResponses_WhenTheSelectionIsABareKey_MarksNothingSelected()
+    {
+        // A stored bare default is a stale id: it never selects the GGUF that holds the same key.
+        var gguf = LocalModelsMapper.ToLlamaCppModelResponses([Gguf("repo-a:Q4_K_M")], "repo-a:Q4_K_M", NoClassifications);
+
+        AssertEx.False(gguf[0].IsSelected);
     }
 
     [Test]
@@ -267,15 +276,15 @@ public sealed class LocalModelsGgufMappingTests
     {
         var cloud = LocalModelsMapper.ToCodexCloudModelResponses(null);
 
-        var response = LocalModelsMapper.ToListResponse("repo-a:Q4_K_M",
-            "repo-a:Q4_K_M",
+        var response = LocalModelsMapper.ToListResponse("rt:llamacpp/repo-a:Q4_K_M",
+            "rt:llamacpp/repo-a:Q4_K_M",
             new Dictionary<string, ModelClassificationRecord>(),
             cloud,
             [Gguf("repo-a:Q4_K_M")]);
 
-        // Order: GGUF (llamacpp) → cloud (Codex).
-        AssertEx.Equal(LocalModelProviders.LlamaCpp, response.Items[0].Provider);
-        AssertEx.Equal("repo-a:Q4_K_M", response.Items[0].ModelName);
+        // Order: GGUF (engine) → cloud (Codex).
+        AssertEx.Equal(LocalModelProviders.Engine, response.Items[0].Provider);
+        AssertEx.Equal("rt:llamacpp/repo-a:Q4_K_M", response.Items[0].ModelName);
         AssertEx.True(response.Items.Skip(1).All(static m => m.Provider == LocalModelProviders.CodexOAuth),
             "the cloud group must remain appended last");
         AssertEx.Equal(1 + cloud.Count, response.Items.Count);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
 	applyModelLabPatch,
+	installedGgufModels,
 	jumpPatch,
 	type ModelLabSearch,
 	modelLabSearchSchema,
@@ -186,5 +187,23 @@ describe("applyModelLabPatch", () => {
 
 		expect(applyModelLabPatch(linked, closeIfOpen(traceA.toUpperCase())).experiment).toBeUndefined();
 		expect(applyModelLabPatch(linked, closeIfOpen(traceB)).experiment).toBe(traceA);
+	});
+});
+
+// Saved runs store the GGUF's artifact key, so the picker and the "not installed" hint match the list by that key and
+// never by the routing id; only llama.cpp models qualify.
+describe("installedGgufModels", () => {
+	it("names each llama.cpp model by its artifact key and leaves out every other runtime and provider", () => {
+		const items = [
+			{ modelName: "rt:llamacpp/org/Tiny-GGUF:Q4_K_M", runtimeId: "llamacpp", artifactKey: "org/Tiny-GGUF:Q4_K_M" },
+			{ modelName: "rt:llamacpp/my-model:Q8_0", runtimeId: "llamacpp", artifactKey: "my-model:Q8_0", displayLabel: "Mine" },
+			{ modelName: "rt:vllm/qwen3-4b", runtimeId: "vllm", artifactKey: "qwen3-4b" },
+			{ modelName: "gpt-6", runtimeId: null, artifactKey: null },
+		];
+
+		expect(installedGgufModels(items)).toEqual([
+			{ modelName: "org/Tiny-GGUF:Q4_K_M", runtimeId: "llamacpp", label: "org/Tiny-GGUF:Q4_K_M" },
+			{ modelName: "my-model:Q8_0", runtimeId: "llamacpp", label: "Mine" },
+		]);
 	});
 });

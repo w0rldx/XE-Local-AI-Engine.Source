@@ -2,30 +2,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 
 import {
-	browseGgufRepositoriesOptions,
 	cancelGgufDownloadMutation,
 	getGgufDownloadsQueryKey,
 	getHardwareProfileOptions,
 	getModelCatalogInfoOptions,
-	inspectGgufRepositoryOptions,
 	startGgufDownloadMutation,
 } from "@/core/api/generated/@tanstack/react-query.gen";
 import { operationInvalidationKey } from "@/core/api/QueryKeys";
 import type { GgufAcquisitionStatus } from "@/core/model-downloads/models/GgufAcquisitionModels";
-import { toGgufRepository, toGgufRepositoryDetail, toGgufTestedModel } from "@/core/model-downloads/models/GgufMappers";
+import { toGgufTestedModel } from "@/core/model-downloads/models/GgufMappers";
 import { sortTestedModelsByFit } from "@/core/model-downloads/models/GgufModels";
 import { useActiveGgufAcquisitions } from "@/core/model-downloads/queries/useGgufAcquisitions";
 import { useGgufBrowseStore } from "@/core/model-downloads/stores/GgufBrowseStore";
 
-// Server state for the Hugging Face GGUF browse + download flow on the Model Management page. Reads use the generated
+// Server state for the Hugging Face GGUF download flow. Reads use the generated
 // hey-api `*Options()` (which wire the shared axios instance + TanStack Query AbortSignal automatically) and a
 // TanStack `select` that maps the optional-field generated response into the stricter domain view-model.
 // Mutations adapt the domain variables to the generated `{ body }` envelope and invalidate the caches they affect.
 
 // Generated keys are object arrays; TanStack partial matching on `_id` invalidates every endpoint variant.
 const ggufQueryIds = {
-	browse: "browseGgufRepositories",
-	inspect: "inspectGgufRepository",
 	// A started/canceled download changes the llama.cpp running-models list (it surfaces the in-flight download), so
 	// the download mutations invalidate that list even though it now renders on the Loaded Models page — TanStack
 	// query keys are global, so the cross-page cache refetch still works.
@@ -36,18 +32,7 @@ function invalidate(queryClient: ReturnType<typeof useQueryClient>, operationId:
 	return queryClient.invalidateQueries({ queryKey: operationInvalidationKey(operationId) });
 }
 
-// GGUF repository browse search. enabled gates the query so it only fires once the operator has entered a search term
-// (an empty browse is not run). The query string scopes the cache key so each search caches independently.
-export function useBrowseGgufRepositories(query: string, enabled: boolean) {
-	const trimmed = query.trim();
-	return useQuery({
-		...browseGgufRepositoriesOptions({ query: { query: trimmed } }),
-		select: (data) => (data.items ?? []).map(toGgufRepository),
-		enabled: enabled && trimmed.length > 0,
-	});
-}
-
-// The curated catalog's tested models, offered on the browse panel before any search. Reads the catalog-info endpoint
+// The curated catalog's tested models, whose fit the models page shows on each tested GGUF row. Reads the catalog-info endpoint
 // (sharing its cache key with the advisor's catalog card); enabled gates it on the modelFit capability.
 // The endpoint only peeks the device audit that the hardware-profile read computes, so on a first landing it can answer
 // Unknown before the shell's profile read settles. Observing that query under the shell's exact key (no extra request)
@@ -76,18 +61,6 @@ export function useTestedCatalogModels(enabled: boolean) {
 	return catalog;
 }
 
-// Per-repo GGUF file inspection backing the quant picker. enabled gates the query so it only fires when a repo is
-// selected (the download dialog is open). The repo id scopes the cache key so each repo's quant list caches
-// independently. A discovery failure returns a 200 empty file list (handled by the dialog as "no files").
-export function useInspectGgufRepository(repoId: string, enabled: boolean) {
-	const trimmed = repoId.trim();
-	return useQuery({
-		...inspectGgufRepositoryOptions({ query: { repoId: trimmed } }),
-		select: toGgufRepositoryDetail,
-		enabled: enabled && trimmed.length > 0,
-	});
-}
-
 // Variables for starting a GGUF download. fileName / quant / revision are optional — when omitted the backend picks
 // the default quant (Q4_K_M) GGUF file from the repo.
 export interface StartGgufDownloadVariables {
@@ -112,9 +85,8 @@ export function useStartGgufDownload() {
 			const options = startGgufDownloadMutation();
 			return await options.mutationFn?.({ body: { ...variables } }, undefined as never);
 		},
-		// Invalidate the downloads list so the active-downloads poll refetches immediately and re-arms its interval — the
-		// poll stops once nothing is Running, so a download started from idle would otherwise never be picked up until a
-		// remount (the "Downloading… forever" bug). Also refresh the running-models list the in-flight download surfaces in.
+		// Re-read the downloads list so the new row shows before the downloads hub's first status push arrives (the hub has
+		// no replay), and refresh the running-models list the in-flight download surfaces in.
 		onSuccess: () =>
 			Promise.all([
 				invalidate(queryClient, ggufQueryIds.runningModels),

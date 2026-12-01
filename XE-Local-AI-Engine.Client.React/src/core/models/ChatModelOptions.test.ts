@@ -17,10 +17,14 @@ import en from "@/locales/en.json";
 
 type LocalModelDto = XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse;
 
+// A llama.cpp model of this node unless overridden; its artifact key follows the name given.
 function model(overrides: Partial<LocalModelDto>): LocalModelDto {
+	const modelName = overrides.modelName ?? "qwen3:8b";
 	return {
-		modelName: "qwen3:8b",
-		provider: "llamacpp",
+		modelName,
+		provider: "engine",
+		runtimeId: "llamacpp",
+		artifactKey: modelName,
 		kind: "Chat",
 		detectedKind: "Chat",
 		isSelected: false,
@@ -96,14 +100,15 @@ describe("toChatModelOptions capability mapping", () => {
 
 describe("reasoning control (Answer now)", () => {
 	it.each<[string, Partial<LocalModelDto>, boolean]>([
-		["a graded llama.cpp model with a reasoning end tag", { provider: "llamacpp", isReasoningCapable: true }, true],
+		["a graded llama.cpp model with a reasoning end tag", { runtimeId: "llamacpp", isReasoningCapable: true }, true],
 		[
 			"a template without a reasoning end tag",
-			{ provider: "llamacpp", isReasoningCapable: true, reasoningBudgetEnforceable: false },
+			{ runtimeId: "llamacpp", isReasoningCapable: true, reasoningBudgetEnforceable: false },
 			false,
 		],
-		["a model that does not reason", { provider: "llamacpp", isReasoningCapable: false }, false],
-		["an external model", { provider: "external", isReasoningCapable: true }, false],
+		["a model that does not reason", { runtimeId: "llamacpp", isReasoningCapable: false }, false],
+		["a vLLM model", { runtimeId: "vllm", isReasoningCapable: true }, false],
+		["an external model", { provider: "external", runtimeId: null, isReasoningCapable: true }, false],
 	])("is offered only for %s", (_case, overrides, expected) => {
 		expect(toModelOption(model(overrides)).isReasoningControllable).toBe(expected);
 		expect(resolveLocalDefaultModelCapabilities([model({ ...overrides, isSelected: true })]).isReasoningControllable).toBe(
@@ -177,7 +182,14 @@ describe("resolveLocalDefaultModelCapabilities", () => {
 
 	it("excludes CodexOAuth provider entries from the resolved default", () => {
 		const capabilities = resolveLocalDefaultModelCapabilities([
-			model({ modelName: "codex", provider: "CodexOAuth", isSelected: true, isReasoningCapable: true, isToolCapable: true }),
+			model({
+				modelName: "codex",
+				provider: "CodexOAuth",
+				runtimeId: null,
+				isSelected: true,
+				isReasoningCapable: true,
+				isToolCapable: true,
+			}),
 			model({ modelName: "gemma:12b", isReasoningCapable: false, isToolCapable: false }),
 		]);
 
@@ -235,6 +247,8 @@ describe("external-provider containment", () => {
 		model({
 			modelName: "ext:unsloth-box/qwen3-27b",
 			provider: "external",
+			runtimeId: null,
+			artifactKey: null,
 			externalConnectionId: "unsloth-box",
 			externalConnectionName: "Unsloth box",
 			declaredLocality: "local",

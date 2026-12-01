@@ -1,7 +1,7 @@
 import { t } from "i18next";
 
 import type { XeLocalAiEngineClientEndpointsLocalModelsV1LocalModelResponse } from "@/core/api/generated";
-import { EXTERNAL_PROVIDER, LLAMACPP_PROVIDER } from "@/core/models/LocalModelProviders";
+import { EXTERNAL_PROVIDER, LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import type { ModelOption } from "@/core/models/ModelOption";
 import { localDefaultModelValue } from "@/core/models/NodeChatModelSelection";
 
@@ -37,8 +37,10 @@ export function toModelOption(model: LocalModelDto): ModelOption {
 		// Vision projector (mmproj) capability — drives whether the composer offers image attachments for this model.
 		isMultimodal: model.isMultimodalCapable ?? false,
 		statusLabel: statusLabel.length > 0 ? statusLabel : undefined,
-		// Carry the serving runtime so the page can gate the model-details poll per provider.
+		// Carry the serving provider so the page can gate the model-details poll per provider.
 		provider: model.provider ?? undefined,
+		runtimeId: model.runtimeId ?? undefined,
+		artifactKey: model.artifactKey ?? undefined,
 		// The operator-authored friendly name, when the backend has one (Azure deployments and external models).
 		// Data only: the picker already prefers `displayName` over `label` where it renders one.
 		displayName: model.displayLabel ?? undefined,
@@ -48,7 +50,9 @@ export function toModelOption(model: LocalModelDto): ModelOption {
 // "Answer now" reaches llama-server's reasoning control, which the backend arms only for a graded-reasoning llama.cpp
 // model whose template has a reasoning end tag (the same gate as the thinking budget).
 function isReasoningControllable(model: LocalModelDto | undefined): boolean {
-	return model?.provider === LLAMACPP_PROVIDER && model.isReasoningCapable === true && model.reasoningBudgetEnforceable !== false;
+	return (
+		model?.runtimeId === LLAMACPP_RUNTIME_ID && model.isReasoningCapable === true && model.reasoningBudgetEnforceable !== false
+	);
 }
 
 // Cloud-provider tags carried on list entries that render in the separate cloud sections of the picker
@@ -85,17 +89,13 @@ export function toChatModelOptions(models: LocalModelDto[]): ModelOption[] {
 // Models eligible as the node's speculative-decoding DRAFT model. Two kinds qualify and neither belongs in the chat
 // picker's list alone: a purpose-built drafter (`Draft` — an MTP companion the backend tags from its `MTP-` quant
 // marker) and any installed chat model small enough to draft for a bigger one (the `draft-simple` mode's usual setup).
-// Cloud and external entries are excluded — a drafter must be a local file the supervisor can pass to `--spec-model`,
-// and an external model is an HTTP endpoint, not a file on this node.
+// Only llama.cpp models qualify — a drafter must be a GGUF the supervisor can pass to `--spec-model`. The setting holds
+// that file's artifact key, so each option's value is the artifact key, not the routing id.
 export function toDraftModelOptions(models: LocalModelDto[]): ModelOption[] {
 	return models
-		.filter(
-			(model) =>
-				(model.kind === "Draft" || model.kind === "Chat") &&
-				!CLOUD_PROVIDERS.has(model.provider ?? "") &&
-				!isExternalModel(model),
-		)
-		.map((model) => toModelOption(model));
+		.filter((model) => (model.kind === "Draft" || model.kind === "Chat") && model.runtimeId === LLAMACPP_RUNTIME_ID)
+		.map((model) => ({ ...toModelOption(model), value: model.artifactKey ?? "" }))
+		.filter((option) => option.value.length > 0);
 }
 
 // Chat options for the operator-registered external endpoints, one per registered model. They carry their connection

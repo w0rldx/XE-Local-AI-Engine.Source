@@ -5,23 +5,26 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 
 internal static class LocalModelsMapper
 {
     /// <summary>
-    ///     Builds the list. Order: local GGUF (llamacpp), cloud (Codex keeps its catalog's strongest-first order), external,
-    ///     which the client sections per connection and badges by its DECLARED locality.
+    ///     Builds the list. Order: local GGUF (llama.cpp), the engine's other runtimes, cloud (Codex in its strongest-first order),
+    ///     external, which the client sections per connection and badges by its DECLARED locality.
     /// </summary>
     public static ListLocalModelsResponse ToListResponse(string? selectedModelName,
         string? configuredDefaultModelName,
         IReadOnlyDictionary<string, ModelClassificationRecord> classifications,
         IReadOnlyList<LocalModelResponse>? cloudModels = null,
         IReadOnlyList<LocalModelDescriptor>? ggufModels = null,
-        IReadOnlyList<LocalModelResponse>? externalModels = null)
+        IReadOnlyList<LocalModelResponse>? externalModels = null,
+        IReadOnlyList<LocalModelDescriptor>? runtimeModels = null)
     {
         ArgumentNullException.ThrowIfNull(classifications);
 
@@ -33,13 +36,49 @@ internal static class LocalModelsMapper
         {
             SelectedModelName = selectedModelName,
             ConfiguredDefaultModelName = configuredDefaultModelName,
-            Items = ConcatRemoteModels(ggufItems, cloudModels, externalModels)
+            Items = ConcatRemoteModels([.. ggufItems, .. ToRuntimeModelResponses(runtimeModels ?? [], selectedModelName)], cloudModels, externalModels)
         };
     }
 
     /// <summary>
+    ///     Maps what a runtime other than llama.cpp offers (vLLM) to model-list entries tagged <see cref="LocalModelProviders.Engine" />,
+    ///     named by routing id and carrying their runtime and artifact key.
+    /// </summary>
+    /// <remarks>
+    ///     Such a runtime serves chat models with declared capabilities only. Reasoning maps onto the GRADED flag with the binary control
+    ///     (no graded effort), as the external row these replace did; native reasoning is a llama.cpp chat-template concept.
+    /// </remarks>
+    public static IReadOnlyList<LocalModelResponse> ToRuntimeModelResponses(IReadOnlyList<LocalModelDescriptor> runtimeModels, string? selectedModelName)
+    {
+        ArgumentNullException.ThrowIfNull(runtimeModels);
+
+        return
+        [
+            .. runtimeModels.Select(model => new LocalModelResponse
+            {
+                ModelName = model.ModelName,
+                Provider = LocalModelProviders.Engine,
+                RuntimeId = model.RuntimeId,
+                ArtifactKey = model.ArtifactKey,
+                DisplayLabel = model.DisplayName,
+                IsSelected = string.Equals(model.ModelName, selectedModelName, StringComparison.Ordinal),
+                Kind = ModelKind.Chat.ToString(),
+                DetectedKind = ModelKind.Chat.ToString(),
+                Capabilities = model.Capabilities,
+                IsReasoningCapable = model.IsReasoningCapable,
+                IsReasoningEffortCapable = false,
+                IsNativeReasoningCapable = false,
+                ReasoningBudgetEnforceable = model.ReasoningBudgetEnforceable,
+                IsToolCapable = model.IsToolCapable,
+                IsMultimodalCapable = model.IsMultimodalCapable,
+                IsOverridden = false
+            })
+        ];
+    }
+
+    /// <summary>
     ///     Maps installed GGUF models (served by the bundled llama.cpp runtime) to model-list entries tagged
-    ///     <see cref="LocalModelProviders.LlamaCpp" />.
+    ///     <see cref="LocalModelProviders.Engine" />, named by routing id and carrying their artifact key.
     /// </summary>
     /// <remarks>
     ///     A GGUF's kind comes from the shared offline rule: operator override, then the name rules; the picker shows
@@ -61,15 +100,18 @@ internal static class LocalModelsMapper
                    var classification = classifications.GetValueOrDefault(descriptor.ModelName);
                    var resolved = LocalGgufModelKindClassifier.ResolveKind(descriptor.ModelName, classification, descriptor.DecisionType);
                    var kind = resolved.Kind;
+                   var routingId = RuntimeModelId.Format(RuntimeIds.LlamaCpp, descriptor.ModelName);
                    return new LocalModelResponse
                    {
-                       ModelName = descriptor.ModelName,
-                       Provider = LocalModelProviders.LlamaCpp,
+                       ModelName = routingId,
+                       Provider = LocalModelProviders.Engine,
+                       RuntimeId = RuntimeIds.LlamaCpp,
+                       ArtifactKey = descriptor.ModelName,
                        SizeBytes = descriptor.SizeBytes,
                        ModifiedAtUtc = descriptor.ModifiedAt?.ToUnixTimeMilliseconds(),
                        Origin = descriptor.Origin,
                        ModelContentFingerprint = descriptor.ModelContentFingerprint,
-                       IsSelected = string.Equals(descriptor.ModelName, selectedModelName, StringComparison.OrdinalIgnoreCase),
+                       IsSelected = string.Equals(routingId, selectedModelName, StringComparison.Ordinal),
                        Kind = kind.ToString(),
                        DetectedKind = resolved.DetectedKind.ToString(),
                        // The template detector adds "completion" to every GGUF; an embedding, reranker or decision head generates no text. A decision model
@@ -220,7 +262,8 @@ internal static class LocalModelsMapper
         ArgumentNullException.ThrowIfNull(connection);
 
         return connection.Models
-                         .Where(static model => !string.IsNullOrWhiteSpace(model.DeploymentName))
+                         // A retained deployment carrying a runtime-reserved name is never offered: the send path refuses it.
+                         .Where(static model => !string.IsNullOrWhiteSpace(model.DeploymentName) && !StaleModelReference.IsRuntimeReserved(model.DeploymentName.Trim()))
                          .Select(model => new LocalModelResponse
                          {
                              ModelName = model.DeploymentName,

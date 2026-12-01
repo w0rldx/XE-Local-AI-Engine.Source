@@ -12,6 +12,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
+using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
 ///     A <see cref="CapacityService" /> whose footprints come from the real <see cref="ModelFootprintProvider" /> and
@@ -67,6 +68,8 @@ internal sealed class LiveBudgetCapacityHarness
         var profileResolver = Substitute.For<IInferenceProfileResolver>();
         profileResolver.ResolveAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<GpuVariant>(), Arg.Any<CancellationToken>())
                        .Returns(Task.FromResult(resolved ?? ResolvedLaunchArguments.Explore()));
+        profileResolver.ResolveForAdmissionAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<GpuVariant>(), Arg.Any<CancellationToken>())
+                       .Returns(Task.FromResult(AdmissionLaunchArguments.Unpressured(resolved ?? ResolvedLaunchArguments.Explore())));
 
         Resolver = new ProcessContextAllocationResolver(store,
             Audit,
@@ -77,14 +80,11 @@ internal sealed class LiveBudgetCapacityHarness
         var footprints = new ModelFootprintProvider(variantSelector, profileResolver, Resolver, store);
 
         var cloud = Substitute.For<IActiveCloudChatClientFactory>();
-        var providers = Substitute.For<ILocalModelProviderResolver>();
-        providers.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                 .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.CheckHealthAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LlamaServerProcessHealth>>([]));
 
         Service = new CapacityService(cloud,
-            providers,
+            FakeInferenceRuntime.Registry(),
             Audit,
             supervisor,
             footprints,

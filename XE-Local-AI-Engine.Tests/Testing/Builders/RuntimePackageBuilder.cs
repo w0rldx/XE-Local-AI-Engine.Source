@@ -17,7 +17,7 @@ public sealed class RuntimePackageBuilder
     private bool _isUnattended;
     private bool _omitSystemPrompt;
     private bool _requireNodeManagedLlama;
-    private string? _modelProfile = "qwen3.5:0.8b";
+    private string? _modelProfile = "rt:llamacpp/qwen3.5:0.8b";
     private string? _reasoningEffort;
     private bool _allowAutoModelSwap;
     private bool _autoAcceptWebContent;

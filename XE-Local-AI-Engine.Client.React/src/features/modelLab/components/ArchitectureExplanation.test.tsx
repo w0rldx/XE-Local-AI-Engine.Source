@@ -111,6 +111,7 @@ describe("Evidence badges in German", () => {
 						],
 					}}
 					stepNumber={1}
+					measuredBy="llamacpp"
 				/>,
 			);
 			const measured = screen.getByTestId("model-lab-next-token-measured");

@@ -18,15 +18,19 @@ using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
 using XE_Local_AI_Engine.Client.Services.ModelFit;
+using XE_Local_AI_Engine.Client.Services.ModelFit.Gguf;
 using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
 using XE_Local_AI_Engine.Client.Services.Persistence;
 using XE_Local_AI_Engine.Client.Services.Persistence.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
@@ -108,10 +112,10 @@ internal static class AddNodeModelRuntimeExtensions
             }
         });
 
-        // Embeddings are provider-routed: EmbeddingPlaybookRetrievalRanker resolves the provider by PlaybookRetrievalOptions
-        // .EmbeddingProviderName through ILocalModelProviderResolver and owns its generator per send. No IEmbeddingGenerator is DI-registered, by design.
+        // Embeddings are provider-routed: EmbeddingPlaybookRetrievalRanker resolves the provider from the embedding model's routing id
+        // through ILocalModelProviderResolver and owns its generator per send. No IEmbeddingGenerator is DI-registered, by design.
 
-        // The llama-server provider stack: binary manager, GPU variant probe, supervisor and the "llamacpp" provider. It takes two
+        // The llama-server provider stack: binary manager, GPU variant probe, supervisor and the llama-server provider. It takes two
         // things from the host, an HttpClient and IGgufModelStore.
         builder.Services.AddHttpClient();
         // AddHuggingFaceGgufStore below provides the real IGgufModelStore (discovery, download, disk guard, registry); the optional
@@ -128,6 +132,29 @@ internal static class AddNodeModelRuntimeExtensions
         builder.Services.AddSingleton<ILlamaCppImplicitAcquisitionPolicy, OfflineProfileLlamaCppAcquisitionPolicy>();
         builder.Services.AddLlamaServerLocalModelProvider();
         builder.Services.AddSingleton<ILlamaCppRuntimeAdministrationService, LlamaCppRuntimeAdministrationService>();
+
+        // The llama.cpp runtime's facets; the registry is built once from every IRuntimeFacet any module registers.
+        builder.Services.AddSingleton<IRuntimeFacet, LlamaCppRuntime>();
+        builder.Services.AddSingleton<IRuntimeFacet, LlamaCppServing>();
+        // Deferred resolves: the administration service and the variant recommender both reach this registry back through the provider resolver.
+        builder.Services.AddSingleton<IRuntimeFacet>(sp => new LlamaCppSetup(sp.GetRequiredService<ILlamaCppRuntimeAdministrationService>));
+        // A singleton: it holds each confirmed download request in memory for a key-only retry.
+        builder.Services.AddSingleton<IRuntimeFacet>(sp => new LlamaCppArtifacts(sp.GetRequiredService<IHuggingFaceGgufDiscovery>(),
+            sp.GetRequiredService<GgufVariantRecommender>,
+            sp.GetRequiredService<IGgufDownloadCoordinator>(),
+            sp.GetRequiredService<IGgufModelStore>()));
+        builder.Services.AddSingleton<IRuntimeFacet, LlamaCppFit>();
+        // Typed per-model launch options: one instance, the facet and the spawn path's thread reader alike.
+        builder.Services.AddSingleton<LlamaCppLaunchOptions>();
+        builder.Services.AddSingleton<IRuntimeFacet>(static sp => sp.GetRequiredService<LlamaCppLaunchOptions>());
+        builder.Services.AddSingleton<IRuntimeFacet, LlamaCppDirectInference>();
+        // The verified badge; the load test is resolved per call, since it reaches the supervisor and the profile resolver.
+        builder.Services.AddSingleton<LlamaVerificationStore>();
+        builder.Services.AddSingleton<LlamaCppLoadTest>();
+        builder.Services.AddLlamaLoadTestHttpClient();
+        builder.Services.AddSingleton<IRuntimeFacet>(static sp => new LlamaCppVerification(sp.GetRequiredService<LlamaCppLoadTest>,
+            sp.GetRequiredService<LlamaVerificationStore>()));
+        builder.Services.AddSingleton<InferenceRuntimeRegistry>();
 
         // The llama.cpp runtime / source-build / running-model endpoints' door onto the provider contracts, so no endpoint takes one
         // itself (the endpoint-dependency rule). Singleton, like all seven contracts it wraps, each a TryAddSingleton of the provider above.
@@ -156,17 +183,12 @@ internal static class AddNodeModelRuntimeExtensions
         // A singleton on the cold spawn path; it opens a fresh scope per resolve to reach the SCOPED IInferenceProfileStore.
         builder.Services.AddSingleton<IInferenceProfileResolver, InferenceProfileResolver>();
 
-        // Per-model developer/advanced extra-launch-arg override, read on the cold spawn path. Registered last so it wins
-        // over the provider's empty default; singleton that reads the scoped override store through a fresh scope per call.
-        builder.Services.AddSingleton<ILlamaServerExtraLaunchArgumentsResolver, LlamaServerExtraLaunchArgumentsResolver>();
+        // The engine is the one local provider for every model the node's own runtimes serve (rt: routing ids).
+        builder.Services.AddSingleton<ILocalModelProvider, EngineRuntimeModelProvider>();
 
-        // The provider resolver maps ModelName to ProviderName over the persisted model_provider_map, then ProviderName to an
-        // ILocalModelProvider. Singleton, reading the scoped map store per lookup; unmapped names default to "llamacpp" (see docs/wiki/01-architecture-overview.md).
+        // The provider resolver routes by inspecting the id: ext: to the external provider, everything else to the engine.
         builder.Services.AddSingleton<ILocalModelProviderResolver>(sp =>
-            new LocalModelProviderResolver(sp.GetServices<ILocalModelProvider>(),
-                sp.GetRequiredService<IServiceScopeFactory>(),
-                LlamaServerProviderConstants.ProviderName,
-                sp.GetRequiredService<TimeProvider>()));
+            new LocalModelProviderResolver(sp.GetServices<ILocalModelProvider>(), EngineRuntimeModelProvider.Name));
 
         // The local-branch router is its own singleton so its (provider, model) chat-client cache can be invalidated out-of-band: the
         // runtime-update endpoint clears it after a variant switch, or a cached deferred client keeps dialling the now-gone endpoint.
@@ -365,5 +387,24 @@ internal static class AddNodeModelRuntimeExtensions
             GpuReserveFraction = runtimeSettings.GetLlamaGpuReserveFraction(),
             RamReserveFraction = runtimeSettings.GetLlamaRamReserveFraction()
         };
+    }
+
+    /// <summary>The llama load test's probe client: loopback, no proxy, no redirects and no resilience pipeline.</summary>
+    /// <remarks>
+    ///     Separate so a test can prove it. Aspire's standard handler cuts each attempt at 10 s and re-sends the generation,
+    ///     so a slow launch (a CPU build on few threads) could never pass; the load test bounds each request itself.
+    /// </remarks>
+    internal static IServiceCollection AddLlamaLoadTestHttpClient(this IServiceCollection services)
+    {
+#pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is experimental; used deliberately, as for the Model Lab arms.
+        services.AddHttpClient(LlamaCppLoadTest.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseProxy = false
+                })
+                .RemoveAllResilienceHandlers();
+#pragma warning restore EXTEXP0001
+        return services;
     }
 }

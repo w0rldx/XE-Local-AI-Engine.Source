@@ -900,7 +900,7 @@ XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerChatClientServ
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerChatClientServerGoneTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerEmbeddingGeneratorFailureTests.cs|block|1
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerEmbeddingGeneratorFailureTests.cs|remarks|1
-XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerEmbeddingGeneratorFailureTests.cs|run|4
+XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerEmbeddingGeneratorFailureTests.cs|run|3
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerEmbeddingGeneratorFailureTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerReasoningBudgetTests.cs|run|3
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerReasoningBudgetTests.cs|summary|1

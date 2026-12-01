@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.AI.Agent.Invocation;
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Shared reasoning-effort mapping to the <c>think</c> value and the provider side channels, used by both
@@ -167,15 +168,15 @@ internal static class ReasoningOptionsResolver
     ///     <paramref name="modelId" />, or <see langword="null" /> to omit the marker entirely.
     /// </summary>
     /// <remarks>
-    ///     Omitted for every non-external model — the marker would be inert, but the no-override guarantee says the
-    ///     dictionary stays byte-identical for a model that cannot read it — and for a blank or unrecognized effort,
-    ///     where its ABSENCE is meaningful: that is what lets the registered default apply. Otherwise the whole
-    ///     vocabulary is carried, <c>none</c> and the binary <c>on</c> sentinel included even though the provider sends
-    ///     no field for either, because both are turn-level decisions a registered default must NOT override.
+    ///     Carried for an external model and a model of a runtime in <see cref="MarkerRuntimeIds" />; omitted for any other
+    ///     model (the dictionary stays byte-identical for a model that cannot read it) and for a blank or unrecognized
+    ///     effort, whose ABSENCE lets the registered default apply. Otherwise the whole vocabulary is carried, <c>none</c>
+    ///     and the binary <c>on</c> sentinel included though no field is sent for either: both are turn-level decisions a
+    ///     registered default must NOT override.
     /// </remarks>
     internal static string? ResolveExternalReasoningEffort(string? modelId, string? reasoningEffort)
     {
-        if (!ExternalModelId.HasExternalScheme(modelId) || string.IsNullOrWhiteSpace(reasoningEffort))
+        if (!(ExternalModelId.HasExternalScheme(modelId) || IsMarkerRuntimeModel(modelId)) || string.IsNullOrWhiteSpace(reasoningEffort))
         {
             return null;
         }
@@ -192,6 +193,12 @@ internal static class ReasoningOptionsResolver
             _ => null
         };
     }
+
+    // The runtimes whose chat client reads the marker; a later runtime opts in by adding its id, and without it its registered default applies.
+    private static readonly string[] MarkerRuntimeIds = [RuntimeIds.Vllm];
+
+    private static bool IsMarkerRuntimeModel(string? modelId) =>
+        RuntimeModelId.TryParse(modelId, out var runtimeId, out _) && MarkerRuntimeIds.Contains(runtimeId, StringComparer.Ordinal);
 
     /// <summary>
     ///     True when the effort asks the model to reason: the binary <see cref="BinaryReasoningOn" /> sentinel or a

@@ -70,6 +70,7 @@ internal static class ModelLabEndpointMapper
                 })
             ],
             TokenCount = tokens.TokenCount,
-            Truncated = tokens.Truncated
+            Truncated = tokens.Truncated,
+            MeasuredBy = tokens.MeasuredBy
         };
 }

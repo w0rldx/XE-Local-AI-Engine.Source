@@ -151,7 +151,15 @@ internal sealed class GgufHeaderReader
     ///     / short read / IO error / parse failure returns an all-null <see cref="GgufHeaderMetadata" /> and never
     ///     throws (cancellation excepted).
     /// </remarks>
-    public async Task<GgufHeaderMetadata> ReadHeaderFromFileAsync(string filePath, CancellationToken ct)
+    public async Task<GgufHeaderMetadata> ReadHeaderFromFileAsync(string filePath, CancellationToken ct) =>
+        await FindHeaderFromFileAsync(filePath, ct).ConfigureAwait(false) ?? GgufHeaderMetadata.Empty;
+
+    /// <summary>As <see cref="ReadHeaderFromFileAsync" />, but null when the file could not be opened or read now.</summary>
+    /// <remarks>
+    ///     An I/O or access failure (a file another process holds exclusively, say) says nothing about the header, so a caller
+    ///     must not keep it as "no metadata"; content that is not a parseable GGUF still reads as the empty metadata.
+    /// </remarks>
+    public async Task<GgufHeaderMetadata?> FindHeaderFromFileAsync(string filePath, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
@@ -174,8 +182,8 @@ internal sealed class GgufHeaderReader
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            _logger.LogDebug(ex, "GGUF local header read failed for a model file; returning empty header metadata.");
-            return GgufHeaderMetadata.Empty;
+            _logger.LogDebug(ex, "GGUF local header read failed for a model file; reporting it unread.");
+            return null;
         }
     }
 

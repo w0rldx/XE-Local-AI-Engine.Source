@@ -95,6 +95,7 @@ public sealed class DevelopmentProjectReadCommandCountTests : IDisposable
             new DevelopmentManagementServiceTests.UnusedApplyService(),
             Substitute.For<IDevelopmentRepositoryBindingService>(),
             Substitute.For<IActiveCloudChatClientFactory>(),
+            Substitute.For<ILocalModelProviderResolver>(),
             new FakeModelTrustResolver(),
             Substitute.For<IDevelopmentCommandProfileDetector>(),
             Substitute.For<IDevelopmentTemplateStore>(),

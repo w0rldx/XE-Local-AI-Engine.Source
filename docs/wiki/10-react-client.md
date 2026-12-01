@@ -250,9 +250,9 @@ refetch (window focus, the post-save cache invalidation) must never discard an i
 explicit exception: it awaits its own refetch and reseeds the draft from that result.
 
 `uiMode` and the two voice fields (`voiceFeatureEnabled`, `defaultVoiceProfile`) are ordinary draft fields that save
-through this one bar; earlier they PUT instantly on change. Per-browser preferences — developer mode, and the voice
+through this one bar. Per-browser preferences — developer mode, and the voice
 feature's own local playback prefs — are `NodeSettingsBrowserOnlyBadge`-marked and stay instant, because they are
-never sent to the server at all. The non-form action panels (the llama.cpp updater, the three source-build cards,
+never sent to the server at all. The non-form action panels (the runtime cards from `GET runtimes`, the llama.cpp updater, the source-build cards,
 Managed Python, the Hugging Face token panel, the MCP/local-proxy key panels) render inside their section but keep
 their own mutations against their own endpoints — the save bar has no opinion on them.
 

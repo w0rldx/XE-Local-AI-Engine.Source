@@ -1,10 +1,9 @@
 import { t } from "i18next";
 import { describe, expect, it } from "vitest";
 
-import { ApiError } from "@/core/api/errors/ApiError";
 import type { AgentOption } from "@/core/agents/models/AgentOption";
+import { ApiError } from "@/core/api/errors/ApiError";
 import type { ProblemDetails } from "@/core/api/models/ProblemDetails";
-import type { ModelOption } from "@/core/models/ModelOption";
 import { localDefaultModelValue } from "@/core/models/NodeChatModelSelection";
 import { clientWatchdogFailureCategory, StreamWatchdogError } from "@/features/chat/api/NodeChatStreamGuard";
 import type { ChatConversationModel } from "@/features/chat/models/ChatModels";
@@ -14,10 +13,6 @@ import {
 	resolveRequestModel,
 	sendFailureMessage,
 } from "@/features/chat/models/ChatTurnResolution";
-
-function modelOption(value: string): ModelOption {
-	return { value, label: value } as ModelOption;
-}
 
 function agentOption(id: string): AgentOption {
 	return { id, name: `Agent ${id}`, description: "", kind: "Single", modelProfile: null, playbookEnabled: false };
@@ -40,17 +35,19 @@ function conflict(conflictType: string): ApiError {
 }
 
 describe("resolveRequestModel", () => {
-	it("keeps a model that is still a local or cloud option", () => {
-		expect(resolveRequestModel("local-a", [modelOption("local-a")], [])).toBe("local-a");
-		expect(resolveRequestModel("cloud-a", [], [modelOption("cloud-a")])).toBe("cloud-a");
+	it("sends the concrete pick unchanged", () => {
+		expect(resolveRequestModel("rt:llamacpp/org/Model-GGUF:Q4_K_M")).toBe("rt:llamacpp/org/Model-GGUF:Q4_K_M");
+		expect(resolveRequestModel("gpt-5.6-sol")).toBe("gpt-5.6-sol");
 	});
 
-	it("drops a stale selection so the node resolves its default", () => {
-		expect(resolveRequestModel("gone", [modelOption("local-a")], [modelOption("cloud-a")])).toBeUndefined();
+	// I5: a runtime whose listing failed must not turn its model's pick into a model-less send, which a Codex session
+	// would answer from the cloud. The option lists are no longer an input at all.
+	it("sends a runtime pick that no loaded list contains", () => {
+		expect(resolveRequestModel("rt:vllm/x")).toBe("rt:vllm/x");
 	});
 
-	it("sends no model for the local-default sentinel even when an option carries that value", () => {
-		expect(resolveRequestModel(localDefaultModelValue, [modelOption(localDefaultModelValue)], [])).toBeUndefined();
+	it("sends no model for the local-default sentinel", () => {
+		expect(resolveRequestModel(localDefaultModelValue)).toBeUndefined();
 	});
 });
 

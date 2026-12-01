@@ -211,6 +211,23 @@ public interface ILlamaServerProcessSupervisor
     }
 
     /// <summary>
+    ///     The llama verification spawn: the exclusive profiling spawn of <paramref name="resolved" />, the arguments the
+    ///     serving profile resolver returned, under the serving launch policy, exactly as a normal spawn launches them.
+    /// </summary>
+    /// <remarks>
+    ///     A served variant other than <paramref name="variant" /> fails the spawn before launch, as a changed launch.
+    /// </remarks>
+    Task<T> RunExclusiveServingLaunchAsync<T>(string modelName,
+        ModelRole role,
+        GpuVariant variant,
+        ResolvedLaunchArguments resolved,
+        Func<LlamaServerProfilingContext, CancellationToken, Task<T>> body,
+        CancellationToken ct)
+    {
+        throw new NotSupportedException("This supervisor does not support verification launches.");
+    }
+
+    /// <summary>
     ///     Aggregates every running process's health into one snapshot — operational iff the supervisor can serve
     ///     requests — with per-process detail surfaced for diagnostics.
     /// </summary>
@@ -244,10 +261,36 @@ public interface ILlamaServerProcessSupervisor
     ///     The endpoint of the running <c>(model, role)</c> process normal inference could reuse, or <see langword="null" />
     ///     when there is none. Never spawns: for a caller that must not load a model.
     /// </summary>
-    /// <remarks>A synchronous in-memory read of the process table with NO health or HTTP probe.</remarks>
+    /// <remarks>
+    ///     A synchronous in-memory read of the process table with NO health or HTTP probe. It returns the same instance a
+    ///     granted lease on that process carries, for the life of the process, so a caller can tell a replacement by reference.
+    /// </remarks>
     LlamaServerEndpoint? FindRunningEndpoint(string modelName, ModelRole role)
     {
         return null;
+    }
+
+    /// <summary>
+    ///     Whether the process a granted lease's <paramref name="endpoint" /> names is still the one registered for its key, alive and
+    ///     not force-ejected, so an answer read from it under that lease came from it and no other model took its port.
+    /// </summary>
+    /// <remarks>
+    ///     Unlike <see cref="FindRunningEndpoint" />, an ordinary eject draining the process does not count against it: that eject
+    ///     cannot tear the process down while the lease is held. A synchronous in-memory read; call it before disposing the lease.
+    /// </remarks>
+    bool IsGrantedProcessServing(LlamaServerEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        return ReferenceEquals(FindRunningEndpoint(endpoint.ModelName, endpoint.Role), endpoint);
+    }
+
+    /// <summary>
+    ///     Whether <c>(model, role)</c> is a configured external attachment: <see cref="EnsureRunningAsync(string, ModelRole, CancellationToken)" />
+    ///     returns its address and no supervised process backs it, so it never has a lease to grant.
+    /// </summary>
+    bool IsExternallyAttached(string modelName, ModelRole role)
+    {
+        return false;
     }
 
     /// <summary>

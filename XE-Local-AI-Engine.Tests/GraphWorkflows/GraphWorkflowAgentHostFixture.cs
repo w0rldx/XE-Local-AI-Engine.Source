@@ -21,6 +21,7 @@ using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -90,7 +91,7 @@ public sealed class GraphWorkflowAgentHostFixture : IAsyncInitializer, IAsyncDis
 
                 var providers = Substitute.For<ILocalModelProviderResolver>();
                 providers.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                         .Returns(LlamaServerProviderConstants.ProviderName);
+                         .Returns(EngineRuntimeModelProvider.Name);
                 services.RemoveAll<ILocalModelProviderResolver>();
                 services.AddSingleton(providers);
 
@@ -154,7 +155,7 @@ public sealed class GraphWorkflowAgentHostFixture : IAsyncInitializer, IAsyncDis
 internal static class GraphWorkflowModels
 {
     /// <summary>The node's local default: node-local, no thinking, no enforceable reasoning budget.</summary>
-    public const string LocalDefault = "graph-local-default";
+    public const string LocalDefault = "rt:llamacpp/graph-local-default";
 
     /// <summary>A name carrying this is cloud-hosted, refused before capacity unless the host lets cloud models run unattended.</summary>
     public const string CloudMarker = "cloud";

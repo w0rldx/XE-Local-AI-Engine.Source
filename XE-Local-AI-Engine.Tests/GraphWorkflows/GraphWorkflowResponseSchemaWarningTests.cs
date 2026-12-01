@@ -7,10 +7,13 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Tools;
+using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 
@@ -19,26 +22,30 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 ///     llama.cpp lane does not suffer it — <c>DeferredLlamaServerChatClient.ApplyResponseSchemaPassthrough</c>
 ///     writes the authored schema onto the request body, which the adapter then leaves alone. So a node pinned to a
 ///     model llama-server serves must stop being told its bounds are dropped, while every other node must keep hearing
-///     it. The parser cannot make that call — it has no route to the model-to-provider map — so the definition service
-///     does, and this is the class that pins where the line falls.
+///     it. The definition service decides it from the pin's routing id (<c>rt:llamacpp/</c>), and this is the class that
+///     pins where the line falls, beside the per-pin installed, cloud and stale warnings.
 /// </summary>
 /// <remarks>
 ///     The service is built directly rather than resolved from a host: <c>ValidateAsync</c> touches neither the store
-///     nor the tool catalog for a graph with no <c>Tool</c> node, and the one seam that matters is the provider
-///     resolver, which has no real form outside a fully composed node. The PARSER's own warning set is unchanged and
+///     nor the tool catalog for a graph with no <c>Tool</c> node, and the seams that matter (trust, GGUF store, provider
+///     resolver) have no real form outside a fully composed node. The PARSER's own warning set is unchanged and
 ///     stays pinned in <see cref="GraphWorkflowGraphTests" />.
 /// </remarks>
 [Category(TestCategories.Unit)]
 public sealed class GraphWorkflowResponseSchemaWarningTests
 {
-    private const string LocalModel = "qwen3:8b";
+    private const string LocalKey = "qwen3:8b";
 
-    private const string CloudRoutedModel = "some-other-model";
+    private const string LocalModel = "rt:llamacpp/" + LocalKey;
+
+    private const string OtherRuntimeModel = "rt:vllm/org/other-model";
+
+    private const string CloudRoutedModel = "ext:gateway/some-other-model";
 
     [Test]
     public async Task ValidateAsync_WhenTheNodesModelIsServedByLlamaServer_DropsTheResponseSchemaWarning()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName, installed: true);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name, installed: true);
 
         var result = await service.ValidateAsync(AgentGraph(LocalModel));
 
@@ -48,11 +55,11 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     }
 
     [Test]
-    public async Task ValidateAsync_WhenTheNodesModelIsServedByAnotherProvider_KeepsTheResponseSchemaWarning()
+    public async Task ValidateAsync_WhenTheNodesModelIsServedByAnotherRuntime_KeepsTheResponseSchemaWarning()
     {
-        var service = BuildService(CloudRoutedModel, "another-runtime");
+        var service = BuildService(OtherRuntimeModel, "another-runtime");
 
-        var result = await service.ValidateAsync(AgentGraph(CloudRoutedModel));
+        var result = await service.ValidateAsync(AgentGraph(OtherRuntimeModel));
 
         var warning = AssertEx.NotNull(result.Warnings.SingleOrDefault(), $"one node, one warning: {string.Join(" | ", result.Warnings)}");
         AssertEx.Equal("agent", warning.Key);
@@ -69,7 +76,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     {
         var providers = Substitute.For<ILocalModelProviderResolver>();
         providers.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                 .Returns(_ => Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                 .Returns(_ => Task.FromResult(EngineRuntimeModelProvider.Name));
         var service = BuildService(providers);
 
         var result = await service.ValidateAsync(AgentGraph(model: null));
@@ -80,48 +87,92 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     }
 
     /// <summary>
-    ///     The lookup reads the store through a fresh scope and a map read lease, so it can fail for reasons that have
-    ///     nothing to do with the graph. Validation is warning-only and never blocked before: a store fault must not
-    ///     turn the editor's probe into a 500, and the warning it could not rule out stays.
+    ///     The installed check of an LLM call asks the provider resolver, which can fail for reasons that have nothing to
+    ///     do with the graph. Validation is warning-only and never blocked before: a fault must not turn the editor's
+    ///     probe into a 500, and a check that cannot say warns nothing.
     /// </summary>
     [Test]
-    public async Task ValidateAsync_WhenTheProviderLookupFaults_KeepsTheWarningAndDoesNotThrow()
+    public async Task ValidateAsync_WhenTheProviderLookupFaults_DoesNotThrow()
     {
         var providers = Substitute.For<ILocalModelProviderResolver>();
         providers.ResolveProviderNameForModelAsync(LocalModel, Arg.Any<CancellationToken>())
-                 .Returns<Task<string>>(_ => throw new InvalidOperationException("the model-provider map is unavailable"));
-        var service = BuildService(providers);
+                 .Returns<Task<string>>(_ => throw new InvalidOperationException("the provider lookup is unavailable"));
+        var ggufModels = Substitute.For<IGgufModelStore>();
+        ggufModels.ExistsAsync(LocalKey, Arg.Any<CancellationToken>()).Returns(true);
+        var service = BuildService(providers, ggufModels);
 
-        var result = await service.ValidateAsync(AgentGraph(LocalModel));
+        var result = await service.ValidateAsync(LlmCallGraph(LocalModel));
 
         AssertEx.True(result.IsValid, "an infrastructure fault in a warning lookup must not make the graph invalid either.");
-        var warning = AssertEx.NotNull(result.Warnings.SingleOrDefault(), $"one node, one warning: {string.Join(" | ", result.Warnings)}");
-        AssertEx.Equal("agent", warning.Key);
+        AssertEx.Empty(result.Warnings);
+        await providers.Received().ResolveProviderNameForModelAsync(LocalModel, Arg.Any<CancellationToken>());
     }
 
     /// <summary>
-    ///     The same catch, reached by the route an author can actually take. A model pin carrying an internal newline is
-    ///     well-formed JSON and the parser has no rule against it, so it reaches the resolver — where the map read
-    ///     lease's key normalization rejects it. Nothing about that is the graph's fault, and it must not 500 the
-    ///     editor's probe.
+    ///     The same catch, reached by the route an author can actually take. A llama pin whose key carries an internal
+    ///     newline is well-formed JSON and the parser has no rule against it, so its key reaches the GGUF store, which may
+    ///     reject it. Nothing about that is the graph's fault, and it must not 500 the editor's probe.
     /// </summary>
     [Test]
-    public async Task ValidateAsync_WhenTheModelPinIsMalformed_KeepsTheWarningAndDoesNotThrow()
+    public async Task ValidateAsync_WhenTheModelPinIsMalformed_DoesNotThrow()
     {
-        const string MalformedPin = "foo\nbar";
-        var providers = Substitute.For<ILocalModelProviderResolver>();
-        providers.ResolveProviderNameForModelAsync(MalformedPin, Arg.Any<CancellationToken>())
-                 .Returns<Task<string>>(_ => throw new ArgumentException("model name contains a line break"));
-        var service = BuildService(providers);
+        var ggufModels = Substitute.For<IGgufModelStore>();
+        ggufModels.ExistsAsync("foo\nbar", Arg.Any<CancellationToken>())
+                  .Returns<Task<bool>>(_ => throw new ArgumentException("model name contains a line break"));
+        var service = BuildService(Substitute.For<ILocalModelProviderResolver>(), ggufModels);
 
-        // Escaped in the document, so what the parser hands the resolver is the real newline the stub is keyed on.
-        var result = await service.ValidateAsync(AgentGraph(@"foo\nbar"));
+        // Escaped in the document, so what the parser hands the store is the real newline the stub is keyed on.
+        var result = await service.ValidateAsync(AgentGraph(@"rt:llamacpp/foo\nbar"));
 
         AssertEx.True(result.IsValid);
+        AssertEx.Empty(result.Warnings, "the llama pin drops the schema warning, and the faulting installed check says nothing.");
+        _ = await ggufModels.Received().ExistsAsync("foo\nbar", Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    ///     D5: a bare pin names no runtime, so each model-running node reports it in the shared words and nothing else is
+    ///     asked of it (no installed, cloud or provider lookup).
+    /// </summary>
+    [Test]
+    [Arguments("Agent", "agent")]
+    [Arguments("LlmCall", "analyze")]
+    [Arguments("DecisionModel", "decide")]
+    public async Task ValidateAsync_WhenANodePinsABareModelName_WarnsStaleInTheSharedWordsOnly(string kind, string nodeKey)
+    {
+        var providers = Substitute.For<ILocalModelProviderResolver>();
+        var engine = Substitute.For<ILocalModelProvider>();
+        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
+        [
+            new LocalModelDescriptor
+            {
+                ModelName = RuntimeModelId.Format(RuntimeIds.LlamaCpp, LocalKey),
+                ProviderName = "engine",
+                RuntimeId = RuntimeIds.LlamaCpp,
+                ArtifactKey = LocalKey,
+                IsAvailable = true,
+                SizeBytes = null,
+                ModifiedAt = null,
+                MaxContextTokens = null
+            }
+        ]));
+        providers.DefaultProvider.Returns(engine);
+        var ggufModels = Substitute.For<IGgufModelStore>();
+        var service = BuildService(providers, ggufModels);
+        var graph = kind switch
+        {
+            "Agent" => PlainAgentGraph(LocalKey),
+            "LlmCall" => LlmCallGraph(LocalKey),
+            _ => DecisionGraph(LocalKey)
+        };
+
+        var result = await service.ValidateAsync(graph);
+
+        AssertEx.True(result.IsValid, "a stale pin is a warning, never an error.");
         var warning = AssertEx.NotNull(result.Warnings.SingleOrDefault(), $"one node, one warning: {string.Join(" | ", result.Warnings)}");
-        AssertEx.Equal("agent", warning.Key);
-        // Reached by the schema filter and again by the Agent pin's installed check; both swallow the fault.
-        await providers.Received().ResolveProviderNameForModelAsync(MalformedPin, Arg.Any<CancellationToken>());
+        AssertEx.Equal(nodeKey, warning.Key);
+        AssertEx.Equal(StaleModelReference.Describe($"node '{nodeKey}'", LocalKey, RuntimeModelId.Format(RuntimeIds.LlamaCpp, LocalKey)), warning.Message);
+        _ = await ggufModels.DidNotReceive().ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await providers.DidNotReceive().ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     /// <summary>
@@ -132,7 +183,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WithALocalSchemaNodeAndAPauseSuccessor_KeepsOnlyThePauseWarning()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName, installed: true);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name, installed: true);
 
         var result = await service.ValidateAsync(PauseSuccessorGraph(LocalModel));
 
@@ -148,7 +199,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WhenAnLlmCallPinsAnUninstalledModel_WarnsNamingTheNodeAndTheModel()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name);
 
         var result = await service.ValidateAsync(LlmCallGraph(LocalModel));
 
@@ -162,17 +213,9 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WhenASystemOneNodePinsAnUninstalledModel_WarnsAboutADecisionModel()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name);
 
-        var result = await service.ValidateAsync($$"""
-                                                   { "schemaVersion": 1,
-                                                     "nodes": [{ "key": "start", "kind": "Start" },
-                                                               { "key": "decide", "kind": "DecisionModel",
-                                                                 "config": { "question": "Q?", "labels": ["a", "b"], "provider": "systemone", "model": "{{LocalModel}}",
-                                                                             "inputBindings": { "text": "run.input.message" } } },
-                                                               { "key": "done", "kind": "End", "config": { "outcome": "completed" } }],
-                                                     "edges": [{ "key": "e1", "from": "start", "to": "decide" }, { "key": "e2", "from": "decide", "to": "done" }] }
-                                                   """);
+        var result = await service.ValidateAsync(DecisionGraph(LocalModel));
 
         var warning = AssertEx.NotNull(result.Warnings.SingleOrDefault(), $"one node, one warning: {string.Join(" | ", result.Warnings)}");
         AssertEx.Contains(warning.Message, "GGUF decision model");
@@ -184,9 +227,9 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     public async Task ValidateAsync_WhenAnLlmCallPinsAnInstalledLocalModel_DoesNotWarn()
     {
         var providers = Substitute.For<ILocalModelProviderResolver>();
-        providers.ResolveProviderNameForModelAsync(LocalModel, Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(LlamaServerProviderConstants.ProviderName));
+        providers.ResolveProviderNameForModelAsync(LocalModel, Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(EngineRuntimeModelProvider.Name));
         var ggufModels = Substitute.For<IGgufModelStore>();
-        ggufModels.ExistsAsync(LocalModel, Arg.Any<CancellationToken>()).Returns(true);
+        ggufModels.ExistsAsync(LocalKey, Arg.Any<CancellationToken>()).Returns(true);
         var service = BuildService(providers, ggufModels);
 
         var result = await service.ValidateAsync(LlmCallGraph(LocalModel));
@@ -323,7 +366,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WhenTheGraphHasErrorsAndAnUninstalledPin_ReportsTheErrorsAndTheWarning()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name);
         // A per-node error (joinPolicy 'Any' on a node with one inbound edge), so the graph still parses and has an LLM call to warn about.
         var graph = LlmCallGraph(LocalModel).Replace("\"kind\": \"LlmCall\",", "\"kind\": \"LlmCall\", \"joinPolicy\": \"Any\",", StringComparison.Ordinal);
 
@@ -338,7 +381,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WhenAnAgentPinsAnUninstalledLlamaServerModel_WarnsNamingTheNodeAndTheModel()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name);
 
         var result = await service.ValidateAsync(PlainAgentGraph(LocalModel));
 
@@ -351,20 +394,20 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WhenAnAgentPinsAnInstalledLlamaServerModel_DoesNotWarn()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName, installed: true);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name, installed: true);
 
         var result = await service.ValidateAsync(PlainAgentGraph(LocalModel));
 
         AssertEx.Empty(result.Warnings);
     }
 
-    /// <summary>A model on another provider is no GGUF in this node's registry, yet the agent run serves it, so it must not be called missing.</summary>
+    /// <summary>A model on another runtime is no GGUF in this node's registry, yet the agent run serves it, so it must not be called missing.</summary>
     [Test]
-    public async Task ValidateAsync_WhenAnAgentPinsAModelOnAnotherProvider_DoesNotWarn()
+    public async Task ValidateAsync_WhenAnAgentPinsAModelOnAnotherRuntime_DoesNotWarn()
     {
-        var service = BuildService(LocalModel, "another-runtime");
+        var service = BuildService(OtherRuntimeModel, "another-runtime");
 
-        var result = await service.ValidateAsync(PlainAgentGraph(LocalModel));
+        var result = await service.ValidateAsync(PlainAgentGraph(OtherRuntimeModel));
 
         AssertEx.Empty(result.Warnings);
     }
@@ -373,7 +416,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     [Test]
     public async Task ValidateAsync_WhenAnLlmCallPinsNoModel_DoesNotWarn()
     {
-        var service = BuildService(LocalModel, LlamaServerProviderConstants.ProviderName);
+        var service = BuildService(LocalModel, EngineRuntimeModelProvider.Name);
 
         var result = await service.ValidateAsync(LlmCallGraph(model: null));
 
@@ -384,8 +427,13 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     {
         var providers = Substitute.For<ILocalModelProviderResolver>();
         providers.ResolveProviderNameForModelAsync(model, Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(providerName));
+        // The store is artifact-domain: it answers for the routing id's key.
         var ggufModels = Substitute.For<IGgufModelStore>();
-        ggufModels.ExistsAsync(model, Arg.Any<CancellationToken>()).Returns(installed);
+        if (RuntimeModelId.TryParse(model, out _, out var artifactKey))
+        {
+            ggufModels.ExistsAsync(artifactKey, Arg.Any<CancellationToken>()).Returns(installed);
+        }
+
         return BuildService(providers, ggufModels);
     }
 
@@ -464,6 +512,18 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
                       { "key": "agent", "kind": "Agent", "config": { "model": "{{CloudRoutedModel}}", "instructions": "Judge it.", "includeUpstreamOutputs": {{(includeUpstreamOutputs ? "true" : "false")}} } },
                       { "key": "done", "kind": "End", "config": { "outcome": "completed" } }],
             "edges": [{ "key": "e1", "from": "start", "to": "kb" }, { "key": "e2", "from": "kb", "to": "agent" }, { "key": "e3", "from": "agent", "to": "done" }] }
+          """;
+
+    // One systemone DecisionModel node, answered by a native decision model.
+    private static string DecisionGraph(string model) =>
+        $$"""
+          { "schemaVersion": 1,
+            "nodes": [{ "key": "start", "kind": "Start" },
+                      { "key": "decide", "kind": "DecisionModel",
+                        "config": { "question": "Q?", "labels": ["a", "b"], "provider": "systemone", "model": "{{model}}",
+                                    "inputBindings": { "text": "run.input.message" } } },
+                      { "key": "done", "kind": "End", "config": { "outcome": "completed" } }],
+            "edges": [{ "key": "e1", "from": "start", "to": "decide" }, { "key": "e2", "from": "decide", "to": "done" }] }
           """;
 
     private static string LlmCallGraph(string? model)

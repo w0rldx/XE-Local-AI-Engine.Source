@@ -72,7 +72,7 @@ public sealed class GgufDownloadTransactionTests
         }, CancellationToken.None);
 
         AssertEx.Null(source.Projector);
-        await discovery.DidNotReceive().FindProjectorAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await discovery.DidNotReceive().FindProjectorAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
 
         var destination = Destination(withProjector: false);
         var prepared = await transaction.PrepareAsync(source, destination, progress: null, CancellationToken.None);
@@ -451,6 +451,240 @@ public sealed class GgufDownloadTransactionTests
         AssertEx.True(File.Exists(partPath + ".ranges.part"), "the resume cursors must survive a cancellation nobody requested");
     }
 
+    /// <summary>A retry of a pinned add after the default branch moved on still resolves the confirmed commit's weight and projector.</summary>
+    [Test]
+    public async Task Resolve_PinnedRequestAfterTheDefaultBranchAdvanced_ResolvesTheConfirmedCommit()
+    {
+        const string pinned = "0123456789abcdef0123456789abcdef01234567";
+        const string advanced = "fedcba9876543210fedcba9876543210fedcba98";
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No bytes may be requested."));
+        using var http = new HttpClient(handler);
+        using var registry = Infra.Registry(options);
+        // The Hub answers a pinned lookup at that commit and an unpinned one at the advanced default branch.
+        var weight = Infra.RepoFile(Infra.FileName, Infra.Quant, WeightBytes.Length, Sha(WeightBytes));
+        static GgufProjectorFile ProjectorAt(string revision) => new()
+        {
+            FileName = "mmproj-model-f16.gguf",
+            SizeBytes = ProjectorBytes.Length,
+            Sha256 = Sha(ProjectorBytes),
+            Revision = revision
+        };
+        var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
+        discovery.ListRepoFilesAsync(Infra.RepoId, Arg.Any<CancellationToken>()).Returns(Task.FromResult(Detail(Infra.RepoId, AtRevision(weight, advanced))));
+        discovery.ListRepoFilesAsync(Infra.RepoId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                 .Returns(call => Task.FromResult(Detail(Infra.RepoId, AtRevision(weight, call.ArgAt<string?>(1) ?? advanced))));
+        discovery.FindProjectorAsync(Infra.RepoId, Arg.Any<CancellationToken>()).Returns(Task.FromResult<GgufProjectorFile?>(ProjectorAt(advanced)));
+        discovery.FindProjectorAsync(Infra.RepoId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                 .Returns(call => Task.FromResult<GgufProjectorFile?>(ProjectorAt(call.ArgAt<string?>(1) ?? advanced)));
+
+        var source = await Transaction(http, discovery, registry, options).ResolveAsync(new GgufModelRequest
+        {
+            RepoId = Infra.RepoId,
+            FileName = Infra.FileName,
+            Revision = pinned
+        }, CancellationToken.None);
+
+        AssertEx.Equal(pinned, source.ResolvedRevision);
+        AssertEx.NotNull(source.Projector);
+    }
+
+    /// <summary>Hub paths are case-sensitive: of two case-distinct files at one commit, the transaction takes the one the add named.</summary>
+    [Test]
+    public async Task Resolve_CaseDistinctFilesAtOneCommit_TakesTheExactlyNamedFile()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No bytes may be requested."));
+        using var http = new HttpClient(handler);
+        using var registry = Infra.Registry(options);
+        var lower = Infra.RepoFile("demo-model-q4_k_m.gguf", Infra.Quant, sizeBytes: 11, Sha(WeightBytes));
+        var exact = Infra.RepoFile(Infra.FileName, Infra.Quant, sizeBytes: 22, Sha(ProjectorBytes));
+        var discovery = Infra.DiscoveryWith(lower, exact);
+
+        var source = await Transaction(http, discovery, registry, options).ResolveAsync(new GgufModelRequest
+        {
+            RepoId = Infra.RepoId,
+            FileName = Infra.FileName,
+            Revision = Infra.Revision,
+            IncludeProjector = false
+        }, CancellationToken.None);
+
+        AssertEx.Equal(22L, source.SourceSizeBytes);
+        AssertEx.Equal(Sha(ProjectorBytes), source.SourceSha256);
+    }
+
+    /// <summary>A pinned request whose repository now answers under another owner needs a new inspection: nothing resolves, nothing moves.</summary>
+    [Test]
+    public async Task Resolve_PinnedRequestForARepositoryNowOwnedByAnotherPublisher_IsRefused()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No bytes may be requested."));
+        using var http = new HttpClient(handler);
+        using var registry = Infra.Registry(options);
+        var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
+        discovery.ListRepoFilesAsync(Infra.RepoId, Infra.Revision, Arg.Any<CancellationToken>())
+                 .Returns(Task.FromResult(Detail("someone/Demo-Model-GGUF", Infra.RepoFile(Infra.FileName, Infra.Quant, WeightBytes.Length, Sha(WeightBytes)))));
+
+        _ = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => Transaction(http, discovery, registry, options).ResolveAsync(new GgufModelRequest
+        {
+            RepoId = Infra.RepoId,
+            FileName = Infra.FileName,
+            Revision = Infra.Revision
+        }, CancellationToken.None));
+
+        AssertEx.Equal(expected: 0, handler.CallCount);
+    }
+
+    /// <summary>An approved request needs the Hub's own id: the requested-name fallback a caller that inspected nothing keeps never authorises it.</summary>
+    [Test]
+    public async Task Resolve_ApprovedRequestWithoutTheHubsOwnId_IsRefused_WhileTheSameUnapprovedRequestResolves()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No bytes may be requested."));
+        using var http = new HttpClient(handler);
+        using var registry = Infra.Registry(options);
+        var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
+        discovery.ListRepoFilesAsync(Infra.RepoId, Infra.Revision, Arg.Any<CancellationToken>())
+                 .Returns(Task.FromResult(Detail(Infra.RepoId, Infra.RepoFile(Infra.FileName, Infra.Quant, WeightBytes.Length, Sha(WeightBytes)))));
+        var transaction = Transaction(http, discovery, registry, options);
+        var approved = ApprovedRequest(projector: null);
+
+        _ = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => transaction.ResolveAsync(approved, CancellationToken.None));
+        var legacy = await transaction.ResolveAsync(approved with { ApprovedWeight = null }, CancellationToken.None);
+
+        AssertEx.Equal(Infra.Revision, legacy.ResolvedRevision);
+        AssertEx.Equal(expected: 0, handler.CallCount);
+    }
+
+    /// <summary>
+    ///     A retry after an interrupted transfer, when the commit's listing now offers another projector of the same precision and size:
+    ///     the resolve compares the members the add approved and refuses before any byte moves.
+    /// </summary>
+    [Test]
+    public async Task Resolve_ApprovedRetry_WhenTheProjectorFoundIsNotTheApprovedOne_IsRefusedBeforeAnyByteMoves()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No bytes may be requested."));
+        using var http = new HttpClient(handler);
+        using var registry = Infra.Registry(options);
+        static GgufProjectorFile Projector(string name, byte[] bytes) => new()
+        {
+            FileName = name,
+            SizeBytes = ProjectorBytes.Length,
+            Sha256 = Sha(bytes),
+            Revision = Infra.Revision
+        };
+        var approvedProjector = Projector("mmproj-a-f16.gguf", ProjectorBytes);
+        var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
+        discovery.ListRepoFilesAsync(Infra.RepoId, Infra.Revision, Arg.Any<CancellationToken>()).Returns(Task.FromResult(new GgufRepoDetail
+        {
+            RepoId = Infra.RepoId,
+            CanonicalId = Infra.RepoId,
+            IsGated = false,
+            License = "apache-2.0",
+            Files = [Infra.RepoFile(Infra.FileName, Infra.Quant, WeightBytes.Length, Sha(WeightBytes))]
+        }));
+        discovery.FindProjectorAsync(Infra.RepoId, Infra.Revision, Arg.Any<CancellationToken>())
+                 .Returns(Task.FromResult<GgufProjectorFile?>(approvedProjector), Task.FromResult<GgufProjectorFile?>(Projector("mmproj-b-f16.gguf", "projector-CONTENT"u8.ToArray())));
+        var transaction = Transaction(http, discovery, registry, options);
+        var request = ApprovedRequest(new GgufApprovedMember
+        {
+            Path = approvedProjector.FileName,
+            SizeBytes = approvedProjector.SizeBytes,
+            Sha256 = approvedProjector.Sha256
+        });
+
+        var first = await transaction.ResolveAsync(request, CancellationToken.None);
+        var retry = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => transaction.ResolveAsync(request, CancellationToken.None));
+
+        AssertEx.Equal(approvedProjector.FileName, first.Projector?.SourcePath);
+        AssertEx.Equal(HuggingFaceDownloadFailure.HashMismatch, retry.Reason);
+        AssertEx.Equal(expected: 0, handler.CallCount);
+    }
+
+    /// <summary>A weight and projector in repository subdirectories are fetched from their own paths and recorded by their file names.</summary>
+    [Test]
+    public async Task Prepare_NestedWeightAndProjector_FetchTheirRepositoryRelativePaths()
+    {
+        const string nestedWeight = "Q4_K_M/" + Infra.FileName;
+        const string nestedProjector = "mmproj/mmproj-model-f16.gguf";
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        var paths = new List<string>();
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((request, index) =>
+        {
+            paths.Add(Uri.UnescapeDataString(request.RequestUri!.AbsolutePath));
+            return Download(index == 0 ? WeightBytes : ProjectorBytes);
+        });
+        using var http = new HttpClient(handler);
+        using var registry = Infra.Registry(options);
+        var discovery = Infra.DiscoveryWith(Infra.RepoFile(nestedWeight, Infra.Quant, WeightBytes.Length, Sha(WeightBytes)));
+        discovery.FindProjectorAsync(Infra.RepoId, Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<GgufProjectorFile?>(new GgufProjectorFile
+        {
+            FileName = nestedProjector,
+            SizeBytes = ProjectorBytes.Length,
+            Sha256 = Sha(ProjectorBytes),
+            Revision = Infra.Revision
+        }));
+        var transaction = Transaction(http, discovery, registry, options);
+        var source = await transaction.ResolveAsync(new GgufModelRequest
+        {
+            RepoId = Infra.RepoId,
+            FileName = nestedWeight
+        }, CancellationToken.None);
+
+        _ = await transaction.PrepareAsync(source, Destination(withProjector: true), progress: null, CancellationToken.None);
+
+        AssertEx.Equal($"/{Infra.RepoId}/resolve/{Infra.Revision}/{nestedWeight}|/{Infra.RepoId}/resolve/{Infra.Revision}/{nestedProjector}", string.Join('|', paths));
+        AssertEx.Equal(Infra.FileName, source.SourceDisplayName);
+        AssertEx.Equal("mmproj-model-f16.gguf", source.Projector!.SourceDisplayName);
+    }
+
+    private static GgufModelRequest ApprovedRequest(GgufApprovedMember? projector) => new()
+    {
+        RepoId = Infra.RepoId,
+        FileName = Infra.FileName,
+        Revision = Infra.Revision,
+        IncludeProjector = projector is not null,
+        ApprovedWeight = new GgufApprovedMember
+        {
+            Path = Infra.FileName,
+            SizeBytes = WeightBytes.Length,
+            Sha256 = Sha(WeightBytes)
+        },
+        ApprovedProjector = projector
+    };
+
+    private static GgufRepoDetail Detail(string repoId, params GgufRepoFile[] files) => new()
+    {
+        RepoId = repoId,
+        IsGated = false,
+        License = "apache-2.0",
+        Files = files
+    };
+
+    private static GgufRepoFile AtRevision(GgufRepoFile file, string revision) => new()
+    {
+        FileName = file.FileName,
+        Quant = file.Quant,
+        SizeBytes = file.SizeBytes,
+        Sha256 = file.Sha256,
+        Revision = revision,
+        Architecture = null,
+        QuantType = null,
+        ParamCount = null,
+        BlockCount = null,
+        AttentionHeadCount = null,
+        AttentionHeadCountKV = null,
+        EmbeddingLength = null,
+        ContextLength = null
+    };
+
     private static HuggingFaceGgufDownloadTransaction Transaction(HttpClient http,
         IHuggingFaceGgufDiscovery discovery,
         GgufModelRegistry registry,
@@ -476,7 +710,7 @@ public sealed class GgufDownloadTransactionTests
                 Revision = Infra.Revision
             }
             : null;
-        discovery.FindProjectorAsync(Infra.RepoId, Arg.Any<CancellationToken>()).Returns(Task.FromResult(projector));
+        discovery.FindProjectorAsync(Infra.RepoId, Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(projector));
         return discovery;
     }
 

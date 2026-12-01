@@ -2,8 +2,10 @@ namespace XE_Local_AI_Engine.Client.Persistence.Tests.Knowledge.RetrievalEval;
 
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Deterministic, model-free embedding generator for the hermetic retrieval-eval harness. It builds a
@@ -74,7 +76,10 @@ internal sealed class DeterministicConceptEmbedder : IEmbeddingGenerator<string,
 /// </summary>
 internal sealed class DeterministicEmbeddingProvider : ILocalModelProvider
 {
-    public const string ModelName = "nomic-embed-text";
+    /// <summary>The routing id the engine lists the embedder by; <see cref="ArtifactKey" /> is its vector identity.</summary>
+    public const string ModelName = EngineRuntimeModelProvider.LlamaCppIdPrefix + ArtifactKey;
+
+    private const string ArtifactKey = "nomic-embed-text";
 
     private readonly int _dimensions;
     private readonly IReadOnlyDictionary<string, string> _synonymToConcept;
@@ -85,7 +90,7 @@ internal sealed class DeterministicEmbeddingProvider : ILocalModelProvider
         _synonymToConcept = synonymToConcept;
     }
 
-    public string ProviderName => "llamacpp";
+    public string ProviderName => EngineRuntimeModelProvider.Name;
 
     public IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(LocalModelSelection selection) =>
         new DeterministicConceptEmbedder(_dimensions, _synonymToConcept);
@@ -95,7 +100,10 @@ internal sealed class DeterministicEmbeddingProvider : ILocalModelProvider
             new LocalModelDescriptor
             {
                 ModelName = ModelName,
-                ProviderName = "llamacpp",
+                ProviderName = EngineRuntimeModelProvider.Name,
+                RuntimeId = RuntimeIds.LlamaCpp,
+                ArtifactKey = ArtifactKey,
+                ServesEmbeddings = true,
                 IsAvailable = true,
                 SizeBytes = 1024,
                 ModifiedAt = DateTimeOffset.UnixEpoch,
@@ -148,10 +156,6 @@ internal sealed class SingleProviderResolver : ILocalModelProviderResolver
 
     public Task<ILocalModelProvider> ResolveProviderForModelAsync(string modelName, CancellationToken cancellationToken = default) =>
         Task.FromResult(_provider);
-
-    public void InvalidateModelProviderMap()
-    {
-    }
 }
 
 /// <summary>
@@ -171,8 +175,4 @@ internal sealed class UnavailableProviderResolver : ILocalModelProviderResolver
 
     public Task<ILocalModelProvider> ResolveProviderForModelAsync(string modelName, CancellationToken cancellationToken = default) =>
         throw new InvalidOperationException("No embedding provider is available in this scenario.");
-
-    public void InvalidateModelProviderMap()
-    {
-    }
 }

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Development.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Sandbox;
 
 internal interface IDevelopmentReviewerAttemptRunner
@@ -26,6 +27,9 @@ internal sealed class DevelopmentReviewerAttemptRunner : IDevelopmentReviewerAtt
     private const int MaxChangeRequestReason = 4096;
 
     private const string GenericChangeRequest = "The independent reviewer requested changes.";
+
+    internal const string RecreateWithRoutableReviewer =
+        "A Development project's reviewer model cannot be changed: recreate the project with an rt: reviewer model, then start a new attempt.";
 
     private static readonly JsonSerializerOptions JsonOptions = JsonSerializerOptions.Web;
 
@@ -500,6 +504,10 @@ internal sealed class DevelopmentReviewerAttemptRunner : IDevelopmentReviewerAtt
             // See DevelopmentCoderAttemptRunner.SanitizedReason: this message is engine-authored, so it is safe to
             // surface verbatim rather than replacing a diagnosed failure with a generic one.
             DevelopmentAttemptEvidenceException evidence => evidence.TerminalReason,
+
+            // As the coder's: a project's reviewer model cannot be changed, so the recovery is a new project.
+            StaleModelReferenceException stale => DevelopmentAttemptEvidenceException.Compose(DevelopmentAttemptFailureCodes.ModelStaleReference,
+                StaleModelReference.Refusal(stale.Value, RecreateWithRoutableReviewer, stale.Suggestion)),
             _ => "The bounded Development reviewer attempt failed before producing valid exact evidence."
         };
 }

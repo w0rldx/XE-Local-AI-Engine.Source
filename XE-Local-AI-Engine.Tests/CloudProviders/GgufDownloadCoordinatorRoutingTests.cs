@@ -6,23 +6,18 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using NSubstitute;
 using XE_Local_AI_Engine.Client.Configuration;
-using XE_Local_AI_Engine.Client.Persistence.Stores;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ModelFit;
 using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Validation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
-///     A successful GGUF download writes the <c>model_provider_map</c> "llamacpp" row for the canonical name: the
-///     single production writer that routes a downloaded GGUF to llama.cpp regardless of the unmapped default. A failed
-///     download writes NO row.
+///     The GGUF download transaction: a download commits its artifacts and writes no <c>model_provider_map</c> row
+///     (routing inspects the <c>rt:llamacpp/</c> id and reads no map); a failure or a cancel compensates the artifacts.
 /// </summary>
 [Category(TestCategories.Unit)]
 public sealed class GgufDownloadCoordinatorRoutingTests
@@ -31,7 +26,7 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     private const string Quant = "Q4_K_M";
 
     [Test]
-    public async Task SuccessfulDownload_WritesLlamaCppMapRow_ForCanonicalName()
+    public async Task SuccessfulDownload_ReturnsTheCanonicalName_AndWritesNoMapRow()
     {
         var mapStore = new InMemoryCoordinatedModelProviderMapStore();
         var store = new ProvisioningDownloadTransaction();
@@ -49,8 +44,7 @@ public sealed class GgufDownloadCoordinatorRoutingTests
         AssertEx.Equal(canonical, ticket.ModelName);
         AssertEx.NotEqual(Guid.Empty, ticket.OperationId);
         AssertEx.Equal("Download", ticket.OperationKind);
-        AssertEx.True(mapStore.Mappings.TryGetValue(canonical, out var mapping), "a map row must be written for the canonical name");
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, mapping!.ProviderName);
+        AssertEx.Equal(expected: 0, mapStore.Mappings.Count);
     }
 
     [Test]
@@ -182,8 +176,10 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     }
 
     [Test]
-    public async Task RoutingConflict_FailsWithoutOverwritingOrPublishingCompleted()
+    public async Task RetainedMapRowForTheName_NeitherBlocksTheDownloadNorIsRewritten()
     {
+        // Behaviour change: a map row used to refuse the download as a routing conflict; routing reads no map now, so
+        // a retained row is left as it is and the download completes.
         var canonical = GgufModelName.Format(Repo, Quant);
         var mapStore = new InMemoryCoordinatedModelProviderMapStore();
         mapStore.Seed(canonical, "external");
@@ -196,12 +192,10 @@ public sealed class GgufDownloadCoordinatorRoutingTests
             Quant = Quant
         }, CancellationToken.None);
 
-        await WaitForPhaseAsync(coordinator, ticket.ModelName, GgufDownloadPhase.Failed);
+        await WaitForPhaseAsync(coordinator, ticket.ModelName, GgufDownloadPhase.Completed);
 
-        var status = coordinator.GetStatus(ticket.OperationId);
-        AssertEx.Equal("ModelConflict", status!.ErrorCode);
         AssertEx.Equal("external", mapStore.Mappings[canonical].ProviderName);
-        AssertEx.True(transaction.WasRolledBack);
+        AssertEx.False(transaction.WasRolledBack);
     }
 
     [Test]
@@ -282,7 +276,7 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     }
 
     [Test]
-    public async Task VerifiedInstalled_ReturnsFreshCompletedTicketWithoutPreparingBytesAndClaimsRouting()
+    public async Task VerifiedInstalled_ReturnsFreshCompletedTicketWithoutPreparingBytesOrWritingAMapRow()
     {
         var transaction = new ProvisioningDownloadTransaction();
         var mapStore = new InMemoryCoordinatedModelProviderMapStore();
@@ -298,31 +292,7 @@ public sealed class GgufDownloadCoordinatorRoutingTests
         AssertEx.False(ticket.AlreadyInFlight);
         AssertEx.Equal(GgufDownloadPhase.Completed, status!.Phase);
         AssertEx.Equal(expected: 0, transaction.PrepareCount);
-        AssertEx.Equal("llamacpp", mapStore.Mappings[ticket.ModelName].ProviderName);
-    }
-
-    [Test]
-    public async Task VerifiedInstalled_RoutingConflictCreatesNoOperationOrEvent()
-    {
-        var canonical = GgufModelName.Format(Repo, Quant);
-        var mapStore = new InMemoryCoordinatedModelProviderMapStore();
-        mapStore.Seed(canonical, "external");
-        var publisher = new RecordingPublisher();
-        var coordinator = BuildCoordinator(new ProvisioningDownloadTransaction(),
-            mapStore,
-            GgufAcquisitionDisposition.VerifiedInstalled,
-            publisher);
-
-        var exception = await AssertEx.ThrowsAsync<GgufAcquisitionConflictException>(() => coordinator.StartAsync(new GgufModelRequest
-            {
-                RepoId = Repo,
-                Quant = Quant
-            },
-            CancellationToken.None));
-
-        AssertEx.Equal("The model name or destination is already in use.", exception.Message);
-        AssertEx.Equal(expected: 0, coordinator.ListStatuses().Count);
-        AssertEx.Equal(expected: 0, publisher.Events.Count);
+        AssertEx.Equal(expected: 0, mapStore.Mappings.Count);
     }
 
     /// <summary>
@@ -330,23 +300,22 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     ///     one included, logs one line that splits the wait by phase, so a slow 409 or 200 can be attributed.
     /// </summary>
     [Test]
-    public async Task Start_LogsOneTimingLinePerCall_EvenWhenItIsRefused()
+    public async Task Start_LogsOneTimingLinePerCall_SplitByPhase()
     {
-        var canonical = GgufModelName.Format(Repo, Quant);
-        var mapStore = new InMemoryCoordinatedModelProviderMapStore();
-        mapStore.Seed(canonical, "external");
+        // The verified-installed routing-conflict refusal this test drove is gone with the map claim; the line is
+        // asserted on the verified-installed start, which still passes every phase.
         var logger = new RecordingLogger<GgufDownloadCoordinator>();
         var coordinator = BuildCoordinator(new ProvisioningDownloadTransaction(),
-            mapStore,
+            new InMemoryCoordinatedModelProviderMapStore(),
             GgufAcquisitionDisposition.VerifiedInstalled,
             logger: logger);
 
-        _ = await AssertEx.ThrowsAsync<GgufAcquisitionConflictException>(() => coordinator.StartAsync(new GgufModelRequest
+        _ = await coordinator.StartAsync(new GgufModelRequest
             {
                 RepoId = Repo,
                 Quant = Quant
             },
-            CancellationToken.None));
+            CancellationToken.None);
 
         var lines = logger.AllText.Split('\n').Where(static line => line.StartsWith("GGUF download start for", StringComparison.Ordinal)).ToList();
         AssertEx.Equal(expected: 1, lines.Count, logger.AllText);
@@ -357,72 +326,16 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     }
 
     [Test]
-    public async Task VerifiedInstalled_WhenRoutingVerificationThrows_RestoresCreatedMappingWithoutPublishingStatus()
+    public async Task CancelAfterCommit_WhenCommittedRollbackThrows_PublishesCompensationFailure()
     {
-        var canonical = GgufModelName.Format(Repo, Quant);
-        var mapStore = new ControlledMapStore(canonical);
-        var publisher = new RecordingPublisher();
-        var providerResolver = Substitute.For<ILocalModelProviderResolver>();
-        providerResolver.ResolveProviderNameForModelAsync(Arg.Any<string>(),
-                            Arg.Any<IModelProviderMapReadLease>(),
-                            Arg.Any<CancellationToken>())
-                        .Returns(_ => Task.FromException<string>(new IOException("routing read failed")));
-        var coordinator = BuildCoordinator(new ProvisioningDownloadTransaction(),
-            mapStore,
-            GgufAcquisitionDisposition.VerifiedInstalled,
-            publisher,
-            providerResolver);
-
-        _ = await AssertEx.ThrowsAsync<IOException>(() => coordinator.StartAsync(new GgufModelRequest
-            {
-                RepoId = Repo,
-                Quant = Quant
-            },
-            CancellationToken.None));
-
-        AssertEx.Equal(expected: 1, mapStore.RestoreCount);
-        AssertEx.Equal(expected: 0, coordinator.ListStatuses().Count);
-        AssertEx.Equal(expected: 0, publisher.Events.Count);
-    }
-
-    [Test]
-    public async Task CancelAfterMapClaim_WhenRestoreIsSuperseded_PreservesCommittedArtifactsAndFailsClosed()
-    {
-        var canonical = GgufModelName.Format(Repo, Quant);
-        var mapStore = new ControlledMapStore(canonical)
-        {
-            BlockClaim = true,
-            RestoreResult = ProviderMapRestoreResult.Superseded
-        };
-        var transaction = new ProvisioningDownloadTransaction();
-        var coordinator = BuildCoordinator(transaction, mapStore);
-
-        var ticket = await coordinator.StartAsync(new GgufModelRequest
-        {
-            RepoId = Repo,
-            Quant = Quant
-        }, CancellationToken.None);
-        await mapStore.ClaimEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        AssertEx.True(coordinator.Cancel(ticket.ModelName));
-        mapStore.ReleaseClaim.SetResult();
-        await WaitForPhaseAsync(coordinator, ticket.ModelName, GgufDownloadPhase.Failed);
-
-        var status = coordinator.GetStatus(ticket.OperationId)!;
-        AssertEx.Equal("DownloadCompensationFailed", status.ErrorCode);
-        AssertEx.False(transaction.WasRolledBack);
-    }
-
-    [Test]
-    public async Task RoutingConflict_WhenCommittedRollbackThrows_PublishesCompensationFailure()
-    {
-        var canonical = GgufModelName.Format(Repo, Quant);
-        var mapStore = new InMemoryCoordinatedModelProviderMapStore();
-        mapStore.Seed(canonical, "external");
+        // The routing conflict that used to fail a committed download is gone; a cancel landing during the commit is
+        // the remaining way a committed download is compensated.
         var transaction = new ProvisioningDownloadTransaction
         {
             ThrowRollback = true
         };
-        var coordinator = BuildCoordinator(transaction, mapStore);
+        var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
+        transaction.OnCommit = () => _ = coordinator.Cancel(GgufModelName.Format(Repo, Quant));
 
         var ticket = await coordinator.StartAsync(new GgufModelRequest
         {
@@ -564,13 +477,167 @@ public sealed class GgufDownloadCoordinatorRoutingTests
         AssertEx.False(status.SanitizedError!.Contains("/private", StringComparison.Ordinal));
     }
 
+    /// <summary>A retry replays the failed operation's own approved request, role included, and nothing else.</summary>
+    [Test]
+    public async Task Retry_ReplaysTheFailedOperationsApprovedRequest_RoleIncluded()
+    {
+        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
+        var request = Approved() with { Role = GgufRole.Embedding };
+        var failed = await coordinator.StartAsync(request, CancellationToken.None);
+        await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);
+
+        var retry = AssertEx.NotNull(await coordinator.RetryAsync(failed.OperationId, CancellationToken.None));
+
+        AssertEx.False(retry.AlreadyInFlight);
+        AssertEx.NotEqual(failed.OperationId, retry.OperationId);
+        var resolved = transaction.Resolved.ToArray();
+        AssertEx.Equal(expected: 2, resolved.Length);
+        AssertEx.Equal(request, resolved[1]);
+        AssertEx.Equal(GgufRole.Embedding, resolved[1].Role);
+    }
+
+    /// <summary>A request without approved members (another surface's start) and a restart's row are not replayed.</summary>
+    [Test]
+    public async Task Retry_OfARequestWithoutApprovedMembers_OrOfARestartRow_StartsNothing()
+    {
+        var transaction = new ProvisioningDownloadTransaction
+        {
+            FailDownload = true,
+            Interrupted = [new InterruptedGgufDownload { ModelName = "other/Model-GGUF:Q4_K_M", TotalBytes = 42 }]
+        };
+        var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
+        var interrupted = coordinator.ListStatuses().Single();
+        var legacy = await coordinator.StartAsync(Approved() with { ApprovedWeight = null }, CancellationToken.None);
+        await WaitForPhaseAsync(coordinator, legacy.ModelName, GgufDownloadPhase.Failed);
+
+        AssertEx.Null(await coordinator.RetryAsync(legacy.OperationId, CancellationToken.None));
+        AssertEx.Null(await coordinator.RetryAsync(interrupted.OperationId, CancellationToken.None));
+        AssertEx.Equal(expected: 1, transaction.PrepareCount);
+    }
+
+    /// <summary>
+    ///     A retry held in its resolve while a newer start of the model begins and is cancelled must not transfer the old request: the
+    ///     newest-operation check runs at registration.
+    /// </summary>
+    [Test]
+    public async Task Retry_HeldInResolve_WhileANewerStartIsCancelled_StartsNoTransfer()
+    {
+        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
+        var failed = await coordinator.StartAsync(Approved(), CancellationToken.None);
+        await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transaction.OnResolve = () =>
+        {
+            transaction.OnResolve = null;
+            entered.TrySetResult();
+            return release.Task;
+        };
+        transaction.FailDownload = false;
+        transaction.BlockPrepare = true;
+
+        var retry = coordinator.RetryAsync(failed.OperationId, CancellationToken.None);
+        await entered.Task.WaitAsync(TestBudgets.Contended);
+        var newer = await coordinator.StartAsync(Approved(), CancellationToken.None);
+        AssertEx.True(coordinator.Cancel(newer.ModelName));
+        await WaitForPhaseAsync(coordinator, newer.ModelName, GgufDownloadPhase.Cancelled);
+        release.SetResult();
+        var retried = await retry.WaitAsync(TestBudgets.Contended);
+        transaction.ReleasePrepare();
+
+        AssertEx.Null(retried);
+        AssertEx.Equal(expected: 2, transaction.PrepareCount);
+        AssertEx.Equal(newer.OperationId, coordinator.GetStatus(newer.ModelName)!.OperationId);
+    }
+
+    /// <summary>A retry held in its resolve while a newer start installs the model records no completion: the installed row takes the newest-operation check.</summary>
+    [Test]
+    public async Task Retry_HeldInResolve_WhileANewerStartInstallsTheModel_RecordsAndBroadcastsNothing()
+    {
+        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var publisher = new RecordingPublisher();
+        var operations = new GgufAcquisitionOperationRegistry(TimeProvider.System);
+        var disposition = GgufAcquisitionDisposition.Available;
+        var coordinator = BuildCoordinator(transaction,
+            new InMemoryCoordinatedModelProviderMapStore(),
+            publisher: publisher,
+            operations: operations,
+            dispositionOf: () => disposition);
+        var failed = await coordinator.StartAsync(Approved(), CancellationToken.None);
+        await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transaction.OnResolve = () =>
+        {
+            transaction.OnResolve = null;
+            entered.TrySetResult();
+            return release.Task;
+        };
+        transaction.FailDownload = false;
+
+        var retry = coordinator.RetryAsync(failed.OperationId, CancellationToken.None);
+        await entered.Task.WaitAsync(TestBudgets.Contended);
+        var newer = await coordinator.StartAsync(Approved(), CancellationToken.None);
+        // real-timer: the newer download runs detached; its Completed broadcast is the last thing it publishes.
+        await AssertEx.EventuallyAsync(() => publisher.Events.Any(status => status.OperationId == newer.OperationId && status.Phase == GgufAcquisitionPhase.Completed),
+            TestBudgets.Contended,
+            "The newer download did not broadcast its completion.");
+        disposition = GgufAcquisitionDisposition.VerifiedInstalled;
+        var broadcasts = publisher.Events.Count;
+        release.SetResult();
+        var retried = await retry.WaitAsync(TestBudgets.Contended);
+
+        AssertEx.Null(retried);
+        AssertEx.Equal(newer.OperationId, coordinator.GetStatus(newer.ModelName)!.OperationId);
+        AssertEx.Equal(expected: 2, operations.List(GgufAcquisitionOperationKind.Download).Count);
+        AssertEx.Equal(broadcasts, publisher.Events.Count);
+    }
+
+    /// <summary>Two retries of one failed download start one transfer, and that restart keeps the request, so its own failure can be retried.</summary>
+    [Test]
+    public async Task Retry_Twice_TheSecondJoinsTheRestart_WhichStaysRetryable()
+    {
+        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
+        var failed = await coordinator.StartAsync(Approved(), CancellationToken.None);
+        await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);
+        transaction.BlockPrepare = true;
+
+        var first = AssertEx.NotNull(await coordinator.RetryAsync(failed.OperationId, CancellationToken.None));
+        var second = AssertEx.NotNull(await coordinator.RetryAsync(failed.OperationId, CancellationToken.None));
+        transaction.ReleasePrepare();
+        await WaitForPhaseAsync(coordinator, first.ModelName, GgufDownloadPhase.Failed);
+        var third = await coordinator.RetryAsync(first.OperationId, CancellationToken.None);
+
+        AssertEx.True(second.AlreadyInFlight);
+        AssertEx.Equal(first.OperationId, second.OperationId);
+        AssertEx.NotEqual(first.OperationId, AssertEx.NotNull(third).OperationId);
+        AssertEx.Equal(expected: 3, transaction.PrepareCount);
+    }
+
+    private static GgufModelRequest Approved() =>
+        new()
+        {
+            RepoId = Repo,
+            FileName = "model.gguf",
+            Revision = "revision",
+            ApprovedWeight = new GgufApprovedMember
+            {
+                Path = "model.gguf",
+                SizeBytes = 1,
+                Sha256 = new string('a', 64)
+            }
+        };
+
     private static GgufDownloadCoordinator BuildCoordinator(IGgufDownloadTransaction transaction,
         ICoordinatedModelProviderMapStore mapStore,
         GgufAcquisitionDisposition disposition = GgufAcquisitionDisposition.Available,
         IGgufDownloadEventPublisher? publisher = null,
-        ILocalModelProviderResolver? providerResolver = null,
         ILogger<GgufDownloadCoordinator>? logger = null,
-        GgufAcquisitionOperationRegistry? operations = null)
+        GgufAcquisitionOperationRegistry? operations = null,
+        Func<GgufAcquisitionDisposition>? dispositionOf = null)
     {
         var identityResolver = new GgufAcquisitionIdentityResolver(new ModelNameValidator(Options.Create(new SecurityOptions())));
         var identity = identityResolver.Resolve(new GgufAcquisitionIntent
@@ -582,17 +649,7 @@ public sealed class GgufDownloadCoordinatorRoutingTests
         });
         var services = new ServiceCollection();
         services.AddScoped(_ => mapStore);
-        services.AddScoped<IGgufAcquisitionPreflight>(_ => new AvailablePreflight(identity, disposition));
-        if (providerResolver is null)
-        {
-            providerResolver = Substitute.For<ILocalModelProviderResolver>();
-            providerResolver.ResolveProviderNameForModelAsync(Arg.Any<string>(),
-                                Arg.Any<IModelProviderMapReadLease>(),
-                                Arg.Any<CancellationToken>())
-                            .Returns(LlamaServerProviderConstants.ProviderName);
-        }
-
-        services.AddScoped(_ => providerResolver);
+        services.AddScoped<IGgufAcquisitionPreflight>(_ => new AvailablePreflight(identity, dispositionOf?.Invoke() ?? disposition));
         var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
 
         return new GgufDownloadCoordinator(transaction,
@@ -624,10 +681,12 @@ public sealed class GgufDownloadCoordinatorRoutingTests
             Role = GgufRole.Chat
         };
 
-        public bool FailDownload { get; init; }
+        public bool FailDownload { get; set; }
         public IReadOnlyList<InterruptedGgufDownload> Interrupted { get; init; } = [];
         public Exception? UnexpectedFailure { get; init; }
-        public bool BlockPrepare { get; init; }
+        public bool BlockPrepare { get; set; }
+        public ConcurrentQueue<GgufModelRequest> Resolved { get; } = new();
+        public Func<Task>? OnResolve { get; set; }
         public int PrepareCount { get; private set; }
         public bool WasCommitted { get; private set; }
         public bool WasRolledBack { get; private set; }
@@ -642,8 +701,15 @@ public sealed class GgufDownloadCoordinatorRoutingTests
         public IReadOnlyList<InterruptedGgufDownload> ListInterrupted() =>
             Interrupted;
 
-        public Task<ResolvedGgufDownload> ResolveAsync(GgufModelRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(new ResolvedGgufDownload
+        public async Task<ResolvedGgufDownload> ResolveAsync(GgufModelRequest request, CancellationToken cancellationToken)
+        {
+            Resolved.Enqueue(request);
+            if (OnResolve is { } onResolve)
+            {
+                await onResolve();
+            }
+
+            return new ResolvedGgufDownload
             {
                 ModelBaseName = Repo,
                 CanonicalQuant = Quant,
@@ -654,7 +720,8 @@ public sealed class GgufDownloadCoordinatorRoutingTests
                 SourceSha256 = Hash,
                 Role = GgufRole.Chat,
                 Projector = null
-            });
+            };
+        }
 
         public async Task<PreparedGgufDownload> PrepareAsync(ResolvedGgufDownload source,
             GgufDownloadDestination destination,
@@ -847,70 +914,6 @@ public sealed class GgufDownloadCoordinatorRoutingTests
             Events.Enqueue(status);
             return Task.CompletedTask;
         }
-    }
-
-    private sealed class ControlledMapStore : ICoordinatedModelProviderMapStore
-    {
-        public ControlledMapStore(string modelName)
-        {
-            _receipt = new(modelName,
-                Prior: null,
-                new ModelProviderMapRecord(modelName, LlamaServerProviderConstants.ProviderName, 1, "revision"),
-                WasRemoval: false);
-        }
-
-        // Not a reconciliation fixture: only the external-provider pass enumerates the whole map, and this double
-        // exists to drive a single model's leased path.
-        public Task<IReadOnlyList<ModelProviderMapRecord>> ListAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("This test double does not enumerate the provider map.");
-
-        private readonly ProviderMapMutationReceipt _receipt;
-
-        public bool BlockClaim { get; init; }
-        public ProviderMapRestoreResult RestoreResult { get; init; } = ProviderMapRestoreResult.Restored;
-        public int RestoreCount { get; private set; }
-        public TaskCompletionSource ClaimEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource ReleaseClaim { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task<ModelProviderMapRecord?> ReadWithRevisionAsync(IModelProviderMapReadLease lease,
-            string modelName,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<ModelProviderMapRecord?>(_receipt.Mutation);
-
-        public async Task<ProviderMapClaimResult> TryClaimLlamaCppAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            CancellationToken cancellationToken = default)
-        {
-            ClaimEntered.TrySetResult();
-            if (BlockClaim)
-            {
-                await ReleaseClaim.Task;
-            }
-
-            return new ProviderMapClaimResult.Created(_receipt);
-        }
-
-        public Task<ProviderMapMutationResult> TryUpsertAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            string providerName,
-            string? expectedRevision = null,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<ProviderMapRestoreResult> TryRestoreAsync(IModelProviderMapMutationLease lease,
-            ProviderMapMutationReceipt receipt,
-            CancellationToken cancellationToken = default)
-        {
-            RestoreCount++;
-            return Task.FromResult(RestoreResult);
-        }
-
-        public Task<ProviderMapRemovalResult> TryRemoveIfMatchAsync(IModelProviderMapMutationLease lease,
-            string modelName,
-            string expectedProvider,
-            string expectedRevision,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
     }
 
     private sealed class AvailablePreflight : IGgufAcquisitionPreflight

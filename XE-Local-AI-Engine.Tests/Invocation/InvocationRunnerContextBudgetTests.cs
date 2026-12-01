@@ -25,7 +25,7 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Validation;
 using XE_Local_AI_Engine.Client.Services.Validation.Implementation;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using static InvocationRunnerTestSupport;
@@ -559,8 +559,7 @@ public sealed class InvocationRunnerContextBudgetTests
                 DefaultContextTokens = 131072,
                 ReservedOutputTokenFloor = 0
             });
-        var package = RuntimePackageBuilder.Valid()
-                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 1
                                            })
@@ -582,8 +581,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: null));
-        var package = RuntimePackageBuilder.Valid()
-                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })
@@ -615,8 +613,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: 4096));
-        var package = RuntimePackageBuilder.Valid()
-                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })
@@ -643,8 +640,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: 16384));
-        var package = RuntimePackageBuilder.Valid()
-                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })
@@ -655,7 +651,8 @@ public sealed class InvocationRunnerContextBudgetTests
         AssertEx.Equal(expected: 1, generationCalls);
         AssertEx.Equal(expected: 0, runner.ActiveInvocationCount);
         var admissionContext = AssertEx.NotNull(policy.LastContext);
-        AssertEx.Equal(LlamaServerProviderConstants.ProviderName, admissionContext.ProviderName);
+        // The warm names the runtime that served it (its runtime id), as a leased vLLM warm names vllm.
+        AssertEx.Equal(RuntimeIds.LlamaCpp, admissionContext.ProviderName);
         AssertEx.Equal(expected: 16384, admissionContext.EffectiveContextTokens);
         await dispatcher.Received(1).ReportInvocationCompletedAsync(package.InvocationId,
             Arg.Any<int?>(),
@@ -677,8 +674,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: null, warmFailure));
-        var package = RuntimePackageBuilder.Valid()
-                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })

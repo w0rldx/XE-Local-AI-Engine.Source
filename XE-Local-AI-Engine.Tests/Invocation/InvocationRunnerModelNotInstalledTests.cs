@@ -96,6 +96,8 @@ public sealed class InvocationRunnerModelNotInstalledTests
         var profileResolver = Substitute.For<IInferenceProfileResolver>();
         profileResolver.ResolveAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<GpuVariant>(), Arg.Any<CancellationToken>())
                        .Returns(Task.FromResult(ResolvedLaunchArguments.Explore()));
+        profileResolver.ResolveForAdmissionAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<GpuVariant>(), Arg.Any<CancellationToken>())
+                       .Returns(Task.FromResult(AdmissionLaunchArguments.Unpressured(ResolvedLaunchArguments.Explore())));
         var variantSelector = Substitute.For<IGpuVariantSelector>();
         variantSelector.SelectVariantAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(GpuVariant.Cuda));
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
@@ -106,7 +108,7 @@ public sealed class InvocationRunnerModelNotInstalledTests
         var services = new ServiceCollection();
         services.AddSingleton(audit);
         services.AddScoped<ICapacityService>(_ => new CapacityService(Substitute.For<IActiveCloudChatClientFactory>(),
-            providerResolver,
+            FakeInferenceRuntime.Registry(),
             audit,
             supervisor,
             new ModelFootprintProvider(variantSelector, profileResolver, allocationResolver, store),

@@ -8,9 +8,9 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation.Dispatch;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
@@ -57,7 +57,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         var definitionBuilt = AssertEx.NotNull(built);
         AssertEx.True(string.Equals(reasoningEffort, definitionBuilt.ReasoningEffort, StringComparison.Ordinal),
             "the authored effort must reach the definition untouched");
-        AssertEx.Equal("qwen3.5:0.8b", definitionBuilt.ModelId);
+        AssertEx.Equal(LlamaTurnModel, definitionBuilt.ModelId);
         AssertEx.Null(definitionBuilt.Sampling?.MaxOutputTokens);
         await dispatcher.DidNotReceive().ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EffortDispatched));
     }
@@ -73,7 +73,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         // silent — the effort still changes, it is just not worth interrupting the reader for.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         InvocationAgentDefinition? built = null;
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Normal, "qwen3.5:0.8b", "medium", ReasoningDispatchReasons.Balanced));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Normal, LlamaTurnModel, "medium", ReasoningDispatchReasons.Balanced));
         var runner = CreateRunner(invocationAgentFactory: CreateFactory(CreateUpdates("ok"), onCreate: definition => built = definition),
             eventDispatcher: dispatcher,
             reasoningEffortDispatcherFactory: _ => stub);
@@ -91,7 +91,7 @@ public sealed class InvocationRunnerEffortDispatchTests
     {
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         InvocationAgentDefinition? built = null;
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
         var runner = CreateRunner(invocationAgentFactory: CreateFactory(CreateUpdates("ok"), onCreate: definition => built = definition),
             eventDispatcher: dispatcher,
             reasoningEffortDispatcherFactory: _ => stub);
@@ -100,14 +100,14 @@ public sealed class InvocationRunnerEffortDispatchTests
         await RunAsync(runner, package);
 
         var definitionBuilt = AssertEx.NotNull(built);
-        AssertEx.Equal("qwen3-1.7b", definitionBuilt.ModelId, "the turn runs on the model the dispatcher chose");
+        AssertEx.Equal("rt:llamacpp/qwen3-1.7b", definitionBuilt.ModelId, "the turn runs on the model the dispatcher chose");
         AssertEx.Equal("low", definitionBuilt.ReasoningEffort);
         AssertEx.Null(definitionBuilt.Sampling?.MaxOutputTokens, "no tier caps the send's output");
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload =>
             payload.InvocationId == package.InvocationId
             && payload.Kind == TurnNoticeKind.EffortDispatched
             && payload.Detail == ReasoningDispatchReasons.ShortTurn
-            && payload.Message.Contains("qwen3-1.7b", StringComparison.Ordinal)));
+            && payload.Message.Contains("rt:llamacpp/qwen3-1.7b", StringComparison.Ordinal)));
     }
 
     [Test]
@@ -118,13 +118,13 @@ public sealed class InvocationRunnerEffortDispatchTests
         // measured, against a model that never saw the turn — the fast model's tokens and latency land on the big
         // model's row.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
         var runner = CreateRunner(agentUpdates: CreateUpdates("ok"), eventDispatcher: dispatcher, reasoningEffortDispatcherFactory: _ => stub);
         var package = RuntimePackageBuilder.Valid().WithReasoningEffort("auto").AllowingAutoModelSwap().Build();
 
         await RunAsync(runner, package);
 
-        await dispatcher.Received(1).ReportServedModelAsync(package.InvocationId, "qwen3-1.7b");
+        await dispatcher.Received(1).ReportServedModelAsync(package.InvocationId, "rt:llamacpp/qwen3-1.7b");
     }
 
     [Test]
@@ -136,7 +136,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         // the dispatcher at all. The seeded model is already correct on each, and a redundant report would rewrite the
         // state on every turn for nothing.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3.5:0.8b", "low", ReasoningDispatchReasons.FastModelUnset));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, LlamaTurnModel, "low", ReasoningDispatchReasons.FastModelUnset));
         var runner = CreateRunner(agentUpdates: CreateUpdates("ok"), eventDispatcher: dispatcher, reasoningEffortDispatcherFactory: _ => stub);
         var package = RuntimePackageBuilder.Valid().WithReasoningEffort(reasoningEffort).Build();
 
@@ -152,8 +152,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         // state already names it. Reporting the fast model here would put a model that produced nothing on the row.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed),
             eventDispatcher: dispatcher,
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub);
@@ -173,8 +173,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         // the model that actually served; the failure itself is reported as on any other turn.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed, emitATokenBeforeFailing: true),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed, emitATokenBeforeFailing: true),
             eventDispatcher: dispatcher,
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub);
@@ -185,7 +185,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload =>
             payload.Kind == TurnNoticeKind.EffortDispatched
             && payload.Detail == ReasoningDispatchReasons.ShortTurn
-            && payload.Message.Contains("qwen3-1.7b", StringComparison.Ordinal)));
+            && payload.Message.Contains("rt:llamacpp/qwen3-1.7b", StringComparison.Ordinal)));
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EffortDispatched));
     }
 
@@ -196,7 +196,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         // released LAST — after the ledger reservation produced by the CapacityService that lives inside it. Reversing
         // the two would tear down the scoped services while a live reservation still referred to them.
         using var reservation = new SpyReservation();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn, reservation: reservation));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn, reservation: reservation));
         var runner = CreateRunner(agentUpdates: CreateUpdates("ok"), reasoningEffortDispatcherFactory: _ => stub);
 
         await RunAsync(runner, RuntimePackageBuilder.Valid().WithReasoningEffort("auto").AllowingAutoModelSwap().Build());
@@ -215,8 +215,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         // dispatcher's "never fails a turn" contract.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed),
             eventDispatcher: dispatcher,
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub);
@@ -225,8 +225,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         await RunAsync(runner, package);
 
         AssertEx.Equal(expected: 2, observed.Count, "exactly one re-run");
-        AssertEx.Equal("qwen3-1.7b", observed[0].ModelId);
-        AssertEx.Equal("qwen3.5:0.8b", observed[1].ModelId, "the re-run uses the model the turn was authorised for");
+        AssertEx.Equal("rt:llamacpp/qwen3-1.7b", observed[0].ModelId);
+        AssertEx.Equal(LlamaTurnModel, observed[1].ModelId, "the re-run uses the model the turn was authorised for");
         AssertEx.Equal("low", observed[1].ReasoningEffort, "the re-run keeps the tier the dispatcher chose and gives up only the model");
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload =>
             payload.Kind == TurnNoticeKind.EffortDispatched && payload.Detail == ReasoningDispatchReasons.FastModelUnavailable));
@@ -260,21 +260,21 @@ public sealed class InvocationRunnerEffortDispatchTests
         // warm's duration charged the turn only half the cold start it actually paid — the readiness total has to sum.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
 
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         // A measurable warm: the summed pair clears the floor below, a single warm cannot. Delays only ever run long
         // under load, so the discrimination holds on a slow machine.
         provider.WarmModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.Delay(WarmDelay));
 
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(provider));
 
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed),
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed),
             eventDispatcher: dispatcher,
             providerResolver: resolver,
             providerStreamResilience: NoRetryResilience(),
@@ -297,8 +297,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         // Once a token has reached the client there is nothing to re-run into: the turn fails exactly as any other
         // mid-stream failure does.
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed, emitATokenBeforeFailing: true),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed, emitATokenBeforeFailing: true),
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub);
 
@@ -316,8 +316,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         using var reservation = new SpyReservation();
         var observed = new List<InvocationAgentDefinition>();
         long? secondRunStartedAt = null;
-        var factory = CreateModelRoutedFactory("qwen3-1.7b", observed);
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn, reservation: reservation));
+        var factory = CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed);
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn, reservation: reservation));
         var spyFactory = Substitute.For<IInvocationAgentFactory>();
         spyFactory.CreateAsync(Arg.Any<InvocationAgentDefinition>(), Arg.Any<CancellationToken>())
                   .Returns(callInfo =>
@@ -354,8 +354,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         var recorder = new OpenAiWireRecorder();
         var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateExternalFallbackFactory("qwen3-1.7b",
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateExternalFallbackFactory("rt:llamacpp/qwen3-1.7b",
                 registry,
                 recorder,
                 observed,
@@ -379,8 +379,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         var recorder = new OpenAiWireRecorder();
         var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateExternalFallbackFactory("qwen3-1.7b", registry, recorder, observed),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateExternalFallbackFactory("rt:llamacpp/qwen3-1.7b", registry, recorder, observed),
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub,
             externalProviderRegistry: registry);
@@ -443,7 +443,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         // keeps a small window from being starved by a reservation a non-`auto` turn would never have made.
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         InvocationAgentDefinition? built = null;
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3.5:0.8b", "low", ReasoningDispatchReasons.ShortTurn));
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, LlamaTurnModel, "low", ReasoningDispatchReasons.ShortTurn));
         var runner = CreateRunner(invocationAgentFactory: CreateFactory(CreateUpdates("ok"), onCreate: definition => built = definition),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens),
@@ -463,12 +463,12 @@ public sealed class InvocationRunnerEffortDispatchTests
         // original model on it would measure a long conversation against the fast model's window and drop history the
         // authorized model would have kept — and would thread 4096 as the num_ctx of a process launched at 32768.
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed),
             providerResolver: CreatePerModelLlamaCppResolver(new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["qwen3-1.7b"] = 4096,
-                ["qwen3.5:0.8b"] = 32768
+                ["rt:llamacpp/qwen3-1.7b"] = 4096,
+                [LlamaTurnModel] = 32768
             }),
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub);
@@ -487,8 +487,8 @@ public sealed class InvocationRunnerEffortDispatchTests
         // The dispatcher's own gate refuses a swap on any tool-bearing turn, so this shape is unreachable through the
         // real dispatcher; the guard makes that dependency explicit rather than load-bearing by coincidence.
         var observed = new List<InvocationAgentDefinition>();
-        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
-        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("qwen3-1.7b", observed),
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, "rt:llamacpp/qwen3-1.7b", "low", ReasoningDispatchReasons.ShortTurn));
+        var runner = CreateRunner(invocationAgentFactory: CreateModelRoutedFactory("rt:llamacpp/qwen3-1.7b", observed),
             providerStreamResilience: NoRetryResilience(),
             reasoningEffortDispatcherFactory: _ => stub);
 

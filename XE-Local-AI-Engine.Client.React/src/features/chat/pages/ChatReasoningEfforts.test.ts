@@ -61,9 +61,20 @@ describe("resolveAvailableReasoningEfforts", () => {
 		).toEqual([]);
 	});
 
+	// vLLM's client sends no reasoning field for "on" or "none" alike, exactly as an external endpoint's does.
+	it("offers no effort for a vLLM model that declares no reasoning", () => {
+		expect(
+			resolveAvailableReasoningEfforts(
+				option({ provider: "engine", runtimeId: "vllm", isReasoningModel: false, isReasoningEffortCapable: false }),
+			),
+		).toEqual([]);
+	});
+
 	it("keeps a local model without the thinking capability on the binary set", () => {
 		// A GGUF template can reason by default without advertising it, so "On" still means something there.
-		expect(resolveAvailableReasoningEfforts(option({ provider: "llamacpp", isReasoningModel: false }))).toEqual(["on", "none"]);
+		expect(
+			resolveAvailableReasoningEfforts(option({ provider: "engine", runtimeId: "llamacpp", isReasoningModel: false })),
+		).toEqual(["on", "none"]);
 	});
 
 	it("gives an external model that declared graded effort the graded selector", () => {
@@ -77,13 +88,9 @@ describe("resolveAvailableReasoningEfforts", () => {
 	it("treats an undeclared capability as no answer, leaving every other provider on its usual path", () => {
 		// Only an external connection declares the field; a local or cloud entry reports null, which must not be read
 		// as "no graded effort" and demote a thinking model to the binary control.
-		expect(resolveAvailableReasoningEfforts(option({ provider: "llamacpp", isReasoningModel: true }))).toEqual([
-			"none",
-			"low",
-			"medium",
-			"high",
-			"auto",
-		]);
+		expect(
+			resolveAvailableReasoningEfforts(option({ provider: "engine", runtimeId: "llamacpp", isReasoningModel: true })),
+		).toEqual(["none", "low", "medium", "high", "auto"]);
 	});
 
 	// `auto` is resolved by the NODE into a concrete tier, and the node's fast tier is a graded level. A binary model

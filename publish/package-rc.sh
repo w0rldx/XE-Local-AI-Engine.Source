@@ -156,7 +156,8 @@ TXT
 
 # Fail the build if any per-node runtime/state artifact leaked into the staged bundle. These artifacts belong under
 # the per-user data directory rather than ContentRoot, so a clean publish never produces them; this guard stops
-# a regression (e.g. a re-committed dev node-settings.json, or a *.enc credential file) from ever shipping.
+# a regression (e.g. a re-committed dev node-settings.json, vllm-models.json or llama-verifications.json, or a *.enc
+# credential file) from ever shipping.
 #
 # Intended publish allowlist (everything else under the stage is one of these, by design):
 #   - appsettings*.json            (app configuration; carries no secrets or placeholder values —
@@ -171,9 +172,11 @@ TXT
 #   - the single-file binary + launcher + READ-ME-FIRST.txt
 assert_no_runtime_state() {
   local stage="$1" leak
-  # node-settings.json (dev/runtime state), any encrypted credential (*.enc), any cert pin (*.pin). The React build
-  # emits node-settings-<hash>.js chunks — those are assets and must NOT match, so the name pattern is exact.
-  leak="$(cd "${stage}" && find . \( -name 'node-settings.json' -o -name '*.enc' -o -name '*.pin' \) -print)"
+  # node-settings.json, vllm-models.json and llama-verifications.json (runtime state the node writes to its content
+  # root), any encrypted credential (*.enc), any cert pin (*.pin). The React build emits node-settings-<hash>.js
+  # chunks — those are assets and must NOT match, so the name pattern is exact.
+  leak="$(cd "${stage}" && find . \( -name 'node-settings.json' -o -name 'vllm-models.json' \
+    -o -name 'llama-verifications.json' -o -name '*.enc' -o -name '*.pin' \) -print)"
   if [[ -n "${leak}" ]]; then
     echo "Error: runtime/state files leaked into the published bundle (must never ship):" >&2
     echo "${leak}" >&2
@@ -198,7 +201,7 @@ assert_no_runtime_state() {
 # quietly: a silent scrub is how the original leak stayed invisible, and a maintainer who sees this throw learns the
 # publish directory was executed in.
 #
-# Complements assert_no_runtime_state, which scans the STAGE for node-settings.json / *.enc / *.pin. This one scans the
+# Complements assert_no_runtime_state, which scans the STAGE for runtime-state json / *.enc / *.pin. This one scans the
 # publish output for the state and secret classes, a used checkout's local data that got past the project's Remove
 # lists, and source maps (a debug artifact), and names why each is disqualifying.
 assert_publish_output_clean() {
@@ -413,7 +416,7 @@ package_rid() {
   fi
   write_readme "${os}" "${stage}/READ-ME-FIRST.txt"
 
-  # Refuse to ship a bundle carrying any per-node runtime/state artifact (node-settings.json / *.enc / *.pin).
+  # Refuse to ship a bundle carrying any per-node runtime/state artifact (runtime-state json files / *.enc / *.pin).
   assert_no_runtime_state "${stage}"
   # Refuse to ship placeholder configuration, or an updater this bundle could never honour.
   assert_app_config_sane "${stage}"

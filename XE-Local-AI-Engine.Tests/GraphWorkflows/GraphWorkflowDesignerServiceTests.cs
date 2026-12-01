@@ -24,6 +24,7 @@ using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Designer;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Tools;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
@@ -36,7 +37,10 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 [Category(TestCategories.Unit)]
 public sealed class GraphWorkflowDesignerServiceTests
 {
-    private const string LocalModel = "qwen3-8b:Q4_K_M";
+    // The request names the routing id; the GGUF registry and the classification store know the model by its artifact key.
+    private const string LocalKey = "qwen3-8b:Q4_K_M";
+
+    private const string LocalModel = "rt:llamacpp/" + LocalKey;
 
     private const string WorkingGraph = """
                                         { "schemaVersion": 1,
@@ -805,7 +809,7 @@ public sealed class GraphWorkflowDesignerServiceTests
             classifications.GetByNameAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                            .Returns(Task.FromResult<ModelClassificationRecord?>(new ModelClassificationRecord
                            {
-                               ModelName = LocalModel,
+                               ModelName = LocalKey,
                                Digest = null,
                                DetectedKind = ModelKind.Chat,
                                DetectedCapabilitiesJson = null,
@@ -818,7 +822,7 @@ public sealed class GraphWorkflowDesignerServiceTests
                       .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
                           new LocalModelDescriptor
                           {
-                              ModelName = LocalModel,
+                              ModelName = LocalKey,
                               ProviderName = "llamacpp",
                               IsAvailable = true,
                               SizeBytes = 1024,
@@ -827,7 +831,7 @@ public sealed class GraphWorkflowDesignerServiceTests
                           }
                       ]));
 
-            Provider.ProviderName.Returns("llamacpp");
+            Provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
             Provider.CreateChatClient(Arg.Any<LocalModelSelection>()).Returns(Local);
             var resolver = Substitute.For<ILocalModelProviderResolver>();
             resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(Provider));

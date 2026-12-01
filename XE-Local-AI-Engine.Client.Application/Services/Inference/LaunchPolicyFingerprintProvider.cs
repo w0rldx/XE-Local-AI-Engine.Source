@@ -1,11 +1,13 @@
 namespace XE_Local_AI_Engine.Client.Services.Inference;
 
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -26,6 +28,13 @@ public interface ILaunchPolicyFingerprintProvider
     Task<LaunchPolicyFingerprint> CaptureAsync(InferenceProfileRecord profile, string modelFilePath, CancellationToken ct);
 
     Task<bool> MatchesAsync(InferenceProfileRecord profile, string modelFilePath, CancellationToken ct);
+
+    /// <summary>
+    ///     <see cref="MatchesAsync(InferenceProfileRecord, string, CancellationToken)" /> checked against the per-model
+    ///     thread pair the caller already read; <see langword="null" /> reads the model's launch options once instead.
+    ///     <paramref name="installedBinaryOnly" /> as <see cref="InferenceProfileFingerprintInput.InstalledBinaryOnly" />.
+    /// </summary>
+    Task<bool> MatchesAsync(InferenceProfileRecord profile, string modelFilePath, ModelThreadValues? modelThreads, bool installedBinaryOnly, CancellationToken ct);
 }
 
 public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintProvider
@@ -44,6 +53,7 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
     private readonly ILlamaCppBinaryManager _binaryManager;
     private readonly LlamaServerLaunchPolicyOptions _launchPolicyOptions;
     private readonly LaunchPolicyFileHashCache _fileHashCache;
+    private readonly LlamaCppLaunchOptions _launchOptions;
     private readonly IGgufModelStore _modelStore;
     private readonly IGgufModelRegistry _modelRegistry;
     private readonly LlamaServerSupervisorOptions _supervisorOptions;
@@ -54,8 +64,11 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
         IGgufModelRegistry modelRegistry,
         LlamaServerSupervisorOptions supervisorOptions,
         LlamaServerLaunchPolicyOptions launchPolicyOptions,
-        LaunchPolicyFileHashCache fileHashCache)
+        LaunchPolicyFileHashCache fileHashCache,
+        LlamaCppLaunchOptions launchOptions)
     {
+        ArgumentNullException.ThrowIfNull(launchOptions);
+        _launchOptions = launchOptions;
         ArgumentNullException.ThrowIfNull(installedRuntimeStore);
         ArgumentNullException.ThrowIfNull(binaryManager);
         ArgumentNullException.ThrowIfNull(launchPolicyOptions);
@@ -81,7 +94,16 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
         return CaptureAsync(ToInput(profile, modelFilePath), ct);
     }
 
-    public async Task<bool> MatchesAsync(InferenceProfileRecord profile, string modelFilePath, CancellationToken ct)
+    public Task<bool> MatchesAsync(InferenceProfileRecord profile, string modelFilePath, CancellationToken ct)
+    {
+        return MatchesAsync(profile, modelFilePath, modelThreads: null, installedBinaryOnly: false, ct);
+    }
+
+    public async Task<bool> MatchesAsync(InferenceProfileRecord profile,
+        string modelFilePath,
+        ModelThreadValues? modelThreads,
+        bool installedBinaryOnly,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (profile.LaunchPolicyFingerprintVersion != CurrentVersion
@@ -90,8 +112,13 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
             return false;
         }
 
-        var currentValidationDocumentHash = await CaptureValueAsync(ToInput(profile, modelFilePath),
+        var input = ToInput(profile, modelFilePath) with
+        {
+            InstalledBinaryOnly = installedBinaryOnly
+        };
+        var currentValidationDocumentHash = await CaptureValueAsync(input,
             includeContentHashes: false,
+            modelThreads ?? await _launchOptions.GetEffectiveThreadsAsync(input.ModelName, ct),
             ct);
         var currentValidationHash = BindValidationHash(expectedStrongHash, currentValidationDocumentHash);
         return string.Equals(currentValidationHash, expectedValidationHash, StringComparison.Ordinal);
@@ -143,11 +170,13 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
 
         ct.ThrowIfCancellationRequested();
 
+        // One option read per capture: every pass below hashes the same pair, the one the caller launches with when it supplied it.
+        var modelThreads = input.ModelThreads ?? await _launchOptions.GetEffectiveThreadsAsync(input.ModelName, ct);
         for (var attempt = 0; attempt < StableCaptureAttempts; attempt++)
         {
-            var validationBefore = await CaptureValueAsync(input, includeContentHashes: false, ct);
-            var strongHash = await CaptureValueAsync(input, includeContentHashes: true, ct);
-            var validationAfter = await CaptureValueAsync(input, includeContentHashes: false, ct);
+            var validationBefore = await CaptureValueAsync(input, includeContentHashes: false, modelThreads, ct);
+            var strongHash = await CaptureValueAsync(input, includeContentHashes: true, modelThreads, ct);
+            var validationAfter = await CaptureValueAsync(input, includeContentHashes: false, modelThreads, ct);
             if (string.Equals(validationBefore, validationAfter, StringComparison.Ordinal))
             {
                 var boundValidationHash = BindValidationHash(strongHash, validationAfter);
@@ -164,6 +193,7 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
 
     private async Task<string> CaptureValueAsync(InferenceProfileFingerprintInput input,
         bool includeContentHashes,
+        ModelThreadValues modelThreads,
         CancellationToken ct)
     {
         var file = new FileInfo(input.ModelFilePath);
@@ -186,7 +216,10 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
             "CPU" => GpuVariant.Cpu,
             _ => throw new ArgumentException("Backend is not a supported llama.cpp variant.", nameof(input))
         };
-        var binary = await _binaryManager.EnsureBinaryAsync(requestedVariant, ct);
+        var binary = input.InstalledBinaryOnly
+            ? await _binaryManager.FindInstalledBinaryAsync(requestedVariant, ct)
+              ?? throw new LlamaRuntimeNotInstalledException("The llama.cpp runtime is not installed.")
+            : await _binaryManager.EnsureBinaryAsync(requestedVariant, ct);
         var executableIdentity = includeContentHashes
             ? await _fileHashCache.GetSha256Async(binary.ServerExecutablePath, ct)
             : await RuntimeBundleIdentityCalculator.GetFileValidationIdentityAsync(binary.ServerExecutablePath,
@@ -215,7 +248,7 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
         var roleIdentity = role?.ToString() ?? $"unknown:{input.Role}";
         var effectivePerSequenceContext = ResolvePerSequenceContext(input.CtxSize, ParallelSlots, kvUnified: false);
         var chatLaunch = await ResolveChatLaunchIdentityAsync(role, includeContentHashes, ct);
-        var cpuThreadPolicy = ResolveCpuThreadPolicyIdentity(requestedVariant);
+        var cpuThreadPolicy = ResolveCpuThreadPolicyIdentity(requestedVariant, modelThreads);
 
         var canonical = new
         {
@@ -252,34 +285,7 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
             },
             launch = new
             {
-                contextAllocation = new
-                {
-                    policyVersion = LlamaServerLaunchPolicyOptions.ContextAllocationPolicyVersion,
-                    precedence = "frozen-profile>deterministic-override>hardware-tier",
-                    chatTiers = LlamaServerLaunchPolicyOptions.ChatContextTiers,
-                    roleDefaults = new
-                    {
-                        providerFallbackChatTokens = _launchPolicyOptions.ChatContextTokens,
-                        embeddingTokens = _launchPolicyOptions.EmbeddingContextTokens,
-                        rerankerTokens = _launchPolicyOptions.RerankerContextTokens
-                    },
-                    deterministicOverrideTokens = _launchPolicyOptions.DeterministicContextTokensOverride,
-                    trainCeilingSafetyMarginTokens = _launchPolicyOptions.ContextSafetyMarginTokens,
-                    contextAlignmentTokens = LlamaServerLaunchPolicyOptions.ContextAlignmentTokens,
-                    gpuReserve = new
-                    {
-                        fraction = _launchPolicyOptions.GpuReserveFraction,
-                        minimumBytes = LlamaServerLaunchPolicyOptions.MinimumGpuReserveBytes
-                    },
-                    ramReserve = new
-                    {
-                        fraction = _launchPolicyOptions.RamReserveFraction,
-                        minimumBytes = LlamaServerLaunchPolicyOptions.MinimumRamReserveBytes
-                    },
-                    kvFootprintBaseline = "f16-conservative",
-                    admission = "global-free-gpu-and-available-ram",
-                    processAllocationEvidence = "stable-total-or-process-budget-no-live-free-sample"
-                },
+                contextAllocation = ContextAllocationIdentity(_launchPolicyOptions),
                 role = roleIdentity,
                 backend = input.Backend.ToUpperInvariant(),
                 parallel = ParallelSlots,
@@ -324,8 +330,51 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
             json = string.Concat(json, "|selectedKvCacheType=", selectedKv);
         }
 
+        // Per-model threads reach the launch on every build, so they are identity on every build; a model without one hashes today's bytes.
+        if (modelThreads.IsSet)
+        {
+            json = string.Concat(json, "|model-threads=", FormatThreadCount(modelThreads.Threads), "/", FormatThreadCount(modelThreads.ThreadsBatch));
+        }
+
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
     }
+
+    /// <summary>
+    ///     The context-allocation member of the fingerprint: the versioned policy constants and the node values they combine with.
+    /// </summary>
+    /// <remarks>
+    ///     The llama badge's launch stamp carries this same value, so a policy-version or tier bump clears both. A new
+    ///     launch-affecting member of the fingerprint needs a member in that stamp (<c>LlamaCppLoadTest.LaunchStampAsync</c>) too.
+    /// </remarks>
+    internal static object ContextAllocationIdentity(LlamaServerLaunchPolicyOptions options) =>
+        new
+        {
+            policyVersion = LlamaServerLaunchPolicyOptions.ContextAllocationPolicyVersion,
+            precedence = "frozen-profile>deterministic-override>hardware-tier",
+            chatTiers = LlamaServerLaunchPolicyOptions.ChatContextTiers,
+            roleDefaults = new
+            {
+                providerFallbackChatTokens = options.ChatContextTokens,
+                embeddingTokens = options.EmbeddingContextTokens,
+                rerankerTokens = options.RerankerContextTokens
+            },
+            deterministicOverrideTokens = options.DeterministicContextTokensOverride,
+            trainCeilingSafetyMarginTokens = options.ContextSafetyMarginTokens,
+            contextAlignmentTokens = LlamaServerLaunchPolicyOptions.ContextAlignmentTokens,
+            gpuReserve = new
+            {
+                fraction = options.GpuReserveFraction,
+                minimumBytes = LlamaServerLaunchPolicyOptions.MinimumGpuReserveBytes
+            },
+            ramReserve = new
+            {
+                fraction = options.RamReserveFraction,
+                minimumBytes = LlamaServerLaunchPolicyOptions.MinimumRamReserveBytes
+            },
+            kvFootprintBaseline = "f16-conservative",
+            admission = "global-free-gpu-and-available-ram",
+            processAllocationEvidence = "stable-total-or-process-budget-no-live-free-sample"
+        };
 
     // The KV-cache type this node would launch with today. EnableGpuKvCacheQuantization is what the launch policy actually
     // tests, so the flag and the type collapse into one token here: quantization off reads as f16 whatever the type says.
@@ -447,8 +496,21 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
         };
     }
 
-    private object? ResolveCpuThreadPolicyIdentity(GpuVariant variant)
+    private static string FormatThreadCount(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "-";
+
+    // With a per-model value set, only what the launch emits is identity, so a node count that value shadows changes nothing.
+    private object? ResolveCpuThreadPolicyIdentity(GpuVariant variant, ModelThreadValues modelThreads)
     {
+        if (modelThreads.IsSet)
+        {
+            var emitted = LlamaServerThreadResolution.Resolve(variant, _launchPolicyOptions, modelThreads.Threads, modelThreads.ThreadsBatch);
+            return new
+            {
+                resolvedThreads = emitted.Threads,
+                resolvedThreadsBatch = emitted.ThreadsBatch
+            };
+        }
+
         if (variant != GpuVariant.Cpu)
         {
             return null;

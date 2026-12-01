@@ -13,6 +13,7 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Development;
 using XE_Local_AI_Engine.Client.Services.Development.Implementation;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -178,7 +179,7 @@ public sealed class DevelopmentCloudScopedSecurityTests
         var cloud = new FixedCloudFactory(chat, route.ProviderName);
         var localResolver = Substitute.For<ILocalModelProviderResolver>();
         var workspace = new CapturingWorkspaceTools();
-        var model = new DevelopmentCoderModel(chat, cloud, localResolver, new FakeModelTrustResolver(), NullLogger<DevelopmentCoderModel>.Instance);
+        var model = new DevelopmentCoderModel(chat, cloud, localResolver, CloudTrust(route.ModelId), NullLogger<DevelopmentCoderModel>.Instance);
 
         var result = await model.RunAsync(route.ModelId,
             "must not be sent to cloud",
@@ -203,7 +204,7 @@ public sealed class DevelopmentCloudScopedSecurityTests
         using var chat = new RoleSubmittingChatClient(isReviewer: true);
         var cloud = new FixedCloudFactory(chat, route.ProviderName);
         var localResolver = Substitute.For<ILocalModelProviderResolver>();
-        var model = new DevelopmentReviewerModel(chat, cloud, localResolver, new FakeModelTrustResolver(), NullLogger<DevelopmentReviewerModel>.Instance);
+        var model = new DevelopmentReviewerModel(chat, cloud, localResolver, CloudTrust(route.ModelId), NullLogger<DevelopmentReviewerModel>.Instance);
 
         var result = await model.RunAsync(route.ModelId,
             "must not be sent to cloud",
@@ -368,6 +369,15 @@ public sealed class DevelopmentCloudScopedSecurityTests
 
         public DevelopmentCloudContextBundle Build(DevelopmentCloudContextBuildRequest request) =>
             Built = _inner.Build(request);
+    }
+
+    // The trust boundary classifies the route's model as cloud, as the real resolver does for a configured cloud name;
+    // an unclassified bare name is stale and refused before the cloud route is checked.
+    private static IModelTrustResolver CloudTrust(string cloudModelId)
+    {
+        var trust = Substitute.For<IModelTrustResolver>();
+        _ = trust.Classify(cloudModelId).Returns(ModelTrustLocality.Cloud);
+        return trust;
     }
 
     private static DevelopmentCloudContextBundle BuildBundle() =>

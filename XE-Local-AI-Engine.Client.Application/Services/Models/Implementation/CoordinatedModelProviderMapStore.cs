@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Models.Implementation;
 
 using XE_Local_AI_Engine.Client.Persistence.Stores;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 
 public sealed class CoordinatedModelProviderMapStore : ICoordinatedModelProviderMapStore
 {
@@ -24,32 +23,6 @@ public sealed class CoordinatedModelProviderMapStore : ICoordinatedModelProvider
     {
         ValidateReadLease(lease, modelName);
         return _persistence.ReadAsync(modelName, cancellationToken);
-    }
-
-    public async Task<ProviderMapClaimResult> TryClaimLlamaCppAsync(IModelProviderMapMutationLease lease,
-        string modelName,
-        CancellationToken cancellationToken = default)
-    {
-        ValidateMutationLease(lease, modelName);
-        var current = await _persistence.ReadAsync(modelName, cancellationToken);
-        if (current is not null)
-        {
-            return string.Equals(current.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
-                ? new ProviderMapClaimResult.CompatibleExisting(current)
-                : new ProviderMapClaimResult.Conflict(current.ProviderName);
-        }
-
-        if (await _persistence.TryInsertAsync(modelName, LlamaServerProviderConstants.ProviderName, cancellationToken)
-            is ModelProviderMapWriteResult.Written inserted)
-        {
-            return new ProviderMapClaimResult.Created(new ProviderMapMutationReceipt(modelName, Prior: null, Mutation: inserted.Record, WasRemoval: false));
-        }
-
-        current = await _persistence.ReadAsync(modelName, cancellationToken)
-                  ?? throw new InvalidOperationException("The provider-map claim lost a race but no current row is readable.");
-        return string.Equals(current.ProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase)
-            ? new ProviderMapClaimResult.CompatibleExisting(current)
-            : new ProviderMapClaimResult.Conflict(current.ProviderName);
     }
 
     public async Task<ProviderMapMutationResult> TryUpsertAsync(IModelProviderMapMutationLease lease,

@@ -232,7 +232,7 @@ public sealed class DownloadRecommendedEmbeddingEndpointTests
 
         AssertEx.True(body!.AlreadyInstalled);
         AssertEx.Equal("ggml-org/embeddinggemma-2-GGUF:BF16", body.ModelName);
-        AssertEx.Equal(body.ModelName, resolution.Name);
+        AssertEx.Equal(body.ModelName, resolution.ArtifactKey);
     }
 
     [Test]
@@ -381,6 +381,7 @@ public sealed class DownloadRecommendedEmbeddingEndpointTests
         {
             ModelName = modelName,
             ProviderName = "llamacpp",
+            ServesEmbeddings = true,
             IsAvailable = true,
             SizeBytes = 1024,
             ModifiedAt = DateTimeOffset.UnixEpoch,

@@ -28,8 +28,8 @@ internal sealed class GgufModelCapabilityResolver : IGgufModelCapabilityResolver
             return null;
         }
 
-        // The list reuses the store's per-file header cache, so this never re-reads a model file on a cache hit.
-        var installed = await _ggufModelStore.ListInstalledModelsAsync(cancellationToken);
+        // The list reuses the store's per-file header cache, so this never re-reads a model file on a cache hit; a model list shares one listing.
+        var installed = await GgufInstalledListingScope.ListAsync(_ggufModelStore, cancellationToken);
 
         var descriptor = installed.FirstOrDefault(model =>
             string.Equals(model.ModelName, modelName, StringComparison.OrdinalIgnoreCase));

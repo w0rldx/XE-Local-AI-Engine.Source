@@ -11,8 +11,10 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Drives the real <see cref="KnowledgeSearchService" /> over a seeded SQLite corpus to prove the batched-search
@@ -341,7 +343,7 @@ public sealed class KnowledgeSearchBatchingTests : IDisposable
     // embedding succeeds without a network round-trip.
     private sealed class FixedEmbeddingProvider : ILocalModelProvider
     {
-        public string ProviderName => "llamacpp";
+        public string ProviderName => EngineRuntimeModelProvider.Name;
 
         public IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(LocalModelSelection selection) =>
             new FixedGenerator();
@@ -350,8 +352,11 @@ public sealed class KnowledgeSearchBatchingTests : IDisposable
             Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
                 new LocalModelDescriptor
                 {
-                    ModelName = ResolvedModel,
-                    ProviderName = "llamacpp",
+                    ModelName = EngineRuntimeModelProvider.LlamaCppIdPrefix + ResolvedModel,
+                    ProviderName = EngineRuntimeModelProvider.Name,
+                    RuntimeId = RuntimeIds.LlamaCpp,
+                    ArtifactKey = ResolvedModel,
+                    ServesEmbeddings = true,
                     IsAvailable = true,
                     SizeBytes = 1024,
                     ModifiedAt = DateTimeOffset.UnixEpoch,

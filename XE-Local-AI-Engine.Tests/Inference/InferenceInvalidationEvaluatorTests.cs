@@ -32,7 +32,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         var evaluator = BuildEvaluator(installedTag: "b9999",
             hardware: NvidiaProfile(24 * Gb, availableVramBytes: 8 * Gb));
 
-        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Stale, validity);
     }
@@ -47,7 +47,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         {
             ProcessBudgetVramAtFreezeBytes = 20 * Gb
         };
-        var validity = await evaluator.EvaluateAsync(profile, CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.UnderPressure, validity);
     }
@@ -59,7 +59,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         var evaluator = BuildEvaluator(installedTag: FrozenBuild,
             hardware: NvidiaProfile(24 * Gb, availableVramBytes: 8 * Gb - 256L * 1024 * 1024));
 
-        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Valid, validity);
     }
@@ -71,7 +71,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         var evaluator = BuildEvaluator(installedTag: "b9999",
             hardware: NvidiaProfile(24 * Gb, availableVramBytes: 2 * Gb));
 
-        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Stale, validity);
     }
@@ -84,7 +84,7 @@ public sealed class InferenceInvalidationEvaluatorTests
             out _,
             NvidiaProfile(24 * Gb, availableVramBytes: 8 * Gb));
 
-        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Stale, validity);
     }
@@ -98,7 +98,7 @@ public sealed class InferenceInvalidationEvaluatorTests
             out _,
             NvidiaProfile(24 * Gb, availableVramBytes: 2 * Gb));
 
-        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.UnderPressure, validity);
     }
@@ -110,10 +110,70 @@ public sealed class InferenceInvalidationEvaluatorTests
             out var allocationResolver,
             NvidiaProfile(24 * Gb, availableVramBytes: 2 * Gb));
 
-        _ = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        _ = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         await allocationResolver.DidNotReceiveWithAnyArgs()
                                 .ResolveAsync(default!, default, default, default!, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task EvaluateIgnoringPressure_UnderPressure_IsValid_AndNeverPricesPlacement()
+    {
+        // The verification badge's view: a resident model's VRAM is no launch input, so it neither bypasses nor demotes.
+        var evaluator = BuildEvaluatorWithPlacement(ProcessPlacementMode.ExpertOffload,
+            out var allocationResolver,
+            NvidiaProfile(24 * Gb, availableVramBytes: 2 * Gb));
+        var profile = FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb);
+
+        AssertEx.Equal(InferenceProfileValidity.Valid, await evaluator.EvaluateIgnoringPressureAsync(profile, ModelThreadValues.None, CancellationToken.None));
+        AssertEx.Equal(InferenceProfileValidity.Valid,
+            await BuildEvaluator(FrozenBuild, TimedOutProbeProfile()).EvaluateIgnoringPressureAsync(profile, ModelThreadValues.None, CancellationToken.None),
+            "a timed-out probe leaves the hardware axis unjudged.");
+        await allocationResolver.DidNotReceiveWithAnyArgs()
+                                .ResolveAsync(default!, default, default, default!, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task EvaluateIgnoringPressure_ChecksTheInstalledRuntimeOnly_AndNoneInstalledIsStale()
+    {
+        // The pressure-free judgement serves reads (the verification badge): it must never ask for a runtime acquisition.
+        var installedStore = Substitute.For<IInstalledRuntimeStore>();
+        installedStore.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<InstalledRuntimeState?>(null));
+        var modelStore = Substitute.For<IGgufModelStore>();
+        modelStore.ResolveModelFilePathAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<string?>("/models/model.gguf"));
+        var fingerprints = Substitute.For<ILaunchPolicyFingerprintProvider>();
+        fingerprints.MatchesAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<string>(), Arg.Any<ModelThreadValues?>(), Arg.Is(false), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(true));
+        fingerprints.MatchesAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<string>(), Arg.Any<ModelThreadValues?>(), Arg.Is(true), Arg.Any<CancellationToken>())
+                    .Returns<Task<bool>>(_ => throw new LlamaRuntimeNotInstalledException("The llama.cpp runtime is not installed."));
+        var hardwareProfiler = Substitute.For<IHardwareProfiler>();
+        hardwareProfiler.GetProfileAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(NvidiaProfile(24 * Gb, availableVramBytes: 20 * Gb)));
+        var evaluator = new InferenceInvalidationEvaluator(installedStore,
+            modelStore,
+            fingerprints,
+            hardwareProfiler,
+            Substitute.For<IProcessContextAllocationResolver>(),
+            NullLogger<InferenceInvalidationEvaluator>.Instance);
+        var profile = FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb);
+
+        AssertEx.Equal(InferenceProfileValidity.Stale, await evaluator.EvaluateIgnoringPressureAsync(profile, ModelThreadValues.None, CancellationToken.None));
+        AssertEx.Equal(InferenceProfileValidity.Valid, await evaluator.EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None),
+            "serving keeps the ensuring check: its spawn has already ensured the runtime.");
+    }
+
+    [Test]
+    public async Task EvaluateIgnoringPressure_KeepsTheLastingAxes()
+    {
+        var profile = FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb);
+
+        AssertEx.Equal(InferenceProfileValidity.Stale,
+            await BuildEvaluator("b9999", NvidiaProfile(24 * Gb, availableVramBytes: 2 * Gb))
+                .EvaluateIgnoringPressureAsync(profile, ModelThreadValues.None, CancellationToken.None),
+            "build drift under pressure is still stale.");
+        AssertEx.Equal(InferenceProfileValidity.Stale,
+            await BuildEvaluatorWithPlacement(ProcessPlacementMode.ExpertOffload, out _)
+                .EvaluateIgnoringPressureAsync(profile, ModelThreadValues.None, CancellationToken.None),
+            "a placement contradiction without pressure is still stale.");
     }
 
     [Test]
@@ -129,6 +189,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         var evaluator = BuildEvaluator(FrozenBuild, hardwareProfiler);
 
         var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb),
+            ModelThreadValues.None,
             CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.UnderPressure, validity);
@@ -154,7 +215,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         {
             ProcessBudgetVramAtFreezeBytes = 8 * Gb
         };
-        var validity = await evaluator.EvaluateAsync(profile, CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.False(constructorDependsOnProcessBudgetProbe);
         AssertEx.Equal(InferenceProfileValidity.Valid, validity);
@@ -167,7 +228,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         var evaluator = BuildEvaluator(installedTag: FrozenBuild,
             hardware: NvidiaProfile(24 * Gb, availableVramBytes: null));
 
-        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Valid, validity);
     }
@@ -180,7 +241,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         var evaluator = BuildEvaluator(FrozenBuild, TimedOutProbeProfile(), logger);
         var profile = FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb);
 
-        var validity = await evaluator.EvaluateAsync(profile, CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.UnderPressure, validity);
         AssertEx.True(logger.HasEntry(LogLevel.Information, $"GPU probe timed out; profile {profile.Id} auto-fits this launch and stays Frozen"), logger.AllText);
@@ -196,8 +257,8 @@ public sealed class InferenceInvalidationEvaluatorTests
             Backend = InferenceBackends.Cpu
         };
 
-        AssertEx.Equal(InferenceProfileValidity.Valid, await evaluator.EvaluateAsync(profile, CancellationToken.None));
-        AssertEx.Equal(InferenceProfileValidity.Stale, await BuildEvaluator("b9999", TimedOutProbeProfile()).EvaluateAsync(profile, CancellationToken.None),
+        AssertEx.Equal(InferenceProfileValidity.Valid, await evaluator.EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None));
+        AssertEx.Equal(InferenceProfileValidity.Stale, await BuildEvaluator("b9999", TimedOutProbeProfile()).EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None),
             "build drift still demotes a CPU row during a timeout.");
     }
 
@@ -207,7 +268,7 @@ public sealed class InferenceInvalidationEvaluatorTests
         // Build and launch-policy drift never read the probe, so they demote before the timeout is considered.
         var evaluator = BuildEvaluator("b9999", TimedOutProbeProfile());
 
-        AssertEx.Equal(InferenceProfileValidity.Stale, await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), CancellationToken.None));
+        AssertEx.Equal(InferenceProfileValidity.Stale, await evaluator.EvaluateAsync(FrozenRecord(FrozenBuild, freeVramAtFreeze: 8 * Gb), ModelThreadValues.None, CancellationToken.None));
     }
 
     [Test]
@@ -220,7 +281,7 @@ public sealed class InferenceInvalidationEvaluatorTests
             Backend = InferenceBackends.Cpu
         };
 
-        var validity = await evaluator.EvaluateAsync(profile, CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(profile, ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Valid, validity);
     }
@@ -236,7 +297,7 @@ public sealed class InferenceInvalidationEvaluatorTests
             LaunchPolicyFingerprint = null
         };
 
-        var validity = await evaluator.EvaluateAsync(legacy, CancellationToken.None);
+        var validity = await evaluator.EvaluateAsync(legacy, ModelThreadValues.None, CancellationToken.None);
 
         AssertEx.Equal(InferenceProfileValidity.Stale, validity);
     }
@@ -271,7 +332,7 @@ public sealed class InferenceInvalidationEvaluatorTests
                 modelPath,
                 frozenAtQ8);
             AssertEx.Equal(InferenceProfileValidity.Valid,
-                await unchanged.EvaluateAsync(frozen, CancellationToken.None),
+                await unchanged.EvaluateAsync(frozen, ModelThreadValues.None, CancellationToken.None),
                 "Nothing changed, so the profile must still be valid.");
 
             var afterKvChange = BuildEvaluator(FrozenBuild,
@@ -279,7 +340,7 @@ public sealed class InferenceInvalidationEvaluatorTests
                 modelPath,
                 FingerprintProvider(binaryPath, fileHashCache, LlamaServerKvCacheTypes.Q4_0));
             AssertEx.Equal(InferenceProfileValidity.Stale,
-                await afterKvChange.EvaluateAsync(frozen, CancellationToken.None),
+                await afterKvChange.EvaluateAsync(frozen, ModelThreadValues.None, CancellationToken.None),
                 "Selecting a different KV-cache type must stale a frozen profile through the launch-policy axis.");
         }
         finally
@@ -319,7 +380,8 @@ public sealed class InferenceInvalidationEvaluatorTests
                 KvCacheType = kvCacheType,
                 EnableGpuKvCacheQuantization = !string.Equals(kvCacheType, LlamaServerKvCacheTypes.F16, StringComparison.Ordinal)
             },
-            fileHashCache);
+            fileHashCache,
+            LlamaCppLaunchOptionsTesting.WithoutValues());
     }
 
     private static InferenceInvalidationEvaluator BuildEvaluator(string installedTag,
@@ -373,6 +435,8 @@ public sealed class InferenceInvalidationEvaluatorTests
         var fingerprintProvider = Substitute.For<ILaunchPolicyFingerprintProvider>();
         fingerprintProvider.MatchesAsync(Arg.Any<InferenceProfileRecord>(),
                                Arg.Any<string>(),
+                               Arg.Any<ModelThreadValues?>(),
+                               Arg.Any<bool>(),
                                Arg.Any<CancellationToken>())
                            .Returns(Task.FromResult(true));
 
@@ -514,7 +578,7 @@ public sealed class InferenceInvalidationEvaluatorTests
     private static ILaunchPolicyFingerprintProvider MatchingFingerprintProvider()
     {
         var fingerprintProvider = Substitute.For<ILaunchPolicyFingerprintProvider>();
-        fingerprintProvider.MatchesAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        fingerprintProvider.MatchesAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<string>(), Arg.Any<ModelThreadValues?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
                            .Returns(Task.FromResult(true));
         return fingerprintProvider;
     }

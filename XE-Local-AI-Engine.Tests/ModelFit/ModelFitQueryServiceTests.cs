@@ -6,9 +6,10 @@ using XE_Local_AI_Engine.Client.Endpoints.ModelFit.V1.Mappers;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.ModelFit.Fakes;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -338,7 +339,7 @@ public sealed class ModelFitQueryServiceTests
             var snapshotStore = new InMemoryModelFitSnapshotStore();
             var recommendationStore = new SeedableRecommendationStore();
             var provider = Substitute.For<ILocalModelProvider>();
-            provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+            provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
             if (throwOnList)
             {
                 provider.ListModelsAsync(Arg.Any<CancellationToken>())
@@ -363,12 +364,15 @@ public sealed class ModelFitQueryServiceTests
             };
         }
 
-        private static LocalModelDescriptor InstalledGguf(string modelName)
+        // The engine's listing shape: the routing id, with the runtime and the artifact key beside it.
+        private static LocalModelDescriptor InstalledGguf(string artifactKey)
         {
             return new LocalModelDescriptor
             {
-                ModelName = modelName,
-                ProviderName = LlamaServerProviderConstants.ProviderName,
+                ModelName = RuntimeModelId.Format(RuntimeIds.LlamaCpp, artifactKey),
+                RuntimeId = RuntimeIds.LlamaCpp,
+                ArtifactKey = artifactKey,
+                ProviderName = EngineRuntimeModelProvider.Name,
                 IsAvailable = true,
                 SizeBytes = 1024,
                 ModifiedAt = null,

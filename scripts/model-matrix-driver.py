@@ -19,6 +19,12 @@ is the output limit the product sent and a `generation_prompt` that ends in `</t
 Chat runs at a non-zero temperature, the product's background JSON jobs at temperature 0, which is how a
 memory-extraction task is told from a chat task.
 
+`run --launch-option <id>=threads:<n>` (opt-in, repeatable, one per model) sets that model's typed `threads` launch
+option through `PUT runtimes/models/options` before its checks and resets it through `DELETE` after them, even when a
+check fails; the launch-plan description of each spawn line the host log (`XE-Local-AI-Engine.Client/logs/`) wrote
+for the model meanwhile (`threads=<n>/<batch>`) is recorded in `launch-option.jsonl` and results.json as evidence. A
+malformed value, or one naming no model of the run, exits 2 before anything runs.
+
 `run` and `download` exit 2 when the node is not prepared (first-run setup not done, external access not `offline`),
 `run` also when the node's device audit reports another backend than --variant (recorded in results.json when it
 matches; it names the backend, it does not prove the GPU did the work), and 5 when the node cannot be reached or
@@ -37,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any
@@ -51,6 +58,9 @@ API = gsd.API
 now = gsd.now
 # Where this checkout's node host runs from: the runner builds and starts the host of the checkout this script is in.
 HOST_DIR = str(Path(__file__).resolve().parent.parent / "XE-Local-AI-Engine.Client") + os.sep
+# The host's date-rolled Serilog files (xe-node-<date>.log) when no node data directory is configured, as under Aspire.
+HOST_LOG_DIR = Path(HOST_DIR) / "logs"
+THREADS_OPTION = "threads:"
 TIERS = ("fast", "extended", "rc")
 # How effort none switches a model's thinking off (manifest `thinkingOff`); None = the model does not think.
 THINKING_OFF = ("template", "budget", None)
@@ -126,6 +136,56 @@ def resolve_checks(text: str) -> list[str]:
     if unknown or not names:
         raise ValueError(f"unknown check(s): {', '.join(unknown) or '(none given)'}")
     return names
+
+
+def parse_launch_options(values: list[str], ids: list[str]) -> dict[str, int]:
+    """`<id>=threads:<n>` per value: the id one of the run's models, n a positive whole number, one value per model."""
+    options: dict[str, int] = {}
+    for value in values:
+        model, separator, option = value.partition("=")
+        count = option.removeprefix(THREADS_OPTION)
+        if (
+            not separator
+            or not option.startswith(THREADS_OPTION)
+            or not (count.isascii() and count.isdigit())
+            or int(count) < 1
+        ):
+            raise ValueError(f"--launch-option {value!r}: expected <model>=threads:<n> with n a positive whole number")
+        if model not in ids:
+            raise ValueError(f"--launch-option {value!r}: {model!r} is not one of this run's models")
+        if model in options:
+            raise ValueError(f"--launch-option {value!r}: {model!r} already has a launch option")
+        options[model] = int(count)
+    return options
+
+
+def spawn_plans(log_text: str, model_name: str) -> list[str]:
+    """The launch-plan description (`ctx=…, threads=<n>/<batch>`) of each spawn line of `model_name` in a host log
+    excerpt; an empty string for a spawn without a plan."""
+    marker = f"llama-server spawned for model {model_name} role "
+    plans = []
+    for line in log_text.splitlines():
+        if marker not in line:
+            continue
+        line = line.rstrip()
+        start = line.rfind(" [")
+        plans.append(line[start + 2 : -2] if start >= 0 and line.endswith("].") else "")
+    return plans
+
+
+def log_sizes(log_dir: Path) -> dict[str, int]:
+    """The byte size of each host log file now, so only what is written afterwards is read."""
+    return {path.name: path.stat().st_size for path in log_dir.glob("xe-node-*.log")} if log_dir.is_dir() else {}
+
+
+def log_since(log_dir: Path, sizes: dict[str, int]) -> str:
+    """What the host wrote to its log files after `sizes` was taken, a file that rolled in meanwhile included."""
+    text = []
+    for path in sorted(log_dir.glob("xe-node-*.log")) if log_dir.is_dir() else []:
+        with path.open("rb") as handle:
+            handle.seek(sizes.get(path.name, 0))
+            text.append(handle.read().decode("utf-8", errors="replace"))
+    return "".join(text)
 
 
 def installed_file(models_dir: Path, model_name: str) -> Path | None:
@@ -620,6 +680,9 @@ class Session:
     ) -> None:
         self.client, self.evidence, self.entry, self.variant = client, evidence, entry, variant
         self.model, self.model_file, self.checks = entry["modelName"], model_file, checks
+        # The manifest's modelName is the artifact key (running rows, eject, explore); chat and settings name the model
+        # by its routing id.
+        self.model_id = gsd.llamacpp_model_id(self.model)
         self.watch = SlotWatcher(evidence, model_file)
         self.turns: list[dict] = []
 
@@ -641,7 +704,7 @@ class Session:
         body = {
             "conversationId": conversation,
             "content": content,
-            "model": self.model,
+            "model": self.model_id,
             "useLocalTools": tools,
             "messageId": message_id,
             "requestId": request_id,
@@ -879,7 +942,7 @@ def check_memory_job(s: Session) -> dict:
     previous = s.client.get("/node-settings").get("memoryExtractionModelName")
     agent_id = None
     try:
-        s.client.put("/node-settings", {"memoryExtractionModelName": s.model})
+        s.client.put("/node-settings", {"memoryExtractionModelName": s.model_id})
         agent_id = s.client.post(
             "/agents",
             {
@@ -1024,19 +1087,33 @@ def check_no_think_tags(s: Session) -> dict:
 
 
 def run_model(
-    client: Client, evidence: Evidence, entry: dict, models_dir: Path, variant: str, checks: list[str]
+    client: Client,
+    evidence: Evidence,
+    entry: dict,
+    models_dir: Path,
+    variant: str,
+    checks: list[str],
+    threads: int | None = None,
 ) -> dict:
     evidence.at(entry["id"])
     path = installed_file(models_dir, entry["modelName"])
     result: dict = {"id": entry["id"], "modelName": entry["modelName"], "checks": {}}
-    item = next((i for i in client.get("/models").get("items", []) if i.get("modelName") == entry["modelName"]), None)
+    model_id = gsd.llamacpp_model_id(entry["modelName"])
+    item = next((i for i in client.get("/models").get("items", []) if i.get("modelName") == model_id), None)
     if item is None or path is None:
         result["checks"]["load-chat"] = hard(False, "the node does not list the model, or no installed file")
         return result
     session = Session(client, evidence, entry, path.name, variant, checks)
+    sizes: dict[str, int] = {}
     try:
         # Every model starts from an empty runtime, so the VRAM baseline and the slot evidence are its own.
         client.eject_all()
+        if threads is not None:
+            # Set while nothing of the model runs, so its first spawn of the run already launches with the value.
+            sizes = log_sizes(HOST_LOG_DIR)
+            client.put(
+                "/runtimes/models/options", {"modelId": model_id, "values": {"threads": {"wholeNumber": threads}}}
+            )
         memory = gpu_memory_mib() if variant == "cuda" else None
         settings = client.get("/node-settings")
         steps = [
@@ -1065,6 +1142,15 @@ def run_model(
             evidence.append("checks.jsonl", {"t": now(), **outcome})
     finally:
         session.watch.stop()
+        if threads is not None:
+            client.delete(f"/runtimes/models/options?modelId={urllib.parse.quote(model_id, safe='')}")
+            plans = spawn_plans(log_since(HOST_LOG_DIR, sizes), entry["modelName"])
+            result["launchOption"] = {
+                "threads": threads,
+                "spawnPlans": plans,
+                "applied": any(f"threads={threads}/" in plan for plan in plans),
+            }
+            evidence.append("launch-option.jsonl", {"t": now(), "modelId": model_id, **result["launchOption"]})
     return result
 
 
@@ -1128,6 +1214,10 @@ def command_run(args: argparse.Namespace) -> int:
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     entries = resolve_models(manifest, "", args.ids.split(","))
     checks = resolve_checks(args.checks)
+    try:
+        launch_options = parse_launch_options(args.launch_option, [entry["id"] for entry in entries])
+    except ValueError as error:
+        raise PrerequisiteError(str(error)) from error
     evidence = Evidence(Path(args.evidence))
     client = connect(args.base_url, evidence)
     # Before anything is judged: the backend the node actually runs must be the one the run is labelled with.
@@ -1147,8 +1237,13 @@ def command_run(args: argparse.Namespace) -> int:
     print(f"[model-matrix-driver] device audit: backend {backend['inferenceBackend']}", flush=True)
     for entry in entries:
         print(f"[model-matrix-driver] {entry['id']}: running {len(checks)} check(s)", flush=True)
-        model = run_model(client, evidence, entry, Path(args.models_dir), args.variant, checks)
+        model = run_model(
+            client, evidence, entry, Path(args.models_dir), args.variant, checks, launch_options.get(entry["id"])
+        )
         results["models"].append(model)
+        if "launchOption" in model:
+            option = model["launchOption"]
+            print(f"  launch option threads={option['threads']}: spawn plans {option['spawnPlans']}", flush=True)
         for name, check in model["checks"].items():
             value = f"{check.get('value')} " if check["kind"] == "measured" else ""
             print(f"  {check['verdict']:8} {name}: {value}{str(check.get('detail'))[:300]}", flush=True)
@@ -1209,6 +1304,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--variant", choices=("cuda", "cpu"), default="cuda")
     run.add_argument("--tier", default="")
     run.add_argument("--checks", default="")
+    run.add_argument("--launch-option", action="append", default=[], metavar="ID=threads:N")
     run.set_defaults(func=command_run)
     judge_cmd = sub.add_parser("judge")
     judge_cmd.add_argument("--results", required=True)

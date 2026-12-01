@@ -29,7 +29,8 @@ public sealed class ListKnowledgeDocumentsEndpointTests
         // A custom name no name-based classifier would call an embedding model; the resolver matched it, so it works.
         var body = await GetListAsync(new EmbeddingModelResolution
         {
-            Name = "house-vectors:Q4_K_M",
+            RoutingModelId = "rt:llamacpp/house-vectors:Q4_K_M",
+            ArtifactKey = "house-vectors:Q4_K_M",
             IsConfident = true
         });
 
@@ -43,7 +44,8 @@ public sealed class ListKnowledgeDocumentsEndpointTests
     {
         var body = await GetListAsync(new EmbeddingModelResolution
         {
-            Name = "nomic-embed-text",
+            RoutingModelId = "rt:llamacpp/nomic-embed-text",
+            ArtifactKey = "nomic-embed-text",
             IsConfident = false
         });
 
@@ -65,7 +67,8 @@ public sealed class ListKnowledgeDocumentsEndpointTests
     {
         var response = await SendListAsync(new EmbeddingModelResolution
             {
-                Name = "nomic-embed-text",
+                RoutingModelId = "rt:llamacpp/nomic-embed-text",
+                ArtifactKey = "nomic-embed-text",
                 IsConfident = false
             },
             query);

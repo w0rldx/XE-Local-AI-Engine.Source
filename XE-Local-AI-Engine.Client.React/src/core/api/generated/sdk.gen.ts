@@ -13,9 +13,9 @@ import type {
 	AcknowledgeAiData,
 	AcknowledgeAiErrors,
 	AcknowledgeAiResponses,
-	AddVllmCustomModelData,
-	AddVllmCustomModelErrors,
-	AddVllmCustomModelResponses,
+	AddRuntimeModelData,
+	AddRuntimeModelErrors,
+	AddRuntimeModelResponses,
 	AnalyzePlaybookData,
 	AnalyzePlaybookErrors,
 	AnalyzePlaybookResponses,
@@ -97,6 +97,9 @@ import type {
 	CancelNodeChatMessageData,
 	CancelNodeChatMessageErrors,
 	CancelNodeChatMessageResponses,
+	CancelRuntimeModelDownloadData,
+	CancelRuntimeModelDownloadErrors,
+	CancelRuntimeModelDownloadResponses,
 	CancelScheduledJobRunData,
 	CancelScheduledJobRunErrors,
 	CancelScheduledJobRunResponses,
@@ -115,9 +118,6 @@ import type {
 	CancelTranscriptionSessionData,
 	CancelTranscriptionSessionErrors,
 	CancelTranscriptionSessionResponses,
-	CancelVllmRuntimeInstallData,
-	CancelVllmRuntimeInstallErrors,
-	CancelVllmRuntimeInstallResponses,
 	CancelWhisperCppSourceBuildData,
 	CancelWhisperCppSourceBuildErrors,
 	CancelWhisperCppSourceBuildResponses,
@@ -307,9 +307,6 @@ import type {
 	DeleteModelLabPlaygroundRunData,
 	DeleteModelLabPlaygroundRunErrors,
 	DeleteModelLabPlaygroundRunResponses,
-	DeleteModelLaunchArgumentsData,
-	DeleteModelLaunchArgumentsErrors,
-	DeleteModelLaunchArgumentsResponses,
 	DeleteNodeChatConversationData,
 	DeleteNodeChatConversationErrors,
 	DeleteNodeChatConversationResponses,
@@ -340,9 +337,6 @@ import type {
 	DeleteUploadedImageData,
 	DeleteUploadedImageErrors,
 	DeleteUploadedImageResponses,
-	DeleteVllmModelData,
-	DeleteVllmModelErrors,
-	DeleteVllmModelResponses,
 	DeleteWorkSessionData,
 	DeleteWorkSessionErrors,
 	DeleteWorkSessionResponses,
@@ -364,9 +358,9 @@ import type {
 	DownloadRecommendedRerankerData,
 	DownloadRecommendedRerankerErrors,
 	DownloadRecommendedRerankerResponses,
-	DownloadVllmModelData,
-	DownloadVllmModelErrors,
-	DownloadVllmModelResponses,
+	DownloadRuntimeModelData,
+	DownloadRuntimeModelErrors,
+	DownloadRuntimeModelResponses,
 	DraftAgentDefinitionData,
 	DraftAgentDefinitionErrors,
 	DraftAgentDefinitionResponses,
@@ -406,6 +400,9 @@ import type {
 	EntraDeviceCodeStatusData,
 	EntraDeviceCodeStatusErrors,
 	EntraDeviceCodeStatusResponses,
+	EstimateRuntimeFitData,
+	EstimateRuntimeFitErrors,
+	EstimateRuntimeFitResponses,
 	ExploreInferenceProfileData,
 	ExploreInferenceProfileErrors,
 	ExploreInferenceProfileResponses,
@@ -667,9 +664,6 @@ import type {
 	GetModelLabPyTorchSourceData,
 	GetModelLabPyTorchSourceErrors,
 	GetModelLabPyTorchSourceResponses,
-	GetModelLaunchArgumentsData,
-	GetModelLaunchArgumentsErrors,
-	GetModelLaunchArgumentsResponses,
 	GetNodeChatContextEstimateData,
 	GetNodeChatContextEstimateErrors,
 	GetNodeChatContextEstimateResponses,
@@ -691,6 +685,9 @@ import type {
 	GetRuntimeAcquisitionStatusData,
 	GetRuntimeAcquisitionStatusErrors,
 	GetRuntimeAcquisitionStatusResponses,
+	GetRuntimeModelOptionsData,
+	GetRuntimeModelOptionsErrors,
+	GetRuntimeModelOptionsResponses,
 	GetRuntimeResidentsData,
 	GetRuntimeResidentsErrors,
 	GetRuntimeResidentsResponses,
@@ -763,9 +760,6 @@ import type {
 	GetTutorialStateData,
 	GetTutorialStateErrors,
 	GetTutorialStateResponses,
-	GetVllmStatusData,
-	GetVllmStatusErrors,
-	GetVllmStatusResponses,
 	GetWhisperCppSourceBuildPrerequisitesData,
 	GetWhisperCppSourceBuildPrerequisitesErrors,
 	GetWhisperCppSourceBuildPrerequisitesResponses,
@@ -802,15 +796,12 @@ import type {
 	InspectImageRepositoryData,
 	InspectImageRepositoryErrors,
 	InspectImageRepositoryResponses,
-	InspectVllmCustomModelData,
-	InspectVllmCustomModelErrors,
-	InspectVllmCustomModelResponses,
+	InspectRuntimeArtifactData,
+	InspectRuntimeArtifactErrors,
+	InspectRuntimeArtifactResponses,
 	InstallExternalAppData,
 	InstallExternalAppErrors,
 	InstallExternalAppResponses,
-	InstallVllmRuntimeData,
-	InstallVllmRuntimeErrors,
-	InstallVllmRuntimeResponses,
 	InvalidateInferenceProfileData,
 	InvalidateInferenceProfileErrors,
 	InvalidateInferenceProfileResponses,
@@ -979,6 +970,12 @@ import type {
 	ListRunningModelsData,
 	ListRunningModelsErrors,
 	ListRunningModelsResponses,
+	ListRuntimeModelsData,
+	ListRuntimeModelsErrors,
+	ListRuntimeModelsResponses,
+	ListRuntimesData,
+	ListRuntimesErrors,
+	ListRuntimesResponses,
 	ListScheduledJobRunsData,
 	ListScheduledJobRunsErrors,
 	ListScheduledJobRunsResponses,
@@ -1108,9 +1105,6 @@ import type {
 	PutModelKindData,
 	PutModelKindErrors,
 	PutModelKindResponses,
-	PutModelLaunchArgumentsData,
-	PutModelLaunchArgumentsErrors,
-	PutModelLaunchArgumentsResponses,
 	ReconnectDevelopmentRepositoryData,
 	ReconnectDevelopmentRepositoryErrors,
 	ReconnectDevelopmentRepositoryResponses,
@@ -1162,9 +1156,6 @@ import type {
 	RemoveTrainingRuntimeData,
 	RemoveTrainingRuntimeErrors,
 	RemoveTrainingRuntimeResponses,
-	RemoveVllmRuntimeData,
-	RemoveVllmRuntimeErrors,
-	RemoveVllmRuntimeResponses,
 	RemoveWhisperCppSourceBuildData,
 	RemoveWhisperCppSourceBuildErrors,
 	RemoveWhisperCppSourceBuildResponses,
@@ -1180,6 +1171,9 @@ import type {
 	ResetExternalAppData,
 	ResetExternalAppErrors,
 	ResetExternalAppResponses,
+	ResetRuntimeModelOptionsData,
+	ResetRuntimeModelOptionsErrors,
+	ResetRuntimeModelOptionsResponses,
 	ResolveToolApprovalData,
 	ResolveToolApprovalErrors,
 	ResolveToolApprovalResponses,
@@ -1228,6 +1222,9 @@ import type {
 	RunPlaybookActionEvalData,
 	RunPlaybookActionEvalErrors,
 	RunPlaybookActionEvalResponses,
+	RunRuntimeActionData,
+	RunRuntimeActionErrors,
+	RunRuntimeActionResponses,
 	RunTrainingArtifactSmokeData,
 	RunTrainingArtifactSmokeErrors,
 	RunTrainingArtifactSmokeResponses,
@@ -1252,9 +1249,9 @@ import type {
 	SearchNodeChatConversationsData,
 	SearchNodeChatConversationsErrors,
 	SearchNodeChatConversationsResponses,
-	SearchVllmCustomModelsData,
-	SearchVllmCustomModelsErrors,
-	SearchVllmCustomModelsResponses,
+	SearchRuntimesData,
+	SearchRuntimesErrors,
+	SearchRuntimesResponses,
 	SelectLocalModelData,
 	SelectLocalModelErrors,
 	SelectLocalModelResponses,
@@ -1297,6 +1294,9 @@ import type {
 	SetNodeChatSelectedPathData,
 	SetNodeChatSelectedPathErrors,
 	SetNodeChatSelectedPathResponses,
+	SetRuntimeModelOptionsData,
+	SetRuntimeModelOptionsErrors,
+	SetRuntimeModelOptionsResponses,
 	StartBenchmarkRunBatchData,
 	StartBenchmarkRunBatchErrors,
 	StartBenchmarkRunBatchResponses,
@@ -1378,9 +1378,6 @@ import type {
 	StopProcessCaptureData,
 	StopProcessCaptureErrors,
 	StopProcessCaptureResponses,
-	StopVllmServerData,
-	StopVllmServerErrors,
-	StopVllmServerResponses,
 	SubmitBenchmarkRunReviewData,
 	SubmitBenchmarkRunReviewErrors,
 	SubmitBenchmarkRunReviewResponses,
@@ -1459,9 +1456,6 @@ import type {
 	UpdateTranscriptSegmentData,
 	UpdateTranscriptSegmentErrors,
 	UpdateTranscriptSegmentResponses,
-	UpdateVllmCustomModelData,
-	UpdateVllmCustomModelErrors,
-	UpdateVllmCustomModelResponses,
 	UpdateWorkSessionData,
 	UpdateWorkSessionErrors,
 	UpdateWorkSessionResponses,
@@ -1489,16 +1483,16 @@ import type {
 	ValidationProblemProbeData,
 	ValidationProblemProbeErrors,
 	ValidationProblemProbeResponses,
+	VerifyRuntimeModelData,
+	VerifyRuntimeModelErrors,
+	VerifyRuntimeModelResponses,
 	VerifyToolMockData,
 	VerifyToolMockErrors,
 	VerifyToolMockResponses,
-	VerifyVllmModelData,
-	VerifyVllmModelErrors,
-	VerifyVllmModelResponses,
 } from "./types.gen";
 import {
 	zAcknowledgeAiResponse,
-	zAddVllmCustomModelResponse,
+	zAddRuntimeModelResponse,
 	zAnalyzePlaybookResponse,
 	zAnswerNowNodeChatMessageResponse,
 	zApplyAgentHomePatchResponse,
@@ -1523,13 +1517,13 @@ import {
 	zCancelImageModelDownloadResponse,
 	zCancelLlamaCppSourceBuildResponse,
 	zCancelNodeChatMessageResponse,
+	zCancelRuntimeModelDownloadResponse,
 	zCancelScheduledJobRunResponse,
 	zCancelStableDiffusionCppSourceBuildResponse,
 	zCancelTrainingDatasetResponse,
 	zCancelTrainingRunResponse,
 	zCancelTranscriptionModelDownloadResponse,
 	zCancelTranscriptionSessionResponse,
-	zCancelVllmRuntimeInstallResponse,
 	zCancelWhisperCppSourceBuildResponse,
 	zCancelWorkSessionResponse,
 	zClearBenchmarkFidelityCacheResponse,
@@ -1593,7 +1587,6 @@ import {
 	zDeleteModelKindResponse,
 	zDeleteModelLabExperimentResponse,
 	zDeleteModelLabPlaygroundRunResponse,
-	zDeleteModelLaunchArgumentsResponse,
 	zDeleteNodeChatConversationResponse,
 	zDeletePlaybookActionResponse,
 	zDeleteScheduledJobResponse,
@@ -1604,7 +1597,6 @@ import {
 	zDeleteTrainingDefinitionResponse,
 	zDeleteTranscriptionSessionResponse,
 	zDeleteUploadedImageResponse,
-	zDeleteVllmModelResponse,
 	zDeleteWorkSessionResponse,
 	zDeleteWorkspaceResponse,
 	zDetectDevelopmentRepositoryProfileResponse,
@@ -1612,7 +1604,7 @@ import {
 	zDiscardTrainingArtifactQualityResponse,
 	zDownloadRecommendedEmbeddingResponse,
 	zDownloadRecommendedRerankerResponse,
-	zDownloadVllmModelResponse,
+	zDownloadRuntimeModelResponse,
 	zDraftAgentDefinitionResponse,
 	zDraftImagePromptResponse,
 	zDraftSkillResponse,
@@ -1626,6 +1618,7 @@ import {
 	zEntraAuthCodeStatusResponse,
 	zEntraDeviceCodeSignInResponse,
 	zEntraDeviceCodeStatusResponse,
+	zEstimateRuntimeFitResponse,
 	zExploreInferenceProfileResponse,
 	zExportBenchmarkProjectCsvResponse,
 	zExportBenchmarkProjectResponse,
@@ -1713,7 +1706,6 @@ import {
 	zGetModelLabPlaygroundRunResponse,
 	zGetModelLabPyTorchIndexResponse,
 	zGetModelLabPyTorchSourceResponse,
-	zGetModelLaunchArgumentsResponse,
 	zGetNodeChatContextEstimateResponse,
 	zGetNodeChatConversationContextStateResponse,
 	zGetNodeChatConversationResponse,
@@ -1721,6 +1713,7 @@ import {
 	zGetNodeInfoResponse,
 	zGetNodeSettingsResponse,
 	zGetRuntimeAcquisitionStatusResponse,
+	zGetRuntimeModelOptionsResponse,
 	zGetRuntimeResidentsResponse,
 	zGetRuntimeResourcesResponse,
 	zGetScheduledJobResponse,
@@ -1745,7 +1738,6 @@ import {
 	zGetTranscriptionRuntimeStatusResponse,
 	zGetTranscriptionSessionResponse,
 	zGetTutorialStateResponse,
-	zGetVllmStatusResponse,
 	zGetWhisperCppSourceBuildPrerequisitesResponse,
 	zGetWhisperCppSourceBuildStatusResponse,
 	zGetWorkSessionArtifactContentResponse,
@@ -1758,9 +1750,8 @@ import {
 	zImportNodeChatConversationsResponse,
 	zInspectGgufRepositoryResponse,
 	zInspectImageRepositoryResponse,
-	zInspectVllmCustomModelResponse,
+	zInspectRuntimeArtifactResponse,
 	zInstallExternalAppResponse,
-	zInstallVllmRuntimeResponse,
 	zInvalidateInferenceProfileResponse,
 	zInvokeGraphWorkflowIntentResponse,
 	zListAgentDefinitionsResponse,
@@ -1817,6 +1808,8 @@ import {
 	zListNodeChatMessageRevisionsResponse,
 	zListRunEnvelopesResponse,
 	zListRunningModelsResponse,
+	zListRuntimeModelsResponse,
+	zListRuntimesResponse,
 	zListScheduledJobRunsResponse,
 	zListScheduledJobsResponse,
 	zListScheduledJobTemplatesResponse,
@@ -1860,7 +1853,6 @@ import {
 	zPromoteSuggestedPlaybookActionResponse,
 	zPromoteTrainingArtifactResponse,
 	zPutModelKindResponse,
-	zPutModelLaunchArgumentsResponse,
 	zReconnectDevelopmentRepositoryResponse,
 	zRefreshExternalAppCatalogResponse,
 	zRefreshExternalAppRuntimeResponse,
@@ -1878,12 +1870,12 @@ import {
 	zRemoveLlamaCppSourceBuildResponse,
 	zRemoveStableDiffusionCppSourceBuildResponse,
 	zRemoveTrainingRuntimeResponse,
-	zRemoveVllmRuntimeResponse,
 	zRemoveWhisperCppSourceBuildResponse,
 	zRenameNodeChatConversationResponse,
 	zReorderBenchmarkTaskItemsResponse,
 	zRepairComputePythonEnvironmentResponse,
 	zResetExternalAppResponse,
+	zResetRuntimeModelOptionsResponse,
 	zResolveToolApprovalResponse,
 	zResolveUserQuestionResponse,
 	zRestartExternalAppResponse,
@@ -1899,6 +1891,7 @@ import {
 	zRevokeNodeAuthSessionResponse,
 	zRunGraphWorkflowDesignerTurnResponse,
 	zRunPlaybookActionEvalResponse,
+	zRunRuntimeActionResponse,
 	zRunTrainingArtifactSmokeResponse,
 	zSaveCloudSettingsResponse,
 	zSaveExternalProviderConnectionResponse,
@@ -1907,7 +1900,7 @@ import {
 	zScoreBenchmarkRunResponse,
 	zSearchKnowledgeResponse,
 	zSearchNodeChatConversationsResponse,
-	zSearchVllmCustomModelsResponse,
+	zSearchRuntimesResponse,
 	zSelectLocalModelResponse,
 	zSelectTranscriptionModelResponse,
 	zSendGraphWorkflowChatMessageResponse,
@@ -1922,6 +1915,7 @@ import {
 	zSetNodeChatConversationSamplingOptionsResponse,
 	zSetNodeChatMessageFeedbackResponse,
 	zSetNodeChatSelectedPathResponse,
+	zSetRuntimeModelOptionsResponse,
 	zStartBenchmarkRunBatchResponse,
 	zStartBenchmarkRunFidelityResponse,
 	zStartBenchmarkRunResponse,
@@ -1947,7 +1941,6 @@ import {
 	zSteerGraphWorkflowNodeRunResponse,
 	zStopExternalAppResponse,
 	zStopProcessCaptureResponse,
-	zStopVllmServerResponse,
 	zSubmitBenchmarkRunReviewResponse,
 	zSuggestComparisonResponse,
 	zTokenizeModelLabPromptResponse,
@@ -1974,7 +1967,6 @@ import {
 	zUpdateSuggestedPlaybookActionResponse,
 	zUpdateTrainingDefinitionResponse,
 	zUpdateTranscriptSegmentResponse,
-	zUpdateVllmCustomModelResponse,
 	zUpdateWorkSessionResponse,
 	zUploadConversationFileResponse,
 	zUploadImageResponse,
@@ -1984,8 +1976,8 @@ import {
 	zValidateExecutableResponse,
 	zValidateGraphWorkflowDefinitionResponse,
 	zValidationProblemProbeResponse,
+	zVerifyRuntimeModelResponse,
 	zVerifyToolMockResponse,
-	zVerifyVllmModelResponse,
 } from "./zod.gen";
 
 export type Options<
@@ -10069,76 +10061,6 @@ export const putModelKind = <ThrowOnError extends boolean = true>(
 		},
 	});
 
-export const deleteModelLaunchArguments = <ThrowOnError extends boolean = true>(
-	options: Options<DeleteModelLaunchArgumentsData, ThrowOnError>,
-): RequestResult<DeleteModelLaunchArgumentsResponses, DeleteModelLaunchArgumentsErrors, ThrowOnError> =>
-	(options.client ?? client).delete<DeleteModelLaunchArgumentsResponses, DeleteModelLaunchArgumentsErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zDeleteModelLaunchArgumentsResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/models/{modelName}/launch-args",
-		...options,
-	});
-
-export const getModelLaunchArguments = <ThrowOnError extends boolean = true>(
-	options: Options<GetModelLaunchArgumentsData, ThrowOnError>,
-): RequestResult<GetModelLaunchArgumentsResponses, GetModelLaunchArgumentsErrors, ThrowOnError> =>
-	(options.client ?? client).get<GetModelLaunchArgumentsResponses, GetModelLaunchArgumentsErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zGetModelLaunchArgumentsResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/models/{modelName}/launch-args",
-		...options,
-	});
-
-export const putModelLaunchArguments = <ThrowOnError extends boolean = true>(
-	options: Options<PutModelLaunchArgumentsData, ThrowOnError>,
-): RequestResult<PutModelLaunchArgumentsResponses, PutModelLaunchArgumentsErrors, ThrowOnError> =>
-	(options.client ?? client).put<PutModelLaunchArgumentsResponses, PutModelLaunchArgumentsErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zPutModelLaunchArgumentsResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/models/{modelName}/launch-args",
-		...options,
-		headers: {
-			"Content-Type": "application/json",
-			...options.headers,
-		},
-	});
-
 export const unloadLocalModel = <ThrowOnError extends boolean = true>(
 	options: Options<UnloadLocalModelData, ThrowOnError>,
 ): RequestResult<UnloadLocalModelResponses, UnloadLocalModelErrors, ThrowOnError> =>
@@ -10423,6 +10345,320 @@ export const getManagedPythonStatus = <ThrowOnError extends boolean = true>(
 			},
 		],
 		url: "/api/local/v1/python/status",
+		...options,
+	});
+
+export const listRuntimes = <ThrowOnError extends boolean = true>(
+	options?: Options<ListRuntimesData, ThrowOnError>,
+): RequestResult<ListRuntimesResponses, ListRuntimesErrors, ThrowOnError> =>
+	(options?.client ?? client).get<ListRuntimesResponses, ListRuntimesErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zListRuntimesResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes",
+		...options,
+	});
+
+export const estimateRuntimeFit = <ThrowOnError extends boolean = true>(
+	options: Options<EstimateRuntimeFitData, ThrowOnError>,
+): RequestResult<EstimateRuntimeFitResponses, EstimateRuntimeFitErrors, ThrowOnError> =>
+	(options.client ?? client).post<EstimateRuntimeFitResponses, EstimateRuntimeFitErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zEstimateRuntimeFitResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/fit",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const inspectRuntimeArtifact = <ThrowOnError extends boolean = true>(
+	options: Options<InspectRuntimeArtifactData, ThrowOnError>,
+): RequestResult<InspectRuntimeArtifactResponses, InspectRuntimeArtifactErrors, ThrowOnError> =>
+	(options.client ?? client).post<InspectRuntimeArtifactResponses, InspectRuntimeArtifactErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zInspectRuntimeArtifactResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/inspect",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const listRuntimeModels = <ThrowOnError extends boolean = true>(
+	options?: Options<ListRuntimeModelsData, ThrowOnError>,
+): RequestResult<ListRuntimeModelsResponses, ListRuntimeModelsErrors, ThrowOnError> =>
+	(options?.client ?? client).get<ListRuntimeModelsResponses, ListRuntimeModelsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zListRuntimeModelsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models",
+		...options,
+	});
+
+export const addRuntimeModel = <ThrowOnError extends boolean = true>(
+	options: Options<AddRuntimeModelData, ThrowOnError>,
+): RequestResult<AddRuntimeModelResponses, AddRuntimeModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<AddRuntimeModelResponses, AddRuntimeModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zAddRuntimeModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const cancelRuntimeModelDownload = <ThrowOnError extends boolean = true>(
+	options: Options<CancelRuntimeModelDownloadData, ThrowOnError>,
+): RequestResult<CancelRuntimeModelDownloadResponses, CancelRuntimeModelDownloadErrors, ThrowOnError> =>
+	(options.client ?? client).post<CancelRuntimeModelDownloadResponses, CancelRuntimeModelDownloadErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zCancelRuntimeModelDownloadResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models/cancel",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const downloadRuntimeModel = <ThrowOnError extends boolean = true>(
+	options: Options<DownloadRuntimeModelData, ThrowOnError>,
+): RequestResult<DownloadRuntimeModelResponses, DownloadRuntimeModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<DownloadRuntimeModelResponses, DownloadRuntimeModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zDownloadRuntimeModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models/download",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const resetRuntimeModelOptions = <ThrowOnError extends boolean = true>(
+	options: Options<ResetRuntimeModelOptionsData, ThrowOnError>,
+): RequestResult<ResetRuntimeModelOptionsResponses, ResetRuntimeModelOptionsErrors, ThrowOnError> =>
+	(options.client ?? client).delete<ResetRuntimeModelOptionsResponses, ResetRuntimeModelOptionsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zResetRuntimeModelOptionsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models/options",
+		...options,
+	});
+
+export const getRuntimeModelOptions = <ThrowOnError extends boolean = true>(
+	options: Options<GetRuntimeModelOptionsData, ThrowOnError>,
+): RequestResult<GetRuntimeModelOptionsResponses, GetRuntimeModelOptionsErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetRuntimeModelOptionsResponses, GetRuntimeModelOptionsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetRuntimeModelOptionsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models/options",
+		...options,
+	});
+
+export const setRuntimeModelOptions = <ThrowOnError extends boolean = true>(
+	options: Options<SetRuntimeModelOptionsData, ThrowOnError>,
+): RequestResult<SetRuntimeModelOptionsResponses, SetRuntimeModelOptionsErrors, ThrowOnError> =>
+	(options.client ?? client).put<SetRuntimeModelOptionsResponses, SetRuntimeModelOptionsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zSetRuntimeModelOptionsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models/options",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const verifyRuntimeModel = <ThrowOnError extends boolean = true>(
+	options: Options<VerifyRuntimeModelData, ThrowOnError>,
+): RequestResult<VerifyRuntimeModelResponses, VerifyRuntimeModelErrors, ThrowOnError> =>
+	(options.client ?? client).post<VerifyRuntimeModelResponses, VerifyRuntimeModelErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zVerifyRuntimeModelResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/models/verify",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const searchRuntimes = <ThrowOnError extends boolean = true>(
+	options?: Options<SearchRuntimesData, ThrowOnError>,
+): RequestResult<SearchRuntimesResponses, SearchRuntimesErrors, ThrowOnError> =>
+	(options?.client ?? client).get<SearchRuntimesResponses, SearchRuntimesErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zSearchRuntimesResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/search",
+		...options,
+	});
+
+export const runRuntimeAction = <ThrowOnError extends boolean = true>(
+	options: Options<RunRuntimeActionData, ThrowOnError>,
+): RequestResult<RunRuntimeActionResponses, RunRuntimeActionErrors, ThrowOnError> =>
+	(options.client ?? client).post<RunRuntimeActionResponses, RunRuntimeActionErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zRunRuntimeActionResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/{runtimeId}/{action}",
 		...options,
 	});
 
@@ -12881,282 +13117,6 @@ export const acknowledgeAi = <ThrowOnError extends boolean = true>(
 			},
 		],
 		url: "/api/local/v1/tutorial-state/ai-acknowledgement",
-		...options,
-	});
-
-export const addVllmCustomModel = <ThrowOnError extends boolean = true>(
-	options: Options<AddVllmCustomModelData, ThrowOnError>,
-): RequestResult<AddVllmCustomModelResponses, AddVllmCustomModelErrors, ThrowOnError> =>
-	(options.client ?? client).post<AddVllmCustomModelResponses, AddVllmCustomModelErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zAddVllmCustomModelResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/custom",
-		...options,
-		headers: {
-			"Content-Type": "application/json",
-			...options.headers,
-		},
-	});
-
-export const inspectVllmCustomModel = <ThrowOnError extends boolean = true>(
-	options: Options<InspectVllmCustomModelData, ThrowOnError>,
-): RequestResult<InspectVllmCustomModelResponses, InspectVllmCustomModelErrors, ThrowOnError> =>
-	(options.client ?? client).post<InspectVllmCustomModelResponses, InspectVllmCustomModelErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zInspectVllmCustomModelResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/custom/inspect",
-		...options,
-		headers: {
-			"Content-Type": "application/json",
-			...options.headers,
-		},
-	});
-
-export const searchVllmCustomModels = <ThrowOnError extends boolean = true>(
-	options?: Options<SearchVllmCustomModelsData, ThrowOnError>,
-): RequestResult<SearchVllmCustomModelsResponses, SearchVllmCustomModelsErrors, ThrowOnError> =>
-	(options?.client ?? client).get<SearchVllmCustomModelsResponses, SearchVllmCustomModelsErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zSearchVllmCustomModelsResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/custom/search",
-		...options,
-	});
-
-export const deleteVllmModel = <ThrowOnError extends boolean = true>(
-	options: Options<DeleteVllmModelData, ThrowOnError>,
-): RequestResult<DeleteVllmModelResponses, DeleteVllmModelErrors, ThrowOnError> =>
-	(options.client ?? client).delete<DeleteVllmModelResponses, DeleteVllmModelErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zDeleteVllmModelResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/models/{id}",
-		...options,
-	});
-
-export const updateVllmCustomModel = <ThrowOnError extends boolean = true>(
-	options: Options<UpdateVllmCustomModelData, ThrowOnError>,
-): RequestResult<UpdateVllmCustomModelResponses, UpdateVllmCustomModelErrors, ThrowOnError> =>
-	(options.client ?? client).patch<UpdateVllmCustomModelResponses, UpdateVllmCustomModelErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zUpdateVllmCustomModelResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/models/{id}",
-		...options,
-		headers: {
-			"Content-Type": "application/json",
-			...options.headers,
-		},
-	});
-
-export const downloadVllmModel = <ThrowOnError extends boolean = true>(
-	options: Options<DownloadVllmModelData, ThrowOnError>,
-): RequestResult<DownloadVllmModelResponses, DownloadVllmModelErrors, ThrowOnError> =>
-	(options.client ?? client).post<DownloadVllmModelResponses, DownloadVllmModelErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zDownloadVllmModelResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/models/{id}/download",
-		...options,
-	});
-
-export const verifyVllmModel = <ThrowOnError extends boolean = true>(
-	options: Options<VerifyVllmModelData, ThrowOnError>,
-): RequestResult<VerifyVllmModelResponses, VerifyVllmModelErrors, ThrowOnError> =>
-	(options.client ?? client).post<VerifyVllmModelResponses, VerifyVllmModelErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zVerifyVllmModelResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/models/{id}/verify",
-		...options,
-	});
-
-export const removeVllmRuntime = <ThrowOnError extends boolean = true>(
-	options?: Options<RemoveVllmRuntimeData, ThrowOnError>,
-): RequestResult<RemoveVllmRuntimeResponses, RemoveVllmRuntimeErrors, ThrowOnError> =>
-	(options?.client ?? client).delete<RemoveVllmRuntimeResponses, RemoveVllmRuntimeErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zRemoveVllmRuntimeResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/runtime",
-		...options,
-	});
-
-export const cancelVllmRuntimeInstall = <ThrowOnError extends boolean = true>(
-	options?: Options<CancelVllmRuntimeInstallData, ThrowOnError>,
-): RequestResult<CancelVllmRuntimeInstallResponses, CancelVllmRuntimeInstallErrors, ThrowOnError> =>
-	(options?.client ?? client).post<CancelVllmRuntimeInstallResponses, CancelVllmRuntimeInstallErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zCancelVllmRuntimeInstallResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/runtime/cancel",
-		...options,
-	});
-
-export const installVllmRuntime = <ThrowOnError extends boolean = true>(
-	options?: Options<InstallVllmRuntimeData, ThrowOnError>,
-): RequestResult<InstallVllmRuntimeResponses, InstallVllmRuntimeErrors, ThrowOnError> =>
-	(options?.client ?? client).post<InstallVllmRuntimeResponses, InstallVllmRuntimeErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zInstallVllmRuntimeResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/runtime/install",
-		...options,
-	});
-
-export const stopVllmServer = <ThrowOnError extends boolean = true>(
-	options?: Options<StopVllmServerData, ThrowOnError>,
-): RequestResult<StopVllmServerResponses, StopVllmServerErrors, ThrowOnError> =>
-	(options?.client ?? client).post<StopVllmServerResponses, StopVllmServerErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zStopVllmServerResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/server/stop",
-		...options,
-	});
-
-export const getVllmStatus = <ThrowOnError extends boolean = true>(
-	options?: Options<GetVllmStatusData, ThrowOnError>,
-): RequestResult<GetVllmStatusResponses, GetVllmStatusErrors, ThrowOnError> =>
-	(options?.client ?? client).get<GetVllmStatusResponses, GetVllmStatusErrors, ThrowOnError>({
-		responseType: "json",
-		responseValidator: async (data) => await zGetVllmStatusResponse.parseAsync(data),
-		security: [
-			{
-				key: "JWTBearerAuth",
-				scheme: "bearer",
-				type: "http",
-			},
-			{
-				key: "Bearer",
-				scheme: "bearer",
-				type: "http",
-			},
-		],
-		url: "/api/local/v1/vllm/status",
 		...options,
 	});
 

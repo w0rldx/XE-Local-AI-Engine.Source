@@ -14,6 +14,9 @@
   deleting are the operator's acts; the node fetches nothing on its own.
 - **Amends:** [ADR 0025](0025-managed-vllm-runtime.md) §3, §4, Consequences and Non-goals, through its
   [dated amendment section](0025-managed-vllm-runtime.md#amendment-2026-11-28-operator-added-models-adr-0026).
+- **Amended:** 2026-11-30 (Proposed, with [ADR 0027](0027-unified-model-runtimes.md)) — §8 ids and ownership: models
+  are `rt:vllm/<id>`, and nothing is projected, so ownership by the id pattern no longer protects map rows or
+  allow-list entries. See [the amendment](#amendment-2026-11-30-runtime-routing-ids-adr-0027).
 
 ## Context
 
@@ -72,7 +75,8 @@ carries exactly one refusal code and its user-safe message. In order:
    commit must answer with its own canonical id, at that commit, and explicitly `private: false`. A catalog repo is
    refused "this model is in the catalog; use its row".
 2. **File list.** More than 10,000 files; root `configuration_*.py`, `modeling_*.py`, `tokenization_*.py` or
-   `processing_*.py` (remote code); root pickles (`.bin`, `.pt`, `.pth`, `.pkl`, `.ckpt`).
+   `processing_*.py` (remote code); root pickles (`.bin`, `.pt`, `.pth`, `.pkl`, `.ckpt`); safetensors or pickle weights
+   in any subfolder, even beside usable root weights.
 3. **Gated repos.** Without a stored token, refused with the instruction to add one and accept the license. With one,
    it is sent only on the first request of a read and only to an `https` `huggingface.co` origin; a redirect target
    never sees it, and a 401 or 403 refuses "your token has no access yet". Public reads are anonymous.
@@ -83,7 +87,9 @@ carries exactly one refusal code and its user-safe message. In order:
    read stops at the declared size and refuses an overrun or a short body, and a Hub-published SHA-256 must match.
    Caps (`VllmCustomModelInspector`): 4 MiB for the parsed configs (`config.json`, `tokenizer_config.json`,
    `hf_quant_config.json`, `chat_template.json`), 1 MiB for `chat_template.jinja`, 8 MiB for
-   `model.safetensors.index.json`, 64 MiB for any other file, 256 MiB of non-weight bytes in all.
+   `model.safetensors.index.json`, 64 MiB for any other file, 256 MiB of non-weight bytes in all. Every other JSON
+   file, up to its size cap, is refused if it declares `auto_map` at any depth, and the download refuses the same in
+   every staged JSON.
 6. **Config refusals** (`VllmModelConfigReader`): `auto_map` at any depth of any parsed config; a `model_type` or
    architecture the snapshot does not list, not exactly one architecture, or one that is not `text-generation`; multi-head
    latent attention (`kv_lora_rank`); layer types the estimate cannot size; no tokenizer (`tokenizer.json`,
@@ -312,3 +318,29 @@ repo's generation defaults; a per-node limit on custom models; downgrade below t
   verification key are unchanged.
 - **ADR 0016.** Unchanged: the snapshot generator runs under the existing `vllm` profile's interpreter, and no agent
   tool runs it.
+- **ADR 0027.** Amends §8 as below: model ids are routing ids `rt:vllm/<id>`.
+
+## Amendment 2026-11-30: runtime routing ids (ADR 0027)
+
+**Status:** Proposed, with [ADR 0027](0027-unified-model-runtimes.md).
+
+ADR 0027 serves vLLM models through the engine runtime provider instead of a projected external connection. This
+amendment changes §8 accordingly.
+
+- **Ids.** A model's record id (a catalog id, or `custom-<slug>-<8 hex>` derived by `VllmCustomModelDefinition.DeriveId`)
+  is its artifact key; outside the runtime it is the routing id `rt:vllm/<record id>`. The record id stays the
+  served-model-name on the wire. `ext:xe-vllm/<id>` is a stale reference, refused with the suggestion `rt:vllm/<id>`.
+- **Ownership by the id pattern no longer protects routing rows.** Nothing projects a managed model, so there are no
+  managed map rows to keep. The tool allow-list holds `rt:vllm/` entries synced as a whole set from the offered listing,
+  and a delete clears a node default or keep-warm pick equal to the model's routing id. `IdPattern` still bounds what
+  the store derives and accepts.
+- **Add.** The add runs from the inspect step of the one Models search (ADR 0027 §11): it shows the pre-check report and
+  one variant at its download size, and sends no launch overrides, so a model starts at the settings the pre-check
+  derived. The add still carries the commit, manifest digest, exact byte count and the unverified-publisher
+  confirmation, and the node re-inspects before any weight byte moves.
+- **Edit.** A custom model's settings are the vLLM typed launch options (ADR 0027 §10) over the same locked override
+  path: a change clears the verification in the same record write, as before; catalog models are read-only.
+- **Consequence "A lost custom record leaves routing"** now reads: an `rt:vllm/` id whose record was removed by hand is
+  not offered; an allow-list entry for it is removed by the next sync, and a send naming it is refused.
+
+The pre-download check, records schema 2, the per-row `Invalid` state and §9 (downgrade unsupported) stand.

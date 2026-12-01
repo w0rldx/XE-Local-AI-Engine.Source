@@ -162,7 +162,7 @@ Entities live in `Entities/` with mapping in the matching `Configurations/*Confi
 | `McpAgentRun` / `McpAgentRunLedger` | `mcp_agent_runs` / `mcp_agent_run_ledger` | Inbound MCP | durable idempotent request lifecycle + singleton quota/accounting ledger; payload columns encrypted |
 | `SlashCommand` | `slash_commands` | Chat | case-insensitive command name; encrypted description + action configuration |
 | `ModelClassification` | model classifications | Models | persisted `ModelKind` + override |
-| `ModelProviderMap` | `model_provider_map` | Models | **not encrypted**; PK `model_name` with `NOCASE` collation |
+| `ModelProviderMap` | `model_provider_map` | Models | **not encrypted**; PK `model_name` `NOCASE`; not read for routing, rows inert |
 | `ScheduledJobDefinition` / `ScheduledJobRun` / `ScheduledJobRunEvent` | scheduler tables | Scheduler ([06](06-scheduler.md)) | Quartz-adjacent app metadata |
 | `ModelFitSnapshot` / `ModelFitRecommendation` / `ModelFitBenchmark` | model-fit tables | Model-Fit | hardware-aware GGUF fit + benchmark results (benchmark metric columns extended by `AddInferenceProfilesAndBenchmarkMetrics`) |
 | `InferenceProfile` | `inference_profiles` | Inference ([03](03-local-runtime-and-providers.md)) | **not encrypted**; one live launch-profile per `(machine_key, model_name, role, backend)` natural key; frozen launch args (`-c`/`-ngl`/`-ts`/`-ot`/`-ctk`/`-ctv`) + MoE attrs + `Explored`/`Frozen`/`Stale` status (`InferenceProfileStatus`) |
@@ -182,7 +182,7 @@ Entities live in `Entities/` with mapping in the matching `Configurations/*Confi
 | `ModelLabPlaygroundRun` | `model_lab_playground_runs` | Model Lab ([25](25-model-lab.md)) | one saved training-stepper run: plaintext `id`, `template_id` (at most 32), `created_at_utc` (index `ix_model_lab_playground_runs_created`) and the trace blob references, all non-null, plus the encrypted summary; the trace lives in the playground blob scope above (migration `AddModelLabPlaygroundRuns`). **Commit points:** the blob is written, then the row, both with `CancellationToken.None`. When the row create throws, a fresh scope reads the row: absent, the blob scope is deleted and the error rethrown; present or unreadable, the scope is kept, since deleting it could leave a row naming a missing trace. Otherwise a scope goes only for a row the store confirmed deleted (`DeleteAsync` reports a removed row, `TrimToNewestAsync` returns the removed ids; the newest 20 are kept). There is no orphan sweep, so a host death between the blob write and the row leaves that blob behind |
 | `TrainingEvaluationRun` / `TrainingComparisonReport` | `training_evaluation_runs` / `training_comparison_reports` | Training | encrypted hold-out membership + per-sample results, and the two-sided comparison report; a comparison is refused unless both sides' membership agrees on dataset, content fingerprint and hold-out id set |
 | `LocalModelProxyApiKey` | `local_model_proxy_api_keys` | Inbound model proxy | singleton bearer-credential row for the OpenAI-compatible passthrough — prefix plus a one-way SHA-256 key hash (encrypted through the interceptor); the plaintext is shown once at generation and is not recoverable |
-| `ModelLaunchArguments` | `model_launch_arguments` | Models | per-model custom llama.cpp launch arguments |
+| `ModelLaunchOptions` | `model_launch_options` | Models | per-model typed llama.cpp `threads`/`threads_batch` (migration `ReplaceModelLaunchArgumentsWithLaunchOptions`); llama verification badges are the file `llama-verifications.json` in node data |
 | `TranscriptionSession` | `transcription_sessions` | [Audio Transcription](24-audio-transcription.md) | encrypted `title`, `config_json` and the `error_code`/`error_message` pair; plaintext structural `status`, `source_kind`, `model_id`, `detected_language`, `duration_ms` and the two unix-ms stamps. Because the error pair is encrypted it is **not SQL-queryable** — the list surface filters on `status`. The audio is never persisted: the entity has no byte-payload member and `TranscriptionNoAudioPersistenceTests` sweeps both entities against an allow-list to keep it that way |
 | `TranscriptSegment` | `transcript_segments` | Audio Transcription | one transcript row per session, append-only: encrypted `text`, plaintext `seq`/`start_ms`/`end_ms`/`channel`/`confidence`. `Seq` starts at **1**, is allocated by the caller, and the unique `ux_transcript_segments_session_seq` index on `(session_id, seq)` is the only thing preventing a double allocation. Cascade FK to `transcription_sessions`, which the node connection does enforce; the store still deletes explicitly (`ExecuteDeleteAsync` in one transaction) so a transcript is never loaded and decrypted just to be thrown away |
 | `ExternalAppInstance` / `ExternalAppInstanceEvent` | `external_app_instances` / `external_app_instance_events` | [External Apps](23-external-apps.md) | installed application instances (interceptor-encrypted columns) and their plaintext lifecycle events |
@@ -306,7 +306,7 @@ Migrations live in `Migrations/` and upgrade the existing SQLite schemas in plac
 | `20260530050246_AddAgentDefinitions` | The agent stack's foundation (encrypted instructions/description); `AddPlaybookActions`, `AddPlaybookEvalAndGoldenConversations`, `AddAgentSkills`, `AddAdaptiveAgentMemory` and `20260824151335_AddAgentWorkSessions` build on it |
 | `20260601195214_AddSchedulerTables` | Scheduler definitions, runs and run events |
 | `20260610165152_EncryptConversationTitle` | The one migration that turns a plaintext column into ciphertext, with the AAD quirk described below |
-| `20260617222625_AddModelProviderMap` | The unencrypted `NOCASE` routing table the runtime re-architecture introduced; `AddModelProviderMapRevision` later adds the compare-and-swap token that installed-model deletion reads |
+| `20260617222625_AddModelProviderMap` | The unencrypted `NOCASE` model→provider table; `AddModelProviderMapRevision` later adds the compare-and-swap token that installed-model deletion reads |
 | `20260701175538_AddKnowledgeBaseTables` | [Knowledge Base / RAG](15-knowledge-base.md): documents, sections, chunks and chunk vectors. `AddKnowledgeVectorIdentity` then makes the embedding projection versioned (pre-existing rows are tagged `legacy:unversioned`), and `AddKnowledgeCollectionsAndProvenance` adds collections and rebuilds `chunk_fts` |
 | `20260701191341_AddImageRuntimeTables` | [Image Generation](14-image-generation.md): `image_jobs`, `image_model_profiles`, `generated_images` |
 | `20260714144229_AddAgentRunEnvelopeColumns` | The durable per-invocation run envelope, which **shares** `agent_execution_logs` behind a `record_kind` discriminator — see the mechanics note below before writing any query against that table. `AddRunEnvelopeExecutionParent` later adds the parent link to the engine execution that drove a turn |
@@ -324,7 +324,7 @@ Migrations live in `Migrations/` and upgrade the existing SQLite schemas in plac
 ### Notable migration mechanics
 
 - **`EncryptConversationTitle` (`20260610165152`)** is the one migration that changes a column from plaintext to ciphertext. It NULLs every existing title, because a migration has no node key to encrypt with; those titles stay NULL (the client shows the conversation as untitled). The AAD layout for `title` deliberately uses `conversationId` as **both** the conversation and record component so the column is self-consistent across raw-SQL and change-tracker writes.
-- **`ModelProviderMap`** is the canonical example of an **un-encrypted** table — its configuration documents the `NOCASE` collation on the `model_name` primary key so provider routing is case-insensitive without a LINQ comparer (`ModelProviderMapConfiguration.cs`).
+- **`ModelProviderMap`** is the canonical example of an **un-encrypted** table — its configuration documents the `NOCASE` collation on the `model_name` primary key (`ModelProviderMapConfiguration`).
 - **Run envelope shares `agent_execution_logs`.** Rather than a new table, the durable per-invocation run envelope (a content-free lifecycle record written when a chat invocation terminalizes) reuses `agent_execution_logs` with a `record_kind` discriminator (`0` = adaptive-memory diagnostics, `1` = envelope, `2` = approval-decision audit, `3` = integration invocation). `AddAgentRunEnvelopeColumns` adds the envelope fields and `AddRunEnvelopeDurabilityColumns` adds usage/timing columns plus the `record_kind = 1`-filtered unique index on `message_id`. The whole row is plaintext structural telemetry (never encrypted, no message content), and it is covered by the conversation footprint purge (see [Security & Privacy](12-security-and-privacy.md)). The read-only `GET agents/run-envelopes` endpoint projects kind-1 rows (see [API & Hubs](09-api-and-hubs.md)). **Every read and aggregate must filter by `record_kind`** because column meanings are overloaded across the four producers. **Durability guarantee:** the envelope is written **atomically inside the terminalize transaction** — the same SQLite transaction that commits the terminal message row — so the two commit or roll back together; and the startup restart-recovery reconcile backfills an envelope for any terminal assistant row lacking one across all four terminal states (completed, failed, cancelled, interrupted), keyed on `message_id` so it can never duplicate.
 
 ### Supported upgrade sources for 1.0
@@ -415,14 +415,13 @@ record because `IMachineKeyProvider` races every settings save on the same node.
 
 **Node-locality of the auto-effort fast model has two enforcement points.** Point 1 is this service, on BOTH save
 paths (the endpoint's merged save and the MCP patch): the runner's dispatcher may move an `auto` turn onto that
-model, and the turn's data was admitted upstream against a node-local one, so a cloud id, an `ext:` id or a name that is not
-an installed GGUF is refused before it can be stored. It fires only on a CHANGE to the value — both paths validate the merged
+model, and the turn's data was admitted upstream against a node-local one, so anything but an installed
+`rt:llamacpp/` id is refused before it can be stored. It fires only on a CHANGE to the value — both paths validate the merged
 result, so re-validating an unchanged stored value would reject every save of every other setting once the
 configured fast model is uninstalled, naming a field the operator never touched. Point 2 is the dispatcher's
 per-turn re-check, which shares the predicate (`NodeLocalModelGate.IsInstalledNodeLocalLlamaModelAsync`) verbatim,
-so an already-stored value that stops being node-local is refused where it would actually be used. The registry
-membership test is what stops an arbitrary string — a cloud model id included — from passing two resolvers that
-both default the unknown to "node-local llama.cpp".
+so an already-stored value that stops being node-local is refused where it would actually be used; the registry
+membership test stops an arbitrary string, a cloud id included.
 
 ### Reading: the cache, and the synchronous twins
 
@@ -470,7 +469,8 @@ exactly as before, and the UI shows the shipped default for an unset numeric kno
 their effective value (stored, else the configuration seed), so a switch an appsettings seed turned on shows on and
 can be turned off. The four retention windows (conversations, agent execution logs, scheduler history, AgentHome
 runs) report their effective value the same way, so a seeded window shows what the next sweep actually uses. A blank background model (playbook analysis, playbook eval, memory extraction) inherits the
-default chat model only when it is node-local; a cloud or `ext:` default falls back to `Agent:LocalChat:DefaultModel`.
+default chat model only when it is node-local; a cloud or `ext:` default falls back to `Agent:LocalChat:DefaultModel`;
+a stale one is passed on as is (the step's guard skips it).
 
 | Area | Stored fields (seed section) | When an edit applies |
 |---|---|---|

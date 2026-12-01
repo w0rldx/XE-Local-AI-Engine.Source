@@ -35,8 +35,8 @@ public static class LlamaServerServiceCollectionExtensions
 
     /// <summary>
     ///     Registers the model-runtime core — GPU vendor probe, OS-aware variant selector, llama.cpp binary manager —
-    ///     plus <see cref="ILlamaServerProcessSupervisor" /> and the <c>llamacpp</c> <c>ILocalModelProvider</c>, wired
-    ///     into the multi-provider resolver.
+    ///     plus <see cref="ILlamaServerProcessSupervisor" /> and <see cref="LlamaServerLocalModelProvider" />, which the
+    ///     host's llama.cpp runtime facets serve through.
     /// </summary>
     /// <remarks>
     ///     CALLER CONTRACT: the consuming application must register a named/typed
@@ -195,10 +195,6 @@ public static class LlamaServerServiceCollectionExtensions
         // registration wins), which keeps the layer arrow Application → Providers — the interface is DEFINED here and implemented in Application.
         services.TryAddSingleton<IInferenceProfileResolver, DefaultInferenceProfileResolver>();
 
-        // Self-satisfying per-model extra-launch-arg resolver: empty (no override) until the Application host registers its store-backed resolver last (last
-        // registration wins), which keeps the layer arrow Application → Providers — the interface is DEFINED here and implemented in Application.
-        services.TryAddSingleton<ILlamaServerExtraLaunchArgumentsResolver, EmptyLlamaServerExtraLaunchArgumentsResolver>();
-
         // Measured GPU layer placement for the node: the supervisor writes it as models load and the runtime device audit reads it for the operator UI. Both must
         // see the SAME instance, so it is registered before the supervisor and passed in explicitly rather than left to the supervisor's private default.
         services.TryAddSingleton<ILlamaLayerPlacementReport, LlamaLayerPlacementReport>();
@@ -232,7 +228,6 @@ public static class LlamaServerServiceCollectionExtensions
             allocationResolver: sp.GetRequiredService<IProcessContextAllocationResolver>(),
             layerPlacementReport: sp.GetRequiredService<ILlamaLayerPlacementReport>(),
             launchAdmissions: sp.GetRequiredService<IProcessLaunchAdmissionRegistry>(),
-            extraArgumentsResolver: sp.GetRequiredService<ILlamaServerExtraLaunchArgumentsResolver>(),
             loadTelemetry: sp.GetRequiredService<ILlamaServerLoadTelemetry>(),
             spawnReceipts: SpawnReceipts(sp),
             pooledLaunchAdmission: sp.GetService<ILlamaServerPooledLaunchAdmission>(),
@@ -294,8 +289,8 @@ public static class LlamaServerServiceCollectionExtensions
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(LlamaServerSystemOneClient.HttpClientName),
                 sp.GetRequiredService<ILogger<LlamaServerSystemOneClient>>()));
 
-        // SEAM: the llamacpp ILocalModelProvider, over the supervisor and the caller-supplied IGgufModelStore (the Hugging Face GGUF store), added to the
-        // ILocalModelProvider set the per-model resolver dispatches across. Singleton — it holds no per-request state, and the deferred clients own the cold-start.
+        // SEAM: the llama-server provider over the supervisor and the caller-supplied IGgufModelStore (the Hugging Face GGUF store); the host's llama.cpp
+        // runtime facets serve through it. Singleton — it holds no per-request state, and the deferred clients own the cold-start.
         services.TryAddSingleton<LlamaServerLocalModelProvider>(static sp =>
             new LlamaServerLocalModelProvider(sp.GetRequiredService<ILlamaServerProcessSupervisor>(),
                 sp.GetRequiredService<IGgufModelStore>(),
@@ -305,8 +300,6 @@ public static class LlamaServerServiceCollectionExtensions
                 sp.GetRequiredService<ILlamaServerEndpointBinding>(),
                 sp.GetRequiredService<ILlamaServerNativeClient>(),
                 sp.GetRequiredService<ILoggerFactory>()));
-        services.AddSingleton<ILocalModelProvider>(static sp =>
-            sp.GetRequiredService<LlamaServerLocalModelProvider>());
 
         // Startup orphan reaper (never throws): binaries under our own llama.cpp cache root, plus on Linux any child this node's spawn receipts still identify (a BYO binary).
         // AddSingleton, not AddHostedService: every runtime registers the shared StaleProcessReaper type, and AddHostedService dedupes by implementation type, so only the first would run.

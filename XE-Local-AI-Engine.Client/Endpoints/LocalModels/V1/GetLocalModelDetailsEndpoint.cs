@@ -48,6 +48,10 @@ public sealed class GetLocalModelDetailsEndpoint : Endpoint<GetLocalModelDetails
             case LocalModelDetailsResolution.External external:
                 await Send.OkAsync(external.Registration.ToDetailsResponse(), ct);
                 return;
+            case LocalModelDetailsResolution.Runtime runtime:
+                // The launched window is both the ceiling and the effective window, as for a declared external model.
+                await Send.OkAsync(LocalModelsMapper.ToCloudDetailsResponse(modelName, runtime.ContextLength), ct);
+                return;
             case LocalModelDetailsResolution.Gguf gguf:
                 await Send.OkAsync(gguf.Descriptor.ToDetailsResponse(modelName, gguf.EffectiveContextTokens, gguf.ExpertsOffloaded), ct);
                 return;

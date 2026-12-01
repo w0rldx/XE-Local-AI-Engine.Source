@@ -5,10 +5,10 @@ namespace XE_Local_AI_Engine.Client.Services.Knowledge;
 ///     section.
 /// </summary>
 /// <remarks>
-///     Defaults keep embedding on the node-local llama.cpp provider, with the model <see cref="IEmbeddingModelResolver" />
-///     resolves, and a conservative single-document-at-a-time ingestion budget, so a batch upload cannot exhaust CPU,
-///     RAM or VRAM. The search path reuses <see cref="EmbeddingModelName" /> and <see cref="EmbeddingProviderName" /> to
-///     build the query vector and to filter same-model chunk vectors.
+///     Embedding stays on the node: the engine serves the model <see cref="IEmbeddingModelResolver" /> resolves, so chunk and
+///     query text never leave the machine, under a conservative single-document-at-a-time ingestion budget, so a batch upload
+///     cannot exhaust CPU, RAM or VRAM. The search path reuses <see cref="EmbeddingModelName" /> to build the query vector and to
+///     filter same-model chunk vectors.
 /// </remarks>
 public sealed class KnowledgeBaseOptions
 {
@@ -19,18 +19,7 @@ public sealed class KnowledgeBaseOptions
     ///     A placeholder that no installed GGUF name equals: with nothing pinned and no exact match installed,
     ///     <see cref="IEmbeddingModelResolver" /> picks through <see cref="RecommendedEmbeddingModel.PickInstalled" />.
     /// </remarks>
-    public string EmbeddingModelName { get; set; } = "nomic-embed-text";
-
-    /// <summary>
-    ///     Provider key for the embedding model; must match a registered node-local provider, default <c>llamacpp</c>.
-    /// </summary>
-    /// <remarks>
-    ///     The default keeps embedding on-device: chunk text at ingestion and query text at search go only to the local
-    ///     llama.cpp process and never leave the node. Pointing this at a cloud embedding provider sends that same chunk
-    ///     and query text off-node to a third party — a privacy tradeoff the operator explicitly accepts by changing
-    ///     this value. Leave it on the local provider to keep knowledge-base content private to the machine.
-    /// </remarks>
-    public string EmbeddingProviderName { get; set; } = "llamacpp";
+    public string EmbeddingModelName { get; set; } = "rt:llamacpp/nomic-embed-text";
 
     /// <summary>Post-provider vector policy for the knowledge index.</summary>
     /// <remarks>

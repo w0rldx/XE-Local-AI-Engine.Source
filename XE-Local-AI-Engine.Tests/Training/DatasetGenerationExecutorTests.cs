@@ -32,7 +32,7 @@ public sealed class DatasetGenerationExecutorTests
         // The live definition row has since been edited to a different teacher, tool set and instructions. Nothing in
         // the generation path may observe it.
         _ = store.GetDefinitionAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-                 .Returns(DefinitionRecord(Body("live-teacher.gguf", "LIVE INSTRUCTIONS", "live_tool")));
+                 .Returns(DefinitionRecord(Body("rt:llamacpp/live-teacher.gguf", "LIVE INSTRUCTIONS", "live_tool")));
         _ = store.AppendSampleAsync(Arg.Any<TrainingSampleInput>(), Arg.Any<CancellationToken>())
                  .Returns(new TrainingSampleAppendResult
                  {
@@ -57,19 +57,19 @@ public sealed class DatasetGenerationExecutorTests
 
         var requestedModels = new List<string>();
         var executor = new DatasetGenerationExecutor(store, runner, pipeline, Resolver(requestedModels), Events(),
-            new TrainingRunCancellationRegistry(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
-        await executor.ExecuteAsync(Work(Dataset(Body("pinned-teacher.gguf", "PINNED INSTRUCTIONS", "pinned_tool"))), CancellationToken.None);
+        await executor.ExecuteAsync(Work(Dataset(Body("rt:llamacpp/pinned-teacher.gguf", "PINNED INSTRUCTIONS", "pinned_tool"))), CancellationToken.None);
 
         var teacherTurn = AssertEx.NotNull(request, "The teacher turn must have been composed.");
-        AssertEx.Equal("pinned-teacher.gguf", teacherTurn.ModelName);
+        AssertEx.Equal("rt:llamacpp/pinned-teacher.gguf", teacherTurn.ModelName);
         AssertEx.Contains(teacherTurn.SystemInstructions, "PINNED INSTRUCTIONS");
         AssertEx.Contains(teacherTurn.SystemInstructions, "pinned_tool");
         AssertEx.False(teacherTurn.SystemInstructions.Contains("live_tool", StringComparison.Ordinal),
             "The edited definition's tool snapshot must never reach the teacher.");
 
-        AssertEx.Equal("pinned-teacher.gguf", requestedModels.Single());
-        AssertEx.Equal("pinned-teacher.gguf",
+        AssertEx.Equal("rt:llamacpp/pinned-teacher.gguf", requestedModels.Single());
+        AssertEx.Equal("rt:llamacpp/pinned-teacher.gguf",
             AssertEx.NotNull(validationContext, "The pipeline is handed the definition it validates against.").Definition.TeacherModelName);
 
         _ = await store.DidNotReceiveWithAnyArgs().GetDefinitionAsync(Guid.Empty, default);
@@ -81,11 +81,11 @@ public sealed class DatasetGenerationExecutorTests
     {
         var store = Substitute.For<ITrainingDatasetStore>();
         _ = store.GetDefinitionAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-                 .Returns(DefinitionRecord(Body("live-teacher.gguf", "LIVE INSTRUCTIONS", "live_tool")));
+                 .Returns(DefinitionRecord(Body("rt:llamacpp/live-teacher.gguf", "LIVE INSTRUCTIONS", "live_tool")));
         var runner = Substitute.For<IStructuredAgentRunner>();
 
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), Events(),
-            new TrainingRunCancellationRegistry(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(pinnedBody: null)), CancellationToken.None);
 
@@ -112,6 +112,7 @@ public sealed class DatasetGenerationExecutorTests
             Resolver(requestedModels),
             Events(),
             new TrainingRunCancellationRegistry(),
+            new FakeModelTrustResolver(),
             NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(Body("ext:local-box/qwen3", "instructions", "tool"))), CancellationToken.None);
@@ -128,7 +129,7 @@ public sealed class DatasetGenerationExecutorTests
     {
         // The critic never passes through the teacher runner, so the executor is the ONLY place its model is checked.
         var store = Substitute.For<ITrainingDatasetStore>();
-        var body = Body("teacher.gguf", "instructions", "tool") with
+        var body = Body("rt:llamacpp/teacher.gguf", "instructions", "tool") with
         {
             CriticEnabled = true,
             CriticModelName = "ext:local-box/qwen3"
@@ -139,6 +140,7 @@ public sealed class DatasetGenerationExecutorTests
             Resolver([]),
             Events(),
             new TrainingRunCancellationRegistry(),
+            new FakeModelTrustResolver(),
             NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
@@ -146,6 +148,51 @@ public sealed class DatasetGenerationExecutorTests
         _ = await store.Received(1).CompleteGenerationAsync(Arg.Any<Guid>(),
             DatasetGenerationWorkStatus.Failed,
             Arg.Is<string>(reason => reason.Contains("external model", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>A pinned bare key is refused in the shared words before any client exists, not answered as a cloud teacher.</summary>
+    [Test]
+    public async Task Generation_WithAStaleTeacher_FailsWithTheSharedTextWithoutBuildingAClient()
+    {
+        var store = Substitute.For<ITrainingDatasetStore>();
+        var runner = Substitute.For<IStructuredAgentRunner>();
+        var requestedModels = new List<string>();
+        var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver(requestedModels), Events(),
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+
+        await executor.ExecuteAsync(Work(Dataset(Body("my-model:Q4_K_M", "instructions", "tool"))), CancellationToken.None);
+
+        AssertEx.Empty(requestedModels);
+        _ = await runner.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
+        _ = await store.Received(1).CompleteGenerationAsync(Arg.Any<Guid>(),
+            DatasetGenerationWorkStatus.Failed,
+            "'my-model:Q4_K_M' is not a model id this node can route. Re-select the teacher model in the dataset definition, then create a new dataset.",
+            Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>Both pinned ids are checked before the loop: a stale critic costs zero teacher calls.</summary>
+    [Test]
+    public async Task Generation_WithAStaleCritic_FailsBeforeAnyTeacherCall()
+    {
+        var store = Substitute.For<ITrainingDatasetStore>();
+        var runner = Substitute.For<IStructuredAgentRunner>();
+        var requestedModels = new List<string>();
+        var body = Body("rt:llamacpp/teacher.gguf", "instructions", "tool") with
+        {
+            CriticEnabled = true,
+            CriticModelName = "critic.gguf"
+        };
+        var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver(requestedModels), Events(),
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+
+        await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
+
+        AssertEx.Empty(requestedModels);
+        _ = await runner.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
+        _ = await store.Received(1).CompleteGenerationAsync(Arg.Any<Guid>(),
+            DatasetGenerationWorkStatus.Failed,
+            "'critic.gguf' is not a model id this node can route. Re-select the critic model in the dataset definition, then create a new dataset.",
             Arg.Any<CancellationToken>());
     }
 
@@ -187,12 +234,12 @@ public sealed class DatasetGenerationExecutorTests
                             Passed = false
                         }
                     });
-        var body = Body("teacher.gguf", "instructions", "tool") with
+        var body = Body("rt:llamacpp/teacher.gguf", "instructions", "tool") with
         {
             SampleKinds = [new DatasetSampleKindTargetV1("rivers", Count: 3, TrainingSampleLabel.Good)]
         };
         var executor = new DatasetGenerationExecutor(store, runner, pipeline, Resolver([]), Events(),
-            new TrainingRunCancellationRegistry(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
 
@@ -210,7 +257,7 @@ public sealed class DatasetGenerationExecutorTests
         // Reviewer-found: the zero-sample branch could emit a "Failed" hub event and then store Cancelled.
         var store = Substitute.For<ITrainingDatasetStore>();
         var registry = new TrainingRunCancellationRegistry();
-        var dataset = Dataset(Body("teacher.gguf", "instructions", "tool"));
+        var dataset = Dataset(Body("rt:llamacpp/teacher.gguf", "instructions", "tool"));
         var runner = Substitute.For<IStructuredAgentRunner>();
         _ = runner.RunAsync(Arg.Any<IChatClient>(), Arg.Any<StructuredAgentRequest>(), Arg.Any<CancellationToken>())
                   .Returns(_ =>
@@ -224,7 +271,7 @@ public sealed class DatasetGenerationExecutorTests
                       };
                   });
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), Events(),
-            registry, NullLogger<DatasetGenerationExecutor>.Instance);
+            registry, new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -238,7 +285,7 @@ public sealed class DatasetGenerationExecutorTests
         // A cancel landing inside the store commit must not leave a live "Failed" event over a stored Cancelled.
         var store = Substitute.For<ITrainingDatasetStore>();
         var registry = new TrainingRunCancellationRegistry();
-        var dataset = Dataset(Body("teacher.gguf", "instructions", "tool"));
+        var dataset = Dataset(Body("rt:llamacpp/teacher.gguf", "instructions", "tool"));
         _ = store.CompleteGenerationAsync(dataset.Id, DatasetGenerationWorkStatus.Failed, Arg.Any<string?>(), Arg.Any<CancellationToken>())
                  .Returns<TrainingDatasetRecord>(_ =>
                  {
@@ -257,7 +304,7 @@ public sealed class DatasetGenerationExecutorTests
         var published = new List<DatasetGenerationEvent>();
         events.EventPublished += (_, args) => published.Add(args.Event);
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), events,
-            registry, NullLogger<DatasetGenerationExecutor>.Instance);
+            registry, new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -282,7 +329,7 @@ public sealed class DatasetGenerationExecutorTests
         var events = Events();
         events.EventPublished += (_, args) => order.Add($"publish {args.Event.Payload.State}");
         var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
-            Resolver([]), events, new TrainingRunCancellationRegistry(), NullLogger<DatasetGenerationExecutor>.Instance);
+            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -300,7 +347,7 @@ public sealed class DatasetGenerationExecutorTests
         var published = new List<DatasetGenerationEvent>();
         events.EventPublished += (_, args) => published.Add(args.Event);
         var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
-            Resolver([]), events, new TrainingRunCancellationRegistry(), NullLogger<DatasetGenerationExecutor>.Instance);
+            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteAsync(Work(dataset), CancellationToken.None));
 
@@ -323,9 +370,9 @@ public sealed class DatasetGenerationExecutorTests
                       FailureReason = "x"
                   });
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), Events(),
-            new TrainingRunCancellationRegistry(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
 
-        await executor.ExecuteAsync(Work(Dataset(Body("teacher.gguf", "instructions", "tool"))), CancellationToken.None);
+        await executor.ExecuteAsync(Work(Dataset(Body("rt:llamacpp/teacher.gguf", "instructions", "tool"))), CancellationToken.None);
 
         var prompt = AssertEx.NotNull(request).UserPrompt;
         AssertEx.True(DatasetGenerationExecutor.EchoesTeacherPrompt(prompt), prompt);

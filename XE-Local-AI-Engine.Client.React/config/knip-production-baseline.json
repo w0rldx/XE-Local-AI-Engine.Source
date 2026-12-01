@@ -21,7 +21,6 @@
 	"[\"src/core/loaded-models/queries/useRunningModels.ts\",\"exports\",\"runningModelsPollIntervalMs\"]",
 	"[\"src/core/loaded-models/queries/useRunningModels.ts\",\"exports\",\"runningModelsPushFloorMs\"]",
 	"[\"src/core/model-downloads/models/DownloadRateEstimate.ts\",\"exports\",\"DOWNLOAD_SAMPLE_WINDOW\"]",
-	"[\"src/core/model-downloads/models/GgufModels.ts\",\"exports\",\"recommendedGgufFileName\"]",
 	"[\"src/core/model-downloads/queries/useGgufAcquisitions.ts\",\"exports\",\"ACQUISITION_TERMINAL_RETENTION_LIMIT\"]",
 	"[\"src/core/model-downloads/queries/useGgufAcquisitions.ts\",\"exports\",\"mergeStatuses\"]",
 	"[\"src/core/model-downloads/queries/useGgufAcquisitions.ts\",\"exports\",\"pruneAcquisitionStatuses\"]",

@@ -5,8 +5,8 @@ using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 /// <summary>Provider tags for <see cref="LocalModelResponse.Provider" /> (chat picker grouping + egress hint).</summary>
 public static class LocalModelProviders
 {
-    /// <summary>A node-local GGUF model served by the bundled llama.cpp runtime (stays entirely on the node).</summary>
-    public const string LlamaCpp = "llamacpp";
+    /// <summary>A model served by one of the node's own runtimes (stays entirely on the node); <see cref="LocalModelResponse.RuntimeId" /> names which.</summary>
+    public const string Engine = "engine";
 
     /// <summary>A ChatGPT-subscription Codex cloud model (egress to the Codex backend).</summary>
     public const string CodexOAuth = "CodexOAuth";
@@ -72,6 +72,12 @@ public sealed class LocalModelResponse
     /// </summary>
     /// <remarks>The chat picker groups by this and shows an egress hint for cloud models.</remarks>
     public required string Provider { get; init; }
+
+    /// <summary>The runtime serving the model when <see cref="Provider" /> is the engine (<see cref="ModelName" /> is then its routing id), else null.</summary>
+    public string? RuntimeId { get; init; }
+
+    /// <summary>The runtime's own key for the model when <see cref="RuntimeId" /> is set; stored artifact references (benchmarks, training, companions) match it.</summary>
+    public string? ArtifactKey { get; init; }
 
     /// <summary>
     ///     A friendly label the operator gave this model, or <see langword="null" /> when they gave none (the client
@@ -226,32 +232,6 @@ public sealed class ModelKindResponse
     public required IReadOnlyList<string> Capabilities { get; init; }
 
     public required bool IsOverridden { get; init; }
-}
-
-/// <summary>Request DTO for reading a model's extra-launch-argument override. <see cref="ModelName" /> is bound from the route.</summary>
-public sealed class GetModelLaunchArgumentsRequest
-{
-    public string? ModelName { get; init; }
-}
-
-/// <summary>
-///     Request DTO for setting a model's extra <c>llama-server</c> launch-argument override (developer/advanced).
-///     <see cref="ModelName" /> is bound from the route; <see cref="RawArguments" /> is the raw operator-entered flag
-///     string (for example <c>--top-k 40 --repeat-penalty 1.1</c>).
-/// </summary>
-public sealed class SetModelLaunchArgumentsRequest
-{
-    public string? ModelName { get; init; }
-
-    public string? RawArguments { get; init; }
-}
-
-/// <summary>Response for the per-model extra-launch-argument override endpoints. Empty <see cref="RawArguments" /> means no override.</summary>
-public sealed class ModelLaunchArgumentsResponse
-{
-    public required string ModelName { get; init; }
-
-    public required string RawArguments { get; init; }
 }
 
 public sealed class LocalModelDetailsResponse

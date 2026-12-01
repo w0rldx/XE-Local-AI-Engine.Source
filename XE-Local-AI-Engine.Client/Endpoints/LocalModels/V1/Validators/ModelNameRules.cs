@@ -1,10 +1,12 @@
 namespace XE_Local_AI_Engine.Client.Endpoints.LocalModels.V1.Validators;
 
+using System.Globalization;
 using System.Linq.Expressions;
 using FastEndpoints;
 using FluentValidation;
 using FluentValidation.Results;
 using XE_Local_AI_Engine.Client.Services.Validation;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     The shared model-name grammar rule, in the two forms the local-model surface needs.
@@ -46,6 +48,44 @@ internal static class ModelNameRules
         Expression<Func<TRequest, string?>> modelName)
         where TRequest : class =>
         validator.AddModelNameRule(modelName, static value => value);
+
+    /// <summary>
+    ///     The surface's length bound on a model name, measured on the artifact key of a routing id and on any other value whole.
+    /// </summary>
+    /// <remarks>
+    ///     A routing id is longer than the bare key a surface's bound was set for, so the bound stays on the key, never raised:
+    ///     everything after the separator that ends the <c>rt:</c> runtime id is measured, and on a route-bound surface an encoded
+    ///     <c>%2F</c> separator counts too, as the raw route value carries it. The runtime id is bounded by the grammar rule that follows.
+    /// </remarks>
+    public static void AddModelNameLengthRule<TRequest>(this Validator<TRequest> validator,
+        Expression<Func<TRequest, string?>> modelName,
+        int maxLength,
+        bool routeBound)
+        where TRequest : class
+    {
+        ArgumentNullException.ThrowIfNull(validator);
+        validator.RuleFor(modelName)
+                 .Must(value => (MeasuredPart(value, routeBound)?.Length ?? 0) <= maxLength)
+                 .WithMessage((_, value) => string.Create(CultureInfo.InvariantCulture,
+                     $"The length of '{{PropertyName}}' must be {maxLength} characters or fewer. You entered {MeasuredPart(value, routeBound)?.Length ?? 0} characters."));
+    }
+
+    private static string? MeasuredPart(string? value, bool routeBound)
+    {
+        if (value is null || !value.StartsWith(RuntimeModelId.Scheme, StringComparison.Ordinal))
+        {
+            return value;
+        }
+
+        var slash = value.IndexOf('/', RuntimeModelId.Scheme.Length);
+        var encoded = routeBound ? value.IndexOf("%2F", RuntimeModelId.Scheme.Length, StringComparison.OrdinalIgnoreCase) : -1;
+        if (encoded >= 0 && (slash < 0 || encoded < slash))
+        {
+            return value[(encoded + 3)..];
+        }
+
+        return slash < 0 ? value : value[(slash + 1)..];
+    }
 
     private static void AddModelNameRule<TRequest>(this Validator<TRequest> validator,
         Expression<Func<TRequest, string?>> modelName,

@@ -74,7 +74,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -82,7 +82,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -366,7 +366,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
                     Status = NodeChatMessageStatusValues.Cancelled,
                     UpdatedAtUtc = 20,
                     Content = string.Empty,
-                    Model = "model-x"
+                    Model = "rt:llamacpp/model-x"
                 });
             }
         };
@@ -413,7 +413,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -421,7 +421,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         return (conversation.ConversationId, originalId);
@@ -875,7 +875,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -883,7 +883,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1008,12 +1008,12 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
     [Test]
     public async Task Regenerate_WhenOriginalCarriesConcreteModel_SuppressesAgentPin_StampsOriginalModel()
     {
-        // Parity with the send path: the original turn recorded a CONCRETE model ("model-x") — an explicit user pick —
+        // Parity with the send path: the original turn recorded a CONCRETE model ("rt:llamacpp/model-x") — an explicit user pick —
         // while the bound agent pins its own ModelProfile ("gemma3:4b"). The explicit pick must win over the pin for
         // BOTH the rerun (package model) AND the variant's persisted attribution, and the resolver is told
         // honorModelProfile=false. The resolver mock mirrors the real resolver: a suppressed pin projects a null
         // ModelProfile so `resolved?.ModelProfile ?? activeModel` yields the original model.
-        const string originalModel = "model-x";
+        const string originalModel = "rt:llamacpp/model-x";
         await using var provider = await BuildProviderAsync("regeneration-effective-model.sqlite");
         var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
         var agentDefinitionId = Guid.NewGuid();
@@ -1150,7 +1150,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x",
+            Model = "rt:llamacpp/model-x",
             AgentDefinitionId = originalTurnAgentId,
             AgentName = "Original Agent"
         });
@@ -1160,7 +1160,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1168,7 +1168,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         var resolver = Substitute.For<IAgentDefinitionResolver>();
         // The agent was renamed since the original turn — the re-resolve picks up the fresh name.
         resolver.ResolveAsync(originalTurnAgentId, Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
-                .Returns(new ResolvedAgentRuntime("Original persona.", [], "model-x", ReasoningEffort: null, AgentDefinitionVersion: 5, originalTurnAgentId, "Renamed Original Agent"));
+                .Returns(new ResolvedAgentRuntime("Original persona.", [], "rt:llamacpp/model-x", ReasoningEffort: null, AgentDefinitionVersion: 5, originalTurnAgentId, "Renamed Original Agent"));
 
         var service = new NodeChatRegenerationService(persistence,
             new ChatInvocationStatePump(ChatPumpTestFactory.Create(persistence), TimeProvider.System),
@@ -1250,7 +1250,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1258,7 +1258,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1356,7 +1356,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1364,7 +1364,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1478,7 +1478,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1486,7 +1486,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1574,7 +1574,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1582,7 +1582,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1669,7 +1669,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1677,7 +1677,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1762,7 +1762,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1770,7 +1770,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1848,7 +1848,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1856,7 +1856,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -1936,7 +1936,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -1944,7 +1944,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -2047,7 +2047,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2055,7 +2055,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "cloudy",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -2148,7 +2148,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2156,7 +2156,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "noon",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -2239,7 +2239,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2247,7 +2247,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "noon",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -2332,7 +2332,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2340,7 +2340,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "noon",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -2419,7 +2419,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2427,7 +2427,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         // First regenerate makes variant B (a sibling of the original whose parent is the ORIGINAL assistant turn).
@@ -2527,7 +2527,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
                 MessageId = correlation.MessageId,
                 RequestId = correlation.RequestId,
                 CreatedAtUtc = at + 1,
-                Model = "model-x"
+                Model = "rt:llamacpp/model-x"
             });
             await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
             {
@@ -2535,7 +2535,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
                 Status = status,
                 UpdatedAtUtc = at + 2,
                 Content = answer,
-                Model = "model-x"
+                Model = "rt:llamacpp/model-x"
             });
             return (userId, correlation.MessageId);
         }
@@ -2715,7 +2715,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = messageId,
             RequestId = correlation.RequestId,
             CreatedAtUtc = createdAtUtc,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2723,7 +2723,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = createdAtUtc,
             Content = content,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         return messageId;
     }
@@ -2833,7 +2833,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = oldAssistantId,
             RequestId = oldCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2841,7 +2841,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "ancient answer",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var recentUserId = Guid.NewGuid();
@@ -2865,7 +2865,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 15,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2873,7 +2873,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 16,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         // Compact everything up to (and including) the older assistant answer — the sequence the persistence layer
@@ -2945,7 +2945,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = oldAssistantId,
             RequestId = oldCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2953,7 +2953,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "ancient answer",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.PersistUserMessageAsync(new NodeChatPersistUserMessageRequest
         {
@@ -2975,7 +2975,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 15,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -2983,7 +2983,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 16,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var seeded = AssertEx.NotNull(await persistence.GetConversationAsync(conversation.ConversationId));
@@ -3081,7 +3081,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = oldAssistantId,
             RequestId = oldCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -3089,7 +3089,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "ancient answer",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var recentUserId = Guid.NewGuid();
@@ -3113,7 +3113,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 15,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -3121,7 +3121,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 16,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var seeded = AssertEx.NotNull(await persistence.GetConversationAsync(conversation.ConversationId));
@@ -3189,7 +3189,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -3197,7 +3197,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var seeded = AssertEx.NotNull(await persistence.GetConversationAsync(conversation.ConversationId));
@@ -3260,7 +3260,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -3268,7 +3268,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -3341,7 +3341,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -3349,7 +3349,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
 
         var dispatcher = new RecordingWorkerEventDispatcher();
@@ -3775,7 +3775,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = originalId,
             RequestId = originalCorrelation.RequestId,
             CreatedAtUtc = 12,
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
@@ -3783,7 +3783,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = NodeChatMessageStatusValues.Completed,
             UpdatedAtUtc = 13,
             Content = "four",
-            Model = "model-x"
+            Model = "rt:llamacpp/model-x"
         });
         return (conversation, originalId);
     }

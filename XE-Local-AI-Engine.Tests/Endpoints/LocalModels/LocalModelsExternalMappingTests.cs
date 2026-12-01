@@ -101,7 +101,7 @@ public sealed class LocalModelsExternalMappingTests
             new LocalModelDescriptor
             {
                 ModelName = "qwen3:8b",
-                ProviderName = LocalModelProviders.LlamaCpp,
+                ProviderName = LocalModelProviders.Engine,
                 IsAvailable = true,
                 SizeBytes = 1024,
                 ModifiedAt = null,
@@ -118,7 +118,7 @@ public sealed class LocalModelsExternalMappingTests
             localModels,
             external);
 
-        AssertEx.Equal("qwen3:8b", response.Items[0].ModelName);
+        AssertEx.Equal("rt:llamacpp/qwen3:8b", response.Items[0].ModelName);
 
         // Undeclared, not false: a local model's graded control follows its template's `thinking` capability, and this
         // field must never be read as an answer for a provider that never declared one.

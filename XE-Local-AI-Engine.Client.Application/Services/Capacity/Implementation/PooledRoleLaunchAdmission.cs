@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -59,7 +60,7 @@ public sealed class PooledRoleLaunchAdmission : ILlamaServerPooledLaunchAdmissio
             var capacity = scope.ServiceProvider.GetRequiredService<ICapacityService>();
             decision = await capacity.DecideAsync(new CapacityRequest
             {
-                ModelName = modelName,
+                ModelName = LlamaCppRoutingId(modelName),
                 Role = role,
                 NeverRejectOnBudget = role == ModelRole.Embedding
             }, ct);
@@ -107,7 +108,7 @@ public sealed class PooledRoleLaunchAdmission : ILlamaServerPooledLaunchAdmissio
         var capacity = services.GetRequiredService<ICapacityService>();
         var request = new CapacityRequest
         {
-            ModelName = modelName,
+            ModelName = LlamaCppRoutingId(modelName),
             Role = ModelRole.Chat,
             AllowAdmissionDownTier = false,
             SupervisorEnforcesProcessCap = true
@@ -178,10 +179,20 @@ public sealed class PooledRoleLaunchAdmission : ILlamaServerPooledLaunchAdmissio
         await using var scope = _scopeFactory.CreateAsyncScope();
         var stored = await scope.ServiceProvider.GetRequiredService<INodeSettingsStore>().LoadStrictAsync(ct)
                      ?? throw new InvalidOperationException("The node settings file is unreadable, so the keep-warm model is unknown.");
-        return NodeRuntimeSettings.ResolveKeepModelWarmEnabled(stored) && NodeRuntimeSettings.ResolveKeepModelWarmModelName(stored) is { } keepWarm
+        return NodeRuntimeSettings.ResolveKeepModelWarmEnabled(stored) && LlamaCppKeyOrNull(NodeRuntimeSettings.ResolveKeepModelWarmModelName(stored)) is { } keepWarm
             ? [keepWarm]
             : [];
     }
+
+    // The supervisor knows a model by its artifact key; a keep-warm id of another runtime, or a stale one, protects nothing here.
+    private static string? LlamaCppKeyOrNull(string? keepWarm) =>
+        RuntimeModelId.TryParse(keepWarm, out var runtimeId, out var artifactKey) && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+            ? artifactKey
+            : null;
+
+    // The supervisor names its model by artifact key; capacity takes the routing id, so a cloud deployment of the same name never exempts the launch.
+    private static string LlamaCppRoutingId(string artifactKey) =>
+        RuntimeModelId.Format(RuntimeIds.LlamaCpp, artifactKey);
 
     private static IDisposable? ToReservation(CapacityDecision decision) =>
         decision.Verdict switch
@@ -196,7 +207,7 @@ public sealed class PooledRoleLaunchAdmission : ILlamaServerPooledLaunchAdmissio
     private static async Task<IReadOnlyCollection<string>> ResolveProtectedModelsAsync(IServiceProvider services, CancellationToken ct)
     {
         var settings = services.GetRequiredService<INodeRuntimeSettings>();
-        return await settings.GetKeepModelWarmEnabledAsync(ct) && await settings.GetKeepModelWarmModelNameAsync(ct) is { Length: > 0 } keepWarm
+        return await settings.GetKeepModelWarmEnabledAsync(ct) && LlamaCppKeyOrNull(await settings.GetKeepModelWarmModelNameAsync(ct)) is { Length: > 0 } keepWarm
             ? [keepWarm]
             : [];
     }

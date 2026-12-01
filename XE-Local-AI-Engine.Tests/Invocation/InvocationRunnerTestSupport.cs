@@ -44,13 +44,13 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
 using XE_Local_AI_Engine.Client.Services.WebAccess.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
@@ -68,6 +68,9 @@ internal static class InvocationRunnerTestSupport
     internal const string SkillName = "demo";
 
     internal const string CloudModel = "cloud-model";
+
+    // A node-local llama.cpp turn model: only a llama routing id is warmed and has a launched window to read.
+    internal const string LlamaTurnModel = "rt:llamacpp/qwen3.5:0.8b";
 
     // A running turn on the manual clock holds two timers: the stream-idle deadline of the current pull and the whole-turn deadline.
     internal const int IdleAndTurnDeadline = 2;
@@ -105,7 +108,7 @@ internal static class InvocationRunnerTestSupport
     internal static async Task<OrchestrationAgentDefinition> CaptureOrchestrationDefinitionAsync(ChatOutputCap outputCap,
         RuntimePackageBuilder packageBuilder,
         bool frozen = false,
-        string specialistModel = "small-model",
+        string specialistModel = "rt:llamacpp/small-model",
         int? declaredRemoteWindow = null)
     {
         OrchestrationAgentDefinition? captured = null;
@@ -125,8 +128,8 @@ internal static class InvocationRunnerTestSupport
             modelTrustResolver: new FakeModelTrustResolver().Register("provider", "remote-model", contextLength: declaredRemoteWindow),
             providerResolver: CreatePerModelLlamaCppResolver(new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["qwen3.5:0.8b"] = 65_536,
-                ["small-model"] = 4_096
+                [LlamaTurnModel] = 65_536,
+                ["rt:llamacpp/small-model"] = 4_096
             }),
             activeCloudFactory: cloudFactory,
             configureRuntimeSettings: settings => settings.GetChatOutputCapAsync(Arg.Any<CancellationToken>()).Returns(outputCap));
@@ -278,7 +281,7 @@ internal static class InvocationRunnerTestSupport
     internal static ILocalModelProviderResolver CreateLlamaCppResolver(int? effectiveContextTokens, Exception? warmFailure = null)
     {
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         if (warmFailure is not null)
         {
             provider.WarmModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -295,7 +298,7 @@ internal static class InvocationRunnerTestSupport
 
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(provider));
 
@@ -309,7 +312,7 @@ internal static class InvocationRunnerTestSupport
     internal static ILocalModelProviderResolver CreatePerModelLlamaCppResolver(IReadOnlyDictionary<string, int> windowsByModel)
     {
         var provider = Substitute.For<ILocalModelProvider>();
-        provider.ProviderName.Returns(LlamaServerProviderConstants.ProviderName);
+        provider.ProviderName.Returns(EngineRuntimeModelProvider.Name);
         provider.GetRuntimeInfoAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(callInfo => Task.FromResult(windowsByModel.TryGetValue(callInfo.Arg<string>(), out var window)
                     ? new LocalModelRuntimeInfo
@@ -320,7 +323,7 @@ internal static class InvocationRunnerTestSupport
 
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         resolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(provider));
 
@@ -897,7 +900,7 @@ internal static class InvocationRunnerTestSupport
         ICloudModelResolver? cloudModelResolver = null,
         IModelTrustResolver? modelTrustResolver = null,
         Lazy<IWorkerEventDispatcher>? lazyEventDispatcher = null,
-        IManagedExternalEndpoint? managedEndpoint = null)
+        InferenceRuntimeRegistry? runtimes = null)
     {
         var resolvedContextBudgetOptions = contextBudgetOptions ?? new ConversationContextBudgetOptions();
         var resolvedFactory = invocationAgentFactory ?? CreateFactory(agentUpdates ?? CreateUpdates("ok"));
@@ -961,9 +964,8 @@ internal static class InvocationRunnerTestSupport
             resolvedFactory,
             resolvedOrchestrationFactory,
             resolvedValidator,
-            new LocalRuntimeWarmer(resolvedProviderResolver, resolvedActiveCloudFactory, modelTrustResolver ?? new FakeModelTrustResolver(),
-                cloudModelResolver ?? Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance,
-                perfLog: null, managedEndpoint),
+            new LocalRuntimeWarmer(resolvedProviderResolver, runtimes ?? FakeInferenceRuntime.Registry(), resolvedActiveCloudFactory, modelTrustResolver ?? new FakeModelTrustResolver(),
+                cloudModelResolver ?? Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance),
             resolvedProviderStreamResilience,
             contextBudgeter ?? new ConversationContextBudgeter(new HeuristicTokenEstimator(), Options.Create(resolvedContextBudgetOptions), runtimeSettings),
             Options.Create(resolvedContextBudgetOptions),

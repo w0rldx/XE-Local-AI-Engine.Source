@@ -8,13 +8,18 @@ using XE_Local_AI_Engine.Client.Configuration;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Validation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
+using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -28,7 +33,7 @@ public sealed class LocalModelAdministrationServiceTests
         harness.GgufStore.ExistsAsync("missing", Arg.Any<CancellationToken>()).Returns(false);
 
         var result = await harness.Service
-                                  .SelectDefaultAsync("missing", LocalModelSelectionPolicy.InstalledLocalOnly);
+                                  .SelectDefaultAsync("rt:llamacpp/missing", LocalModelSelectionPolicy.InstalledLocalOnly);
 
         AssertEx.False(result.Succeeded);
         AssertEx.Equal(LocalModelAdministrationFailureCodes.ModelNotInstalled, result.FailureCode);
@@ -44,16 +49,15 @@ public sealed class LocalModelAdministrationServiceTests
             CustomToolsEnabled = true
         });
         var harness = new Harness(settings);
-        harness.CloudResolver.IsCloudModelAsync("old-cloud", Arg.Any<CancellationToken>()).Returns(true);
 
         var result = await harness.Service
-                                  .SelectDefaultAsync("configured-only", LocalModelSelectionPolicy.ConfiguredModel);
+                                  .SelectDefaultAsync("rt:llamacpp/configured-only", LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.True(result.Succeeded);
-        AssertEx.Equal("configured-only", result.SelectedModelName);
+        AssertEx.Equal("rt:llamacpp/configured-only", result.SelectedModelName);
         await harness.GgufStore.DidNotReceive().ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         AssertEx.Equal(expected: 1, settings.WriteCount);
-        AssertEx.Equal("configured-only", settings.Current.DefaultModelName);
+        AssertEx.Equal("rt:llamacpp/configured-only", settings.Current.DefaultModelName);
         AssertEx.Equal<bool?>(expected: true, settings.Current.CustomToolsEnabled, "an unrelated field must survive the selection write.");
         harness.CloudFactory.Received(1).InvalidateSelectionCache();
     }
@@ -75,10 +79,10 @@ public sealed class LocalModelAdministrationServiceTests
         var harness = new Harness(settings);
 
         var result = await harness.Service
-                                  .SelectDefaultAsync("configured-only", LocalModelSelectionPolicy.ConfiguredModel);
+                                  .SelectDefaultAsync("rt:llamacpp/configured-only", LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.True(result.Succeeded);
-        AssertEx.Equal("configured-only", settings.Current.DefaultModelName);
+        AssertEx.Equal("rt:llamacpp/configured-only", settings.Current.DefaultModelName);
         AssertEx.Equal("minted-while-validating", settings.Current.MachineKey,
             "the key minted in the window must not be written back to null.");
         AssertEx.Equal("selected-by-the-sibling", result.PreviousModelName,
@@ -93,7 +97,7 @@ public sealed class LocalModelAdministrationServiceTests
         harness.GgufStore.ListInstalledModelsAsync(Arg.Any<CancellationToken>())
                .Returns([Installed("org/Laya-GGUF:Q8_0", decisionType: "classify")]);
 
-        var result = await harness.Service.SelectDefaultAsync("org/Laya-GGUF:Q8_0", LocalModelSelectionPolicy.ConfiguredModel);
+        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/org/Laya-GGUF:Q8_0",LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.False(result.Succeeded);
         AssertEx.Equal(LocalModelAdministrationFailureCodes.ModelKindNotChat, result.FailureCode);
@@ -111,7 +115,7 @@ public sealed class LocalModelAdministrationServiceTests
                    OverrideKind = ModelKind.Embedding
                });
 
-        var result = await harness.Service.SelectDefaultAsync("plain-model", LocalModelSelectionPolicy.ConfiguredModel);
+        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/plain-model",LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.False(result.Succeeded);
         AssertEx.Equal(LocalModelAdministrationFailureCodes.ModelKindNotChat, result.FailureCode);
@@ -132,18 +136,47 @@ public sealed class LocalModelAdministrationServiceTests
         harness.Classifications.GetByNameAsync("plain-model", Arg.Any<CancellationToken>())
                .Returns(Classification("plain-model", detectedKind));
 
-        var result = await harness.Service.SelectDefaultAsync("plain-model", LocalModelSelectionPolicy.ConfiguredModel);
+        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/plain-model",LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.True(result.Succeeded);
-        AssertEx.Equal("plain-model", settings.Current.DefaultModelName);
+        AssertEx.Equal("rt:llamacpp/plain-model", settings.Current.DefaultModelName);
+    }
+
+    [Test]
+    public async Task SelectDefaultAsync_ABareNameThatIsNoCloudModel_IsRefusedAsStaleWithoutSaving()
+    {
+        // A bare name is an id from before routing ids: refused in the shared words, never stored, even when a GGUF holds that key.
+        var settings = new FakeNodeSettingsStore(new StoredNodeSettings());
+        var harness = new Harness(settings);
+        harness.GgufStore.ListInstalledModelsAsync(Arg.Any<CancellationToken>())
+               .Returns([Installed("plain-model", decisionType: null)]);
+
+        var result = await harness.Service.SelectDefaultAsync("plain-model", LocalModelSelectionPolicy.ConfiguredModel);
+
+        AssertEx.False(result.Succeeded);
+        AssertEx.Equal(LocalModelAdministrationFailureCodes.InvalidModelName, result.FailureCode);
+        AssertEx.Equal(StaleModelReference.Describe("the node default", "plain-model"), result.DisplayMessage);
+        AssertEx.Equal(expected: 0, settings.WriteCount);
+    }
+
+    [Test]
+    public async Task SelectDefaultAsync_ABareCloudDeploymentName_IsStoredAsIs()
+    {
+        // Only the trust rule's positive Cloud answer keeps a bare name routable.
+        var settings = new FakeNodeSettingsStore(new StoredNodeSettings());
+        var harness = new Harness(settings);
+        harness.CloudFactory.IsCloudProviderSelected("azure-gpt").Returns(true);
+
+        var result = await harness.Service.SelectDefaultAsync("azure-gpt", LocalModelSelectionPolicy.ConfiguredModel);
+
+        AssertEx.True(result.Succeeded, result.DisplayMessage);
+        AssertEx.Equal("azure-gpt", settings.Current.DefaultModelName);
     }
 
     [Test]
     public async Task DeleteAsync_LlamaCppModel_UsesJournalledCoordinatorAndPurgesCommittedReceipt()
     {
         var harness = new Harness();
-        harness.ProviderResolver.ResolveProviderNameForModelAsync("local", Arg.Any<CancellationToken>())
-               .Returns(LlamaServerProviderConstants.ProviderName);
         var operationId = Guid.NewGuid();
         var receipt = new GgufDeletionStageReceipt(operationId, "local", [], [], [], "aliases", "members");
         var committed = new CommittedModelDeletion
@@ -155,7 +188,8 @@ public sealed class LocalModelAdministrationServiceTests
         };
         harness.DeletionCoordinator.CommitDeleteAsync("local", Arg.Any<CancellationToken>()).Returns(committed);
 
-        var result = await harness.Service.DeleteAsync("local");
+        // The llama.cpp routing id reaches the journalled coordinator as its artifact key.
+        var result = await harness.Service.DeleteAsync("rt:llamacpp/local");
 
         AssertEx.True(result.Succeeded);
         AssertEx.True(result.Deleted);
@@ -166,8 +200,6 @@ public sealed class LocalModelAdministrationServiceTests
     public async Task DeleteAsync_WhenPostCommitPurgeFails_ReturnsLogicalSuccessForStartupReconciliation()
     {
         var harness = new Harness();
-        harness.ProviderResolver.ResolveProviderNameForModelAsync("local", Arg.Any<CancellationToken>())
-               .Returns(LlamaServerProviderConstants.ProviderName);
         var operationId = Guid.NewGuid();
         var receipt = new GgufDeletionStageReceipt(operationId, "local", [], [], [], "aliases", "members");
         var committed = new CommittedModelDeletion
@@ -181,11 +213,43 @@ public sealed class LocalModelAdministrationServiceTests
         harness.DeletionCoordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None)
                .Returns(Task.FromException(new IOException("purge failed")));
 
-        var result = await harness.Service.DeleteAsync("local");
+        // The llama.cpp routing id reaches the journalled coordinator as its artifact key.
+        var result = await harness.Service.DeleteAsync("rt:llamacpp/local");
 
         AssertEx.True(result.Succeeded);
         AssertEx.True(result.Deleted);
         await harness.DeletionCoordinator.Received(1).PurgeAfterSuccessAsync(committed, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task DeleteAsync_ABareName_NeverReachesTheGgufDeletionCoordinator()
+    {
+        // Only a llama.cpp routing id deletes a GGUF; any other id goes to the provider that serves it, which refuses a stale one.
+        var harness = new Harness();
+
+        _ = await harness.Service.DeleteAsync("local");
+
+        await harness.DeletionCoordinator.DidNotReceive().CommitDeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        _ = await harness.ProviderResolver.Received(1).ResolveProviderNameForModelAsync("local", Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("rt:vllm/held", true)]
+    [Arguments("rt:vllm/typo", false)]
+    public async Task DeleteAsync_AnotherRuntimesId_ReportsWhetherThatRuntimeHeldTheModel(string modelName, bool expected)
+    {
+        var vllm = new FakeInferenceRuntime(RuntimeIds.Vllm);
+        vllm.Models["held"] = FakeInferenceRuntime.Behaviour();
+        var engine = new EngineRuntimeModelProvider(FakeInferenceRuntime.Registry(vllm), TimeProvider.System, NullLogger<EngineRuntimeModelProvider>.Instance);
+        var harness = new Harness();
+        harness.ProviderResolver.ResolveProviderNameForModelAsync(modelName, Arg.Any<CancellationToken>()).Returns(EngineRuntimeModelProvider.Name);
+        harness.ProviderResolver.ResolveProvider(EngineRuntimeModelProvider.Name).Returns(engine);
+
+        var result = await harness.Service.DeleteAsync(modelName);
+
+        AssertEx.True(result.Succeeded);
+        AssertEx.Equal(expected, result.Deleted, "A delete the runtime could not apply must never read as a removal.");
+        AssertEx.Equal(modelName["rt:vllm/".Length..], string.Join(",", vllm.Deleted));
     }
 
     [Test]
@@ -205,7 +269,7 @@ public sealed class LocalModelAdministrationServiceTests
         new()
         {
             ModelName = modelName,
-            ProviderName = LlamaServerProviderConstants.ProviderName,
+            ProviderName = EngineRuntimeModelProvider.Name,
             IsAvailable = true,
             SizeBytes = null,
             ModifiedAt = null,
@@ -234,7 +298,14 @@ public sealed class LocalModelAdministrationServiceTests
             var scopeFactory = new ServiceCollection().AddSingleton(Classifications)
                                                       .BuildServiceProvider()
                                                       .GetRequiredService<IServiceScopeFactory>();
-            var selectionPolicy = new DefaultModelSelectionPolicy(GgufStore, CloudResolver, CloudFactory, modelNameValidator, scopeFactory);
+            // The production trust rule: a bare name nobody claims is Unresolved, so the fail-closed cloud resolver would call it cloud.
+            var trust = new ModelTrustResolver(new FakeExternalProviderRegistry(),
+                Substitute.For<IExternalProviderRegistryCache>(),
+                CloudFactory,
+                FakeInferenceRuntime.Registry(),
+                NullLogger<ModelTrustResolver>.Instance);
+            CloudResolver = new CloudModelResolver(Substitute.For<ICloudCredentialStore>(), trust, NullLogger<CloudModelResolver>.Instance);
+            var selectionPolicy = new DefaultModelSelectionPolicy(GgufStore, CloudResolver, CloudFactory, modelNameValidator, trust, scopeFactory);
             Service = new LocalModelAdministrationService(DeletionCoordinator,
                 ProviderResolver,
                 Settings,
@@ -248,7 +319,7 @@ public sealed class LocalModelAdministrationServiceTests
         public IGgufModelStore GgufStore { get; } = Substitute.For<IGgufModelStore>();
         public IModelClassificationStore Classifications { get; } = Substitute.For<IModelClassificationStore>();
         public INodeSettingsStore Settings { get; }
-        public ICloudModelResolver CloudResolver { get; } = Substitute.For<ICloudModelResolver>();
+        public ICloudModelResolver CloudResolver { get; }
         public IActiveCloudChatClientFactory CloudFactory { get; } = Substitute.For<IActiveCloudChatClientFactory>();
         public LocalModelAdministrationService Service { get; }
     }

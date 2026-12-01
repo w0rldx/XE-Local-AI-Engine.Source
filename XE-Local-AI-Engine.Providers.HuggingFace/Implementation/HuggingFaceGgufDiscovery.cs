@@ -68,6 +68,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
                 LastModified = model.LastModified,
                 License = model.License,
                 HasUsableGguf = true,
+                IsSplitOnly = !model.FileNames.Any(static name => IsUsableGgufFile(name) && !ShardSuffixRegex().IsMatch(name)),
                 IsTrustedPublisher = GgufPublisherTrust.IsTrustedPublisher(model.RepoId)
             });
         }
@@ -112,7 +113,8 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
 
-        var detail = await _hubClient.GetRepoAsync(repoId, revision, ct).ConfigureAwait(false);
+        // A pinned listing authorises an add or a retry: its owner is read fresh, since a commit's files never change but its repository's owner can.
+        var detail = await _hubClient.GetRepoAsync(repoId, revision, refresh: revision is not null, ct).ConfigureAwait(false);
         if (detail is null)
         {
             return new GgufRepoDetail
@@ -152,7 +154,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
         var files = new List<GgufRepoFile>(usable.Count);
         for (var i = 0; i < usable.Count; i++)
         {
-            var (file, quant) = usable[i];
+            var (file, quant, isSplit) = usable[i];
             var header = headers?[i];
 
             files.Add(new GgufRepoFile
@@ -162,6 +164,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
                 SizeBytes = file.SizeBytes,
                 Sha256 = file.Sha256,
                 Revision = detail.Revision,
+                IsSplit = isSplit,
                 Architecture = header?.Architecture,
                 QuantType = header?.QuantType,
                 ParamCount = header?.ParamCount,
@@ -185,6 +188,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
         return new GgufRepoDetail
         {
             RepoId = detail.RepoId,
+            CanonicalId = detail.CanonicalId,
             IsGated = detail.IsGated,
             License = detail.License,
             Files = files
@@ -209,13 +213,16 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
         }
 
         // A vision repo ships one or more mmproj projector companions (excluded from the selectable-file listings). Pick the highest-precision one — F32 over F16/BF16 — tie-broken by the larger file
-        // (higher precision is larger), so an image is encoded at the best fidelity the repo offers. Path safety is enforced before the store downloads it.
+        // (higher precision is larger), then by path, so a reordered listing picks the same file. Path safety is enforced before the store downloads it.
         var projector = detail.Files
                               .Where(file => IsProjectorFile(file.FileName)
                                              && IsGgufFileName(file.FileName)
+                                             // One part of a split projector is not the projector: with only split ones the weight installs alone.
+                                             && !ShardSuffixRegex().IsMatch(file.FileName)
                                              && GgufFilePath.IsSafeRelativePath(file.FileName))
                               .OrderByDescending(file => ProjectorPrecisionRank(file.FileName))
                               .ThenByDescending(file => file.SizeBytes)
+                              .ThenBy(file => file.FileName, StringComparer.Ordinal)
                               .FirstOrDefault();
 
         return projector is null
@@ -445,7 +452,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
             result.Add(new UsableFile(representative.File with
             {
                 SizeBytes = totalSize
-            }, representative.Quant));
+            }, representative.Quant, IsSplit: true));
         }
 
         return result;
@@ -487,7 +494,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
     }
 
     /// <summary>A selectable repo file paired with the quant token parsed from its name.</summary>
-    private sealed record UsableFile(HubRepoFile File, string Quant);
+    private sealed record UsableFile(HubRepoFile File, string Quant, bool IsSplit = false);
 
     /// <summary>One split of a sharded GGUF: a <see cref="UsableFile" /> plus its zero-padded part number.</summary>
     private sealed record ShardCandidate

@@ -3,7 +3,6 @@ namespace XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using XE_Local_AI_Engine.Client.Common;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
@@ -239,7 +238,6 @@ public sealed class GgufImportTransactionCoordinator
     {
         PreparedGgufImport? prepared = null;
         GgufImportCommitReceipt? committed = null;
-        ProviderMapMutationReceipt? mapReceipt = null;
         await using (lease)
         {
             try
@@ -268,18 +266,6 @@ public sealed class GgufImportTransactionCoordinator
                 committed = await _importer.CommitAsync(prepared, CancellationToken.None);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var mapStore = scope.ServiceProvider.GetRequiredService<ICoordinatedModelProviderMapStore>();
-                var claim = await mapStore.TryClaimLlamaCppAsync(lease, identity.CanonicalModelName, CancellationToken.None);
-                if (claim is ProviderMapClaimResult.Conflict)
-                {
-                    throw new GgufImportApplicationException("ModelConflict", "The model is mapped to an incompatible provider.");
-                }
-
-                mapReceipt = (claim as ProviderMapClaimResult.Created)?.Receipt;
-                cancellationToken.ThrowIfCancellationRequested();
-                scope.ServiceProvider.GetService<ILocalModelProviderResolver>()?.InvalidateModelProviderMap();
-                cancellationToken.ThrowIfCancellationRequested();
                 var status = _operations.Update(operationId,
                     GgufAcquisitionPhase.Completed,
                     committed.RegistryEntry.SizeBytes,
@@ -288,7 +274,7 @@ public sealed class GgufImportTransactionCoordinator
             }
             catch (OperationCanceledException)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, identity.CanonicalModelName))
+                if (!await CompensateAsync(prepared, committed, identity.CanonicalModelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -304,7 +290,7 @@ public sealed class GgufImportTransactionCoordinator
             catch (GgufImportCommitException exception)
             {
                 committed = exception.CommitReceipt;
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, identity.CanonicalModelName))
+                if (!await CompensateAsync(prepared, committed, identity.CanonicalModelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -317,7 +303,7 @@ public sealed class GgufImportTransactionCoordinator
             }
             catch (GgufImportException exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, identity.CanonicalModelName))
+                if (!await CompensateAsync(prepared, committed, identity.CanonicalModelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -330,7 +316,7 @@ public sealed class GgufImportTransactionCoordinator
             }
             catch (GgufImportApplicationException exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, identity.CanonicalModelName))
+                if (!await CompensateAsync(prepared, committed, identity.CanonicalModelName))
                 {
                     PublishCompensationFailure(operationId);
                     return;
@@ -340,7 +326,7 @@ public sealed class GgufImportTransactionCoordinator
             }
             catch (Exception exception)
             {
-                if (!await CompensateAsync(prepared, committed, mapReceipt, lease, identity.CanonicalModelName))
+                if (!await CompensateAsync(prepared, committed, identity.CanonicalModelName))
                 {
                     PublishCompensationFailure(operationId);
                     _logger.LogWarning(exception, "GGUF import failed for {ModelName} and compensation was incomplete.", identity.CanonicalModelName);
@@ -355,44 +341,14 @@ public sealed class GgufImportTransactionCoordinator
 
     private async Task<bool> CompensateAsync(PreparedGgufImport? prepared,
         GgufImportCommitReceipt? committed,
-        ProviderMapMutationReceipt? mapReceipt,
-        InstalledModelMutationLease lease,
         string modelName)
     {
         var compensationSucceeded = true;
-        var mayRollbackCommittedArtifacts = true;
-        try
-        {
-            if (mapReceipt is not null)
-            {
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var mapStore = scope.ServiceProvider.GetRequiredService<ICoordinatedModelProviderMapStore>();
-                var restore = await mapStore.TryRestoreAsync(lease, mapReceipt, CancellationToken.None);
-                scope.ServiceProvider.GetService<ILocalModelProviderResolver>()?.InvalidateModelProviderMap();
-                if (restore == ProviderMapRestoreResult.Superseded)
-                {
-                    compensationSucceeded = false;
-                    mayRollbackCommittedArtifacts = false;
-                    _logger.LogError("Provider mapping changed while compensating import for {ModelName}; committed artifacts were preserved.",
-                        modelName);
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            compensationSucceeded = false;
-            mayRollbackCommittedArtifacts = false;
-            _logger.LogError(exception, "Could not restore the provider mapping while compensating import for {ModelName}.", modelName);
-        }
-
         try
         {
             if (committed is not null)
             {
-                if (mayRollbackCommittedArtifacts)
-                {
-                    await _importer.RollbackCommittedAsync(committed, CancellationToken.None);
-                }
+                await _importer.RollbackCommittedAsync(committed, CancellationToken.None);
             }
             else if (prepared is not null)
             {

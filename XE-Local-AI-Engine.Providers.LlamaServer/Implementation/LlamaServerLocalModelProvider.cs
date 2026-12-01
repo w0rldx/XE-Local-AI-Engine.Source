@@ -5,13 +5,14 @@ using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 
 /// <summary>
 ///     llama-server implementation of the provider-neutral <see cref="ILocalModelProvider" /> boundary, mapping the
-///     contract onto the process supervisor and the GGUF model store. <see cref="ProviderName" /> is <c>"llamacpp"</c>.
+///     contract onto the process supervisor and the GGUF model store. <see cref="ProviderName" /> is the llama.cpp runtime id.
 /// </summary>
 /// <remarks>
 ///     <see cref="CreateChatClient" />/<see cref="CreateEmbeddingGenerator" /> return DEFERRED clients that ensure-run
@@ -64,7 +65,7 @@ public sealed class LlamaServerLocalModelProvider : ILocalModelProvider
     }
 
     /// <inheritdoc />
-    public string ProviderName => LlamaServerProviderConstants.ProviderName;
+    public string ProviderName => RuntimeIds.LlamaCpp;
 
     /// <inheritdoc />
     public async Task<ModelProviderHealth> CheckHealthAsync(CancellationToken ct)
@@ -188,15 +189,29 @@ public sealed class LlamaServerLocalModelProvider : ILocalModelProvider
     public IChatClient CreateChatClient(LocalModelSelection selection)
     {
         ValidateSelection(selection);
-        return new DeferredLlamaServerChatClient(_supervisor, selection.ModelName, _chatNetworkTimeout, _calibrationScheduler, _endpointBinding, selection.ResidencyIntent,
-            _nativeClient, _chatClientLogger);
+        return OpenChatClient(selection.ModelName, selection.ResidencyIntent);
     }
 
     /// <inheritdoc />
     public IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(LocalModelSelection selection)
     {
         ValidateSelection(selection);
-        return new DeferredLlamaServerEmbeddingGenerator(_supervisor, selection.ModelName, _embeddingNetworkTimeout, selection.ResidencyIntent);
+        return OpenEmbeddingGenerator(selection.ModelName, selection.ResidencyIntent);
+    }
+
+    /// <summary>Opens the deferred chat client for the GGUF named <paramref name="modelName" />, the registry key the supervisor runs it under.</summary>
+    public IChatClient OpenChatClient(string modelName, ModelResidencyIntent intent)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        return new DeferredLlamaServerChatClient(_supervisor, modelName, _chatNetworkTimeout, _calibrationScheduler, _endpointBinding, intent,
+            _nativeClient, _chatClientLogger);
+    }
+
+    /// <summary>Opens the deferred embedding generator for the GGUF named <paramref name="modelName" />, the registry key the supervisor runs it under.</summary>
+    public IEmbeddingGenerator<string, Embedding<float>> OpenEmbeddingGenerator(string modelName, ModelResidencyIntent intent)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        return new DeferredLlamaServerEmbeddingGenerator(_supervisor, modelName, _embeddingNetworkTimeout, intent);
     }
 
     private void ValidateSelection(LocalModelSelection selection)

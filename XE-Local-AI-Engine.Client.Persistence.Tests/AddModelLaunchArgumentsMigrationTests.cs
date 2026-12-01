@@ -1,93 +1,33 @@
 namespace XE_Local_AI_Engine.Client.Persistence.Tests;
 
-using Microsoft.Data.Sqlite;
-using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Tests.Testing;
 
 /// <summary>
-///     Verifies the <c>AddModelLaunchArguments</c> migration applies cleanly to the latest schema and creates the
-///     <c>model_launch_arguments</c> table with its mapped columns and the <c>NOCASE</c> name key.
+///     Verifies the <c>AddModelLaunchArguments</c> migration creates the <c>model_launch_arguments</c> table with its
+///     mapped columns and the <c>NOCASE</c> name key, asserted at its own migration id: a later migration drops the table.
 /// </summary>
 [Category(TestCategories.Integration)]
-public sealed class AddModelLaunchArgumentsMigrationTests : IDisposable
+public sealed class AddModelLaunchArgumentsMigrationTests
 {
-    private readonly INodeSqliteKeyHolder _keyHolder = new NullNodeSqliteKeyHolder();
-    private readonly string _rootPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_rootPath))
-        {
-            Directory.Delete(_rootPath, recursive: true);
-        }
-
-        _keyHolder.Dispose();
-    }
+    private const string ThisMigrationId = "20260811161453_AddModelLaunchArguments";
 
     [Test]
-    public async Task MigrateAsync_ToLatest_CreatesModelLaunchArgumentsWithNoCaseNameKey()
+    public async Task Migrate_ToThisMigration_CreatesModelLaunchArgumentsWithNoCaseNameKey()
     {
-        var databasePath = GetDatabasePath("model-launch-arguments-up.sqlite");
+        await using var probe = await MigrationSchemaProbe.FromChatTemplateAsync("model-launch-arguments-up.sqlite", ThisMigrationId);
 
-        await MigratedDatabaseTemplate.CopyChatHeadAsync(databasePath);
-
-        await using var connection = await OpenConnectionAsync(databasePath);
-
-        AssertEx.True(await TableExistsAsync(connection, "model_launch_arguments"),
+        AssertEx.True(await probe.TableExistsAsync("model_launch_arguments"),
             "Migration should create the model_launch_arguments table.");
-
-        var columns = await GetColumnsAsync(connection);
-        AssertEx.True(columns.SetEquals(new[]
+        AssertEx.True((await probe.ColumnsAsync("model_launch_arguments")).SetEquals(new[]
         {
             "model_name",
             "raw_arguments",
             "updated_at_utc"
         }), "model_launch_arguments should expose the mapped columns.");
 
-        AssertEx.True(await ModelNameUsesNoCaseCollationAsync(connection),
+        // The CREATE TABLE statement records the per-column COLLATE clause.
+        var sql = await probe.ScalarAsync("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'model_launch_arguments';") as string;
+        AssertEx.True(sql is not null && sql.Contains("NOCASE", StringComparison.OrdinalIgnoreCase),
             "model_launch_arguments.model_name should use NOCASE collation.");
-    }
-
-    private static async Task<SqliteConnection> OpenConnectionAsync(string databasePath)
-    {
-        var connection = new SqliteConnection($"Data Source={databasePath}");
-        await connection.OpenAsync();
-        return connection;
-    }
-
-    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string tableName)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = $name;";
-        command.Parameters.AddWithValue("$name", tableName);
-        return await command.ExecuteScalarAsync() is not null;
-    }
-
-    private static async Task<IReadOnlySet<string>> GetColumnsAsync(SqliteConnection connection)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM model_launch_arguments LIMIT 0;";
-        await using var reader = await command.ExecuteReaderAsync();
-        return Enumerable.Range(start: 0, reader.FieldCount)
-                         .Select(reader.GetName)
-                         .ToHashSet(StringComparer.Ordinal);
-    }
-
-    private static async Task<bool> ModelNameUsesNoCaseCollationAsync(SqliteConnection connection)
-    {
-        // The CREATE TABLE statement in sqlite_master records the per-column COLLATE clause; confirm model_name carries
-        // COLLATE NOCASE. The table name is a fixed literal, so this stays free of caller-supplied SQL.
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'model_launch_arguments';";
-        var sql = await command.ExecuteScalarAsync() as string;
-        return sql is not null
-               && sql.Contains("model_name", StringComparison.Ordinal)
-               && sql.Contains("NOCASE", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private string GetDatabasePath(string fileName)
-    {
-        Directory.CreateDirectory(_rootPath);
-        return Path.Combine(_rootPath, fileName);
     }
 }

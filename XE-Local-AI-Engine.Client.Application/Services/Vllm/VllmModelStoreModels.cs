@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
 using System.Text.Json.Serialization;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>Where a recorded model is in its lifecycle; a model without a record is not downloaded.</summary>
 public enum VllmModelState
@@ -185,4 +186,13 @@ public sealed class VllmModelsStatus
 
     /// <summary>Set when <c>vllm-models.json</c> or the models directory could not be read: nothing is offered and nothing is deleted.</summary>
     public string? RecordsError { get; init; }
+}
+
+/// <summary>A start request and the verification key of exactly that launch, computed over the same GPU probe.</summary>
+public sealed class VllmStartLaunch
+{
+    public required VllmServerStartRequest Request { get; init; }
+
+    /// <summary>The key a passed load test of this launch is stored under; <see langword="null" /> when the model has none now.</summary>
+    public string? LaunchKey { get; init; }
 }

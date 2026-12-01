@@ -1,21 +1,23 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
-using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
-using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
-///     The managed transport end to end: the real external chat client over the real coordinator, dialing a fake gateway on a
-///     Unix socket. The gateways record every request, so "nothing sent" means neither the prompt nor a header reached them.
+///     The managed transport end to end: the engine's chat client for an <c>rt:vllm/</c> id over the real coordinator, dialing a
+///     fake gateway on a Unix socket.
 /// </summary>
+/// <remarks>The gateways record every request, so "nothing sent" means neither the prompt nor a header reached them.</remarks>
 [Category(TestCategories.Integration)]
 [RunOn(OS.Linux)]
 public sealed class VllmManagedTransportTests
@@ -60,7 +62,7 @@ public sealed class VllmManagedTransportTests
         await using var turnLease = await rig.Endpoint.AcquireAsync(VllmCoordinatorHarness.Entry.Id, CancellationToken.None);
         AssertEx.Equal(VllmActionOutcome.Completed, (await rig.Vllm.Coordinator.StopAsync(force: true, CancellationToken.None)).Outcome);
 
-        await using (ManagedExternalLeaseScope.Begin(ManagedExternalTestData.ModelIdFor(VllmCoordinatorHarness.Entry.Id), turnLease))
+        await using (ManagedExternalLeaseScope.Begin(RuntimeModelId.Format(RuntimeIds.Vllm, VllmCoordinatorHarness.Entry.Id), turnLease))
         {
             await AssertRefusedAsync(client);
         }
@@ -76,7 +78,7 @@ public sealed class VllmManagedTransportTests
     {
         await using var rig = await Rig.CreateAsync();
         using var client = rig.Client();
-        var modelId = ManagedExternalTestData.ModelIdFor(VllmCoordinatorHarness.Entry.Id);
+        var modelId = RuntimeModelId.Format(RuntimeIds.Vllm, VllmCoordinatorHarness.Entry.Id);
         await using var stale = await rig.Endpoint.AcquireAsync(VllmCoordinatorHarness.Entry.Id, CancellationToken.None);
         AssertEx.Equal(VllmActionOutcome.Completed, (await rig.Vllm.Coordinator.StopAsync(force: true, CancellationToken.None)).Outcome);
         rig.Vllm.Supervisor.SocketPath = rig.SecondPath;
@@ -155,8 +157,12 @@ public sealed class VllmManagedTransportTests
             Second = second;
             Vllm = vllm;
             Endpoint = new VllmManagedExternalEndpoint(vllm.Coordinator);
-            Registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model(VllmCoordinatorHarness.Entry.Id))
-                                                         .Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model(VllmCoordinatorHarness.Other.Id));
+            Engine = new EngineRuntimeModelProvider(new InferenceRuntimeRegistry([
+                    new VllmRuntime(),
+                    new VllmServing(vllm.Store, vllm.Coordinator, Endpoint, vllm.Runtime.Service, TimeProvider.System)
+                ]),
+                TimeProvider.System,
+                NullLogger<EngineRuntimeModelProvider>.Instance);
         }
 
         /// <summary>Listens where the first generation's socket is.</summary>
@@ -171,7 +177,7 @@ public sealed class VllmManagedTransportTests
 
         public VllmManagedExternalEndpoint Endpoint { get; }
 
-        public FakeExternalProviderRegistry Registry { get; }
+        public EngineRuntimeModelProvider Engine { get; }
 
         public static async Task<Rig> CreateAsync()
         {
@@ -193,8 +199,12 @@ public sealed class VllmManagedTransportTests
             return new Rig(socketRoot, secondPath, first, second, vllm);
         }
 
-        public ExternalOpenAiChatClient Client(string? wireId = null) =>
-            new(Registry, ManagedExternalTestData.ModelIdFor(wireId ?? VllmCoordinatorHarness.Entry.Id), transportHandlerFactory: null, Endpoint);
+        public IChatClient Client(string? wireId = null) =>
+            Engine.CreateChatClient(new LocalModelSelection
+            {
+                ModelName = RuntimeModelId.Format(RuntimeIds.Vllm, wireId ?? VllmCoordinatorHarness.Entry.Id),
+                ProviderName = EngineRuntimeModelProvider.Name
+            });
 
         public async ValueTask DisposeAsync()
         {

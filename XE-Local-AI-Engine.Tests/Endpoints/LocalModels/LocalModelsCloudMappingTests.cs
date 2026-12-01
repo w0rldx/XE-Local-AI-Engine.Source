@@ -48,11 +48,11 @@ public sealed class LocalModelsCloudMappingTests
     {
         var cloud = LocalModelsMapper.ToCodexCloudModelResponses(null);
 
-        var response = LocalModelsMapper.ToListResponse("qwen3:8b", "qwen3:8b", NoClassifications, cloud, [Gguf("qwen3:8b")]);
+        var response = LocalModelsMapper.ToListResponse("rt:llamacpp/qwen3:8b", "rt:llamacpp/qwen3:8b", NoClassifications, cloud, [Gguf("qwen3:8b")]);
 
-        // Local models first (provider=llamacpp), cloud models appended after (provider=CodexOAuth).
-        AssertEx.Equal("qwen3:8b", response.Items[0].ModelName);
-        AssertEx.Equal(LocalModelProviders.LlamaCpp, response.Items[0].Provider);
+        // Local models first (provider=engine, named by routing id), cloud models appended after (provider=CodexOAuth).
+        AssertEx.Equal("rt:llamacpp/qwen3:8b", response.Items[0].ModelName);
+        AssertEx.Equal(LocalModelProviders.Engine, response.Items[0].Provider);
         AssertEx.True(response.Items.Any(static m => m.Provider == LocalModelProviders.CodexOAuth),
             "the list must include the appended cloud models");
         AssertEx.Equal(1 + cloud.Count, response.Items.Count);
@@ -64,7 +64,7 @@ public sealed class LocalModelsCloudMappingTests
         var response = LocalModelsMapper.ToListResponse("qwen3:8b", "qwen3:8b", NoClassifications, ggufModels: [Gguf("qwen3:8b")]);
 
         AssertEx.Equal(expected: 1, response.Items.Count);
-        AssertEx.True(response.Items.All(static m => m.Provider == LocalModelProviders.LlamaCpp));
+        AssertEx.True(response.Items.All(static m => m.Provider == LocalModelProviders.Engine));
     }
 
     private static LocalModelDescriptor Gguf(string modelName)
@@ -72,7 +72,7 @@ public sealed class LocalModelsCloudMappingTests
         return new LocalModelDescriptor
         {
             ModelName = modelName,
-            ProviderName = LocalModelProviders.LlamaCpp,
+            ProviderName = LocalModelProviders.Engine,
             IsAvailable = true,
             SizeBytes = 1024,
             ModifiedAt = null,

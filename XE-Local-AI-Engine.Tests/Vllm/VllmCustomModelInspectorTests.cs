@@ -273,16 +273,45 @@ public sealed class VllmCustomModelInspectorTests
         await AssertRefusedAsync(hub, IssueCode.UnsupportedConfig);
     }
 
+    /// <summary>A remote-code declaration counts at any depth (the download refuses it the same way).</summary>
     [Test]
-    public async Task AutoMapNestedBelowTheRootOfAnotherJson_IsAccepted()
+    [Arguments("""{"extra":{"auto_map":{}}}""")]
+    [Arguments("""{"list":[{"auto_map":{"AutoModel":"modeling.Model"}}]}""")]
+    public async Task AutoMapNestedBelowTheRootOfAnotherJson_IsRefusedAsRemoteCode(string json)
     {
-        // The download refuses a root-level auto_map only; inspect must not refuse what the download accepts.
         using var hub = Repo();
-        hub.Files["generation_config.json"] = Bytes("""{"extra":{"auto_map":{}}}""");
+        hub.Files["generation_config.json"] = Bytes(json);
 
-        var report = await Inspector(hub).InspectAsync(hub.RepoId, revision: null, CancellationToken.None);
+        var report = await AssertRefusedAsync(hub, IssueCode.RemoteCode);
 
-        AssertEx.True(report.IsAccepted, Why(report));
+        AssertEx.Contains(Why(report)!, "auto_map", StringComparison.Ordinal);
+    }
+
+    /// <summary>A JSON past the parsed-config cap but under its own cap gets the same check: staging would refuse it after registration.</summary>
+    [Test]
+    [Arguments("tokenizer.json")]
+    [Arguments("model.safetensors.index.json")]
+    public async Task AutoMapInAJsonLargerThanTheParsedConfigCap_IsRefusedAsRemoteCode(string fileName)
+    {
+        using var hub = Repo();
+        var padding = new string(' ', (int)VllmCustomModelInspector.ParsedConfigCapBytes);
+        hub.Files[fileName] = Bytes("""{"weight_map":{"a":"model.safetensors"},"extra":{"auto_map":{}}""" + padding + "}");
+
+        var report = await AssertRefusedAsync(hub, IssueCode.RemoteCode);
+
+        AssertEx.Contains(Why(report)!, "auto_map", StringComparison.Ordinal);
+    }
+
+    /// <summary>Weights in a subfolder are refused even beside a usable root set, which the resolve alone would select.</summary>
+    [Test]
+    [Arguments("original/model.safetensors")]
+    [Arguments("original/consolidated.00.pth")]
+    public async Task WeightsInASubfolder_BesideUsableRootWeights_AreRefused(string fileName)
+    {
+        using var hub = Repo();
+        hub.ExtraSiblings.Add(fileName);
+
+        await AssertRefusedAsync(hub, IssueCode.BadWeights);
     }
 
     [Test]

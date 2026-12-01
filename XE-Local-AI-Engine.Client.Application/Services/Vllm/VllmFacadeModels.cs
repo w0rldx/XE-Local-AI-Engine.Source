@@ -59,9 +59,6 @@ public sealed class VllmStatus
     public required VllmRuntimeStatus Runtime { get; init; }
 
     public required VllmRuntimePrerequisiteReport Prerequisites { get; init; }
-
-    /// <summary>Verified models are not offered, because a stored external connection uses the reserved id <c>xe-vllm</c>.</summary>
-    public bool ManagedConnectionSuppressed { get; init; }
 }
 
 /// <summary>One custom-model search hit as the Hub listing reports it; the repo id is untrusted text.</summary>

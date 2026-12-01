@@ -1,5 +1,7 @@
 import type { TFunction } from "i18next";
 
+import { ENGINE_PROVIDER, LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
+
 // Mantine color token per known provider, with a stable gray for anything unrecognized (including the backend's
 // `unknown` catch-all). Used for the donut segments and provider badges so a provider reads the same color everywhere.
 const PROVIDER_COLORS: Record<string, string> = {
@@ -11,6 +13,12 @@ const PROVIDER_COLORS: Record<string, string> = {
 };
 
 const FALLBACK_COLOR = "gray.6";
+
+// The ledger labels a turn on the node's own runtimes `local`; a row may also carry the engine provider tag or, from
+// before the runtimes were unified, the llama.cpp provider name. All three are this node.
+function isThisNode(provider: string): boolean {
+	return provider === "local" || provider === ENGINE_PROVIDER || provider === LLAMACPP_RUNTIME_ID;
+}
 
 // Every operator-registered external endpoint is classified as `external:{connectionId}` — one usage-provider string
 // per CONNECTION, which is what keeps the ledger's single-string contract while still telling two endpoints apart.
@@ -26,7 +34,7 @@ export function providerColor(provider: string): string {
 	if (externalUsageConnectionId(provider) !== null) {
 		return EXTERNAL_PROVIDER_COLOR;
 	}
-	return PROVIDER_COLORS[provider] ?? FALLBACK_COLOR;
+	return PROVIDER_COLORS[isThisNode(provider) ? "local" : provider] ?? FALLBACK_COLOR;
 }
 
 /**
@@ -45,9 +53,10 @@ export function providerLabel(provider: string, t: TFunction, connectionNames?: 
 		const name = connectionNames?.get(connectionId)?.trim();
 		return name ? `${external} · ${name}` : external;
 	}
+	if (isThisNode(provider)) {
+		return t("pages.usage.providers.local", "This node");
+	}
 	switch (provider) {
-		case "local":
-			return t("pages.usage.providers.local", "Local (llama.cpp)");
 		case "ollama":
 			return t("pages.usage.providers.ollama", "Ollama");
 		case "codex":

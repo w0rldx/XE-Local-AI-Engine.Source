@@ -7,7 +7,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import { ModelLabPage } from "@/features/modelLab/pages/ModelLabPage";
-import { localApiPath } from "@/test/msw/Handlers";
+import { jsonRoute, localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { renderWithProviders } from "@/test/RenderWithProviders";
 import { setupMswServer } from "@/test/UseMswServer";
@@ -30,7 +30,8 @@ vi.mock("@/core/api/signalr/SharedHubConnection", () => ({
 }));
 vi.mock("@/features/modelLab/components/TraceExperiments", () => ({ TraceExperiments: () => null }));
 
-setupMswServer();
+// Ambient: the page picker also lists other runtimes' models that read prompt tokens; none here.
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
 
 describe("ModelLabPage when its strings will not load", () => {
 	it("renders its English defaults instead of suspending forever", async () => {

@@ -136,14 +136,14 @@ internal static class AddNodeWorkspaceAndAgentsExtensions
         // Unload fan-out for the eject route: every llama-server role. Singleton like the
         // other lifecycle coordinators, since the process supervisor it consumes is one too.
         builder.Services.AddSingleton<ModelUnloadCoordinator>();
+        // What a runtime's delete runs before the files go: clears the default and keep-warm settings naming the model.
+        builder.Services.AddSingleton<ModelReferenceCleaner>();
         builder.Services.AddSingleton<DefaultModelSelectionPolicy>();
         builder.Services.AddHostedService<LocalModelDeletionStartupReconciler>();
         builder.Services.AddScoped<GgufAcquisitionStateProbe>();
         builder.Services.AddSingleton<GgufAcquisitionIdentityResolver>();
         builder.Services.AddScoped<IGgufAcquisitionPreflight, GgufAcquisitionPreflight>();
-        builder.Services.AddScoped<IModelLaunchArgumentsStore, ModelLaunchArgumentsStore>();
-        // The LocalModels launch-argument endpoints' only path to that store. Scoped, matching the store it wraps.
-        builder.Services.AddScoped<ModelLaunchArgumentsService>();
+        builder.Services.AddScoped<IModelLaunchOptionsStore, ModelLaunchOptionsStore>();
         // The GGUF inspection endpoint's path from a registered model name to its tensor list; both collaborators are singletons.
         builder.Services.AddSingleton<GgufInspectionService>();
         // Feedback-insights read store. Pure analytics over node-local feedback/tool-event rows; it reads only

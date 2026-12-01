@@ -3,15 +3,16 @@ namespace XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
-///     Default <see cref="IKnowledgeChunkEmbedder" />: resolves the provider named by
-///     <see cref="KnowledgeBaseOptions.EmbeddingProviderName" /> and creates a generator for
-///     <see cref="KnowledgeBaseOptions.EmbeddingModelName" />.
+///     Default <see cref="IKnowledgeChunkEmbedder" />: resolves the embedding model through the engine and creates a
+///     generator for the resolved routing id, stamping documents with its artifact key.
 /// </summary>
 /// <remarks>
 ///     Reuses the node-local embedding resolution path from <c>EmbeddingPlaybookRetrievalRanker</c> and generates in
@@ -82,6 +83,7 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
             {
                 Vectors = [],
                 ResolvedModel = _options.EmbeddingModelName,
+                RoutingModelId = _options.EmbeddingModelName,
                 VectorIdentity = KnowledgeEmbeddingVectorPolicy.LegacyIdentity,
                 Dimension = 0
             };
@@ -93,6 +95,12 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
         // stamps the exact producing model; the search lane resolves identically, keeping chunk and query vectors comparable.
         var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
 
+        // A pin from before routing ids can never be routed; nothing re-pins it or embeds with another model.
+        if (resolution.PinnedModelStale)
+        {
+            throw new KnowledgeIngestionException(StaleModelReference.Describe("the knowledge base", resolution.RoutingModelId));
+        }
+
         // A removed pinned model can never load; asking for it would only meet a stale eject mark and park the run again.
         if (resolution.PinnedModelMissing)
         {
@@ -100,16 +108,15 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
         }
 
         // Likewise when the inventory answered without any embedder: llama-server cannot load the fallback name either.
-        if (!resolution.IsConfident && resolution.InventoryRead && IsLlamaProvider)
+        if (!resolution.IsConfident && resolution.InventoryRead && IsLlamaModel(resolution))
         {
             throw new KnowledgeIngestionException(EmbeddingUnavailableReason);
         }
 
-        var embeddingModelName = resolution.Name;
         using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
         {
-            ModelName = embeddingModelName,
-            ProviderName = _options.EmbeddingProviderName,
+            ModelName = resolution.RoutingModelId,
+            ProviderName = EngineRuntimeModelProvider.Name,
 
             // No user waits on ingestion, so an operator's eject keeps this load out (typed veto) until a user reloads it.
             ResidencyIntent = ModelResidencyIntent.Background
@@ -188,7 +195,8 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
         return new KnowledgeEmbeddingResult
         {
             Vectors = blobs,
-            ResolvedModel = embeddingModelName,
+            ResolvedModel = resolution.ArtifactKey,
+            RoutingModelId = resolution.RoutingModelId,
             VectorIdentity = vectorIdentity ?? throw new InvalidOperationException("A non-empty embedding batch produced no vector identity."),
             Dimension = dimension
         };
@@ -198,7 +206,7 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
     {
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
 
             // A non-confident resolution is a bare fallback name, not an actually-installed model — its window is unknown.
@@ -209,7 +217,7 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
 
             var installed = await provider.ListModelsAsync(cancellationToken);
             var descriptor = installed.FirstOrDefault(model =>
-                string.Equals(model.ModelName, resolution.Name, StringComparison.OrdinalIgnoreCase));
+                string.Equals(model.ModelName, resolution.RoutingModelId, StringComparison.OrdinalIgnoreCase));
 
             return descriptor?.MaxContextTokens is int window && window > 0 ? window : null;
         }
@@ -231,14 +239,15 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
     {
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
             var identity = KnowledgeEmbeddingVectorPolicy.CreateExpectedIdentityOrNull(resolution, _options.EmbeddingVectorMode);
             return identity is null
                 ? null
                 : new KnowledgeEmbeddingDescriptor
                 {
-                    ResolvedModel = resolution.Name,
+                    ResolvedModel = resolution.ArtifactKey,
+                    RoutingModelId = resolution.RoutingModelId,
                     VectorIdentity = identity,
                     Dimension = KnowledgeEmbeddingVectorPolicy.MatryoshkaWidth
                 };
@@ -255,34 +264,33 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
 
     public async Task<bool> IsEmbeddingModelBlockedAsync(CancellationToken cancellationToken)
     {
-        if (!IsLlamaProvider)
+        var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
+        var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
+        if (!IsLlamaModel(resolution))
         {
             return false;
         }
 
-        var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
-        var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
-
         // An unconfident name may not be the marked model, so a failed inventory reads as blocked; a read inventory without
         // a usable embedder (pinned or not) waits on nothing, and the re-admitted run fails with its missing-model reason.
         return resolution.IsConfident
-            ? _supervisor.IsBackgroundLaunchBlocked(resolution.Name, ModelRole.Embedding)
+            ? _supervisor.IsBackgroundLaunchBlocked(resolution.ArtifactKey, ModelRole.Embedding)
             : !resolution.InventoryRead;
     }
 
     public async Task<bool> IsEmbeddingModelEjectedAsync(CancellationToken cancellationToken)
     {
         // No embedding mark at all: nothing to resolve, so a large import pays no inventory read per document.
-        if (!IsLlamaProvider || !_supervisor.HasBackgroundLaunchBlock(ModelRole.Embedding))
+        if (!_supervisor.HasBackgroundLaunchBlock(ModelRole.Embedding))
         {
             return false;
         }
 
         try
         {
-            var provider = _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
             var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
-            return resolution.IsConfident && _supervisor.IsBackgroundLaunchBlocked(resolution.Name, ModelRole.Embedding);
+            return resolution.IsConfident && IsLlamaModel(resolution) && _supervisor.IsBackgroundLaunchBlocked(resolution.ArtifactKey, ModelRole.Embedding);
         }
         catch (InvalidOperationException)
         {
@@ -291,14 +299,15 @@ public sealed class KnowledgeChunkEmbedder : IKnowledgeChunkEmbedder
         }
     }
 
-    // Eject marks exist only on the llama.cpp supervisor; any other provider never vetoes a background load.
-    private bool IsLlamaProvider => string.Equals(_options.EmbeddingProviderName, LlamaServerProviderConstants.ProviderName, StringComparison.OrdinalIgnoreCase);
+    // Eject marks exist only on the llama.cpp supervisor; any other runtime's model never vetoes a background load.
+    private static bool IsLlamaModel(EmbeddingModelResolution resolution) =>
+        RuntimeModelId.TryParse(resolution.RoutingModelId, out var runtimeId, out _) && string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal);
 
     private ILocalModelProvider ResolveProvider()
     {
         try
         {
-            return _providerResolver.ResolveProvider(_options.EmbeddingProviderName);
+            return _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
         }
         catch (InvalidOperationException exception)
         {

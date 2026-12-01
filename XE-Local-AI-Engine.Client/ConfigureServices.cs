@@ -54,11 +54,13 @@ using XE_Local_AI_Engine.Client.Services.ModelFit;
 using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
 using XE_Local_AI_Engine.Client.Services.Persistence.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Scheduler;
 using XE_Local_AI_Engine.Client.Services.Transcription;
 using XE_Local_AI_Engine.Client.Services.WorkSessions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp.Contracts;
@@ -542,14 +544,15 @@ public static class ConfigureServices
 
     /// <summary>
     ///     True for MEAI's <c>gen_ai.client.operation.exception</c> event from <c>OpenTelemetryChatClient</c> when its exception is a
-    ///     cancellation or an operator eject: a user Stop or an eject is an expected outcome, not a Warning with a stack trace.
+    ///     cancellation, an eject, a managed server's force stop or a refused model id: an expected outcome, not a Warning with a stack trace.
     /// </summary>
     /// <remarks>
     ///     A type filter, because the event carries no cancel origin: a watchdog or timeout cancellation is dropped too, and the invocation
     ///     layer still logs that one and reports the eject. Any other exception, event or source still logs.
     /// </remarks>
     internal static bool IsExpectedGenAiOperationOutcome(LogEvent logEvent) =>
-        logEvent.Exception is OperationCanceledException or LlamaServerModelEjectedException or OperatorEjectedException
+        logEvent.Exception is OperationCanceledException or LlamaServerModelEjectedException or OperatorEjectedException or ManagedModelStoppedException
+            or StaleModelReferenceException
         && FromOpenTelemetryChatClient(logEvent)
         && logEvent.Properties.TryGetValue("EventId", out var eventId)
         && eventId is StructureValue structure

@@ -6,11 +6,15 @@ using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
+using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
+using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -21,7 +25,7 @@ using XE_Local_AI_Engine.Tests.Providers.Vllm;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>The real coordinator over the real gate, broker, ledger, capacity service, runtime lock and model store; the process is a fake.</summary>
-/// <remarks>The load ticket is a serializing fake the test can hold; the store is seeded with every catalog model downloaded.</remarks>
+/// <remarks>The load ticket is a serializing fake the test can hold; the store is seeded with every catalog model downloaded and, unless told otherwise, verified.</remarks>
 internal sealed class VllmCoordinatorHarness : IAsyncDisposable
 {
     public const long Gib = 1024L * 1024 * 1024;
@@ -80,7 +84,18 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
                  AvailableVramBytes = null
              }));
         Capacity = new CapacityService(Substitute.For<IActiveCloudChatClientFactory>(),
-            Substitute.For<ILocalModelProviderResolver>(),
+            FakeInferenceRuntime.Registry(new FakeInferenceRuntime(RuntimeIds.LlamaCpp), new FakeInferenceRuntime(RuntimeIds.Vllm)
+            {
+                Descriptor = new RuntimeDescriptor
+                {
+                    RuntimeId = RuntimeIds.Vllm,
+                    DisplayName = "vLLM",
+                    Formats = [RuntimeArtifactFormat.Safetensors],
+                    Residency = RuntimeResidencyClass.FixedFootprintTenant,
+                    RequiresTurnLease = true,
+                    Verification = RuntimeVerificationPolicy.RequiredBeforeOffer
+                }
+            }),
             Audit,
             Substitute.For<ILlamaServerProcessSupervisor>(),
             Substitute.For<IModelFootprintProvider>(),
@@ -93,19 +108,17 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
         var services = new ServiceCollection();
         services.AddScoped<ICapacityService>(_ => Capacity);
 
-        // The store's managed refresh, as the host's administration service runs it: invalidate the registry the test set.
-        var administration = Substitute.For<IExternalProviderAdministrationService>();
-        administration.RefreshManagedAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            Registry?.Invalidate();
-            return Task.CompletedTask;
-        });
-        services.AddScoped(_ => administration);
+        // The store's change hook syncs the tool allow-list into Settings, through the runtime's own listing, as the host wires it.
+        services.AddSingleton<IToolCapableModelRegistrar>(_ => new ToolCapableModelRegistrar(Substitute.For<IGgufModelStore>(),
+            Settings,
+            new InferenceRuntimeRegistry([new VllmRuntime(), new VllmServing(Store, Coordinator, new VllmManagedExternalEndpoint(Coordinator), Runtime.Service, TimeProvider.System)]),
+            NullLogger<ToolCapableModelRegistrar>.Instance));
+        services.AddSingleton(_ => new ModelReferenceCleaner(Settings, NullLogger<ModelReferenceCleaner>.Instance));
         _services = services.BuildServiceProvider();
     }
 
-    /// <summary>When set, the external registry every managed refresh of the store invalidates.</summary>
-    public ExternalProviderRegistry? Registry { get; set; }
+    /// <summary>The node settings the store's allow-list sync writes; a sync during seeding, before the coordinator exists, is logged and skipped.</summary>
+    public FakeNodeSettingsStore Settings { get; } = new(new StoredNodeSettings());
 
     public IGpuWorkGate Gate { get; }
 
@@ -118,6 +131,9 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
     public VllmRuntimeHarness Runtime { get; }
 
     public string ModelsDirectory { get; }
+
+    /// <summary>The seeded store's records file.</summary>
+    public string RecordsPath => Path.Combine(_scratch.Path, "data", VllmModelStore.RecordsFileName);
 
     public SerialGpuLoadAdmission LoadAdmission { get; } = new();
 
@@ -167,20 +183,28 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
     /// <param name="broker">Likewise for the broker; the fresh gate raises its refusals through it.</param>
     /// <param name="socketPath">The socket a started generation reports, e.g. a fake gateway's.</param>
     /// <param name="beforeAbandonedStartCancel">The coordinator's barrier between the last waiter leaving a start and its cancellation.</param>
+    /// <param name="verified">False seeds the models unverified: a serving lease then refuses them, a load test's lease does not.</param>
+    /// <param name="coordinatorRuntime">Wraps the runtime service the coordinator alone sees, e.g. to hold its status read.</param>
+    /// <param name="beforeReadyGrant">The coordinator's barrier between a waiter seeing its generation ready and taking the lock for its lease.</param>
+    /// <param name="beforeSettlingWait">The coordinator's barrier before a caller waits out a drain, a winding-down start or another caller's preflight.</param>
     public static async Task<VllmCoordinatorHarness> CreateAsync(IGpuWorkGate? gate = null,
         GpuIdleHolderBroker? broker = null,
         IReadOnlyList<VllmCatalogEntry>? catalog = null,
         string? socketPath = null,
-        Action? beforeAbandonedStartCancel = null)
+        Action? beforeAbandonedStartCancel = null,
+        bool verified = true,
+        Func<IVllmRuntimeService, IVllmRuntimeService>? coordinatorRuntime = null,
+        Func<Task>? beforeReadyGrant = null,
+        Func<Task, Task>? beforeSettlingWait = null)
     {
         broker ??= new GpuIdleHolderBroker();
 #pragma warning disable CA2000 // Owned by the harness, which the caller disposes.
         var harness = new VllmCoordinatorHarness(new TempDirectory("xe-vllm-coord"), gate ?? new GpuWorkGate(broker), broker, catalog ?? [Entry, Other], socketPath);
 #pragma warning restore CA2000
         _ = await harness.Runtime.InstallToCompletionAsync();
-        harness.Store = await harness.SeedStoreAsync();
+        harness.Store = await harness.SeedStoreAsync(verified);
         harness.Coordinator = new VllmServerCoordinator(harness.Supervisor,
-            harness.Runtime.Service,
+            coordinatorRuntime?.Invoke(harness.Runtime.Service) ?? harness.Runtime.Service,
             () => harness.Store,
             harness.Gate,
             harness.Broker,
@@ -189,7 +213,9 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
             harness.Clock,
             harness.Logger)
         {
-            BeforeAbandonedStartCancel = beforeAbandonedStartCancel
+            BeforeAbandonedStartCancel = beforeAbandonedStartCancel,
+            BeforeReadyGrant = beforeReadyGrant,
+            BeforeSettlingWait = beforeSettlingWait
         };
         return harness;
     }
@@ -233,7 +259,7 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
     }
 
     /// <summary>Every catalog model downloaded: real files, and a record whose sizes and mtimes match them.</summary>
-    private async Task<VllmModelStore> SeedStoreAsync()
+    private async Task<VllmModelStore> SeedStoreAsync(bool verified)
     {
         var options = new HuggingFaceOptions
         {
@@ -283,7 +309,23 @@ internal sealed class VllmCoordinatorHarness : IAsyncDisposable
             stopper: null,
             _services.GetRequiredService<IServiceScopeFactory>());
         await store.ReconcileAsync(CancellationToken.None);
+        if (verified)
+        {
+            foreach (var entry in Catalog)
+            {
+                await VerifyAsync(store, entry.Id);
+            }
+        }
+
         return store;
+    }
+
+    /// <summary>Records a passed load test of <paramref name="modelId" /> under its current key, as a passed verify would.</summary>
+    public static async Task VerifyAsync(VllmModelStore store, string modelId)
+    {
+        var key = await store.CurrentVerificationKeyAsync(modelId, CancellationToken.None)
+                  ?? throw new InvalidOperationException($"{modelId} has no verification key.");
+        await store.RecordVerificationAsync(modelId, key, budgetSupported: false, CancellationToken.None);
     }
 }
 

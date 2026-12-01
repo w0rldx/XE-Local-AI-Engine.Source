@@ -25,9 +25,19 @@ describe("externalUsageConnectionId", () => {
 
 describe("providerLabel", () => {
 	it("keeps the existing labels for the built-in providers", () => {
-		expect(providerLabel("local", t)).toBe("Local (llama.cpp)");
+		expect(providerLabel("local", t)).toBe("This node");
 		expect(providerLabel("codex", t)).toBe("Codex");
 		expect(providerLabel("unknown", t)).toBe("Unknown");
+	});
+
+	// One bucket for the node's own runtimes, whichever tag a row carries: the ledger's `local`, the engine provider, or
+	// the llama.cpp provider name rows recorded before the runtimes were unified.
+	it("labels and colours engine and historical llamacpp rows as this node", () => {
+		for (const provider of ["engine", "llamacpp"]) {
+			expect(providerLabel(provider, t)).toBe("This node");
+			expect(providerColor(provider)).toBe(providerColor("local"));
+		}
+		expect(providerColor("local")).not.toBe(providerColor("unknown"));
 	});
 
 	// The ledger records `external:{connectionId}` because it holds ONE string per run and a display name can change.

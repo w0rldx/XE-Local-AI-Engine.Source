@@ -73,7 +73,7 @@ public sealed class VllmCustomModelReport
         /// <summary>No usable safetensors weights.</summary>
         NoWeights = 11,
 
-        /// <summary>The weight index names a file that is not a sized, hashed root safetensors file.</summary>
+        /// <summary>The weight index names a file that is not a sized, hashed root safetensors file, or the repo ships weights in a subfolder.</summary>
         BadWeights = 12,
         FileTooLarge = 13,
 

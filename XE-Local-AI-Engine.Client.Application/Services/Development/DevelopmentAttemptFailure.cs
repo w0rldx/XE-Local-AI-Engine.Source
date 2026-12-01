@@ -44,6 +44,9 @@ internal static class DevelopmentAttemptFailureCodes
     ///     error, which is what the retry budget is spent on.
     /// </remarks>
     public const string WorkspacePolicyRefused = "workspace_policy_refused";
+
+    /// <summary>The attempt's model id can no longer be routed (an id from before routing ids); the operator re-selects the coder model.</summary>
+    public const string ModelStaleReference = "model_stale_reference";
 }
 
 /// <summary>

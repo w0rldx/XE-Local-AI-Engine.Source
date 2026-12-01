@@ -140,24 +140,25 @@ public sealed class ModelProviderMapStoreTests : IDisposable
         var leaseCoordinator = new ModelProviderMapLeaseCoordinator(domain);
         var coordinated = new CoordinatedModelProviderMapStore(rawStore);
 
-        await using var lease = await leaseCoordinator.AcquireMapMutationAsync("mistral", ModelProviderMapMutationKind.MapClaim);
-        var claim = await coordinated.TryClaimLlamaCppAsync(lease, "mistral");
-        var created = claim as ProviderMapClaimResult.Created;
-        AssertEx.NotNull(created);
+        // The llama map claim is deleted (the engine adds no llama rows); the upsert is the remaining coordinated write.
+        await using var lease = await leaseCoordinator.AcquireMapMutationAsync("mistral", ModelProviderMapMutationKind.MapUpsert);
+        var upsert = await coordinated.TryUpsertAsync(lease, "mistral", "external");
+        var created = AssertEx.NotNull(upsert as ProviderMapMutationResult.Mutated);
+        var createdRevision = AssertEx.NotNull(created.Receipt.Mutation).Revision;
 
-        var replacement = await rawStore.UpsertAsync("mistral", "external");
+        var replacement = await rawStore.UpsertAsync("mistral", "external-2");
         AssertEx.True(replacement.Revision.Length > 0);
-        var restore = await coordinated.TryRestoreAsync(lease, created!.Receipt);
+        var restore = await coordinated.TryRestoreAsync(lease, created.Receipt);
         AssertEx.Equal(ProviderMapRestoreResult.Superseded, restore);
 
-        var removal = await coordinated.TryRemoveIfMatchAsync(lease, "mistral", "llamacpp", created.Receipt.Mutation!.Revision);
+        var removal = await coordinated.TryRemoveIfMatchAsync(lease, "mistral", "external", createdRevision);
         AssertEx.True(removal is ProviderMapRemovalResult.Superseded,
             "A conditional removal must preserve a newer provider/revision.");
-        AssertEx.Equal("external", await rawStore.GetProviderForModelAsync("mistral"));
+        AssertEx.Equal("external-2", await rawStore.GetProviderForModelAsync("mistral"));
     }
 
     [Test]
-    public async Task CoordinatedClaim_CreateAndRestore_RemovesOnlyClaimedRevision()
+    public async Task CoordinatedUpsert_CreateAndRestore_RemovesTheCreatedRow()
     {
         var databasePath = GetDatabasePath("claim-restore.sqlite");
         await using var context = CreateContext(databasePath);
@@ -167,10 +168,11 @@ public sealed class ModelProviderMapStoreTests : IDisposable
         var leaseCoordinator = new ModelProviderMapLeaseCoordinator(new KeyedCompositeLockDomain());
         var coordinated = new CoordinatedModelProviderMapStore(rawStore);
 
-        await using var lease = await leaseCoordinator.AcquireMapMutationAsync("Phi-3", ModelProviderMapMutationKind.MapClaim);
-        var claim = await coordinated.TryClaimLlamaCppAsync(lease, "phi-3");
-        var created = AssertEx.NotNull(claim as ProviderMapClaimResult.Created);
-        AssertEx.True(created.Receipt.Mutation!.Revision.Length > 0);
+        await using var lease = await leaseCoordinator.AcquireMapMutationAsync("Phi-3", ModelProviderMapMutationKind.MapUpsert);
+        var upsert = await coordinated.TryUpsertAsync(lease, "phi-3", "external");
+        var created = AssertEx.NotNull(upsert as ProviderMapMutationResult.Mutated);
+        AssertEx.Null(created.Receipt.Prior);
+        AssertEx.True(AssertEx.NotNull(created.Receipt.Mutation).Revision.Length > 0);
 
         var restored = await coordinated.TryRestoreAsync(lease, created.Receipt);
         AssertEx.Equal(ProviderMapRestoreResult.Restored, restored);

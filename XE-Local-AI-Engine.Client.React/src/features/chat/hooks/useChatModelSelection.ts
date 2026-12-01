@@ -35,8 +35,7 @@ const localDefaultModelOptionBase: ModelOption = {
 };
 
 interface ChatModelSelectionInput {
-	// True in owner-embedded mode: the displayed model comes from the pinned agent, not the operator's store.
-	isScoped: boolean;
+	// Set in owner-embedded mode: the displayed model comes from the pinned agent, not the operator's store.
 	pinnedAgentId?: string;
 	pinnedAgentModelProfile?: string | null;
 	scopedModelPending: boolean;
@@ -59,7 +58,6 @@ interface ChatModelSelection {
 
 /** The composer's model list, the active selection and everything derived from it (capabilities, context meter). */
 export function useChatModelSelection({
-	isScoped,
 	pinnedAgentId,
 	pinnedAgentModelProfile,
 	scopedModelPending,
@@ -82,13 +80,12 @@ export function useChatModelSelection({
 
 	const { data: localModelsData } = useQuery({
 		...listLocalModelsOptions(),
-		// Keep the prior model list while a refetch is in flight so a transient response that momentarily omits
-		// the selected model can't trip the reconcile effect and reset selectedModel to the default (which would
-		// undercut the persisted model selection restored from localStorage).
+		// Keep the prior model list while a refetch is in flight so the picker does not flash the selection as
+		// unavailable while the list reloads.
 		placeholderData: keepPreviousData,
 	});
 
-	const modelOptions = useMemo<ModelOption[]>(() => {
+	const listedModelOptions = useMemo<ModelOption[]>(() => {
 		const response = localModelsData;
 		if (!response) {
 			return [localDefaultOption];
@@ -107,12 +104,34 @@ export function useChatModelSelection({
 	const codexModelOptions = useCodexModelOptions();
 	// Models served by an operator-registered external OpenAI-compatible endpoint, one per registered model.
 	const externalModelOptions = useExternalModelOptions();
-	// Everything the node can send to that its own installed-model list will never contain. Send validation, the
-	// stale-selection reconcile and the picker all treat cloud and external entries the same way, so they share one
-	// list; only the picker's grouping tells them apart (external options carry their connection identity).
+	// Everything the node can send to that its own installed-model list will never contain. The picker and the
+	// selection lookup treat cloud and external entries the same way, so they share one list; only the picker's
+	// grouping tells them apart (external options carry their connection identity).
 	const cloudModelOptions = useMemo(
 		() => [...codexModelOptions, ...externalModelOptions],
 		[codexModelOptions, externalModelOptions],
+	);
+	// A concrete pick the loaded lists do not contain (its runtime failed to list, or the model is gone) is shown as
+	// itself with a marker, never replaced by the default: what the picker shows is what a send names, the node serves
+	// or refuses exactly that model, and only an explicit pick writes the store. Before the list loads nothing is known.
+	const selectionUnlisted =
+		localModelsData !== undefined &&
+		toNodeChatRequestModel(selectedModel) !== undefined &&
+		!listedModelOptions.some((option) => option.value === selectedModel) &&
+		!cloudModelOptions.some((option) => option.value === selectedModel);
+	const modelOptions = useMemo<ModelOption[]>(
+		() =>
+			selectionUnlisted
+				? [
+						...listedModelOptions,
+						{
+							value: selectedModel,
+							label: selectedModel,
+							statusLabel: t("pages.chat.modelSelector.unavailableInList", "Unavailable in the current list"),
+						},
+					]
+				: listedModelOptions,
+		[listedModelOptions, selectedModel, selectionUnlisted, t],
 	);
 	// Pre-empt the first-send ModelNotInstalled failure with inline guidance, instead of only surfacing it
 	// after a failed send (ChatMessage's error Alert). Gated on BOTH no installed local chat model AND no signed-in
@@ -120,7 +139,7 @@ export function useChatModelSelection({
 	// `localModelsData !== undefined` guards the pre-load default-only modelOptions shape (before the query
 	// resolves) from being mistaken for a genuinely empty node.
 	const showNoModelGuidance =
-		localModelsData !== undefined && hasNoLocalChatModels(modelOptions) && cloudModelOptions.length === 0;
+		localModelsData !== undefined && hasNoLocalChatModels(listedModelOptions) && cloudModelOptions.length === 0;
 	const selectedModelOption = useMemo(
 		() =>
 			modelOptions.find((option) => option.value === selectedModel) ??
@@ -137,27 +156,6 @@ export function useChatModelSelection({
 		[selectedModelOption],
 	);
 
-	// Reconcile a persisted model selection against the live list: once the models query has resolved, a
-	// stored model that no longer exists (renamed/removed on the node) falls back to the local default so the
-	// composer never points at a phantom model. Guarded on loaded data so the initial default-only list
-	// (before the query settles) does not clobber a still-valid persisted concrete model.
-	// Also exempt cloud model selections — they are not in the local list and must not be evicted.
-	useEffect(() => {
-		if (!localModelsData) {
-			return;
-		}
-
-		// Under scope the displayed model comes from the pinned agent, not the store — reconciling here would
-		// rewrite the operator's own /chat preference from a session they merely opened.
-		if (isScoped) {
-			return;
-		}
-
-		const isCloudSelection = cloudModelOptions.some((option) => option.value === selectedModel);
-		if (!isCloudSelection && !modelOptions.some((option) => option.value === selectedModel)) {
-			setSelectedModel(localDefaultModelValue);
-		}
-	}, [cloudModelOptions, isScoped, localModelsData, modelOptions, selectedModel, setSelectedModel]);
 	// Keep the selected reasoning effort valid for the active model's reasoning mode so the composer never SENDS an
 	// effort the model can't honor. Graded models accept none/low/medium/high; binary models accept on/none; Codex
 	// models add minimal/xhigh. When the current effort isn't in the active model's set (a Codex "xhigh" carried onto
@@ -185,9 +183,14 @@ export function useChatModelSelection({
 		// model-details poll and left the context-usage meter capacity unknown ("N of —") even while an installed
 		// model was serving chat fine. The store names stay as fallback for the no-installed-models case, where the
 		// installed-list gate below keeps the details poll off anyway.
+		// A node default that is not a node-run `rt:` id (a stale bare id, a cloud or external name) is never served by an
+		// installed model, so no installed model stands in for it: it names itself, which the installed-list gate keeps
+		// from being fetched instead of showing another model's details.
+		const nodeDefault = localModelsData?.selectedModelName?.trim() ?? "";
+		const servedByInstalledModel = nodeDefault.length === 0 || nodeDefault.toLowerCase().startsWith("rt:");
 		return (
 			requestModel ??
-			resolveLocalDefaultModelName(localModelsData?.items ?? []) ??
+			(servedByInstalledModel ? resolveLocalDefaultModelName(localModelsData?.items ?? []) : undefined) ??
 			localModelsData?.selectedModelName ??
 			localModelsData?.configuredDefaultModelName ??
 			""
@@ -199,8 +202,8 @@ export function useChatModelSelection({
 	// unavailable model just retries a guaranteed failure, and a configured-but-not-installed default (its GGUF never
 	// downloaded) 404s forever until the install lands. See ChatModelDetailsQuery for the full rule.
 	const concreteModelInstalled = useMemo(
-		() => selectedConcreteModelName.length > 0 && modelOptions.some((option) => option.value === selectedConcreteModelName),
-		[modelOptions, selectedConcreteModelName],
+		() => selectedConcreteModelName.length > 0 && listedModelOptions.some((option) => option.value === selectedConcreteModelName),
+		[listedModelOptions, selectedConcreteModelName],
 	);
 	const selectedModelDetailsEnabled =
 		// Don't poll for a name we are about to replace once the pinned agent lands.

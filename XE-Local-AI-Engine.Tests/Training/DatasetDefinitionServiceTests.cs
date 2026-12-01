@@ -8,10 +8,14 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -19,6 +23,8 @@ public sealed class DatasetDefinitionServiceTests
 {
     /// <summary>A qwen35-based native decision model whose name looks like any chat GGUF.</summary>
     private const string DecisionModelName = "ggml-org/Kev-4B-GGUF:Q4_K_M";
+
+    private const string Teacher = "rt:llamacpp/teacher.gguf";
 
     [Test]
     [Arguments(0.04)]
@@ -55,9 +61,9 @@ public sealed class DatasetDefinitionServiceTests
 
     /// <summary>A reranker or embedder teacher is refused at save rather than left to fail at generation.</summary>
     [Test]
-    [Arguments("gpustack/bge-reranker-v2-m3-GGUF:Q4_K_M")]
-    [Arguments("nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M")]
-    [Arguments(DecisionModelName)]
+    [Arguments("rt:llamacpp/gpustack/bge-reranker-v2-m3-GGUF:Q4_K_M")]
+    [Arguments("rt:llamacpp/nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M")]
+    [Arguments("rt:llamacpp/" + DecisionModelName)]
     public async Task Definition_NonTextGenerationTeacher_IsRefusedAtSave(string teacher)
     {
         var harness = new Harness();
@@ -68,6 +74,36 @@ public sealed class DatasetDefinitionServiceTests
         })));
 
         AssertEx.Contains(exception.Message, "not a text-generation model");
+    }
+
+    /// <summary>A bare key classifies as its GGUF, so without the stale check the definition would save an id that can never run.</summary>
+    [Test]
+    public async Task Definition_BareTeacherKey_IsRefusedWithTheSharedText()
+    {
+        var harness = new Harness();
+
+        var exception = await AssertEx.ThrowsAsync<TrainingValidationException>(() => harness.Service.CreateAsync(Draft(Body() with
+        {
+            TeacherModelName = "teacher.gguf"
+        })));
+
+        AssertEx.Equal("'teacher.gguf' is not a model id this node can route. Re-select the teacher model. Installed as rt:llamacpp/teacher.gguf.",
+            exception.Message);
+    }
+
+    [Test]
+    public async Task Definition_BareCriticKey_IsRefusedWithTheSharedText()
+    {
+        var harness = new Harness();
+
+        var exception = await AssertEx.ThrowsAsync<TrainingValidationException>(() => harness.Service.CreateAsync(Draft(Body() with
+        {
+            CriticEnabled = true,
+            CriticModelName = "teacher.gguf"
+        })));
+
+        AssertEx.Equal("'teacher.gguf' is not a model id this node can route. Re-select the critic model. Installed as rt:llamacpp/teacher.gguf.",
+            exception.Message);
     }
 
     [Test]
@@ -128,7 +164,7 @@ public sealed class DatasetDefinitionServiceTests
 
         var exception = await AssertEx.ThrowsAsync<TrainingValidationException>(() => harness.Service.CreateAsync(Draft(Body())));
 
-        AssertEx.Equal("'teacher.gguf' is a reasoning model and cannot be used in Constrained mode; use ValidateAfter.", exception.Message);
+        AssertEx.Equal("'rt:llamacpp/teacher.gguf' is a reasoning model and cannot be used in Constrained mode; use ValidateAfter.", exception.Message);
     }
 
     [Test]
@@ -154,7 +190,7 @@ public sealed class DatasetDefinitionServiceTests
     private static DatasetDefinitionBodyV1 Body() =>
         new()
         {
-            TeacherModelName = "teacher.gguf",
+            TeacherModelName = Teacher,
             TeacherOutputMode = TeacherOutputMode.Constrained,
             SystemInstructions = "produce examples",
             SampleKinds = [new DatasetSampleKindTargetV1("tool-call", 4, TrainingSampleLabel.Good)]
@@ -187,7 +223,7 @@ public sealed class DatasetDefinitionServiceTests
                      .Returns(call => Record(call.Arg<TrainingDefinitionInput>()));
 
             var capabilities = Substitute.For<IModelCapabilityResolver>();
-            _ = capabilities.ResolveAsync("teacher.gguf", Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(teacherSupportsThinking, true, false));
+            _ = capabilities.ResolveAsync(Teacher, Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(teacherSupportsThinking, true, false));
 
             // One installed native decision model: its header decision type, not its name, is what refuses it as a teacher.
             var ggufModels = Substitute.For<IGgufModelStore>();
@@ -205,7 +241,32 @@ public sealed class DatasetDefinitionServiceTests
                               }
                           ]));
 
-            Service = new DatasetDefinitionService(store, offerProvider, Policy, capabilities, Substitute.For<IModelClassificationStore>(), ggufModels);
+            // The engine lists the teacher GGUF under its routing id, so a stale bare key is refused with that id as the suggestion.
+            var engine = Substitute.For<ILocalModelProvider>();
+            _ = engine.ProviderName.Returns(EngineRuntimeModelProvider.Name);
+            _ = engine.ListModelsAsync(Arg.Any<CancellationToken>())
+                      .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
+                          new LocalModelDescriptor
+                          {
+                              ModelName = Teacher,
+                              ProviderName = EngineRuntimeModelProvider.Name,
+                              RuntimeId = RuntimeIds.LlamaCpp,
+                              ArtifactKey = "teacher.gguf",
+                              IsAvailable = true,
+                              SizeBytes = 1,
+                              ModifiedAt = DateTimeOffset.UnixEpoch,
+                              MaxContextTokens = 8192
+                          }
+                      ]));
+
+            Service = new DatasetDefinitionService(store,
+                offerProvider,
+                Policy,
+                capabilities,
+                Substitute.For<IModelClassificationStore>(),
+                ggufModels,
+                new FakeModelTrustResolver(),
+                new LocalModelProviderResolver([engine], EngineRuntimeModelProvider.Name));
         }
 
         public IDatasetDefinitionService Service { get; }

@@ -128,12 +128,12 @@ internal sealed partial record LlamaServerCapabilityManifest
     }
 
     /// <summary>Permissive test-only manifest used by supervisor fakes that never execute a real llama-server.</summary>
-    internal static LlamaServerCapabilityManifest AllSupportedForTesting(LlamaBinary binary)
+    internal static LlamaServerCapabilityManifest AllSupportedForTesting(LlamaBinary binary, string? executableSha256 = null)
     {
         return new LlamaServerCapabilityManifest(binary,
             executableLengthBytes: 0,
             DateTimeOffset.UnixEpoch,
-            executableSha256: null,
+            executableSha256,
             version: "test",
             probeSucceeded: true,
             FrozenSet<string>.Empty,

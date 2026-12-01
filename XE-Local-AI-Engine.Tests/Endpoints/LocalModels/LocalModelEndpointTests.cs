@@ -16,6 +16,7 @@ using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Auth;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Contracts;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
@@ -27,6 +28,12 @@ public sealed class LocalModelEndpointTests
     private const string ChatModel = "llama3:8b";
     private const string EncodedHfName = "hf.co%2Funsloth%2Fgemma-4-12b-it-GGUF%3AUD-Q4_K_XL";
     private const string HfName = "hf.co/unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL";
+
+    // A local model is named by its routing id outside the GGUF store; in a route segment its slash arrives encoded.
+    private const string ChatModelId = "rt:llamacpp/llama3:8b";
+    private const string ChatModelRoute = "rt:llamacpp%2Fllama3:8b";
+    private const string HfModelId = "rt:llamacpp/" + HfName;
+    private const string EncodedHfModelId = "rt:llamacpp%2F" + EncodedHfName;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [Test]
@@ -34,7 +41,7 @@ public sealed class LocalModelEndpointTests
     {
         var settingsStore = new FakeNodeSettingsStore(new StoredNodeSettings
         {
-            DefaultModelName = ChatModel
+            DefaultModelName = ChatModelId
         });
         await using var factory = CreateFactory(settingsStore, Installed(Gguf(ChatModel) with
         {
@@ -48,10 +55,12 @@ public sealed class LocalModelEndpointTests
         var models = await ReadJsonAsync<ListLocalModelsResponse>(response);
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertEx.Equal(ChatModel, models.SelectedModelName);
-        AssertEx.ContainsSingle(models.Items, item => item.ModelName == ChatModel);
-        var model = models.Items.Single(item => item.ModelName == ChatModel);
-        AssertEx.Equal(LocalModelProviders.LlamaCpp, model.Provider);
+        AssertEx.Equal(ChatModelId, models.SelectedModelName);
+        AssertEx.ContainsSingle(models.Items, item => item.ModelName == ChatModelId);
+        var model = models.Items.Single(item => item.ModelName == ChatModelId);
+        AssertEx.Equal(LocalModelProviders.Engine, model.Provider);
+        AssertEx.Equal(RuntimeIds.LlamaCpp, model.RuntimeId);
+        AssertEx.Equal(ChatModel, model.ArtifactKey);
         AssertEx.True(model.IsSelected);
         AssertEx.Equal("fake", model.Family);
         AssertEx.Equal("Q0_0", model.QuantizationLevel);
@@ -63,7 +72,7 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(ggufModelStore: Installed(Gguf(ChatModel)));
         using var client = factory.CreateClient();
 
-        var model = await ListSingleAsync(factory, client, ChatModel);
+        var model = await ListSingleAsync(factory, client, ChatModelId);
 
         AssertEx.Equal("Chat", model.Kind);
         AssertEx.Equal("Chat", model.DetectedKind);
@@ -113,7 +122,7 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(ggufModelStore: Installed(Gguf(ChatModel)));
         using var client = factory.CreateClient();
 
-        using var putRequest = CreateRequest(factory, HttpMethod.Put, $"/api/local/v1/models/{ChatModel}/kind");
+        using var putRequest = CreateRequest(factory, HttpMethod.Put, $"/api/local/v1/models/{ChatModelRoute}/kind");
         putRequest.Content = JsonContent.Create(new SetModelKindRequest
         {
             Kind = "Embedding"
@@ -121,6 +130,7 @@ public sealed class LocalModelEndpointTests
         using var putResponse = await client.SendAsync(putRequest);
         var put = await ReadJsonAsync<ModelKindResponse>(putResponse);
 
+        // The override is stored by artifact key, which the classification answers with.
         AssertEx.Equal(HttpStatusCode.OK, putResponse.StatusCode);
         AssertEx.Equal(ChatModel, put.ModelName);
         AssertEx.Equal("Embedding", put.Kind);
@@ -128,8 +138,8 @@ public sealed class LocalModelEndpointTests
         AssertEx.True(put.IsOverridden);
 
         // The override survives and surfaces through the list: the row agrees with the response it followed.
-        var model = await ListSingleAsync(factory, client, ChatModel);
-        AssertEx.Equal(LocalModelProviders.LlamaCpp, model.Provider);
+        var model = await ListSingleAsync(factory, client, ChatModelId);
+        AssertEx.Equal(LocalModelProviders.Engine, model.Provider);
         AssertEx.Equal("Embedding", model.Kind);
         AssertEx.Equal("Chat", model.DetectedKind);
         AssertEx.True(model.IsOverridden);
@@ -141,7 +151,7 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(ggufModelStore: Installed(Gguf(ChatModel)));
         using var client = factory.CreateClient();
 
-        using var putRequest = CreateRequest(factory, HttpMethod.Put, $"/api/local/v1/models/{ChatModel}/kind");
+        using var putRequest = CreateRequest(factory, HttpMethod.Put, $"/api/local/v1/models/{ChatModelRoute}/kind");
         putRequest.Content = JsonContent.Create(new SetModelKindRequest
         {
             Kind = "Embedding"
@@ -149,7 +159,7 @@ public sealed class LocalModelEndpointTests
         using var putResponse = await client.SendAsync(putRequest);
         AssertEx.Equal(HttpStatusCode.OK, putResponse.StatusCode);
 
-        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, $"/api/local/v1/models/{ChatModel}/kind");
+        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, $"/api/local/v1/models/{ChatModelRoute}/kind");
         using var deleteResponse = await client.SendAsync(deleteRequest);
         var deleted = await ReadJsonAsync<ModelKindResponse>(deleteResponse);
 
@@ -159,7 +169,7 @@ public sealed class LocalModelEndpointTests
         AssertEx.Equal("Chat", deleted.DetectedKind);
         AssertEx.False(deleted.IsOverridden);
 
-        var model = await ListSingleAsync(factory, client, ChatModel);
+        var model = await ListSingleAsync(factory, client, ChatModelId);
         AssertEx.Equal("Chat", model.Kind);
         AssertEx.Equal("Chat", model.DetectedKind);
         AssertEx.False(model.IsOverridden);
@@ -280,15 +290,40 @@ public sealed class LocalModelEndpointTests
         using var request = CreateRequest(factory, HttpMethod.Post, "/api/local/v1/models/select");
         request.Content = JsonContent.Create(new SelectLocalModelRequest
         {
-            ModelName = ChatModel
+            ModelName = ChatModelId
         });
         using var response = await client.SendAsync(request);
         var selection = await ReadJsonAsync<SelectLocalModelResponse>(response);
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertEx.Equal(ChatModel, selection.SelectedModelName);
-        AssertEx.Equal(ChatModel, settingsStore.Current.DefaultModelName);
+        AssertEx.Equal(ChatModelId, selection.SelectedModelName);
+        AssertEx.Equal(ChatModelId, settingsStore.Current.DefaultModelName);
         AssertEx.Equal(expected: 120, settingsStore.Current.MaxMessageRequestTimeoutSeconds);
+    }
+
+    [Test]
+    public async Task SelectLocalModel_WhenABareName_Returns400WithTheSharedTextAndKeepsTheDefault()
+    {
+        // A bare id from before routing ids is refused even when a GGUF holds that key; nothing is stored.
+        var settingsStore = new FakeNodeSettingsStore(new StoredNodeSettings
+        {
+            DefaultModelName = ChatModelId
+        });
+        await using var factory = CreateFactory(settingsStore, Installed(Gguf(ChatModel)));
+        using var client = factory.CreateClient();
+
+        using var request = CreateRequest(factory, HttpMethod.Post, "/api/local/v1/models/select");
+        request.Content = JsonContent.Create(new SelectLocalModelRequest
+        {
+            ModelName = ChatModel
+        });
+        using var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        AssertEx.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertEx.Contains(body, "is not a model id this node can route. Re-select the model for the node default.");
+        AssertEx.Equal(ChatModelId, settingsStore.Current.DefaultModelName);
+        AssertEx.Equal(expected: 0, settingsStore.WriteCount);
     }
 
     [Test]
@@ -308,7 +343,7 @@ public sealed class LocalModelEndpointTests
         using var request = CreateRequest(factory, HttpMethod.Post, "/api/local/v1/models/select");
         request.Content = JsonContent.Create(new SelectLocalModelRequest
         {
-            ModelName = "org/Laya-GGUF:Q8_0"
+            ModelName = "rt:llamacpp/org/Laya-GGUF:Q8_0"
         });
         using var response = await client.SendAsync(request);
 
@@ -326,12 +361,13 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(ggufModelStore: ggufModelStore, deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
 
-        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, "/api/local/v1/models/orca-mini:latest");
+        // The routing id names the model; the coordinator deletes its artifact key.
+        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, "/api/local/v1/models/rt:llamacpp%2Forca-mini:latest");
         using var deleteResponse = await client.SendAsync(deleteRequest);
         var deleted = await ReadJsonAsync<DeleteLocalModelResponse>(deleteResponse);
 
         AssertEx.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
-        AssertEx.Equal("orca-mini:latest", deleted.ModelName);
+        AssertEx.Equal("rt:llamacpp/orca-mini:latest", deleted.ModelName);
         AssertEx.True(deleted.Deleted);
         await deletionCoordinator.Received(1).CommitDeleteAsync("orca-mini:latest", Arg.Any<CancellationToken>());
         await deletionCoordinator.Received(1).PurgeAfterSuccessAsync(Arg.Any<CommittedModelDeletion>(), CancellationToken.None);
@@ -350,12 +386,12 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
 
-        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, "/api/local/v1/models/ghost:model");
+        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, "/api/local/v1/models/rt:llamacpp%2Fghost:model");
         using var deleteResponse = await client.SendAsync(deleteRequest);
         var deleted = await ReadJsonAsync<DeleteLocalModelResponse>(deleteResponse);
 
         AssertEx.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
-        AssertEx.Equal("ghost:model", deleted.ModelName);
+        AssertEx.Equal("rt:llamacpp/ghost:model", deleted.ModelName);
         AssertEx.False(deleted.Deleted, "a model that was never installed reports no deletion");
         await deletionCoordinator.DidNotReceiveWithAnyArgs()
                                  .PurgeAfterSuccessAsync(Arg.Any<CommittedModelDeletion>(), Arg.Any<CancellationToken>());
@@ -373,7 +409,7 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
 
-        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, "/api/local/v1/models/base:model");
+        using var deleteRequest = CreateRequest(factory, HttpMethod.Delete, "/api/local/v1/models/rt:llamacpp%2Fbase:model");
         using var deleteResponse = await client.SendAsync(deleteRequest);
 
         AssertEx.Equal(HttpStatusCode.Conflict, deleteResponse.StatusCode);
@@ -396,12 +432,12 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
 
-        using var request = CreateRequest(factory, HttpMethod.Delete, $"/api/local/v1/models/{EncodedHfName}");
+        using var request = CreateRequest(factory, HttpMethod.Delete, $"/api/local/v1/models/{EncodedHfModelId}");
         using var response = await client.SendAsync(request);
         var deleted = await ReadJsonAsync<DeleteLocalModelResponse>(response);
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertEx.Equal(HfName, deleted.ModelName);
+        AssertEx.Equal(HfModelId, deleted.ModelName);
         AssertEx.True(deleted.Deleted);
         await deletionCoordinator.Received(1).CommitDeleteAsync(HfName, Arg.Any<CancellationToken>());
     }
@@ -413,12 +449,12 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
 
-        using var request = CreateRequest(factory, HttpMethod.Delete, $"/api/local/v1/models/{ChatModel}");
+        using var request = CreateRequest(factory, HttpMethod.Delete, $"/api/local/v1/models/{ChatModelRoute}");
         using var response = await client.SendAsync(request);
         var deleted = await ReadJsonAsync<DeleteLocalModelResponse>(response);
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertEx.Equal(ChatModel, deleted.ModelName);
+        AssertEx.Equal(ChatModelId, deleted.ModelName);
         await deletionCoordinator.Received(1).CommitDeleteAsync(ChatModel, Arg.Any<CancellationToken>());
     }
 
@@ -476,13 +512,13 @@ public sealed class LocalModelEndpointTests
         }));
         using var client = factory.CreateClient();
 
-        using var request = CreateRequest(factory, HttpMethod.Get, "/api/local/v1/models/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M/details");
+        using var request = CreateRequest(factory, HttpMethod.Get, "/api/local/v1/models/rt:llamacpp%2FQwen2.5-0.5B-Instruct-GGUF:Q4_K_M/details");
         using var response = await client.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
         var details = Deserialize<LocalModelDetailsResponse>(body);
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertEx.Equal("Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M", details.ModelName);
+        AssertEx.Equal("rt:llamacpp/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M", details.ModelName);
         AssertEx.Equal(expected: 32768, details.MaxContextTokens);
         AssertEx.Equal(LocalModelOrigin.Imported, details.Origin);
         AssertEx.Equal("v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -497,7 +533,7 @@ public sealed class LocalModelEndpointTests
         await using var factory = CreateFactory(ggufModelStore: Installed());
         using var client = factory.CreateClient();
 
-        using var request = CreateRequest(factory, HttpMethod.Get, "/api/local/v1/models/ghost-gguf:Q4_K_M/details");
+        using var request = CreateRequest(factory, HttpMethod.Get, "/api/local/v1/models/rt:llamacpp%2Fghost-gguf:Q4_K_M/details");
         using var response = await client.SendAsync(request);
 
         AssertEx.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -514,12 +550,12 @@ public sealed class LocalModelEndpointTests
         }));
         using var client = factory.CreateClient();
 
-        using var request = CreateRequest(factory, HttpMethod.Get, $"/api/local/v1/models/{EncodedHfName}/details");
+        using var request = CreateRequest(factory, HttpMethod.Get, $"/api/local/v1/models/{EncodedHfModelId}/details");
         using var response = await client.SendAsync(request);
         var details = await ReadJsonAsync<LocalModelDetailsResponse>(response);
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertEx.Equal(HfName, details.ModelName);
+        AssertEx.Equal(HfModelId, details.ModelName);
         AssertEx.Equal(expected: 8192, details.MaxContextTokens);
     }
 
@@ -587,7 +623,7 @@ public sealed class LocalModelEndpointTests
         return new LocalModelDescriptor
         {
             ModelName = modelName,
-            ProviderName = LocalModelProviders.LlamaCpp,
+            ProviderName = LocalModelProviders.Engine,
             IsAvailable = true,
             SizeBytes = 1,
             ModifiedAt = DateTimeOffset.UnixEpoch,

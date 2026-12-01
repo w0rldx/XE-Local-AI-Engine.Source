@@ -1,16 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders;
-using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
-using XE_Local_AI_Engine.Client.Services.Models;
-using XE_Local_AI_Engine.Client.Services.Models.Implementation;
-using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Vllm;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmModelStoreHarness;
 using Data = VllmCustomModelTestData;
@@ -36,14 +27,14 @@ public sealed class VllmCustomModelRecordsTests
         await File.WriteAllTextAsync(harness.RecordsPath, Data.Document(1, record));
 
         var store = await harness.RestartAsync();
-        AssertEx.Equal(Entry.Id, store.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, store.ListOffered().Single().WireId);
         await store.RecordVerificationNotRunAsync(Entry.Id, "The GPU was busy.", CancellationToken.None);
 
         var written = JsonNode.Parse(await File.ReadAllTextAsync(harness.RecordsPath))!;
         AssertEx.Equal(VllmModelRecordsDocument.CurrentSchemaVersion, written["schemaVersion"]!.GetValue<int>());
         AssertEx.Equal(2, VllmModelRecordsDocument.CurrentSchemaVersion);
         AssertEx.NotNull(written["models"]![0]!["verification"], "The rewrite lost the verification.");
-        AssertEx.Equal(Entry.Id, (await harness.RestartAsync()).Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, (await harness.RestartAsync()).ListOffered().Single().WireId);
     }
 
     /// <summary>A custom record written before the explicit-share member existed reads its share as the estimate, so an edit estimates it again.</summary>
@@ -86,23 +77,18 @@ public sealed class VllmCustomModelRecordsTests
         AssertEx.Equal(definition.ManifestDigest, custom.Custom!.ManifestDigest);
         AssertEx.Equal(definition.ToEntry(), custom.Entry);
         AssertEx.Equal(definition.ToEntry(), store.FindEntry(definition.Id));
-        AssertEx.True(store.OwnsWireId(definition.Id));
-        AssertEx.True(store.OwnsWireId(Entry.Id));
-        AssertEx.False(store.OwnsWireId("custom-demo"), "Ownership is the exact pattern, never the prefix.");
-        AssertEx.False(store.OwnsWireId(definition.Id + "0"));
 
         var deleted = await store.DeleteAsync(definition.Id, CancellationToken.None);
 
         AssertEx.Equal(VllmActionOutcome.Completed, deleted.Outcome, deleted.Message);
         AssertEx.Equal(Entry.Id, store.GetStatus().Rows.Single().Entry.Id);
         AssertEx.Null(store.FindEntry(definition.Id));
-        AssertEx.True(store.OwnsWireId(definition.Id), "A pattern id stays owned without its record.");
         AssertEx.Equal(2, JsonNode.Parse(await File.ReadAllTextAsync(harness.RecordsPath))!["schemaVersion"]!.GetValue<int>());
     }
 
     /// <summary>
-    ///     One record breaking a path or ownership rule makes the whole file unreadable: nothing is offered, deleted or rewritten, and a
-    ///     reconcile keeps the custom model's choices while a non-pattern managed id loses its own.
+    ///     One record breaking a path or ownership rule makes the whole file unreadable: nothing is offered, deleted or rewritten, and no
+    ///     setting naming a model is cleared.
     /// </summary>
     [Test]
     [Arguments("a schema-1 file")]
@@ -116,7 +102,7 @@ public sealed class VllmCustomModelRecordsTests
     [Arguments("a manifest path outside the directory")]
     [Arguments("no owner token")]
     [Arguments("a directory another record names")]
-    public async Task AStructuralViolation_MakesTheFileUnreadable_AndTheReconcileKeepsTheCustomModelsChoices(string violation)
+    public async Task AStructuralViolation_MakesTheFileUnreadable_AndClearsNoSettings(string violation)
     {
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
@@ -129,31 +115,15 @@ public sealed class VllmCustomModelRecordsTests
         Break(violation, custom, catalog, definition);
         var document = Data.Document(schema, catalog, custom);
         await File.WriteAllTextAsync(harness.RecordsPath, document);
-        var customId = ManagedExternalTestData.ModelIdFor(definition.Id);
-        var demoId = ManagedExternalTestData.ModelIdFor("custom-demo");
-        var settings = new FakeNodeSettingsStore(new StoredNodeSettings
-        {
-            DefaultModelName = customId,
-            ToolCapableModels = [customId, demoId]
-        });
-        var map = new InMemoryCoordinatedModelProviderMapStore();
-        map.Seed(customId, "external");
-        map.Seed(demoId, "external");
 
         var store = await harness.RestartAsync();
-        var report = await ReconcileAsync(store, map, settings);
 
         AssertEx.NotNull(store.GetStatus().RecordsError, violation);
-        AssertEx.Empty(store.Current);
+        AssertEx.Empty(store.ListOffered());
         AssertEx.Equal(VllmActionOutcome.Failed, (await store.DeleteAsync(Entry.Id, CancellationToken.None)).Outcome);
         AssertEx.True(Directory.Exists(tree) && Directory.Exists(harness.ModelDirectory), "A directory was deleted.");
         AssertEx.Equal(document, await File.ReadAllTextAsync(harness.RecordsPath));
-        AssertEx.False(report.DefaultModelCleared, "The custom model's default was cleared.");
-        AssertEx.Equal(customId, settings.Current.DefaultModelName);
-        AssertEx.Contains(settings.Current.ToolCapableModels!, customId);
-        AssertEx.True(map.Mappings.ContainsKey(customId), "The custom model's route went.");
-        AssertEx.False(map.Mappings.ContainsKey(demoId), "A non-pattern id on the managed connection was kept.");
-        AssertEx.False(settings.Current.ToolCapableModels!.Contains(demoId), "A non-pattern id kept its allow-list entry.");
+        AssertEx.False(harness.Refreshes.Any(static refresh => refresh.Forgot is not null), "An unreadable file cleared the settings naming a model.");
     }
 
     /// <summary>
@@ -187,7 +157,7 @@ public sealed class VllmCustomModelRecordsTests
         AssertEx.Equal(reason, row.LastFailure);
         AssertEx.False(row.Verified);
         AssertEx.Equal(definition.Id, row.Custom!.Id);
-        AssertEx.Equal(Entry.Id, store.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, store.ListOffered().Single().WireId);
         AssertEx.Equal(VllmModelRowState.Downloaded, store.GetStatus().Rows.Single(candidate => candidate.Entry.Id == Entry.Id).State);
         var start = await AssertEx.ThrowsAsync<InvalidOperationException>(() => store.CreateStartRequestAsync(definition.Id, generation: 1, CancellationToken.None));
         AssertEx.Equal(reason, start.Message);
@@ -197,7 +167,7 @@ public sealed class VllmCustomModelRecordsTests
         AssertEx.Equal(VllmActionOutcome.Completed, deleted.Outcome, deleted.Message);
         AssertEx.False(Directory.Exists(tree), "The invalid model's files stayed.");
         AssertEx.Equal(Entry.Id, harness.ReadRecord()["id"]!.GetValue<string>());
-        AssertEx.Equal(Entry.Id, store.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, store.ListOffered().Single().WireId);
     }
 
     /// <summary>
@@ -225,7 +195,7 @@ public sealed class VllmCustomModelRecordsTests
         var row = store.GetStatus().Rows.Single(candidate => candidate.Entry.Id == definition.Id);
         AssertEx.Equal(VllmModelRowState.Invalid, row.State);
         AssertEx.Contains(row.LastFailure, "catalog now includes this repo");
-        AssertEx.Equal(Entry.Id, store.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, store.ListOffered().Single().WireId);
         var hubCalls = harness.HubCalls;
         var download = await store.StartDownloadAsync(adopted.Id, CancellationToken.None);
         AssertEx.Equal(VllmActionOutcome.Failed, download.Outcome);
@@ -236,7 +206,7 @@ public sealed class VllmCustomModelRecordsTests
 
         AssertEx.Equal(VllmActionOutcome.Completed, deleted.Outcome, deleted.Message);
         AssertEx.Equal(Entry.Id, harness.ReadRecord()["id"]!.GetValue<string>());
-        AssertEx.Equal(Entry.Id, store.Current.Single().WireId);
+        AssertEx.Equal(Entry.Id, store.ListOffered().Single().WireId);
     }
 
     private static void Break(string violation, JsonObject custom, JsonObject catalog, VllmCustomModelDefinition definition)
@@ -311,19 +281,5 @@ public sealed class VllmCustomModelRecordsTests
                     Capabilities = ["Tools", "Telepathy"]
                 };
         }
-    }
-
-    private static async Task<ExternalProviderReconciliationReport> ReconcileAsync(VllmModelStore store, InMemoryCoordinatedModelProviderMapStore map, FakeNodeSettingsStore settings)
-    {
-        using var gate = new ExternalProviderReconciliationGate();
-        return await new ExternalProviderReconciler(new FakeExternalProviderStore(),
-            map,
-            new ModelProviderMapLeaseCoordinator(new KeyedCompositeLockDomain()),
-            Substitute.For<ILocalModelProviderResolver>(),
-            Substitute.For<ILocalChatClientCacheInvalidator>(),
-            settings,
-            NullLogger<ExternalProviderReconciler>.Instance,
-            gate,
-            store).ReconcileAsync();
     }
 }

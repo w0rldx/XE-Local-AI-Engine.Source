@@ -156,6 +156,20 @@ describe("ContextUsagePopover", () => {
 		await waitFor(() => expect(screen.queryByTestId("context-usage-dropdown")).toBeNull());
 	});
 
+	it("names a round served by a node runtime by its artifact key, without the rt: scheme", async () => {
+		const routingId = "rt:llamacpp/org/Qwen3-4B-GGUF:Q4_K_M";
+		renderWithProviders(
+			<ContextUsagePopover
+				usage={usage({ contextWindow: { ...lastRound, modelId: routingId } })}
+				modelName={routingId}
+				useLocalTools={true}
+			/>,
+		);
+		const dropdown = await open();
+
+		expect(within(dropdown).getByTestId("context-usage-model").textContent).toBe("org/Qwen3-4B-GGUF:Q4_K_M");
+	});
+
 	it("renders the last round: sections, rows, grouped tools, withheld and trimmed counters", async () => {
 		renderPopover(usage({ contextWindow: lastRound, agentLabel: "Researcher" }));
 		const dropdown = await open();
@@ -412,6 +426,34 @@ describe("ContextUsagePopover", () => {
 		);
 		expect(within(dropdown).getByTestId("context-usage-window").textContent).toContain(strings.unknownValue);
 		expect(within(dropdown).getByTestId("context-usage-source").textContent).toContain(strings.source.unknown);
+	});
+
+	it("shows the node's re-select text, not a load failure, when the model id is stale", async () => {
+		const reselect =
+			"'unsloth/Qwen3.5-9B-GGUF:Q4_K_M' is not a model id this node can route. Re-select the model for the node default.";
+		server.use(
+			http.get(localApiPath("chat/context-estimate"), () =>
+				HttpResponse.json(
+					{ title: "Conflict", status: 409, detail: reselect, conflictType: "ModelStaleReference" },
+					{ status: 409, headers: { "content-type": "application/problem+json" } },
+				),
+			),
+		);
+		renderPopover(usage({ usedTokens: undefined, maxTokens: undefined, isAuthoritative: false }));
+		const dropdown = await open();
+
+		await waitFor(() => expect(within(dropdown).getByTestId("context-usage-empty-reason").textContent).toBe(reselect));
+		expect(within(dropdown).getByTestId("context-usage-source").textContent).toContain(strings.source.unknown);
+	});
+
+	it("says the estimate could not be loaded when the node refuses it for another reason", async () => {
+		server.use(problemDetailsRoute("get", "chat/context-estimate", 409, { title: "Conflict", detail: "Busy." }));
+		renderPopover(usage({ usedTokens: undefined, maxTokens: undefined, isAuthoritative: false }));
+		const dropdown = await open();
+
+		await waitFor(() =>
+			expect(within(dropdown).getByTestId("context-usage-empty-reason").textContent).toBe(strings.estimateFailed),
+		);
 	});
 
 	it("renders an unknown capacity as unknown, never as zero", async () => {

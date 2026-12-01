@@ -67,6 +67,9 @@ public sealed class KnowledgeEmbeddingDescriptor
 {
     public required string ResolvedModel { get; init; }
 
+    /// <summary>The resolved model's routing id, the value the node pins; <see cref="ResolvedModel" /> is its artifact key.</summary>
+    public required string RoutingModelId { get; init; }
+
     public required string VectorIdentity { get; init; }
 
     public required int Dimension { get; init; }
@@ -89,6 +92,9 @@ public sealed class KnowledgeEmbeddingResult
 
     /// <summary>The model name the resolver selected on the embedding provider for this operation.</summary>
     public required string ResolvedModel { get; init; }
+
+    /// <summary>The resolved model's routing id, the value the node pins; <see cref="ResolvedModel" /> is its artifact key.</summary>
+    public required string RoutingModelId { get; init; }
 
     /// <summary>Canonical resolved-model + transform algorithm/version + width identity.</summary>
     public required string VectorIdentity { get; init; }

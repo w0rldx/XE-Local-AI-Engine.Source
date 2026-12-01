@@ -11,6 +11,7 @@ using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -448,7 +449,7 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
                     SortOrder = 0
                 }
             ],
-            ModelProfile = modelName,
+            ModelProfile = RuntimeModelId.Format(RuntimeIds.LlamaCpp, modelName),
             AgentDefinitionVersion = runtime.AgentDefinitionVersion,
             ClientNodeId = LocalChatLoopbackDefaults.ClientNodeId,
             AllowedTools = runtime.AllowedTools,

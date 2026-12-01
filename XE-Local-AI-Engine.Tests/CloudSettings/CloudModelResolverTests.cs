@@ -28,7 +28,9 @@ public sealed class CloudModelResolverTests
         AssertEx.True(await resolver.IsAzureFoundryDeploymentAsync("azure-gpt"));
         AssertEx.True(await resolver.IsCloudModelAsync("azure-gpt"));
         AssertEx.False(await resolver.IsAzureFoundryDeploymentAsync("llama-3.gguf"));
-        AssertEx.False(await resolver.IsCloudModelAsync("llama-3.gguf"));
+        // A local model is named by its routing id; a bare name is stale, so unresolved, and fails closed as cloud.
+        AssertEx.False(await resolver.IsCloudModelAsync("rt:llamacpp/llama-3.gguf"));
+        AssertEx.True(await resolver.IsCloudModelAsync("llama-3.gguf"));
     }
 
     [Test]
@@ -175,7 +177,7 @@ public sealed class CloudModelResolverTests
         var trust = new ModelTrustResolver(new FakeExternalProviderRegistry(),
             Substitute.For<IExternalProviderRegistryCache>(),
             routing ?? Substitute.For<IActiveCloudChatClientFactory>(),
-            NullLogger<ModelTrustResolver>.Instance);
+            FakeInferenceRuntime.Registry(), NullLogger<ModelTrustResolver>.Instance);
         return new CloudModelResolver(store, trust, NullLogger<CloudModelResolver>.Instance);
     }
 }

@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.HuggingFace;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using XE_Local_AI_Engine.Client.Common;
@@ -13,6 +14,7 @@ using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 using XE_Local_AI_Engine.Tests.Testing;
 using Infra = GgufStoreTestInfrastructure;
+using OS = TUnit.Core.Enums.OS;
 
 /// <summary>
 ///     GGUF store: disk guard, quant resolution, resume, disk-full survival, hash verification, cancel,
@@ -843,12 +845,101 @@ public sealed class GgufStoreTests
         var first = await store.ListInstalledModelsAsync(CancellationToken.None);
         AssertEx.Equal(expected: 32768, first.Single(d => d.ModelName == entry.ModelName).MaxContextTokens!.Value);
 
-        // Corrupt the on-disk header AFTER the first read; the (size+mtime-keyed) cache must serve the prior result
-        // because the registry size/timestamp are unchanged — proving the file was not re-read on the second call.
-        await File.WriteAllBytesAsync(entry.LocalPath, "corrupted after first read"u8.ToArray());
+        // Zero the on-disk header AFTER the first read, keeping its length and last-write time: the cache keyed on the registry
+        // row and those two file facts must serve the prior result, proving the file was not re-read on the second call.
+        var lastWrite = File.GetLastWriteTimeUtc(entry.LocalPath);
+        await File.WriteAllBytesAsync(entry.LocalPath, new byte[header.Length]);
+        File.SetLastWriteTimeUtc(entry.LocalPath, lastWrite);
 
         var second = await store.ListInstalledModelsAsync(CancellationToken.None);
         AssertEx.Equal(expected: 32768, second.Single(d => d.ModelName == entry.ModelName).MaxContextTokens!.Value);
+    }
+
+    /// <summary>
+    ///     A file replaced in place under an unchanged registry row (same path, recorded size and download time) is read afresh:
+    ///     Verify reads tool support from this listing, so a stale answer would skip the new template's tool probe.
+    /// </summary>
+    [Test]
+    public async Task GgufStore_ListInstalled_RereadsAFileReplacedInPlace_UnderAnUnchangedRegistryRow()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var registry = Infra.Registry(options);
+        var plain = new GgufHeaderBytesBuilder()
+                    .WithString("general.architecture", "qwen2")
+                    .WithString("tokenizer.chat_template", "{%- for message in messages %}{{ message.content }}{%- endfor %}")
+                    .Build();
+        var entry = await SeedInstalledModel(dir, registry, "replaced-Q4_K_M.gguf", plain);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) =>
+            throw new InvalidOperationException("Listing installed models must not download."));
+        using var http = new HttpClient(handler);
+        var download = Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options);
+        var store = Infra.Store(download, Infra.DiscoveryWith(), registry, options);
+        AssertEx.False((await store.ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == entry.ModelName).IsToolCapable);
+
+        var tools = new GgufHeaderBytesBuilder()
+                    .WithString("general.architecture", "qwen2")
+                    .WithString("tokenizer.chat_template",
+                        "{%- if tools %}{%- for tool in tools %}{{- tool | tojson }}{%- endfor %}{%- endif %}"
+                        + "{%- for message in messages %}{%- if message.tool_calls %}<tool_call>{%- endif %}{%- endfor %}")
+                    .Build();
+        await File.WriteAllBytesAsync(entry.LocalPath, tools);
+        File.SetLastWriteTimeUtc(entry.LocalPath, File.GetLastWriteTimeUtc(entry.LocalPath).AddMinutes(1));
+
+        var replaced = (await store.ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == entry.ModelName);
+        AssertEx.True(replaced.IsToolCapable, "the replacement's template advertises tools.");
+    }
+
+    /// <summary>
+    ///     A header that cannot be read now (held open exclusively on Windows; denied here) lists no capabilities at all and is
+    ///     not kept: once readable again, with neither length nor last write changed, the next listing reads the template.
+    /// </summary>
+    [Test]
+    [ExcludeOn(OS.Windows)]
+    [UnsupportedOSPlatform("windows")]
+    public async Task GgufStore_ListInstalled_AHeaderUnreadableForAWhile_IsReadAgain_NotKeptAsNoTools()
+    {
+        if (Environment.IsPrivilegedProcess)
+        {
+            Skip.Test("BLOCKED: a privileged process reads the file whatever mode this test denies the read with.");
+        }
+
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var registry = Infra.Registry(options);
+        var tools = new GgufHeaderBytesBuilder()
+                    .WithString("general.architecture", "qwen2")
+                    .WithString("tokenizer.chat_template",
+                        "{%- if tools %}{%- for tool in tools %}{{- tool | tojson }}{%- endfor %}{%- endif %}"
+                        + "{%- for message in messages %}{%- if message.tool_calls %}<tool_call>{%- endif %}{%- endfor %}")
+                    .Build();
+        var entry = await SeedInstalledModel(dir, registry, "held-Q4_K_M.gguf", tools);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) =>
+            throw new InvalidOperationException("Listing installed models must not download."));
+        using var http = new HttpClient(handler);
+        var download = Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options);
+        var store = Infra.Store(download, Infra.DiscoveryWith(), registry, options);
+        var lastWrite = File.GetLastWriteTimeUtc(entry.LocalPath);
+
+        File.SetUnixFileMode(entry.LocalPath, UnixFileMode.None);
+        LocalModelDescriptor unread;
+        try
+        {
+            unread = (await store.ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == entry.ModelName);
+        }
+        finally
+        {
+            File.SetUnixFileMode(entry.LocalPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        AssertEx.False(unread.IsToolCapable);
+        AssertEx.Empty(unread.Capabilities, "an unread header claims no capability, not even completion.");
+        AssertEx.Equal(lastWrite, File.GetLastWriteTimeUtc(entry.LocalPath), "the file's metadata did not change.");
+        AssertEx.Equal((long)tools.Length, new FileInfo(entry.LocalPath).Length);
+
+        var read = (await store.ListInstalledModelsAsync(CancellationToken.None)).Single(d => d.ModelName == entry.ModelName);
+        AssertEx.True(read.IsToolCapable, "the header is read again once it can be.");
+        AssertEx.Contains(read.Capabilities, "completion");
     }
 
     // Writes a GGUF file to the temp models dir and registers it so ListInstalledModelsAsync returns it.

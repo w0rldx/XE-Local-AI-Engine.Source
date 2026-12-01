@@ -5,20 +5,26 @@ using XE_Local_AI_Engine.Client.Endpoints.Common;
 using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public sealed class SelectLocalModelEndpoint : Endpoint<SelectLocalModelRequest, SelectLocalModelResponse>
 {
     private readonly ILocalModelAdministrationService _administrationService;
     private readonly IModelTrustResolver _modelTrustResolver;
+    private readonly InferenceRuntimeRegistry _runtimes;
 
     public SelectLocalModelEndpoint(ILocalModelAdministrationService administrationService,
-        IModelTrustResolver modelTrustResolver)
+        IModelTrustResolver modelTrustResolver,
+        InferenceRuntimeRegistry runtimes)
     {
         ArgumentNullException.ThrowIfNull(administrationService);
         ArgumentNullException.ThrowIfNull(modelTrustResolver);
+        ArgumentNullException.ThrowIfNull(runtimes);
         _administrationService = administrationService;
         _modelTrustResolver = modelTrustResolver;
+        _runtimes = runtimes;
     }
 
     public override void Configure()
@@ -29,7 +35,7 @@ public sealed class SelectLocalModelEndpoint : Endpoint<SelectLocalModelRequest,
 
     public override async Task HandleAsync(SelectLocalModelRequest req, CancellationToken ct)
     {
-        if (!await ValidateExternalRegistrationAsync(req.ModelName, ct))
+        if (!await ValidateExternalRegistrationAsync(req.ModelName, ct) || !await ValidateOfferedAsync(req.ModelName, ct))
         {
             return;
         }
@@ -73,6 +79,22 @@ public sealed class SelectLocalModelEndpoint : Endpoint<SelectLocalModelRequest,
         }
 
         AddError("No external connection registers that model. Refresh the model list and select it again.");
+        await Send.ErrorsAsync(cancellation: ct);
+        return false;
+    }
+
+    /// <summary>Refuses a model of a runtime that offers a model only once it is verified (vLLM) while that runtime does not offer it.</summary>
+    /// <remarks>A llama.cpp id keeps today's rule: a model still downloading is a legitimate selection.</remarks>
+    private async Task<bool> ValidateOfferedAsync(string? modelName, CancellationToken ct)
+    {
+        if (!_runtimes.TryFindForModel(modelName, out var runtime, out var artifactKey)
+            || runtime.Descriptor.Verification != RuntimeVerificationPolicy.RequiredBeforeOffer
+            || await runtime.Get<IRuntimeServing>().GetBehaviourAsync(artifactKey, ct) is { Offerable: true })
+        {
+            return true;
+        }
+
+        AddError("This model is not offered on this node: verify it on the Models page, then select it again.");
         await Send.ErrorsAsync(cancellation: ct);
         return false;
     }

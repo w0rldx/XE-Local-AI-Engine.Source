@@ -14,11 +14,12 @@ using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Validation;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp.Options;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -46,14 +47,14 @@ public sealed class NodeSettingsAdministrationServiceTests
 
         var result = await service.ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch
         {
-            DefaultModelName = " new ",
+            DefaultModelName = " rt:llamacpp/new ",
             EnableTools = false,
             ChatCacheReuse = 512
         });
 
         AssertEx.True(result.Updated, "a valid agentic patch must be saved.");
         AssertEx.Equal(expected: 1, store.WriteCount, "an uncontended patch writes exactly once.");
-        AssertEx.Equal("new", store.Current.DefaultModelName);
+        AssertEx.Equal("rt:llamacpp/new", store.Current.DefaultModelName);
         AssertEx.Equal(false, store.Current.EnableTools);
         AssertEx.Equal(512, store.Current.ChatCacheReuse);
         // The excluded fields come from the write-time record, because that is where a partial patch takes every field
@@ -62,7 +63,7 @@ public sealed class NodeSettingsAdministrationServiceTests
         AssertEx.Equal(42, store.Current.MaxResponseSizeMb);
         AssertEx.Equal(true, store.Current.VoiceFeatureEnabled);
         AssertEx.True(ReferenceEquals(store.Current.ToolApprovalPolicy, approvalPolicy));
-        AssertEx.Equal("new", result.Settings.DefaultModelName, "and the caller is told what was written.");
+        AssertEx.Equal("rt:llamacpp/new", result.Settings.DefaultModelName, "and the caller is told what was written.");
         AssertEx.Equal(false, result.Settings.EnableTools);
         AssertEx.Equal(512, result.Settings.ChatCacheReuse);
     }
@@ -290,11 +291,11 @@ public sealed class NodeSettingsAdministrationServiceTests
 
         var result = await service.ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch
         {
-            DefaultModelName = "patched-model"
+            DefaultModelName = "rt:llamacpp/patched-model"
         });
 
         AssertEx.True(result.Updated);
-        AssertEx.Equal("patched-model", store.Current.DefaultModelName);
+        AssertEx.Equal("rt:llamacpp/patched-model", store.Current.DefaultModelName);
         await cloudResolver.Received(1).IsCloudModelAsync("sibling-picked-model", Arg.Any<CancellationToken>());
         await cloudResolver.DidNotReceive().IsCloudModelAsync("snapshot-model", Arg.Any<CancellationToken>());
         // The no-op write from the attempt that found the record moved, then the write the re-validated attempt made.
@@ -390,9 +391,10 @@ public sealed class NodeSettingsAdministrationServiceTests
     [Arguments("ggml-org/embeddinggemma-2-GGUF:BF16", false)]
     [Arguments("unsloth/Qwen3-8B-GGUF:Q4_K_M", false)]
     [Arguments("CompendiumLabs/bge-m3-gguf:Q8_0", true)]
-    public async Task SaveTrusted_KnowledgeEmbeddingPin_AcceptsOnlyAnInstalledEmbeddingModel(string pin, bool accepted)
+    public async Task SaveTrusted_KnowledgeEmbeddingPin_AcceptsOnlyAnInstalledEmbeddingModel(string pinKey, bool accepted)
     {
         // Installed: the nomic and bge-m3 embedders and a chat model. A pin naming a missing embedder or a non-embedding model is refused.
+        var pin = "rt:llamacpp/" + pinKey;
         var store = new FakeNodeSettingsStore(new StoredNodeSettings());
         using var service = CreateService(store,
             localModelProviderResolver: EmbeddingProviderResolver("nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", "CompendiumLabs/bge-m3-gguf:Q8_0", "unsloth/Qwen3-8B-GGUF:Q4_K_M"));
@@ -476,7 +478,7 @@ public sealed class NodeSettingsAdministrationServiceTests
 
         var result = await service.SaveTrustedMergedAsync(current => current with
         {
-            KnowledgeEmbeddingModelName = "ggml-org/embeddinggemma-2-GGUF:BF16"
+            KnowledgeEmbeddingModelName = "rt:llamacpp/ggml-org/embeddinggemma-2-GGUF:BF16"
         });
 
         var message = result.ValidationErrors.Single().Message;
@@ -537,7 +539,7 @@ public sealed class NodeSettingsAdministrationServiceTests
 
         var result = await service.ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch
         {
-            AutoEffortFastModelName = "qwen3-1.7b",
+            AutoEffortFastModelName = "rt:llamacpp/qwen3-1.7b",
             LlamaMaxLoadedProcesses = 1
         });
 
@@ -851,6 +853,25 @@ public sealed class NodeSettingsAdministrationServiceTests
         await store.DidNotReceive().UpdateAsync(Arg.Any<Func<StoredNodeSettings, StoredNodeSettings>>(), Arg.Any<CancellationToken>());
     }
 
+    // D5: settings save validates only changed fields, so an unchanged stale default never blocks an unrelated save.
+    [Test]
+    public async Task SaveTrusted_AnUnchangedStaleDefault_DoesNotBlockAnUnrelatedSave()
+    {
+        var store = new FakeNodeSettingsStore(new StoredNodeSettings
+        {
+            DefaultModelName = "qwen3:8b"
+        });
+        using var service = CreateService(store);
+
+        var result = await service.SaveTrustedMergedAsync(current => current with
+        {
+            EnableTools = false
+        });
+
+        AssertEx.True(result.Updated);
+        AssertEx.Equal("qwen3:8b", store.Current.DefaultModelName);
+    }
+
     [Test]
     public async Task ApplyAgenticPatchAsync_DefaultModelCloudTransition_UsesSharedCacheInvalidationPolicy()
     {
@@ -865,23 +886,100 @@ public sealed class NodeSettingsAdministrationServiceTests
 
         var result = await service.ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch
         {
-            DefaultModelName = "local-model"
+            DefaultModelName = "rt:llamacpp/local-model"
         });
 
         AssertEx.True(result.Updated);
-        AssertEx.Equal("local-model", result.Settings.DefaultModelName);
+        AssertEx.Equal("rt:llamacpp/local-model", result.Settings.DefaultModelName);
         cloudFactory.Received(1).InvalidateSelectionCache();
     }
 
-    private static ILocalModelProviderResolver EmbeddingProviderResolver(params string[] installedModels)
+    /// <summary>Keep-warm runs llama.cpp only: choosing another runtime's model is refused in the words the page marks a stored one with.</summary>
+    [Test]
+    public async Task ApplyAgenticPatchAsync_KeepWarmOnAnotherRuntime_IsRefused()
+    {
+        var store = new FakeNodeSettingsStore(new StoredNodeSettings());
+        using var service = CreateService(store);
+
+        var result = await service.ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch
+        {
+            KeepModelWarmEnabled = true,
+            KeepModelWarmModelName = "rt:vllm/qwen3.5-9b-nvfp4"
+        });
+
+        AssertEx.False(result.Updated);
+        AssertEx.Equal(NodeSettingsField.KeepModelWarmModelName, result.ValidationErrors.Single().Field);
+        AssertEx.Equal("Keep-warm supports llama.cpp models only.", result.ValidationErrors.Single().Message);
+        AssertEx.Null(store.Current.KeepModelWarmModelName);
+    }
+
+    /// <summary>A stored keep-warm on another runtime is never rewritten and never blocks saving an unrelated field.</summary>
+    [Test]
+    public async Task SaveTrustedMergedAsync_WithAStoredKeepWarmOnAnotherRuntime_SavesAnotherField()
+    {
+        var store = new FakeNodeSettingsStore(new StoredNodeSettings
+        {
+            KeepModelWarmEnabled = true,
+            KeepModelWarmModelName = "rt:vllm/qwen3.5-9b-nvfp4"
+        });
+        using var service = CreateService(store);
+
+        var result = await service.SaveTrustedMergedAsync(current => current with
+        {
+            DefaultModelName = "rt:llamacpp/local-model"
+        });
+
+        AssertEx.True(result.Updated, string.Join("; ", result.ValidationErrors.Select(static error => error.Message)));
+        AssertEx.Equal("rt:llamacpp/local-model", store.Current.DefaultModelName);
+        AssertEx.Equal("rt:vllm/qwen3.5-9b-nvfp4", store.Current.KeepModelWarmModelName);
+    }
+
+    /// <summary>Every flagged field gets its suggestion from ONE engine listing, not one listing per stale field.</summary>
+    [Test]
+    public async Task FindStaleModelSettingsAsync_ListsTheEngineOnce_ForSeveralStaleFields()
     {
         var provider = Substitute.For<ILocalModelProvider>();
         provider.ListModelsAsync(Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(installedModels
-                                                                              .Select(static name => new LocalModelDescriptor
+                .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
+                    new LocalModelDescriptor
+                    {
+                        ModelName = "rt:llamacpp/chat-model",
+                        ProviderName = EngineRuntimeModelProvider.Name,
+                        RuntimeId = RuntimeIds.LlamaCpp,
+                        ArtifactKey = "chat-model",
+                        IsAvailable = true,
+                        SizeBytes = null,
+                        ModifiedAt = null,
+                        MaxContextTokens = null
+                    }
+                ]));
+        var providers = Substitute.For<ILocalModelProviderResolver>();
+        providers.DefaultProvider.Returns(provider);
+        using var service = CreateService(new FakeNodeSettingsStore(new StoredNodeSettings()), localModelProviderResolver: providers);
+
+        var stale = await service.FindStaleModelSettingsAsync(new StoredNodeSettings
+        {
+            DefaultModelName = "chat-model",
+            KeepModelWarmModelName = "chat-model",
+            PlaybookEvalModelName = "gone-model"
+        });
+
+        AssertEx.Equal("defaultModelName=rt:llamacpp/chat-model|keepModelWarmModelName=rt:llamacpp/chat-model|playbookEvalModelName=",
+            string.Join("|", stale.Select(static setting => $"{setting.Field}={setting.Suggestion}")));
+        _ = await provider.Received(1).ListModelsAsync(Arg.Any<CancellationToken>());
+    }
+
+    // The engine lists every installed GGUF by routing id, each serving embeddings; the name rule refuses a chat model.
+    private static ILocalModelProviderResolver EmbeddingProviderResolver(params string[] installedKeys)
+    {
+        var provider = Substitute.For<ILocalModelProvider>();
+        provider.ListModelsAsync(Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(installedKeys
+                                                                              .Select(static key => new LocalModelDescriptor
                                                                               {
-                                                                                  ModelName = name,
-                                                                                  ProviderName = LlamaServerProviderConstants.ProviderName,
+                                                                                  ModelName = "rt:llamacpp/" + key,
+                                                                                  ServesEmbeddings = true,
+                                                                                  ProviderName = EngineRuntimeModelProvider.Name,
                                                                                   IsAvailable = true,
                                                                                   SizeBytes = null,
                                                                                   ModifiedAt = null,
@@ -892,7 +990,7 @@ public sealed class NodeSettingsAdministrationServiceTests
         var resolver = Substitute.For<ILocalModelProviderResolver>();
         resolver.ResolveProvider(Arg.Any<string>()).Returns(provider);
         resolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         return resolver;
     }
 
@@ -1257,7 +1355,7 @@ public sealed class NodeSettingsAdministrationServiceTests
         {
             localModelProviderResolver = Substitute.For<ILocalModelProviderResolver>();
             localModelProviderResolver.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                                      .Returns(Task.FromResult(LlamaServerProviderConstants.ProviderName));
+                                      .Returns(Task.FromResult(EngineRuntimeModelProvider.Name));
         }
 
         cloudResolver ??= Substitute.For<ICloudModelResolver>();
@@ -1272,6 +1370,7 @@ public sealed class NodeSettingsAdministrationServiceTests
             cloudResolver,
             cloudFactory,
             new ModelNameValidator(Options.Create(new SecurityOptions())),
+            modelTrustResolver,
             new ServiceCollection().AddSingleton(Substitute.For<IModelClassificationStore>())
                                    .BuildServiceProvider()
                                    .GetRequiredService<IServiceScopeFactory>());
@@ -1281,7 +1380,6 @@ public sealed class NodeSettingsAdministrationServiceTests
             ggufModelStore,
             modelTrustResolver,
             localModelProviderResolver,
-            Options.Create(new KnowledgeBaseOptions()),
             knowledgeModelPrewarmer ?? Substitute.For<IKnowledgeModelPrewarmer>(),
             CatalogScopeFactory(indexedEmbeddingModels),
             llamaOptions ?? new LlamaServerSupervisorOptions(),
@@ -1316,16 +1414,16 @@ public sealed class NodeSettingsAdministrationServiceTests
 
         var result = await service.SaveTrustedMergedAsync(static record => record with
         {
-            PlaybookAnalysisModelName = "bartowski/Qwen2.5-3B-Instruct-GGUF:Q4_K_M"
+            PlaybookAnalysisModelName = "rt:llamacpp/bartowski/Qwen2.5-3B-Instruct-GGUF:Q4_K_M"
         });
 
         AssertEx.True(result.Updated);
-        AssertEx.Equal("bartowski/Qwen2.5-3B-Instruct-GGUF:Q4_K_M", result.Settings.PlaybookAnalysisModelName);
+        AssertEx.Equal("rt:llamacpp/bartowski/Qwen2.5-3B-Instruct-GGUF:Q4_K_M", result.Settings.PlaybookAnalysisModelName);
     }
 
     [Test]
-    [Arguments("gpt-4o-mini")]
-    [Arguments("qwen3:8b")]
+    [Arguments("rt:llamacpp/gpt-4o-mini")]
+    [Arguments("rt:llamacpp/qwen3:8b")]
     public async Task Save_WhenABackgroundModelIsNotAnInstalledGguf_IsRejectedOnItsFieldNamingTheRequirement(string modelName)
     {
         // Both resolvers call an unknown id local, so GGUF registry membership is what refuses a typo, a cloud id saved by

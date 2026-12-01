@@ -9,6 +9,7 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Agents.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -266,7 +267,7 @@ public sealed class EmbeddingPlaybookRetrievalRankerTests
     [Test]
     public async Task ModelRoutingEmbeddings_RoutesByModelId_ToPoolingProcess()
     {
-        // EmbeddingProviderName routes the embedding model to its provider; the resolved provider's generator embeds
+        // The embedding model's routing id routes it to its provider; the resolved provider's generator embeds
         // the batch (candidate(s) + query). This is the resolver-routed equivalent of the llama-server embedding
         // (pooling) process — here a fake stands in so no llama-server is needed.
         var candidates = SampleCandidates();
@@ -281,35 +282,36 @@ public sealed class EmbeddingPlaybookRetrievalRankerTests
     }
 
     [Test]
-    public async Task SelectTopK_WhenEmbeddingProviderUnregistered_FallsBackToLexical()
+    public async Task SelectTopK_WhenTheEmbeddingModelIsStale_FallsBackToLexical()
     {
-        // A misconfigured EmbeddingProviderName the resolver can't resolve must degrade to lexical (the resolver throws
-        // InvalidOperationException, now in the ranker's caught-degrade set), never breaking the send.
+        // A stale embedding model id (a bare name from before routing ids) is refused by the engine with the shared
+        // stale exception, an InvalidOperationException in the ranker's caught-degrade set: lexical, never a broken send.
         var candidates = SampleCandidates();
-        var provider = new FakeEmbeddingProvider();
-        var ranker = BuildRanker(provider, EmbeddingModel, embeddingProviderName: "not-registered");
+        var provider = new FakeEmbeddingProvider
+        {
+            GenerateFailure = new StaleModelReferenceException("this request", "nomic-embed-text")
+        };
+        var ranker = BuildRanker(provider, "nomic-embed-text");
 
         var result = await ranker.SelectTopKAsync("production deploy", candidates, k: 2, CancellationToken.None);
 
         var expected = await new LexicalPlaybookRetrievalRanker().SelectTopKAsync("production deploy", candidates, k: 2, CancellationToken.None);
-        AssertEx.Equal(expected.Count, result.Count, "An unregistered embedding provider degrades to lexical.");
-        AssertEx.Equal(expected: 0, provider.CreateGeneratorCallCount, "An unresolved provider never reaches the fake generator.");
+        AssertEx.Equal(expected.Count, result.Count, "A stale embedding model degrades to lexical.");
+        AssertEx.Equal(expected: 0, provider.TotalEmbeddedTexts, "A refused model embeds nothing.");
     }
 
     private static EmbeddingPlaybookRetrievalRanker BuildRanker(FakeEmbeddingProvider provider,
         string? embeddingModel,
         int cacheMaxEntries = 512,
-        string embeddingProviderName = FakeEmbeddingProvider.ProviderKey,
         ILogger<EmbeddingPlaybookRetrievalRanker>? logger = null)
     {
         var options = Options.Create(new PlaybookRetrievalOptions
         {
             EmbeddingModelName = embeddingModel,
-            EmbeddingProviderName = embeddingProviderName,
             EmbeddingCacheMaxEntries = cacheMaxEntries
         });
-        // The ranker now resolves its embedding provider by EmbeddingProviderName via the resolver; wrap the fake as the
-        // single registered + default provider so routing resolves it (and an unregistered name degrades to lexical).
+        // The ranker resolves its embedding provider from the model's routing id; wrap the fake as the single
+        // registered + default provider so every id routes to it.
         var resolver = SingleProviderResolverFactory.Create(provider);
         return new EmbeddingPlaybookRetrievalRanker(resolver,
             options,

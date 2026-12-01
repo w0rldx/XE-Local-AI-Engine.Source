@@ -7,7 +7,9 @@ using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -93,7 +95,7 @@ public sealed class InferenceProfileResolverTests
         store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
              .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
         var resolver = BuildResolver(store, out var invalidation);
-        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<CancellationToken>())
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
                     .Returns(Task.FromResult(InferenceProfileValidity.Valid));
 
         var result = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
@@ -111,7 +113,7 @@ public sealed class InferenceProfileResolverTests
         store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
              .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
         var resolver = BuildResolver(store, out var invalidation);
-        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<CancellationToken>())
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
                     .Returns(Task.FromResult(InferenceProfileValidity.UnderPressure), Task.FromResult(InferenceProfileValidity.Valid));
 
         var pressured = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
@@ -131,13 +133,67 @@ public sealed class InferenceProfileResolverTests
         store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
              .Returns(Task.FromResult<InferenceProfileRecord?>(record));
         var resolver = BuildResolver(store, out var invalidation);
-        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<CancellationToken>())
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
                     .Returns(Task.FromResult(InferenceProfileValidity.Stale));
 
         var result = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
 
         AssertEx.True(result.ExploreMode);
         await store.Received(1).MarkStaleAsync(record.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ResolveForVerification_StaleVerdict_ExploresWithoutDemoting()
+    {
+        // A badge read must never change state: stale demotion belongs to the serving launch.
+        var store = Substitute.For<IInferenceProfileStore>();
+        store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
+        var resolver = BuildResolver(store, out var invalidation);
+        invalidation.EvaluateIgnoringPressureAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(InferenceProfileValidity.Stale));
+
+        var result = await resolver.ResolveForVerificationAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
+
+        AssertEx.True(result.ExploreMode);
+        await store.DidNotReceive().MarkStaleAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ResolveForVerification_UnderPressure_ReplaysTheFrozenProfile_WhileServingBypassesIt()
+    {
+        var store = Substitute.For<IInferenceProfileStore>();
+        store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
+        var resolver = BuildResolver(store, out var invalidation);
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(InferenceProfileValidity.UnderPressure));
+        invalidation.EvaluateIgnoringPressureAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(InferenceProfileValidity.Valid));
+
+        var verification = await resolver.ResolveForVerificationAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
+        var serving = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
+
+        AssertEx.Equal(ResolvedLaunchArguments.Replay(4096, nGpuLayers: 20), verification);
+        AssertEx.True(serving.ExploreMode, "the serving launch keeps its per-launch bypass.");
+    }
+
+    [Test]
+    public async Task ResolveForAdmission_UnderPressure_TakesTheExploreAndTheReplayItStandsInForFromOneRead()
+    {
+        var store = Substitute.For<IInferenceProfileStore>();
+        store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
+        // Through the interface, as the capacity gate calls it.
+        IInferenceProfileResolver resolver = BuildResolver(store, out var invalidation);
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(InferenceProfileValidity.UnderPressure));
+
+        var admission = await resolver.ResolveForAdmissionAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
+
+        AssertEx.True(admission.Serving.ExploreMode);
+        AssertEx.Equal(ResolvedLaunchArguments.Replay(4096, nGpuLayers: 20), admission.PressureFree);
+        await store.Received(1).GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -161,7 +217,7 @@ public sealed class InferenceProfileResolverTests
 
         // The launch-policy axis reports drift because the node now selects a different KV type than the row was frozen
         // under; LaunchPolicyFingerprintProviderTests owns the pin that the hash actually moves.
-        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<CancellationToken>())
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
                     .Returns(Task.FromResult(string.Equals(frozenKvType, selectedKvType, StringComparison.Ordinal)
                         ? InferenceProfileValidity.Valid
                         : InferenceProfileValidity.Stale));
@@ -172,10 +228,74 @@ public sealed class InferenceProfileResolverTests
         await store.Received(1).MarkStaleAsync(record.Id, Arg.Any<CancellationToken>());
     }
 
-    private static InferenceProfileResolver BuildResolver(IInferenceProfileStore store, out IInferenceInvalidationEvaluator invalidation)
+    /// <summary>R5: the option is read once per resolve; the pair the frozen replay is validated with is the pair it is stamped with.</summary>
+    [Test]
+    public async Task Resolver_FrozenGpuReplay_ReadsTheOptionOnce_AndStampsThePairItValidatedWith()
+    {
+        var store = Substitute.For<IInferenceProfileStore>();
+        store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
+        var options = Substitute.For<IModelLaunchOptionsStore>();
+        options.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+               .Returns(OptionsRow(threads: 2), OptionsRow(threads: 4));
+        var resolver = BuildResolver(store, out var invalidation, LlamaCppLaunchOptionsTesting.Create(options));
+        ModelThreadValues? validatedWith = null;
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Do<ModelThreadValues>(pair => validatedWith = pair), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(InferenceProfileValidity.Valid));
+
+        var result = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
+
+        AssertEx.False(result.ExploreMode);
+        AssertEx.Equal(new ModelThreadValues { Threads = 2 }, validatedWith);
+        AssertEx.Equal(2, result.CpuThreadsOverride);
+        AssertEx.Null(result.CpuThreadsBatchOverride);
+        await options.Received(1).GetAsync(Model, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(GpuVariant.Cpu)]
+    [Arguments(GpuVariant.Cuda)]
+    public async Task Resolver_Explore_IsStampedWithThePerModelPair(GpuVariant variant)
+    {
+        var store = Substitute.For<IInferenceProfileStore>();
+        store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<InferenceProfileRecord?>(null));
+        var resolver = BuildResolver(store, out _, LlamaCppLaunchOptionsTesting.Create(LlamaCppLaunchOptionsTesting.StoreWith(threads: 1, threadsBatch: 1)));
+
+        var result = await resolver.ResolveAsync(Model, ModelRole.Chat, variant, CancellationToken.None);
+
+        AssertEx.True(result.ExploreMode);
+        AssertEx.Equal(1, result.CpuThreadsOverride);
+        AssertEx.Equal(1, result.CpuThreadsBatchOverride);
+    }
+
+    [Test]
+    public async Task Resolver_WithoutAPerModelValue_ReturnsTodaysArguments()
+    {
+        var store = Substitute.For<IInferenceProfileStore>();
+        store.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<InferenceProfileRecord?>(Record(InferenceProfileStatus.Frozen, ctxSize: 4096, nGpuLayers: 20)));
+        var resolver = BuildResolver(store, out _);
+
+        var result = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
+
+        AssertEx.Equal(ResolvedLaunchArguments.Replay(4096, nGpuLayers: 20), result);
+    }
+
+    private static Task<ModelLaunchOptionsRecord?> OptionsRow(int threads) =>
+        Task.FromResult<ModelLaunchOptionsRecord?>(new ModelLaunchOptionsRecord
+        {
+            ModelName = Model,
+            Threads = threads,
+            UpdatedAtUtc = 1
+        });
+
+    private static InferenceProfileResolver BuildResolver(IInferenceProfileStore store,
+        out IInferenceInvalidationEvaluator invalidation,
+        LlamaCppLaunchOptions? launchOptions = null)
     {
         invalidation = Substitute.For<IInferenceInvalidationEvaluator>();
-        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<CancellationToken>())
+        invalidation.EvaluateAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<ModelThreadValues>(), Arg.Any<CancellationToken>())
                     .Returns(Task.FromResult(InferenceProfileValidity.Valid));
 
         var machineKeyProvider = Substitute.For<IMachineKeyProvider>();
@@ -184,6 +304,7 @@ public sealed class InferenceProfileResolverTests
         return new InferenceProfileResolver(BuildScopeFactory(store),
             machineKeyProvider,
             invalidation,
+            launchOptions ?? LlamaCppLaunchOptionsTesting.WithoutValues(),
             NullLogger<InferenceProfileResolver>.Instance);
     }
 

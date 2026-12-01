@@ -20,6 +20,7 @@ public static class VllmCatalog
         new()
         {
             Id = "qwen3.5-9b-nvfp4",
+            CatalogModelId = "qwen3.5-9b",
             DisplayName = "Qwen3.5 9B (NVFP4)",
             Repo = "RedHatAI/Qwen3.5-9B-NVFP4",
             Revision = "a4df85a20fb7e54740f564f15af0c2f5d9c6616c",
@@ -55,6 +56,7 @@ public static class VllmCatalog
         new()
         {
             Id = "gemma-4-26b-a4b-nvfp4",
+            CatalogModelId = "gemma4-26b-a4b",
             DisplayName = "Gemma 4 26B A4B (NVFP4)",
             Repo = "nvidia/Gemma-4-26B-A4B-NVFP4",
             Revision = "a19cfe00be84568a6867111c9a68c9c44fdcffe6",

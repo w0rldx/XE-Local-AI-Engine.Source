@@ -6,45 +6,205 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.ModelLab;
-using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
+using XE_Local_AI_Engine.Providers.LlamaServer.Options;
+using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 
-/// <summary>Over the real native client and a scripted llama-server: never loads a model, renders the run's messages, marks control tokens, caps the list.</summary>
+/// <summary>Over the real native client and a scripted llama-server: never loads a model, leases the running one, renders the run's messages, marks control tokens, caps the list.</summary>
 [Category(TestCategories.Unit)]
 public sealed class ModelLabPromptTokensServiceTests
 {
+    // The query names the routing id; the GGUF store and the supervisor know the model by its artifact key.
     private const string Model = "org/Some-GGUF:Q4_K_M";
+    private const string ModelId = "rt:llamacpp/" + Model;
 
     [Test]
-    public async Task AModelThatIsNotInstalled_IsNull_WithoutLookingForItsProcess()
+    public async Task ABareModelName_IsNull_WithoutAskingTheSupervisor()
     {
         var harness = new Harness();
-        harness.Models.ExistsAsync(Model, Arg.Any<CancellationToken>()).Returns(false);
+
+        var tokens = await harness.Service.GetPromptTokensAsync(new ModelLabPromptTokensQuery
+        {
+            ModelName = Model,
+            Prompt = "hi",
+            DisableThinking = false
+        }, CancellationToken.None);
+
+        AssertEx.Null(tokens);
+        harness.Supervisor.DidNotReceiveWithAnyArgs().TryAcquireInferenceLease(null!, default, default);
+    }
+
+    /// <summary>A model on a runtime without the direct-inference facet, or on none registered, is not loaded and no llama-server is asked.</summary>
+    // The installed-GGUF gate went with the facet: a model that is not installed has no process to find.
+    [Test]
+    [Arguments("rt:fakert/" + Model)]
+    [Arguments("rt:nosuchruntime/" + Model)]
+    public async Task AModelOnARuntimeWithoutTheFacet_IsNull_WithoutLookingForAProcess(string modelName)
+    {
+        var harness = new Harness();
+
+        var tokens = await harness.Service.GetPromptTokensAsync(Query("hi", modelName: modelName), CancellationToken.None);
+
+        AssertEx.Null(tokens);
+        harness.Supervisor.DidNotReceiveWithAnyArgs().TryAcquireInferenceLease(null!, default, default);
+        AssertEx.Empty(harness.Server.Requests);
+    }
+
+    /// <summary>A refused lease, whatever the reason, is not loaded: nothing ensures, nothing runs leaseless against the server.</summary>
+    [Test]
+    [Arguments("not running")]
+    [Arguments("evicting")]
+    [Arguments("profiling")]
+    public async Task ARefusedLease_IsNull_AndNothingEnsuresOrCallsTheServer(string refusal)
+    {
+        var harness = new Harness();
+        harness.Supervisor.TryAcquireInferenceLease(Model, ModelRole.Chat, ModelResidencyIntent.Transient).Returns(refusal switch
+        {
+            "evicting" => LlamaServerLeaseAcquisition.Evicting,
+            "profiling" => LlamaServerLeaseAcquisition.ProfilingOwned,
+            _ => LlamaServerLeaseAcquisition.NotRunning
+        });
 
         var tokens = await harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None);
 
         AssertEx.Null(tokens);
-        harness.Supervisor.DidNotReceiveWithAnyArgs().FindRunningEndpoint(null!, default);
+        // The routing id is translated once: the supervisor is asked by artifact key.
+        _ = harness.Supervisor.Received(1).TryAcquireInferenceLease(Model, ModelRole.Chat, ModelResidencyIntent.Transient);
+        await harness.Supervisor.DidNotReceiveWithAnyArgs().EnsureRunningAsync(null!, default, CancellationToken.None);
+        await harness.Supervisor.DidNotReceiveWithAnyArgs().EnsureRunningAsync(null!, default, default, CancellationToken.None);
         AssertEx.Empty(harness.Server.Requests);
     }
 
     [Test]
-    public async Task AModelNotRunning_IsNull_AndNothingEnsuresOrCallsTheServer()
+    public async Task TheLease_IsReleasedOnce_AfterTheLastNativeCall()
     {
         var harness = new Harness();
-        harness.Supervisor.FindRunningEndpoint(Model, ModelRole.Chat).Returns((LlamaServerEndpoint?)null);
 
-        var tokens = await harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None);
+        AssertEx.NotNull(await harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None));
 
-        AssertEx.Null(tokens);
-        await harness.Supervisor.DidNotReceiveWithAnyArgs().EnsureRunningAsync(null!, default, CancellationToken.None);
-        await harness.Supervisor.DidNotReceiveWithAnyArgs().EnsureRunningAsync(null!, default, default, CancellationToken.None);
-        AssertEx.Empty(harness.Server.Requests);
+        harness.Lease.Received(1).Dispose();
+    }
+
+    [Test]
+    public async Task AFailedCall_StillReleasesTheLease()
+    {
+        var harness = new Harness();
+        harness.Server.Status = HttpStatusCode.InternalServerError;
+
+        await AssertEx.ThrowsAsync<HttpRequestException>(() => harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None));
+
+        harness.Lease.Received(1).Dispose();
+    }
+
+    /// <summary>A process that crashed while the calls ran, or was then replaced by a respawn, may have answered with another vocabulary.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AProcessCrashedOrReplacedMidCall_IsNull(bool respawn)
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher);
+        await supervisor.EnsureRunningAsync(Model, ModelRole.Chat, CancellationToken.None);
+        var harness = new Harness(supervisor: supervisor);
+        harness.Server.HoldTemplate();
+
+        var pending = harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None);
+        await harness.Server.TemplateArrived;
+        launcher.Handles.Single().SimulateExit(exitCode: 1);
+        if (respawn)
+        {
+            await supervisor.EnsureRunningAsync(Model, ModelRole.Chat, CancellationToken.None);
+            AssertEx.Equal(expected: 2, launcher.LaunchCount);
+        }
+
+        harness.Server.ReleaseTemplate();
+
+        AssertEx.Null(await pending);
+    }
+
+    /// <summary>The lease holds an ordinary eject until the last native call returns, so no other model can take the port mid-request.</summary>
+    [Test]
+    public async Task AnOrdinaryEjectMidCall_WaitsForTheLease_AndTheAnswerStands()
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher, options: WithDrain(TimeSpan.FromMilliseconds(50)));
+        await supervisor.EnsureRunningAsync(Model, ModelRole.Chat, CancellationToken.None);
+        var harness = new Harness(supervisor: supervisor);
+        harness.Server.HoldTemplate();
+
+        var pending = harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None);
+        await harness.Server.TemplateArrived;
+        var outcome = await supervisor.EjectAsync(Model, ModelRole.Chat, force: false, CancellationToken.None);
+        harness.Server.ReleaseTemplate();
+
+        AssertEx.Equal(LlamaServerEjectOutcome.TimedOutStillBusy, outcome);
+        AssertEx.NotNull(await pending);
+        AssertEx.Equal(LlamaServerEjectOutcome.Ejected, await supervisor.EjectAsync(Model, ModelRole.Chat, force: false, CancellationToken.None));
+        AssertEx.Equal(expected: 1, launcher.LaunchCount);
+    }
+
+    /// <summary>
+    ///     An ordinary eject that begins mid-call drains once the lease returns: its evicting mark alone never discards the answer the
+    ///     leased process gave before the drain deadline.
+    /// </summary>
+    [Test]
+    public async Task AnOrdinaryEjectThatDrainsInTime_KeepsTheAnswer_ThenTearsDown()
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher, options: WithDrain(TimeSpan.FromMinutes(5)));
+        await supervisor.EnsureRunningAsync(Model, ModelRole.Chat, CancellationToken.None);
+        var harness = new Harness(supervisor: supervisor);
+        harness.Server.HoldTemplate();
+
+        var pending = harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None);
+        await harness.Server.TemplateArrived;
+        var eject = supervisor.EjectAsync(Model, ModelRole.Chat, force: false, CancellationToken.None);
+        // The eject marks the process before its first await, so the drain has begun and the lease is all that holds it.
+        AssertEx.Null(supervisor.FindRunningEndpoint(Model, ModelRole.Chat), "The draining process is no longer offered for reuse.");
+        AssertEx.False(eject.IsCompleted, "The eject waits for the lease.");
+        harness.Server.ReleaseTemplate();
+
+        AssertEx.NotNull(await pending);
+        AssertEx.Equal(LlamaServerEjectOutcome.Ejected, await eject);
+        AssertEx.Equal(expected: 1, launcher.LaunchCount);
+    }
+
+    [Test]
+    public async Task AForcedEjectMidCall_IsNull()
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher, options: WithDrain(TimeSpan.FromMilliseconds(50)));
+        await supervisor.EnsureRunningAsync(Model, ModelRole.Chat, CancellationToken.None);
+        var harness = new Harness(supervisor: supervisor);
+        harness.Server.HoldTemplate();
+
+        var pending = harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None);
+        await harness.Server.TemplateArrived;
+        var outcome = await supervisor.EjectAsync(Model, ModelRole.Chat, force: true, CancellationToken.None);
+        harness.Server.ReleaseTemplate();
+
+        AssertEx.Equal(LlamaServerEjectOutcome.ForcedWhileBusy, outcome);
+        AssertEx.Null(await pending);
+    }
+
+    /// <summary>The GGUF registry holds one model name per spelling ignoring case, so another spelling of the routing id tokenizes through the running model.</summary>
+    [Test]
+    public async Task ADifferentlyCasedRoutingId_IsTheRunningModel()
+    {
+        await using var supervisor = SupervisorFactory.Create(new FakeProcessLauncher());
+        await supervisor.EnsureRunningAsync(Model, ModelRole.Chat, CancellationToken.None);
+        var harness = new Harness(supervisor: supervisor);
+
+        AssertEx.NotNull(await harness.Service.GetPromptTokensAsync(Query("hi", modelName: "rt:llamacpp/" + Model.ToUpperInvariant()), CancellationToken.None));
     }
 
     [Test]
@@ -56,9 +216,11 @@ public sealed class ModelLabPromptTokensServiceTests
 
         AssertEx.Equal(ScriptedServer.Template("hi"), tokens.RenderedPrompt);
         AssertEx.Equal("<s>|<|im_start|>|user|\n|hi|<|im_end|>|\n", string.Join('|', tokens.Tokens.Select(static token => token.Piece)));
-        AssertEx.Equal("<s>,<|im_start|>,<|im_end|>", string.Join(',', tokens.Tokens.Where(static token => token.Special).Select(static token => token.Piece).Distinct()));
+        AssertEx.Equal("<s>,<|im_start|>,<|im_end|>", string.Join(',', tokens.Tokens.Where(static token => token.Special == true).Select(static token => token.Piece).Distinct()));
+        AssertEx.True(tokens.Tokens.All(static token => token.Special is not null), "llama.cpp marks every listed token, control or not.");
         AssertEx.Equal(tokens.Tokens.Count, tokens.TokenCount);
         AssertEx.False(tokens.Truncated);
+        AssertEx.Equal(RuntimeIds.LlamaCpp, tokens.MeasuredBy);
         var prompt = harness.Server.Requests.First(static request => request.Path == "/tokenize");
         AssertEx.True(prompt.Body["add_special"]!.GetValue<bool>() && prompt.Body["parse_special"]!.GetValue<bool>(),
             "The rendered prompt is tokenized with BOS added and control-token text parsed, as the chat path does.");
@@ -144,39 +306,55 @@ public sealed class ModelLabPromptTokensServiceTests
         await AssertEx.ThrowsAsync<HttpRequestException>(() => harness.Service.GetPromptTokensAsync(Query("hi"), CancellationToken.None));
     }
 
-    private static ModelLabPromptTokensQuery Query(string prompt, string? systemPrompt = null, bool disableThinking = false) =>
+    private static ModelLabPromptTokensQuery Query(string prompt, string? systemPrompt = null, bool disableThinking = false, string modelName = ModelId) =>
         new()
         {
-            ModelName = Model,
+            ModelName = modelName,
             SystemPrompt = systemPrompt,
             Prompt = prompt,
             DisableThinking = disableThinking
         };
 
+    private static LlamaServerSupervisorOptions WithDrain(TimeSpan drain) =>
+        new()
+        {
+            IdleTimeToLive = TimeSpan.FromHours(1),
+            MaxLoadedProcesses = 3,
+            MaxRestartAttempts = 3,
+            EjectDrainTimeout = drain
+        };
+
     private sealed class Harness
     {
-        public Harness(Uri? baseAddress = null)
+        public Harness(Uri? baseAddress = null, ILlamaServerProcessSupervisor? supervisor = null)
         {
-            Models.ExistsAsync(Model, Arg.Any<CancellationToken>()).Returns(true);
-            var providers = Substitute.For<ILocalModelProviderResolver>();
-            providers.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(LlamaServerProviderConstants.ProviderName);
-            Supervisor.FindRunningEndpoint(Model, ModelRole.Chat).Returns(new LlamaServerEndpoint
+            Endpoint = new LlamaServerEndpoint
             {
                 ModelName = Model,
                 Role = ModelRole.Chat,
                 BaseAddress = baseAddress ?? new Uri("http://127.0.0.1:18123/v1")
-            });
+            };
+            // The substitute grants a lease on the endpoint and still reports that leased process serving after the calls.
+            Supervisor = supervisor ?? Substitute.For<ILlamaServerProcessSupervisor>();
+            if (supervisor is null)
+            {
+                Supervisor.TryAcquireInferenceLease(Model, ModelRole.Chat, ModelResidencyIntent.Transient).Returns(LlamaServerLeaseAcquisition.Granted(Lease, Endpoint));
+                Supervisor.IsGrantedProcessServing(Endpoint).Returns(true);
+            }
+
             Http = new HttpClient(Server);
-            Service = new ModelLabPromptTokensService(Models,
-                new FakeModelTrustResolver(),
-                providers,
+            // The real registry and llama.cpp facet over the real native client; "fakert" is a runtime without direct inference.
+            var llama = new LlamaCppDirectInference(Substitute.For<IGgufModelCapabilityResolver>(),
                 Supervisor,
                 new LlamaServerNativeClient(Substitute.For<IHttpClientFactory>(), Http));
+            Service = new ModelLabPromptTokensService(new InferenceRuntimeRegistry([new LlamaCppRuntime(), llama, new FakeInferenceRuntime("fakert")]));
         }
 
-        public IGgufModelStore Models { get; } = Substitute.For<IGgufModelStore>();
+        public ILlamaServerProcessSupervisor Supervisor { get; }
 
-        public ILlamaServerProcessSupervisor Supervisor { get; } = Substitute.For<ILlamaServerProcessSupervisor>();
+        public ILlamaServerInferenceLease Lease { get; } = Substitute.For<ILlamaServerInferenceLease>();
+
+        public LlamaServerEndpoint Endpoint { get; }
 
         public ScriptedServer Server { get; } = new();
 
@@ -201,11 +379,24 @@ public sealed class ModelLabPromptTokensServiceTests
             ["hi"] = 11
         };
 
+        private readonly TaskCompletionSource _templateArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource? _templateRelease;
+
         public ConcurrentQueue<RecordedRequest> Requests { get; } = new();
 
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
 
         public Exception? Failure { get; set; }
+
+        /// <summary>Completes once a held template request has arrived.</summary>
+        public Task TemplateArrived => _templateArrived.Task;
+
+        /// <summary>Holds the next template reply until <see cref="ReleaseTemplate" />.</summary>
+        public void HoldTemplate() =>
+            _templateRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseTemplate() =>
+            _templateRelease?.TrySetResult();
 
         public static string Template(string user) =>
             $"<|im_start|>user\n{user}<|im_end|>\n";
@@ -224,6 +415,12 @@ public sealed class ModelLabPromptTokensServiceTests
                 Path = path,
                 Body = body
             });
+            if (path == "/apply-template" && _templateRelease is { } release)
+            {
+                _templateArrived.TrySetResult();
+                await release.Task.WaitAsync(cancellationToken);
+            }
+
             if (Status != HttpStatusCode.OK)
             {
                 return new HttpResponseMessage(Status);

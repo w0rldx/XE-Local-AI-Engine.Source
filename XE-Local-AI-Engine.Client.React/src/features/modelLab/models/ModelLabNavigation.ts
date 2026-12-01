@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { LLAMACPP_PROVIDER } from "@/core/models/LocalModelProviders";
+import { LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import type { BlockRangeToken } from "@/features/modelLab/models/ModelLabArchitecture";
 
 // The page's tabs, in display order. `?tab=` on the route takes one of these, so a tab is linkable and survives a reload.
@@ -95,13 +95,46 @@ export function sameExperimentId(left: string | undefined, right: string | undef
 export const installedModelsStaleMs = 30_000;
 
 // Every installed llama.cpp GGUF: the page picker lists them, and Inspect compares a model with its repo's other files.
-// The label is the one the chat pickers show (toModelOption's display name), else the model name.
+// Model Lab names a model by its artifact key, the name its saved runs store. The label is the one the chat pickers
+// show (toModelOption's display name), else that key.
 export function installedGgufModels(
-	items: readonly { modelName?: string | null; provider?: string | null; displayLabel?: string | null }[] | null | undefined,
-): { modelName: string; provider: string; label: string }[] {
+	items: readonly { runtimeId?: string | null; artifactKey?: string | null; displayLabel?: string | null }[] | null | undefined,
+): { modelName: string; runtimeId: string; label: string }[] {
 	return (items ?? []).flatMap((item) =>
-		item.provider === LLAMACPP_PROVIDER && item.modelName
-			? [{ modelName: item.modelName, provider: item.provider, label: item.displayLabel ?? item.modelName }]
+		item.runtimeId === LLAMACPP_RUNTIME_ID && item.artifactKey
+			? [{ modelName: item.artifactKey, runtimeId: item.runtimeId, label: item.displayLabel ?? item.artifactKey }]
+			: [],
+	);
+}
+
+/**
+ * The downloaded models of the other runtimes whose prompt tokens can be read, named by their routing id (a GGUF is
+ * named by its artifact key). Only Next token runs them: the other tabs read a GGUF file. `offered` is whether the model
+ * list (`GET models`) offers the model; a downloaded model it does not offer still awaits its verification.
+ */
+export function tokenizeRuntimeModels(
+	models:
+		| readonly {
+				routingModelId: string;
+				runtimeId: string;
+				displayName: string;
+				state: string;
+				directInference?: { tokenize: boolean } | null;
+		  }[]
+		| null
+		| undefined,
+	offeredIds: ReadonlySet<string>,
+): { modelName: string; runtimeId: string; label: string; offered: boolean }[] {
+	return (models ?? []).flatMap((model) =>
+		model.runtimeId !== LLAMACPP_RUNTIME_ID && model.state === "Downloaded" && model.directInference?.tokenize === true
+			? [
+					{
+						modelName: model.routingModelId,
+						runtimeId: model.runtimeId,
+						label: model.displayName,
+						offered: offeredIds.has(model.routingModelId),
+					},
+				]
 			: [],
 	);
 }

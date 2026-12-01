@@ -30,6 +30,9 @@ using OS = TUnit.Core.Enums.OS;
 [Category(TestCategories.Integration)]
 public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
 {
+    // A routing id: a bare one is stale and refused before any of the gates these tests exercise.
+    private const string LocalModelId = "rt:llamacpp/local-model";
+
     /// <summary>
     ///     The profile these fixtures bind. Their repositories are a single <c>README.md</c>, so the generic profile
     ///     is the one that honestly describes them; the tests here exercise path confinement, patch guards and
@@ -571,10 +574,10 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
     {
         using var chat = new ThrowingChatClient();
         var cloud = Substitute.For<IActiveCloudChatClientFactory>();
-        cloud.IsCloudProviderSelected("unknown-model").Returns(false);
+        cloud.IsCloudProviderSelected("rt:llamacpp/unknown-model").Returns(false);
         var model = new DevelopmentCoderModel(chat, cloud, LocalModelResolver(), new FakeModelTrustResolver(), NullLogger<DevelopmentCoderModel>.Instance);
 
-        await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => model.RunAsync("unknown-model",
+        await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => model.RunAsync("rt:llamacpp/unknown-model",
             "prompt",
             new NullWorkspaceTools(),
             maxOutputTokens: 100,
@@ -597,15 +600,15 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
         const int Served = 65_536;
         const int MaxOutput = 32_768;
         var cloud = Substitute.For<IActiveCloudChatClientFactory>();
-        cloud.IsCloudProviderSelected("local-model").Returns(false);
+        cloud.IsCloudProviderSelected(LocalModelId).Returns(false);
         using var chat = new BudgetCapturingChatClient();
         var model = new DevelopmentCoderModel(chat,
             cloud,
-            LocalModelResolver(Served, LocalModel("local-model")),
+            LocalModelResolver(Served, LocalModel(LocalModelId)),
             new FakeModelTrustResolver(),
             NullLogger<DevelopmentCoderModel>.Instance);
 
-        _ = await model.RunAsync("local-model", "prompt", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
+        _ = await model.RunAsync(LocalModelId, "prompt", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
 
         var options = AssertEx.NotNull(chat.Options);
         AssertEx.True(AssertEx.NotNull(options.AdditionalProperties).TryGetValue<int>(SamplingOptionKeys.NumCtx, out var numCtx),
@@ -631,15 +634,15 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
     public async Task CoderModel_WithAZeroOutputBudget_StillResolvesAWindow()
     {
         var cloud = Substitute.For<IActiveCloudChatClientFactory>();
-        cloud.IsCloudProviderSelected("local-model").Returns(false);
+        cloud.IsCloudProviderSelected(LocalModelId).Returns(false);
         using var chat = new BudgetCapturingChatClient();
         var model = new DevelopmentCoderModel(chat,
             cloud,
-            LocalModelResolver(servedContextTokens: 65_536, LocalModel("local-model")),
+            LocalModelResolver(servedContextTokens: 65_536, LocalModel(LocalModelId)),
             new FakeModelTrustResolver(),
             NullLogger<DevelopmentCoderModel>.Instance);
 
-        _ = await model.RunAsync("local-model", "prompt", new NullWorkspaceTools(), maxOutputTokens: 0, maxToolCalls: 8);
+        _ = await model.RunAsync(LocalModelId, "prompt", new NullWorkspaceTools(), maxOutputTokens: 0, maxToolCalls: 8);
 
         var budget = AssertEx.NotNull(chat.Budget);
         AssertEx.Equal(expected: 65_536, budget.DefaultContextTokens);
@@ -657,12 +660,12 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
     {
         const int MaxOutput = 4096;
         var cloud = Substitute.For<IActiveCloudChatClientFactory>();
-        cloud.IsCloudProviderSelected("local-model").Returns(false);
+        cloud.IsCloudProviderSelected(LocalModelId).Returns(false);
         using var chat = new BudgetCapturingChatClient();
         var logger = new RecordingLogger<DevelopmentCoderModel>();
-        var model = new DevelopmentCoderModel(chat, cloud, LocalModelResolver(LocalModel("local-model")), new FakeModelTrustResolver(), logger);
+        var model = new DevelopmentCoderModel(chat, cloud, LocalModelResolver(LocalModel(LocalModelId)), new FakeModelTrustResolver(), logger);
 
-        _ = await model.RunAsync("local-model", "prompt", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
+        _ = await model.RunAsync(LocalModelId, "prompt", new NullWorkspaceTools(), MaxOutput, maxToolCalls: 8);
 
         var budget = AssertEx.NotNull(chat.Budget);
         AssertEx.Equal(MaxOutput * 2, budget.DefaultContextTokens, "the fallback is the pre-existing synthetic window, unchanged.");
@@ -689,11 +692,11 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
     public async Task CoderModel_AcceptsCumulativeOutputAcrossRoundsAndRejectsOnlyAboveTheWholeAttemptCeiling()
     {
         var cloud = Substitute.For<IActiveCloudChatClientFactory>();
-        cloud.IsCloudProviderSelected("local-model").Returns(false);
+        cloud.IsCloudProviderSelected(LocalModelId).Returns(false);
         var tools = new NullWorkspaceTools();
         var resolver = LocalModelResolver(new LocalModelDescriptor
         {
-            ModelName = "local-model",
+            ModelName = LocalModelId,
             ProviderName = "local",
             IsAvailable = true,
             SizeBytes = null,
@@ -710,19 +713,19 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
 
         using var exactChat = new SubmittingChatClient(inputTokens: 40_000, outputTokens: (int)Ceiling);
         var exact = new DevelopmentCoderModel(exactChat, cloud, resolver, new FakeModelTrustResolver(), NullLogger<DevelopmentCoderModel>.Instance);
-        var result = await exact.RunAsync("local-model", "prompt", tools, PerCall, MaxToolCalls);
+        var result = await exact.RunAsync(LocalModelId, "prompt", tools, PerCall, MaxToolCalls);
         AssertEx.Equal<long?>(40_000, result.InputTokens);
         AssertEx.Equal<long?>(Ceiling, result.OutputTokens);
 
         // The regression the old expectation inverted: more than ONE call's budget is normal for a tool loop.
         using var multiRoundChat = new SubmittingChatClient(inputTokens: 40_000, outputTokens: PerCall + 1);
         var multiRound = new DevelopmentCoderModel(multiRoundChat, cloud, resolver, new FakeModelTrustResolver(), NullLogger<DevelopmentCoderModel>.Instance);
-        var accepted = await multiRound.RunAsync("local-model", "prompt", tools, PerCall, MaxToolCalls);
+        var accepted = await multiRound.RunAsync(LocalModelId, "prompt", tools, PerCall, MaxToolCalls);
         AssertEx.Equal<long?>(PerCall + 1, accepted.OutputTokens);
 
         using var overChat = new SubmittingChatClient(inputTokens: 40_000, outputTokens: (int)Ceiling + 1);
         var over = new DevelopmentCoderModel(overChat, cloud, resolver, new FakeModelTrustResolver(), NullLogger<DevelopmentCoderModel>.Instance);
-        var failure = await AssertEx.ThrowsAsync<DevelopmentAttemptEvidenceException>(() => over.RunAsync("local-model",
+        var failure = await AssertEx.ThrowsAsync<DevelopmentAttemptEvidenceException>(() => over.RunAsync(LocalModelId,
             "prompt",
             tools,
             PerCall,
@@ -1894,7 +1897,7 @@ public sealed class DevelopmentWorkspaceAndCoderTests : IDisposable
             TaskVersion = 3,
             AttemptRole = DevelopmentAttemptRole.Coder,
             AttemptStatus = PersistenceDevelopmentAttemptStatus.Running,
-            ModelId = "local-model",
+            ModelId = LocalModelId,
             Provider = "local",
             AttemptVersion = 1,
             CommandProfileJson = Encoding.UTF8.GetString(GenericProfile.ToCanonicalUtf8())

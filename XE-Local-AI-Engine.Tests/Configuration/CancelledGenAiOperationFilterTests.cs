@@ -2,6 +2,8 @@ namespace XE_Local_AI_Engine.Tests.Configuration;
 
 using Serilog.Events;
 using XE_Local_AI_Engine.Client;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -34,6 +36,20 @@ public sealed class CancelledGenAiOperationFilterTests
     {
         AssertEx.True(ConfigureServices.IsExpectedGenAiOperationOutcome(Event(new LlamaServerModelEjectedException("ejected", new HttpRequestException("reset")), Source, EventName)));
         AssertEx.True(ConfigureServices.IsExpectedGenAiOperationOutcome(Event(new OperatorEjectedException("ejected"), Source, EventName)));
+    }
+
+    // A managed server's force stop ends the turn cancelled; the invocation layer reports it, so its SDK stack is noise.
+    [Test]
+    public void AManagedServerForceStop_OfTheOperationEvent_IsDropped()
+    {
+        AssertEx.True(ConfigureServices.IsExpectedGenAiOperationOutcome(Event(new ManagedModelStoppedException(), Source, EventName)));
+    }
+
+    // A model id the node cannot route is refused at the first send with the shared text; the invocation layer reports it.
+    [Test]
+    public void ARefusedModelId_OfTheOperationEvent_IsDropped()
+    {
+        AssertEx.True(ConfigureServices.IsExpectedGenAiOperationOutcome(Event(new StaleModelReferenceException("this request", "rt:unknown/x"), Source, EventName)));
     }
 
     [Test]

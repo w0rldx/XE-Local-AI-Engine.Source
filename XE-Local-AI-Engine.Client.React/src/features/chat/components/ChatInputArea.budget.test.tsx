@@ -16,7 +16,8 @@ const graded: ReasoningEffort[] = ["none", "low", "medium", "high"];
 const enforceable: ModelOption = {
 	value: "qwen",
 	label: "qwen",
-	provider: "llamacpp",
+	provider: "engine",
+	runtimeId: "llamacpp",
 	isReasoningModel: true,
 	isReasoningControllable: true,
 };

@@ -1,20 +1,42 @@
 import { Alert, Badge, Group, Paper, Progress, SimpleGrid, Slider, Stack, Text, Title } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { listRuntimesOptions } from "@/core/api/generated/@tanstack/react-query.gen";
 import { logprobPercentLabel, logprobTextLabel } from "@/core/directInference/DirectInferenceModels";
 import { formatNumber } from "@/core/formatting/NumberFormatting";
+import { LLAMACPP_RUNTIME_ID, runtimeDisplayName } from "@/core/models/LocalModelProviders";
 import { FieldInfo } from "@/core/ui/components/FieldInfo/FieldInfo";
 import { BasisBadge } from "@/features/modelLab/components/ArchitectureExplanation";
 import {
-	neutralSamplerSettings,
 	type NextTokenStepEntry,
+	neutralSamplerSettings,
 	type SamplerSettings,
 	simulateSampling,
 } from "@/features/modelLab/models/NextTokenSampling";
 
 // Two decimals in the UI language, ungrouped.
 const twoDecimals: Intl.NumberFormatOptions = { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false };
+
+// Names the runtime that measured a value: llama.cpp by its basis badge, another runtime by the name the node lists it under.
+export function MeasuredByBadge({ runtimeId }: { runtimeId: string }) {
+	const { t } = useTranslation();
+	const otherRuntime = runtimeId !== LLAMACPP_RUNTIME_ID;
+	const runtimes = useQuery({ ...listRuntimesOptions(), enabled: otherRuntime });
+	if (!otherRuntime) {
+		return <BasisBadge basis="measuredLlamaCpp" />;
+	}
+	const runtimeName = runtimeDisplayName(
+		runtimeId,
+		runtimes.data?.runtimes.find((runtime) => runtime.runtimeId === runtimeId)?.displayName,
+	);
+	return (
+		<Badge variant="light" color="blue" data-testid="model-lab-explain-basis">
+			{t("pages.modelLab.nextToken.ui.promptTokens.measuredBy", "Measured by {{runtime}}", { runtime: runtimeName })}
+		</Badge>
+	);
+}
 
 interface CandidateBarProps {
 	text?: string | null;
@@ -53,13 +75,15 @@ interface NextTokenStepViewProps {
 	entry: NextTokenStepEntry;
 	// 1-based among the kept entries of the same kind, thinking or answer.
 	stepNumber: number;
-	// Set for a PyTorch trace's exact candidates: `basis` titles the measured column, and the llama-server wording gives
+	// Set for a PyTorch trace's exact candidates: `basis` titles the measured column, and the server wording gives
 	// way to the trace's. `processed` when the list is the processed scores, from which generation picked.
 	trace?: { basis: string; processed: boolean };
+	// The runtime id that measured a run's step; a trace step has `trace` instead.
+	measuredBy?: string;
 }
 
 // One step's candidates as the server measured them, and beside them a sampler simulation over the same candidates.
-export function NextTokenStepView({ entry, stepNumber, trace }: NextTokenStepViewProps) {
+export function NextTokenStepView({ entry, stepNumber, trace, measuredBy }: NextTokenStepViewProps) {
 	const { t } = useTranslation();
 	const [settings, setSettings] = useState<SamplerSettings>(neutralSamplerSettings);
 	const simulated = simulateSampling(entry.alternatives, settings);
@@ -70,6 +94,9 @@ export function NextTokenStepView({ entry, stepNumber, trace }: NextTokenStepVie
 	);
 	const count = entry.alternatives.length;
 	const fromTrace = trace !== undefined;
+	// The sampler notes name llama.cpp's samplers; a run another runtime measured names that runtime instead.
+	const otherRuntime =
+		measuredBy === undefined || measuredBy === LLAMACPP_RUNTIME_ID ? undefined : runtimeDisplayName(measuredBy);
 	const titleValues = {
 		step: stepNumber,
 		text: logprobTextLabel(entry.text),
@@ -115,7 +142,11 @@ export function NextTokenStepView({ entry, stepNumber, trace }: NextTokenStepVie
 									{trace.basis}
 								</Text>
 							)}
-							<BasisBadge basis={fromTrace ? "measuredTrace" : "measuredLlamaCpp"} />
+							{fromTrace ? (
+								<BasisBadge basis="measuredTrace" />
+							) : (
+								measuredBy !== undefined && <MeasuredByBadge runtimeId={measuredBy} />
+							)}
 						</Group>
 						{entry.alternatives.length === 0 && (
 							<Text size="sm" c="dimmed">
@@ -169,17 +200,29 @@ export function NextTokenStepView({ entry, stepNumber, trace }: NextTokenStepVie
 										)}
 							</Text>
 							<Text size="xs">
-								{t(
-									"pages.modelLab.nextToken.ui.simulatedOrder",
-									"Applied in llama.cpp's default order: top-k, then top-p, then min-p, then temperature. Penalties and llama.cpp's other samplers are not simulated.",
-								)}
+								{otherRuntime === undefined
+									? t(
+											"pages.modelLab.nextToken.ui.simulatedOrder",
+											"Applied in llama.cpp's default order: top-k, then top-p, then min-p, then temperature. Penalties and llama.cpp's other samplers are not simulated.",
+										)
+									: t(
+											"pages.modelLab.nextToken.ui.simulatedOrderOther",
+											"Applied in llama.cpp's default order: top-k, then top-p, then min-p, then temperature; {{runtime}} can apply them in another order. Penalties and {{runtime}}'s other samplers are not simulated.",
+											{ runtime: otherRuntime },
+										)}
 							</Text>
 							{!fromTrace && (
 								<Text size="xs" data-testid="model-lab-next-token-server-defaults">
-									{t(
-										"pages.modelLab.nextToken.ui.serverDefaults",
-										"Sampling values a run leaves empty use llama-server's defaults (top-k 40, top-p 0.95, min-p 0.05, temperature 0.8) unless the model file or its launch arguments set others. Top-k 40 is more than the shown candidates, so the simulation may then differ from the server.",
-									)}
+									{otherRuntime === undefined
+										? t(
+												"pages.modelLab.nextToken.ui.serverDefaults",
+												"Sampling values a run leaves empty use llama-server's defaults (top-k 40, top-p 0.95, min-p 0.05, temperature 0.8) unless the model file or its launch arguments set others. Top-k 40 is more than the shown candidates, so the simulation may then differ from the server.",
+											)
+										: t(
+												"pages.modelLab.nextToken.ui.serverDefaultsOther",
+												"Sampling values a run leaves empty use {{runtime}}'s defaults or the model's own generation settings, which this simulation does not know, so it may then differ from the server.",
+												{ runtime: otherRuntime },
+											)}
 								</Text>
 							)}
 						</Alert>

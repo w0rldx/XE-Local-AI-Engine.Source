@@ -8,6 +8,7 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -35,7 +36,8 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
 
         var result = await embedder.EmbedAsync(["chunk one"], CancellationToken.None);
 
-        AssertEx.Equal(ConfiguredName, provider.LastSelectedModelName);
+        // The provider is asked by routing id; the vector scope key is the artifact key.
+        AssertEx.Equal("rt:llamacpp/" + ConfiguredName, provider.LastSelectedModelName);
         AssertEx.Equal(ConfiguredName, result.ResolvedModel);
         AssertEx.Equal(1, result.Vectors.Count);
         // Dimension is derived from the produced vector, not a static config constant.
@@ -87,8 +89,8 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
 
         var result = await embedder.EmbedAsync(["chunk one"], CancellationToken.None);
 
-        AssertEx.Equal(ggufName, provider.LastSelectedModelName);
-        // The resolved (GGUF) name — not the configured name — is what the ingestion lane stamps as the vector scope key.
+        AssertEx.Equal("rt:llamacpp/" + ggufName, provider.LastSelectedModelName);
+        // The resolved GGUF's artifact key — not the configured name, never the routing id — is what the ingestion lane stamps as the vector scope key.
         AssertEx.Equal(ggufName, result.ResolvedModel);
         AssertEx.Equal(512, result.Dimension);
         AssertEx.Equal(512 * sizeof(float), result.Vectors[0].Length);
@@ -123,7 +125,7 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
         var failure = await AssertEx.ThrowsAsync<KnowledgeIngestionException>(() => embedder.EmbedAsync(["chunk one"], CancellationToken.None));
 
         AssertEx.Equal(KnowledgeChunkEmbedder.EmbeddingUnavailableReason, failure.Reason);
-        AssertEx.Equal(ConfiguredName, provider.LastSelectedModelName, "An unreadable inventory proves nothing missing, so the generator is still asked.");
+        AssertEx.Equal("rt:llamacpp/" + ConfiguredName, provider.LastSelectedModelName, "An unreadable inventory proves nothing missing, so the generator is still asked.");
         AssertEx.Equal(1, provider.GenerateCalls);
     }
 
@@ -162,7 +164,7 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
         {
             ThrowOnGenerate = true
         };
-        var embedder = CreateEmbedder(provider, providerName: "another-runtime");
+        var embedder = CreateEmbedder(provider, runtimeId: "vllm");
 
         var exception = await AssertEx.ThrowsAsync<KnowledgeIngestionException>(() =>
             embedder.EmbedAsync(["chunk one"], CancellationToken.None));
@@ -268,7 +270,7 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
         // The inventory answered and the pinned model is not in it: nothing to wait for, even if an eject mark remains.
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.IsBackgroundLaunchBlocked(Arg.Any<string>(), Arg.Any<ModelRole>()).Returns(true);
-        var embedder = CreateEmbedder(new CapturingProvider(Descriptor(ConfiguredName)), supervisor: supervisor, pinnedModel: "removed-embed.gguf");
+        var embedder = CreateEmbedder(new CapturingProvider(Descriptor(ConfiguredName)), supervisor: supervisor, pinnedModel: "rt:llamacpp/removed-embed.gguf");
 
         AssertEx.False(await embedder.IsEmbeddingModelBlockedAsync(CancellationToken.None), "A removed pinned model must not keep rows waiting.");
     }
@@ -277,12 +279,25 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
     public async Task EmbedAsync_WhenThePinnedModelWasRemoved_FailsWithThePinnedModelMissingReasonWithoutCreatingAGenerator()
     {
         var provider = new CapturingProvider(Descriptor(ConfiguredName));
-        var embedder = CreateEmbedder(provider, pinnedModel: "removed-embed.gguf");
+        var embedder = CreateEmbedder(provider, pinnedModel: "rt:llamacpp/removed-embed.gguf");
 
         var failure = await AssertEx.ThrowsAsync<KnowledgeIngestionException>(() => embedder.EmbedAsync(["chunk one"], CancellationToken.None));
 
         AssertEx.Equal(KnowledgeChunkEmbedder.EmbeddingPinnedModelMissingReason, failure.Reason, "The remedy is reinstalling or re-choosing the pin, not installing any embedder.");
         AssertEx.Null(provider.LastSelectedModelName, "A removed pinned model must never reach the supervisor, where a stale eject mark would veto it.");
+    }
+
+    [Test]
+    public async Task EmbedAsync_WhenThePinIsABareName_FailsWithTheSharedStaleTextWithoutCreatingAGenerator()
+    {
+        // The bare pin names an installed embedder's key, yet nothing routes it or embeds with that model in its place.
+        var provider = new CapturingProvider(Descriptor(ConfiguredName));
+        var embedder = CreateEmbedder(provider, pinnedModel: ConfiguredName);
+
+        var failure = await AssertEx.ThrowsAsync<KnowledgeIngestionException>(() => embedder.EmbedAsync(["chunk one"], CancellationToken.None));
+
+        AssertEx.Equal(StaleModelReference.Describe("the knowledge base", ConfiguredName), failure.Reason);
+        AssertEx.Null(provider.LastSelectedModelName, "A stale pin must never reach a generator.");
     }
 
     [Test]
@@ -294,7 +309,7 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
                 ThrowOnListModels = true
             },
             supervisor: supervisor,
-            pinnedModel: ConfiguredName);
+            pinnedModel: "rt:llamacpp/" + ConfiguredName);
 
         AssertEx.True(await embedder.IsEmbeddingModelBlockedAsync(CancellationToken.None), "A transient inventory failure keeps waiting rows waiting.");
     }
@@ -304,7 +319,7 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
     {
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.IsBackgroundLaunchBlocked(Arg.Any<string>(), Arg.Any<ModelRole>()).Returns(true);
-        var embedder = CreateEmbedder(new CapturingProvider(Descriptor(ConfiguredName)), supervisor: supervisor, providerName: "another-runtime");
+        var embedder = CreateEmbedder(new CapturingProvider(Descriptor(ConfiguredName, runtimeId: "vllm")), supervisor: supervisor, runtimeId: "vllm");
 
         AssertEx.False(await embedder.IsEmbeddingModelBlockedAsync(CancellationToken.None));
         _ = supervisor.DidNotReceiveWithAnyArgs().IsBackgroundLaunchBlocked(default!, default);
@@ -364,7 +379,7 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.HasBackgroundLaunchBlock(ModelRole.Embedding).Returns(true);
         supervisor.IsBackgroundLaunchBlocked(Arg.Any<string>(), Arg.Any<ModelRole>()).Returns(true);
-        var embedder = CreateEmbedder(new CapturingProvider(Descriptor(ConfiguredName)), supervisor: supervisor, providerName: "another-runtime");
+        var embedder = CreateEmbedder(new CapturingProvider(Descriptor(ConfiguredName, runtimeId: "vllm")), supervisor: supervisor, runtimeId: "vllm");
 
         AssertEx.False(await embedder.IsEmbeddingModelEjectedAsync(CancellationToken.None));
         _ = supervisor.DidNotReceiveWithAnyArgs().IsBackgroundLaunchBlocked(default!, default);
@@ -430,13 +445,12 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
     private static KnowledgeChunkEmbedder CreateEmbedder(ILocalModelProvider provider,
         int maxBatchSize = 64,
         ILlamaServerProcessSupervisor? supervisor = null,
-        string providerName = "llamacpp",
+        string runtimeId = "llamacpp",
         string? pinnedModel = null)
     {
         var options = Options.Create(new KnowledgeBaseOptions
         {
-            EmbeddingModelName = ConfiguredName,
-            EmbeddingProviderName = providerName,
+            EmbeddingModelName = $"rt:{runtimeId}/{ConfiguredName}",
             MaxEmbeddingBatchSize = maxBatchSize
         });
 
@@ -453,12 +467,15 @@ public sealed class KnowledgeChunkEmbedderResolutionTests
             supervisor ?? Substitute.For<ILlamaServerProcessSupervisor>());
     }
 
-    private static LocalModelDescriptor Descriptor(string modelName, int? maxContextTokens = null)
+    private static LocalModelDescriptor Descriptor(string modelName, int? maxContextTokens = null, string runtimeId = "llamacpp")
     {
         return new LocalModelDescriptor
         {
-            ModelName = modelName,
-            ProviderName = "llamacpp",
+            ModelName = $"rt:{runtimeId}/{modelName}",
+            ProviderName = "engine",
+            RuntimeId = runtimeId,
+            ArtifactKey = modelName,
+            ServesEmbeddings = true,
             IsAvailable = true,
             SizeBytes = 1024,
             ModifiedAt = DateTimeOffset.UnixEpoch,

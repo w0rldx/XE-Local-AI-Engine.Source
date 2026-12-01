@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 
 /// <summary>
@@ -44,7 +45,8 @@ public sealed class CloudModelResolver : ICloudModelResolver
 
     public async Task<bool> IsAzureFoundryDeploymentAsync(string? modelName, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(modelName))
+        // A runtime-reserved name is never a deployment, whatever a retained deployment is called: the send path refuses it the same way.
+        if (string.IsNullOrWhiteSpace(modelName) || StaleModelReference.IsRuntimeReserved(modelName.Trim()))
         {
             return false;
         }
@@ -54,7 +56,7 @@ public sealed class CloudModelResolver : ICloudModelResolver
             var config = await _cloudCredentialStore.LoadConfigAsync(cancellationToken);
             var connection = config?.AzureFoundry;
             return connection is { Models.Count: > 0 }
-                   && connection.Models.Any(model => string.Equals(model.DeploymentName, modelName, StringComparison.OrdinalIgnoreCase));
+                   && connection.Models.Any(model => IsMatchingDeployment(model, modelName));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -87,7 +89,7 @@ public sealed class CloudModelResolver : ICloudModelResolver
 
     public async Task<CloudModelContextWindow?> ResolveContextWindowAsync(string? modelName, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(modelName))
+        if (string.IsNullOrWhiteSpace(modelName) || StaleModelReference.IsRuntimeReserved(modelName.Trim()))
         {
             return null;
         }
@@ -95,7 +97,7 @@ public sealed class CloudModelResolver : ICloudModelResolver
         try
         {
             var config = await _cloudCredentialStore.LoadConfigAsync(cancellationToken);
-            var deployment = config?.AzureFoundry?.Models.FirstOrDefault(model => string.Equals(model.DeploymentName, modelName, StringComparison.OrdinalIgnoreCase));
+            var deployment = config?.AzureFoundry?.Models.FirstOrDefault(model => IsMatchingDeployment(model, modelName));
             if (deployment is not null)
             {
                 return new CloudModelContextWindow
@@ -121,5 +123,11 @@ public sealed class CloudModelResolver : ICloudModelResolver
                 ContextTokens = codexTokens
             }
             : null;
+    }
+
+    // The stored name is checked too, as the list filters it: a reserved deployment never matches whatever spelling the caller used.
+    private static bool IsMatchingDeployment(StoredAzureFoundryModel model, string modelName)
+    {
+        return string.Equals(model.DeploymentName, modelName, StringComparison.OrdinalIgnoreCase) && !StaleModelReference.IsRuntimeReserved(model.DeploymentName.Trim());
     }
 }

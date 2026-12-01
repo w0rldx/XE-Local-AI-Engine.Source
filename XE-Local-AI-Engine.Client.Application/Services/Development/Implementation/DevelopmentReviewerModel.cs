@@ -6,6 +6,7 @@ using XE_Local_AI_Engine.AI.Agent.Configuration;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 
@@ -47,6 +48,12 @@ internal sealed class DevelopmentReviewerModel : IDevelopmentReviewerModel
         ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ArgumentNullException.ThrowIfNull(tools);
+        if (StaleModelReference.IsStale(modelId, _modelTrustResolver))
+        {
+            throw new StaleModelReferenceException("this Development review", modelId,
+                await StaleModelReference.FindSuggestionAsync(modelId, _localProviderResolver.DefaultProvider, cancellationToken));
+        }
+
         await RejectExternalModelAsync(modelId, cancellationToken);
         var isCloud = _cloudFactory.IsCloudProviderSelected(modelId);
         if (isCloud && cloudRoute is null)

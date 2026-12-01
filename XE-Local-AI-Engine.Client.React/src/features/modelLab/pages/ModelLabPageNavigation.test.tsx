@@ -18,7 +18,7 @@ import {
 	modelLabSearchSchema,
 } from "@/features/modelLab/models/ModelLabNavigation";
 import { ModelLabPage } from "@/features/modelLab/pages/ModelLabPage";
-import { localApiPath } from "@/test/msw/Handlers";
+import { jsonRoute, localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { renderWithProviders } from "@/test/RenderWithProviders";
 import { setupMswServer } from "@/test/UseMswServer";
@@ -99,14 +99,15 @@ vi.mock("@/features/modelLab/components/ArchitectureExplorer", () => ({
 	),
 }));
 
-setupMswServer();
+// Ambient: the page picker also lists other runtimes' models that read prompt tokens; none here.
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
 
 function stubModels(names: string[] = [tiny, other]): void {
 	server.use(
 		http.get(localApiPath("models"), () =>
 			HttpResponse.json({
 				items: names.map((modelName) => ({
-					modelName,
+					modelName: `rt:llamacpp/${modelName}`,
 					displayLabel: null,
 					isSelected: false,
 					kind: "Chat",
@@ -115,7 +116,9 @@ function stubModels(names: string[] = [tiny, other]): void {
 					isReasoningCapable: false,
 					isToolCapable: true,
 					isOverridden: false,
-					provider: "llamacpp",
+					provider: "engine",
+					runtimeId: "llamacpp",
+					artifactKey: modelName,
 				})),
 			}),
 		),

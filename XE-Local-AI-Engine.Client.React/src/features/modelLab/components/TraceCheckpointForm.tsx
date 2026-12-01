@@ -34,7 +34,7 @@ import type {
 	XeLocalAiEngineClientServicesModelLabModelLabTraceRefusal as TraceRefusal,
 } from "@/core/api/generated/types.gen";
 import { formatBytesAsGb } from "@/core/formatting/BytesFormatting";
-import { LLAMACPP_PROVIDER } from "@/core/models/LocalModelProviders";
+import { LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import { FieldWithInfo } from "@/core/ui/components/FieldInfo/FieldInfo";
 import { ModelPickerNotice } from "@/features/modelLab/components/ModelPickerNotice";
 import { SteeringForm } from "@/features/modelLab/components/SteeringForm";
@@ -55,8 +55,9 @@ export function TraceCheckpointForm({ busy }: { busy: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const models = useQuery({ ...listLocalModelsOptions(), staleTime: installedModelsStaleMs });
+	// A trace stores the GGUF's artifact key, so the picker offers keys.
 	const ggufNames = (models.data?.items ?? []).flatMap((item) =>
-		item.provider === LLAMACPP_PROVIDER && item.modelName ? [item.modelName] : [],
+		item.runtimeId === LLAMACPP_RUNTIME_ID && item.artifactKey ? [item.artifactKey] : [],
 	);
 	const [installedModelName, setInstalledModelName] = useState<string | null>(null);
 	const saved = useQuery(listBaseArtifactsOptions());

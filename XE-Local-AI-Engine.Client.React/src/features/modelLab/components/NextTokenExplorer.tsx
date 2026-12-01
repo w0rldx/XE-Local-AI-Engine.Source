@@ -17,7 +17,9 @@ import { DirectInferenceErrorAlert, DirectInferenceOutput } from "@/core/directI
 import { DirectInferenceSamplingFields } from "@/core/directInference/DirectInferenceSamplingFields";
 import { DirectInferenceThinkingSwitch } from "@/core/directInference/DirectInferenceThinkingSwitch";
 import { useAbortableRun } from "@/core/directInference/useAbortableRun";
-import { useDirectInferenceModels } from "@/core/directInference/useDirectInferenceModels";
+import { useDirectInferenceCapabilities, useDirectInferenceModels } from "@/core/directInference/useDirectInferenceModels";
+import { LLAMACPP_RUNTIME_ID, runtimeDisplayName } from "@/core/models/LocalModelProviders";
+import { runtimeIdOf } from "@/core/models/RuntimeModelName";
 import { type ChatSamplingOptions, toWireSamplingOptions } from "@/core/runtime/ChatSamplingOptions";
 import { useStreamCommitScheduler } from "@/core/streaming/useStreamCommitScheduler";
 import { ExplanationLevelSwitch, ExplanationList } from "@/features/modelLab/components/ArchitectureExplanation";
@@ -100,14 +102,16 @@ interface NextTokenExplorerProps {
 // An intent from another tab prefills the form once, for the model it names; edits after it are the user's.
 export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps) {
 	const { t } = useTranslation();
-	const { llamaCppModels, reasoningLlamaCppModels, status } = useDirectInferenceModels();
+	const { llamaCppRoutingIds, reasoningModels, status } = useDirectInferenceModels();
+	const { capabilities, status: capabilityStatus } = useDirectInferenceCapabilities();
 	const [systemPrompt, setSystemPrompt] = useState("");
 	const [prompt, setPrompt] = useState("");
 	const [sampling, setSampling] = useState<ChatSamplingOptions>({});
 	const [disableThinking, setDisableThinking] = useState(false);
 	const [result, setResult] = useState<DirectInferenceResult | undefined>();
-	// The model the shown result and its prompt tokens came from.
+	// The model the shown result and its prompt tokens came from, and the runtime that measured its steps.
 	const [resultModel, setResultModel] = useState<string | null>(null);
+	const [resultRuntime, setResultRuntime] = useState<string>();
 	const { running, start, stop } = useAbortableRun();
 	const resultCommits = useStreamCommitScheduler<DirectInferenceResult>(setResult);
 	const [showThinking, setShowThinking] = useState(false);
@@ -142,19 +146,29 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 	const promptTokens = useMutation(tokenizeModelLabPromptMutation());
 
 	// Next token runs chat models only; the page lists every GGUF. A list kept after a failed refetch still says why.
-	const model = modelName !== null && llamaCppModels.has(modelName) ? modelName : null;
-	const notRunnable = modelName !== null && model === null && status !== "pending";
+	// The page names a GGUF by its artifact key and another runtime's model by its routing id; the inference and
+	// prompt-token calls take the routing id. The model's runtime must report pre-sampling probabilities and prompt tokens.
+	const routingId =
+		modelName === null ? undefined : (llamaCppRoutingIds.get(modelName) ?? (capabilities.has(modelName) ? modelName : undefined));
+	const capability = routingId === undefined ? undefined : capabilities.get(routingId);
+	const model = capability?.tokenize === true && capability.logprobs !== "None" ? modelName : null;
+	const notRunnable = modelName !== null && model === null && status !== "pending" && capabilityStatus !== "pending";
 	const notRunnableId = useId();
-	const isReasoningModel = model !== null && reasoningLlamaCppModels.has(model);
+	const isReasoningModel = routingId !== undefined && reasoningModels.has(routingId);
+	// The runtime the banner names: the shown result's, else the chosen model's.
+	const runtimeName = runtimeDisplayName(
+		resultRuntime ?? (routingId === undefined ? undefined : runtimeIdOf(routingId)) ?? LLAMACPP_RUNTIME_ID,
+	);
 
 	const run = async (): Promise<void> => {
-		if (model === null || prompt.trim().length === 0) {
+		if (model === null || routingId === undefined || prompt.trim().length === 0) {
 			return;
 		}
 		// A stopped run's frame that never painted must not merge into this one.
 		resultCommits.cancel();
 		setSelected(null);
 		setResultModel(model);
+		setResultRuntime(runtimeIdOf(routingId));
 		promptTokens.reset();
 		const sentSystemPrompt = systemPrompt.trim().length > 0 ? systemPrompt : undefined;
 		const sentDisableThinking = isReasoningModel && disableThinking;
@@ -162,7 +176,7 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 			let last = emptyDirectInferenceResult;
 			await runDirectInference(
 				{
-					modelId: model,
+					modelId: routingId,
 					prompt,
 					systemPrompt: sentSystemPrompt,
 					samplingOptions: toWireSamplingOptions(sampling),
@@ -183,7 +197,7 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 			const hasOutput = last.text !== "" || last.reasoning !== "";
 			if (isCurrent() && !failed && (!signal.aborted || hasOutput)) {
 				promptTokens.mutate({
-					body: { modelName: model, systemPrompt: sentSystemPrompt, prompt, disableThinking: sentDisableThinking },
+					body: { modelName: routingId, systemPrompt: sentSystemPrompt, prompt, disableThinking: sentDisableThinking },
 				});
 			}
 		});
@@ -215,7 +229,8 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 				<Text size="sm">
 					{t(
 						"pages.modelLab.nextToken.ui.preSampling",
-						"The bars show the probabilities llama.cpp computed before sampling: the run's temperature, top-k and top-p do not change them.",
+						"The bars show the probabilities {{runtime}} computed before sampling: the run's temperature, top-k and top-p do not change them.",
+						{ runtime: runtimeName },
 					)}
 				</Text>
 				<Text size="sm">
@@ -245,7 +260,7 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 						<Text size="sm" c="dimmed" id={notRunnableId} data-testid="model-lab-next-token-not-runnable">
 							{t(
 								"pages.modelLab.nextToken.ui.notRunnable",
-								"Next token runs llama.cpp chat models only, and {{model}} is not one. Choose a chat model above.",
+								"Next token runs chat models whose runtime reports token probabilities and prompt tokens, and {{model}} is not one. Choose a chat model above.",
 								{ model: modelName },
 							)}
 						</Text>
@@ -306,7 +321,12 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 				</Text>
 			)}
 			{!promptTokens.isIdle && (
-				<NextTokenPromptTokens pending={promptTokens.isPending} data={promptTokens.data} error={promptTokens.error} />
+				<NextTokenPromptTokens
+					pending={promptTokens.isPending}
+					data={promptTokens.data}
+					error={promptTokens.error}
+					runtimeName={runtimeName}
+				/>
 			)}
 			{result && (
 				<>
@@ -386,7 +406,7 @@ export function NextTokenExplorer({ modelName, intent }: NextTokenExplorerProps)
 								</Text>
 							)}
 							{selectedStep ? (
-								<NextTokenStepView entry={selectedStep.entry} stepNumber={selectedStep.number} />
+								<NextTokenStepView entry={selectedStep.entry} stepNumber={selectedStep.number} measuredBy={resultRuntime} />
 							) : (
 								visibleSteps.length > 0 && (
 									<Text size="sm" c="dimmed">

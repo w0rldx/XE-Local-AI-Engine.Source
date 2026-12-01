@@ -14,7 +14,7 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 public sealed class GetDefaultAssistantToolOfferEndpointTests
 {
     private const string Route = "/api/local/v1/agents/default-tool-offer";
-    private const string CapableLocalModel = "capable-local";
+    private const string CapableLocalModel = "rt:llamacpp/capable-local";
     private const string CapableCloudModel = "capable-cloud";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -43,7 +43,7 @@ public sealed class GetDefaultAssistantToolOfferEndpointTests
     [Test]
     public async Task Get_OnAModelOutsideTheToolCapableAllowlist_WithholdsTheCapableOnlyTools()
     {
-        var offer = await GetOfferAsync("?modelName=local-not-allowlisted");
+        var offer = await GetOfferAsync("?modelName=rt:llamacpp/local-not-allowlisted");
 
         AssertEx.NotEmpty(offer.ToolNames);
         AssertEx.False(offer.ToolNames.Contains("ask_user", StringComparer.Ordinal), "ask_user must not be offered");
@@ -54,7 +54,7 @@ public sealed class GetDefaultAssistantToolOfferEndpointTests
     [Test]
     public async Task Get_OnAModelThatDoesNotAdvertiseTools_OffersNothing()
     {
-        var offer = await GetOfferAsync("?modelName=local-without-tools");
+        var offer = await GetOfferAsync("?modelName=rt:llamacpp/local-without-tools");
 
         AssertEx.Empty(offer.ToolNames);
     }

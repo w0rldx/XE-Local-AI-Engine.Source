@@ -76,6 +76,9 @@ public sealed class SaveNodeSettingsEndpoint : Endpoint<SaveNodeSettingsRequest,
     {
         switch (error.Field)
         {
+            case NodeSettingsField.DefaultModelName:
+                AddError(r => r.DefaultModelName, error.Message);
+                break;
             case NodeSettingsField.SpeculativeDraftModelName:
                 AddError(r => r.SpeculativeDraftModelName, error.Message);
                 break;

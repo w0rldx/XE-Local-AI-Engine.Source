@@ -435,8 +435,6 @@ describe("Chat cancel ordering", () => {
 					resolveSendConversation: vi.fn(),
 					selectedConversationId: "conversation-1",
 					displayConversations: [],
-					modelOptions: [],
-					cloudModelOptions: [],
 					agentModeEnabled: false,
 					selectedAgentId: "",
 					agentOptions: [],
@@ -529,8 +527,6 @@ describe("Chat cancel ordering", () => {
 					resolveSendConversation: vi.fn(async () => original),
 					selectedConversationId: "conversation-1",
 					displayConversations: [],
-					modelOptions: [],
-					cloudModelOptions: [],
 					agentModeEnabled: false,
 					selectedAgentId: "",
 					agentOptions: [],
@@ -560,6 +556,51 @@ describe("Chat cancel ordering", () => {
 		expect(refreshConversation).toHaveBeenCalledTimes(2);
 	});
 
+	// I5: the send names exactly the pick. The controller holds no model list any more, so a pick whose runtime failed
+	// to list (the old helper turned it into a model-less send, which a Codex session answers from the cloud) goes out
+	// as itself, and the local-default sentinel still sends no model.
+	it.each([
+		["rt:vllm/x", "rt:vllm/x"],
+		["local-default", undefined],
+	])("a send with the pick %s carries model %s", async (pick, expected) => {
+		adapter.sendMessage.mockImplementation(() => ({
+			async *[Symbol.asyncIterator](): AsyncIterator<NodeChatStreamEventDto> {
+				// The stream only has to start: the arguments it was called with are the assertion.
+			},
+		}));
+		const { wrapper } = createProvidersWrapper();
+		const { result } = renderHook(
+			() =>
+				useChatStreamController({
+					setStreamError: vi.fn(),
+					cacheConversation: vi.fn(),
+					cacheConversationDetail: vi.fn(),
+					refreshConversation: vi.fn(async () => undefined),
+					resolveSendConversation: vi.fn(async () => conversation()),
+					selectedConversationId: "conversation-1",
+					displayConversations: [conversation()],
+					agentModeEnabled: false,
+					selectedAgentId: "",
+					agentOptions: [],
+					activeRevisionByGroup: {},
+					attachmentFileIds: [],
+					toolsEnabled: false,
+					knowledgeBaseEnabled: false,
+					knowledgeCollectionId: "DEFAULT",
+					reasoningEffort: "medium",
+					onVoiceTurnStart: vi.fn(),
+					onVoiceAnswerProgress: vi.fn(),
+					loadedSelectedConversationId: "",
+				}),
+			{ wrapper },
+		);
+
+		await act(() => result.current.handleSend("hello", "medium", pick));
+
+		expect(adapter.sendMessage).toHaveBeenCalledTimes(1);
+		expect(adapter.sendMessage.mock.calls[0]?.[0].model).toBe(expected);
+	});
+
 	// The stored settings ride on every client; this browser's defaults only while developer mode is on.
 	it.each([
 		[true, { temperature: 0.2 }, { temperature: 0.2 }],
@@ -586,8 +627,6 @@ describe("Chat cancel ordering", () => {
 						resolveSendConversation: vi.fn(async () => ({ ...conversation(), samplingOptions: stored })),
 						selectedConversationId: "conversation-1",
 						displayConversations: [conversation()],
-						modelOptions: [],
-						cloudModelOptions: [],
 						agentModeEnabled: false,
 						selectedAgentId: "",
 						agentOptions: [],
@@ -639,8 +678,6 @@ describe("Chat cancel ordering", () => {
 							selectedConversationId: "conversation-1",
 							// Only the summary is known: the detail cache is empty.
 							displayConversations: [summary],
-							modelOptions: [],
-							cloudModelOptions: [],
 							agentModeEnabled: false,
 							selectedAgentId: "",
 							agentOptions: [],
@@ -741,8 +778,6 @@ describe("Chat cancel ordering", () => {
 						resolveSendConversation: vi.fn(),
 						selectedConversationId: "conversation-1",
 						displayConversations: [],
-						modelOptions: [],
-						cloudModelOptions: [],
 						agentModeEnabled: false,
 						selectedAgentId: "",
 						agentOptions: [],

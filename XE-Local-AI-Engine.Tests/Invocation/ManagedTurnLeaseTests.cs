@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Invocation;
 using System.Runtime.CompilerServices;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.Client.Models.Enums;
@@ -10,12 +11,12 @@ using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation.Dispatch;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
-using XE_Local_AI_Engine.Tests.ExternalProviders;
-using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using XE_Local_AI_Engine.Tests.Vllm;
@@ -30,9 +31,9 @@ using OS = TUnit.Core.Enums.OS;
 [RunOn(OS.Linux)]
 public sealed class ManagedTurnLeaseTests
 {
-    private static readonly string EntryModelId = ManagedExternalTestData.ModelIdFor(VllmCoordinatorHarness.Entry.Id);
+    private static readonly string EntryModelId = RuntimeModelId.Format(RuntimeIds.Vllm, VllmCoordinatorHarness.Entry.Id);
 
-    private static readonly string OtherModelId = ManagedExternalTestData.ModelIdFor(VllmCoordinatorHarness.Other.Id);
+    private static readonly string OtherModelId = RuntimeModelId.Format(RuntimeIds.Vllm, VllmCoordinatorHarness.Other.Id);
 
     [Test]
     public async Task TheLease_IsHeldWhileTheTurnIsParkedPastTheIdleTimeout_AndGivenBackWhenItEnds()
@@ -231,22 +232,21 @@ public sealed class ManagedTurnLeaseTests
             _socketRoot = socketRoot;
             Gateway = gateway;
             Vllm = vllm;
-            Endpoint = new VllmManagedExternalEndpoint(vllm.Coordinator);
-            Registry = new FakeExternalProviderRegistry().Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model(VllmCoordinatorHarness.Entry.Id))
-                                                         .Add(ManagedExternalTestData.Connection(), ManagedExternalTestData.Model(VllmCoordinatorHarness.Other.Id));
-            Trust = new FakeModelTrustResolver().Register(ManagedExternalTestData.Registration(VllmCoordinatorHarness.Entry.Id))
-                                                .Register(ManagedExternalTestData.Registration(VllmCoordinatorHarness.Other.Id));
+            // The vLLM runtime as the host wires it: the warmer leases through its serving facet, sends go through the engine.
+            Runtimes = new InferenceRuntimeRegistry([
+                new VllmRuntime(),
+                new VllmServing(vllm.Store, vllm.Coordinator, new VllmManagedExternalEndpoint(vllm.Coordinator), vllm.Runtime.Service, TimeProvider.System)
+            ]);
+            Engine = new EngineRuntimeModelProvider(Runtimes, TimeProvider.System, NullLogger<EngineRuntimeModelProvider>.Instance);
         }
 
         public FakeOpenAiGatewayServer Gateway { get; }
 
         public VllmCoordinatorHarness Vllm { get; }
 
-        public VllmManagedExternalEndpoint Endpoint { get; }
+        public InferenceRuntimeRegistry Runtimes { get; }
 
-        public FakeExternalProviderRegistry Registry { get; }
-
-        public FakeModelTrustResolver Trust { get; }
+        public EngineRuntimeModelProvider Engine { get; }
 
         public IWorkerEventDispatcher Dispatcher { get; } = Substitute.For<IWorkerEventDispatcher>();
 
@@ -275,12 +275,14 @@ public sealed class ManagedTurnLeaseTests
                 eventDispatcher: Dispatcher,
                 providerStreamResilience: resilience,
                 reasoningEffortDispatcherFactory: reasoningEffortDispatcherFactory,
-                externalProviderRegistry: Registry,
-                modelTrustResolver: Trust,
-                managedEndpoint: Endpoint);
+                runtimes: Runtimes);
 
-        public ExternalOpenAiChatClient ChildClient(string modelId) =>
-            new(Registry, modelId, transportHandlerFactory: null, Endpoint);
+        public IChatClient ChildClient(string modelId) =>
+            Engine.CreateChatClient(new LocalModelSelection
+            {
+                ModelName = modelId,
+                ProviderName = EngineRuntimeModelProvider.Name
+            });
 
         public void AssertCompleted()
         {

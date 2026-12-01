@@ -78,7 +78,7 @@ describe("UsageDashboard (generated hey-api data layer)", () => {
 
 		// Per-provider breakdown: labeled providers incl. the graceful "Unknown" label.
 		expect(screen.getByTestId("usage-provider-row-local")).toBeTruthy();
-		expect(screen.getAllByText("Local (llama.cpp)").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("This node").length).toBeGreaterThan(0);
 		expect(screen.getByText("Unknown")).toBeTruthy();
 
 		expect(screen.getByTestId("usage-model-row-qwen3:8b")).toBeTruthy();

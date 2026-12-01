@@ -18,8 +18,10 @@ using XE_Local_AI_Engine.Client.Services.DocumentIngestion;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -409,8 +411,11 @@ public sealed class KnowledgeIngestionEjectVetoTests : IDisposable
         provider.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             new LocalModelDescriptor
             {
-                ModelName = "other-embed.gguf",
-                ProviderName = LlamaServerProviderConstants.ProviderName,
+                ModelName = "rt:llamacpp/other-embed.gguf",
+                ProviderName = EngineRuntimeModelProvider.Name,
+                RuntimeId = RuntimeIds.LlamaCpp,
+                ArtifactKey = "other-embed.gguf",
+                ServesEmbeddings = true,
                 IsAvailable = true,
                 SizeBytes = 1024,
                 ModifiedAt = DateTimeOffset.UnixEpoch,
@@ -423,14 +428,11 @@ public sealed class KnowledgeIngestionEjectVetoTests : IDisposable
         providerResolver.ResolveProvider(Arg.Any<string>()).Returns(provider);
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.IsBackgroundLaunchBlocked(Arg.Any<string>(), Arg.Any<ModelRole>()).Returns(true);
-        var options = Options.Create(new KnowledgeBaseOptions
-        {
-            EmbeddingProviderName = LlamaServerProviderConstants.ProviderName
-        });
+        var options = Options.Create(new KnowledgeBaseOptions());
         var embedder = new KnowledgeChunkEmbedder(providerResolver,
             new EmbeddingModelResolver(options, new FakeNodeSettingsStore(new StoredNodeSettings
             {
-                KnowledgeEmbeddingModelName = "removed-embed.gguf"
+                KnowledgeEmbeddingModelName = "rt:llamacpp/removed-embed.gguf"
             })),
             new KnowledgeEmbeddingPrefixer(),
             options,
@@ -464,8 +466,11 @@ public sealed class KnowledgeIngestionEjectVetoTests : IDisposable
         provider.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             new LocalModelDescriptor
             {
-                ModelName = "qwen2.5:Q4_K_M",
-                ProviderName = LlamaServerProviderConstants.ProviderName,
+                ModelName = "rt:llamacpp/qwen2.5:Q4_K_M",
+                ProviderName = EngineRuntimeModelProvider.Name,
+                RuntimeId = RuntimeIds.LlamaCpp,
+                ArtifactKey = "qwen2.5:Q4_K_M",
+                ServesEmbeddings = false,
                 IsAvailable = true,
                 SizeBytes = 1024,
                 ModifiedAt = DateTimeOffset.UnixEpoch,
@@ -479,10 +484,7 @@ public sealed class KnowledgeIngestionEjectVetoTests : IDisposable
         providerResolver.ResolveProvider(Arg.Any<string>()).Returns(provider);
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.IsBackgroundLaunchBlocked(Arg.Any<string>(), Arg.Any<ModelRole>()).Returns(true);
-        var options = Options.Create(new KnowledgeBaseOptions
-        {
-            EmbeddingProviderName = LlamaServerProviderConstants.ProviderName
-        });
+        var options = Options.Create(new KnowledgeBaseOptions());
         var embedder = new KnowledgeChunkEmbedder(providerResolver,
             new EmbeddingModelResolver(options, new FakeNodeSettingsStore(new StoredNodeSettings())),
             new KnowledgeEmbeddingPrefixer(),
@@ -611,6 +613,7 @@ public sealed class KnowledgeIngestionEjectVetoTests : IDisposable
         embedder.ResolveExpectedVectorAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<KnowledgeEmbeddingDescriptor?>(new KnowledgeEmbeddingDescriptor
         {
             ResolvedModel = "nomic-embed-text",
+            RoutingModelId = "rt:llamacpp/nomic-embed-text",
             VectorIdentity = "test-identity",
             Dimension = 4
         }));
@@ -623,6 +626,7 @@ public sealed class KnowledgeIngestionEjectVetoTests : IDisposable
         {
             Vectors = [.. texts.Select(static _ => new byte[4 * sizeof(float)])],
             ResolvedModel = "nomic-embed-text",
+            RoutingModelId = "rt:llamacpp/nomic-embed-text",
             VectorIdentity = "test-identity",
             Dimension = 4
         };

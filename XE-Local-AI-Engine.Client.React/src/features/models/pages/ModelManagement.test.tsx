@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import { useQuery } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,23 +43,29 @@ const { queryFns, mutationFns } = vi.hoisted(() => ({
 		listLocalModels: vi.fn(),
 		getLocalModelDetails: vi.fn(),
 		getLatestRecommendations: vi.fn(),
-		browseGgufRepositories: vi.fn(),
-		inspectGgufRepository: vi.fn(),
 		getGgufImportCapability: vi.fn(),
 		getGgufImports: vi.fn(),
 		getModelCatalogInfo: vi.fn(),
 		getHardwareProfile: vi.fn(),
+		getNodeSettings: vi.fn(),
+		listRuntimes: vi.fn(),
+		listRuntimeModels: vi.fn(),
+		searchRuntimes: vi.fn(),
+		getRuntimeModelOptions: vi.fn(),
 	},
 	mutationFns: {
 		selectLocalModel: vi.fn(),
 		deleteLocalModel: vi.fn(),
 		putModelKind: vi.fn(),
 		deleteModelKind: vi.fn(),
-		startGgufDownload: vi.fn(),
 		cancelGgufDownload: vi.fn(),
 		previewGgufImport: vi.fn(),
 		startGgufImport: vi.fn(),
 		cancelGgufImport: vi.fn(),
+		inspectRuntimeArtifact: vi.fn(),
+		addRuntimeModel: vi.fn(),
+		verifyRuntimeModel: vi.fn(),
+		downloadRuntimeModel: vi.fn(),
 	},
 }));
 
@@ -87,7 +92,7 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 		queryFn: queryFns.getLatestRecommendations,
 	}),
 	refreshRecommendationsMutation: () => ({ mutationFn: vi.fn() }),
-	// Catalog info: the browse panel lists its tested models before any search.
+	// Catalog info: the tested GGUF's fit on its catalog row.
 	getModelCatalogInfoOptions: () => ({
 		queryKey: fakeQueryKey("getModelCatalogInfo"),
 		queryFn: queryFns.getModelCatalogInfo,
@@ -97,18 +102,7 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 		queryKey: fakeQueryKey("getHardwareProfile"),
 		queryFn: queryFns.getHardwareProfile,
 	}),
-	// GGUF browse + download factories — the GGUF section relocated to this page from the model-fit advisor.
-	browseGgufRepositoriesQueryKey: () => fakeQueryKey("browseGgufRepositories"),
-	browseGgufRepositoriesOptions: () => ({
-		queryKey: fakeQueryKey("browseGgufRepositories"),
-		queryFn: queryFns.browseGgufRepositories,
-	}),
-	inspectGgufRepositoryQueryKey: () => fakeQueryKey("inspectGgufRepository"),
-	inspectGgufRepositoryOptions: () => ({
-		queryKey: fakeQueryKey("inspectGgufRepository"),
-		queryFn: queryFns.inspectGgufRepository,
-	}),
-	startGgufDownloadMutation: () => ({ mutationFn: mutationFns.startGgufDownload }),
+	// GGUF download progress and cancel (the download panel).
 	cancelGgufDownloadMutation: () => ({ mutationFn: mutationFns.cancelGgufDownload }),
 	// Active-downloads polling endpoint — returns empty list so no downloads are active in tests by default.
 	getGgufDownloadsQueryKey: () => fakeQueryKey("getGgufDownloads"),
@@ -125,6 +119,27 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 	previewGgufImportMutation: () => ({ mutationFn: mutationFns.previewGgufImport }),
 	startGgufImportMutation: () => ({ mutationFn: mutationFns.startGgufImport }),
 	cancelGgufImportMutation: () => ({ mutationFn: mutationFns.cancelGgufImport }),
+	// The unified runtimes surface: setup states, every runtime's models, the search over all runtimes, inspect and add.
+	getNodeSettingsOptions: () => ({ queryKey: fakeQueryKey("getNodeSettings"), queryFn: queryFns.getNodeSettings }),
+	listRuntimesOptions: () => ({ queryKey: fakeQueryKey("listRuntimes"), queryFn: queryFns.listRuntimes }),
+	listRuntimeModelsQueryKey: () => fakeQueryKey("listRuntimeModels"),
+	listRuntimeModelsOptions: () => ({ queryKey: fakeQueryKey("listRuntimeModels"), queryFn: queryFns.listRuntimeModels }),
+	searchRuntimesOptions: (options: unknown) => ({
+		queryKey: [{ _id: "searchRuntimes", options }],
+		queryFn: () => queryFns.searchRuntimes(options),
+	}),
+	inspectRuntimeArtifactMutation: () => ({ mutationFn: mutationFns.inspectRuntimeArtifact }),
+	addRuntimeModelMutation: () => ({ mutationFn: mutationFns.addRuntimeModel }),
+	verifyRuntimeModelMutation: () => ({ mutationFn: mutationFns.verifyRuntimeModel }),
+	downloadRuntimeModelMutation: () => ({ mutationFn: mutationFns.downloadRuntimeModel }),
+	// The details dialog's Launch options tab.
+	getRuntimeModelOptionsQueryKey: () => fakeQueryKey("getRuntimeModelOptions"),
+	getRuntimeModelOptionsOptions: () => ({
+		queryKey: fakeQueryKey("getRuntimeModelOptions"),
+		queryFn: queryFns.getRuntimeModelOptions,
+	}),
+	setRuntimeModelOptionsMutation: () => ({ mutationFn: vi.fn() }),
+	resetRuntimeModelOptionsMutation: () => ({ mutationFn: vi.fn() }),
 }));
 
 const { confirmMock } = vi.hoisted(() => ({ confirmMock: vi.fn() }));
@@ -132,8 +147,8 @@ vi.mock("@/core/ui/hooks/useConfirm", () => ({
 	useConfirm: () => ({ confirm: confirmMock }),
 }));
 
+import { ApiError } from "@/core/api/errors/ApiError";
 import { resetSharedHubConnectionsForTest } from "@/core/api/signalr/SharedHubConnection";
-import { toast } from "@/core/ui/notifications/Toast";
 import "@/i18n";
 
 import { useGgufBrowseStore } from "@/core/model-downloads/stores/GgufBrowseStore";
@@ -149,6 +164,36 @@ const hardwareProfile = {
 	gpuAccelAvailable: true,
 	cpuCores: 16,
 	freeDiskBytes: 500_000_000_000,
+};
+
+const llamaRuntime = {
+	runtimeId: "llamacpp",
+	displayName: "llama.cpp",
+	formats: ["Gguf"],
+	residency: "FitEstimatedPool",
+	requiresTurnLease: false,
+	verification: "OptionalBadge",
+	canManage: false,
+	setup: { state: "NotInstalled", install: { isRunning: false } },
+};
+const vllmRuntime = {
+	runtimeId: "vllm",
+	displayName: "vLLM",
+	formats: ["Safetensors"],
+	residency: "FixedFootprintTenant",
+	requiresTurnLease: true,
+	verification: "RequiredBeforeOffer",
+	canManage: true,
+	setup: { state: "Ready", install: { isRunning: false } },
+};
+const vllmModel = {
+	routingModelId: "rt:vllm/qwen3.5-9b-nvfp4",
+	runtimeId: "vllm",
+	artifactKey: "qwen3.5-9b-nvfp4",
+	displayName: "Qwen3.5 9B (NVFP4)",
+	state: "Downloaded",
+	tested: true,
+	verification: { verified: false, running: false, budgetSupported: false },
 };
 
 // Opens the per-model details dialog by clicking the model-name button in the table, then returns the dialog element.
@@ -228,9 +273,7 @@ describe("ModelManagement", () => {
 			capabilities: ["completion", "tools"],
 			isOverridden: false,
 		});
-		// GGUF browse + download defaults. The browse query is gated until the operator submits a search term.
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [] });
-		queryFns.inspectGgufRepository.mockResolvedValue({ repoId: "", files: [] });
+		// Import and the tested catalog's fit: no capability, no tested models.
 		queryFns.getGgufImportCapability.mockResolvedValue({ available: false });
 		queryFns.getGgufImports.mockResolvedValue({ items: [] });
 		queryFns.getModelCatalogInfo.mockResolvedValue({
@@ -241,11 +284,14 @@ describe("ModelManagement", () => {
 			testedModels: [],
 		});
 		queryFns.getHardwareProfile.mockResolvedValue(hardwareProfile);
-		mutationFns.startGgufDownload.mockResolvedValue({ modelName: "unsloth/llama-3.1-8b-gguf", alreadyInFlight: false });
+		queryFns.getNodeSettings.mockResolvedValue({ uiMode: "advanced" });
+		queryFns.listRuntimes.mockResolvedValue({ runtimes: [llamaRuntime, vllmRuntime] });
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [], runtimes: [] });
+		queryFns.searchRuntimes.mockResolvedValue({ sections: [], catalog: [] });
 		mutationFns.cancelGgufDownload.mockResolvedValue({ cancelled: true });
 		mutationFns.cancelGgufImport.mockResolvedValue({ cancellationRequested: true });
-		// The committed GGUF browse term + the shared in-flight download set survive a remount — reset both so each test
-		// starts blank (the in-flight set is now shared, since the advisor hands recommendation-row downloads off here).
+		// The committed search term + the shared in-flight download set survive a remount — reset both so each test
+		// starts blank (the in-flight set is shared, since the advisor hands recommendation-row downloads off here).
 		useGgufBrowseStore.setState({ browseQuery: "", inFlightDownloads: [] });
 		confirmMock.mockResolvedValue(true);
 	});
@@ -315,6 +361,46 @@ describe("ModelManagement", () => {
 		expect(screen.queryByTestId("model-details-button-ext:unsloth-box/qwen3-27b")).toBeNull();
 		expect(screen.queryByLabelText("Delete ext:unsloth-box/qwen3-27b")).toBeNull();
 		expect(screen.queryByLabelText("Set ext:unsloth-box/qwen3-27b as default")).toBeNull();
+	});
+
+	// A node-run model's name is its routing id `rt:{runtimeId}/{artifactKey}`, and the list gives a GGUF no display label.
+	// The page names it by its artifact key, while every request keeps sending the routing id.
+	it("names a node-run model without its runtime scheme and keeps the routing id on the wire", async () => {
+		const routingId = "rt:llamacpp/unsloth/Qwen3.5-9B-GGUF:Q4_K_M";
+		const shownName = "unsloth/Qwen3.5-9B-GGUF:Q4_K_M";
+		queryFns.listLocalModels.mockResolvedValue({
+			selectedModelName: routingId,
+			configuredDefaultModelName: routingId,
+			items: [
+				{
+					modelName: routingId,
+					provider: "engine",
+					runtimeId: "llamacpp",
+					artifactKey: shownName,
+					displayLabel: null,
+					isSelected: true,
+					kind: "Chat",
+					detectedKind: "Chat",
+					capabilities: ["completion"],
+					isOverridden: false,
+				},
+			],
+		});
+		queryFns.getLocalModelDetails.mockResolvedValue({ modelName: routingId, maxContextTokens: 8192 });
+
+		renderWithProviders(<ModelManagement />);
+
+		const table = await screen.findByTestId("installed-models-table");
+		expect((await within(table).findAllByText(shownName)).length).toBeGreaterThan(0);
+		expect(within(table).queryAllByText(/rt:llamacpp\//)).toHaveLength(0);
+		expect(screen.getAllByLabelText(`View ${shownName} details`).length).toBeGreaterThan(0);
+		expect(screen.getAllByLabelText(`Delete ${shownName}`).length).toBeGreaterThan(0);
+
+		fireEvent.click(screen.getAllByLabelText(`Set ${shownName} as default`)[0]!);
+		await waitFor(() => expect(mutationFns.selectLocalModel.mock.calls[0]?.[0]).toEqual({ body: { modelName: routingId } }));
+
+		const dialog = await openDetailsDialog(routingId);
+		expect(within(dialog).getByRole("heading", { name: shownName })).toBeTruthy();
 	});
 
 	it("selects and deletes models through the generated mutations", async () => {
@@ -509,192 +595,76 @@ describe("ModelManagement", () => {
 		expect(result.textContent).not.toContain("pages.modelFit");
 	});
 
-	// GGUF browse + download flow (relocated from the model-fit advisor; it is the model-acquisition path on this page).
-	const ggufRepo = {
-		repoId: "unsloth/llama-3.1-8b-gguf",
-		isGated: false,
-		downloads: 1000,
-		likes: 50,
-		lastModifiedAtUtc: 1_700_000_000_000,
-		license: "apache-2.0",
-		hasUsableGguf: true,
-		isTrustedPublisher: true,
-	};
+	// F2: a vLLM model is listed beside the GGUFs, named by its display name with its runtime, and asks to be verified.
+	it("lists a vLLM model with its runtime and asks to verify it before use", async () => {
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [] });
+		mutationFns.verifyRuntimeModel.mockResolvedValue({ verified: false, running: true, budgetSupported: false });
 
-	it("renders the GGUF browse panel on the Model Management page", async () => {
 		renderWithProviders(<ModelManagement />);
 
-		expect(await screen.findByTestId("model-fit-browse-card")).toBeTruthy();
-	});
+		const table = await screen.findByTestId("installed-models-table");
+		expect((await within(table).findAllByText("Qwen3.5 9B (NVFP4)")).length).toBeGreaterThan(0);
+		expect(within(table).getAllByText("vLLM").length).toBeGreaterThan(0);
+		expect(within(table).getAllByText("Verify to use").length).toBeGreaterThan(0);
+		expect(within(table).getAllByText("Tested configuration").length).toBeGreaterThan(0);
+		// Not offered yet, so it cannot be the default.
+		expect(screen.queryByLabelText("Set Qwen3.5 9B (NVFP4) as default")).toBeNull();
 
-	it("commits a GGUF browse search term to the store", async () => {
-		renderWithProviders(<ModelManagement />);
-
-		fireEvent.change(await screen.findByTestId("model-fit-browse-input"), { target: { value: "llama 3.1" } });
-		fireEvent.click(screen.getByTestId("model-fit-browse-search-button"));
-
-		await waitFor(() => expect(useGgufBrowseStore.getState().browseQuery).toBe("llama 3.1"));
-	});
-
-	const testedGranite = {
-		id: "granite-4.1-3b",
-		displayName: "Granite 4.1 3B",
-		publisher: "IBM",
-		ggufRepo: "unsloth/granite-4.1-3b-GGUF",
-		license: "apache-2.0",
-		totalParamsB: 3.4,
-		notes: "Tool-capable small model with no thinking mode.",
-		testedQuant: "Q4_K_M",
-		testedSizeBytes: 2_099_502_400,
-		fitVerdict: "Fits",
-	};
-
-	const catalogWithTested = (...testedModels: unknown[]) => ({
-		catalogVersion: "2026.10.3",
-		source: "bundled",
-		modelCount: 45,
-		refreshSourceConfigured: false,
-		testedModels,
-	});
-
-	const ggufFile = (quant: string, sizeBytes: number, fitVerdict: string, isRecommended = false) => ({
-		fileName: `granite-4.1-3b-${quant}.gguf`,
-		quant,
-		isDynamic: false,
-		isDraft: false,
-		sizeBytes,
-		qualityTier: "Balanced",
-		fitVerdict,
-		isRecommended,
-	});
-
-	it("shows the tested quant with its size and fit badge, and no badge for an unknown verdict", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(
-			catalogWithTested(testedGranite, {
-				...testedGranite,
-				id: "qwen3.8-27b",
-				displayName: "Qwen3.8 27B",
-				ggufRepo: "unsloth/Qwen3.8-27B-GGUF",
-				testedQuant: "UD-Q4_K_M",
-				testedSizeBytes: 16_464_440_224,
-				fitVerdict: "Unknown",
-			}),
+		fireEvent.click(screen.getAllByLabelText("Verify Qwen3.5 9B (NVFP4) on this node")[0]!);
+		await waitFor(() =>
+			expect(mutationFns.verifyRuntimeModel.mock.calls[0]?.[0]).toEqual({ body: { modelId: "rt:vllm/qwen3.5-9b-nvfp4" } }),
 		);
-
-		renderWithProviders(<ModelManagement />);
-
-		expect((await screen.findByTestId("model-fit-browse-tested-quant-granite-4.1-3b")).textContent).toBe("Q4_K_M · 2.0 GiB");
-		expect(screen.getByTestId("model-fit-browse-tested-fit-granite-4.1-3b").textContent).toBe("Fits");
-		expect(screen.getByTestId("model-fit-browse-tested-quant-qwen3.8-27b").textContent).toBe("UD-Q4_K_M · 15.3 GiB");
-		expect(screen.queryByTestId("model-fit-browse-tested-fit-qwen3.8-27b")).toBeNull();
 	});
 
-	it("lists the tested models best fitting first", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(
-			catalogWithTested(
-				{ ...testedGranite, id: "wont-fit-70b", totalParamsB: 70, fitVerdict: "WontFit" },
-				{ ...testedGranite, id: "tight-27b", totalParamsB: 27, fitVerdict: "Tight" },
-				testedGranite,
-				{ ...testedGranite, id: "fits-14b", totalParamsB: 14, fitVerdict: "Fits" },
-			),
-		);
-
-		renderWithProviders(<ModelManagement />);
-
-		const table = await screen.findByTestId("model-fit-browse-tested-table");
-		await waitFor(() => expect(within(table).getAllByTestId(/^model-fit-browse-tested-row-/)).toHaveLength(4));
-		expect(
-			within(table)
-				.getAllByTestId(/^model-fit-browse-tested-row-/)
-				.map((row) => row.getAttribute("data-testid")),
-		).toEqual([
-			"model-fit-browse-tested-row-fits-14b",
-			"model-fit-browse-tested-row-granite-4.1-3b",
-			"model-fit-browse-tested-row-tight-27b",
-			"model-fit-browse-tested-row-wont-fit-70b",
-		]);
-	});
-
-	it("explains a Fits badge as a file-size check against free memory", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(catalogWithTested(testedGranite));
-
-		renderWithProviders(<ModelManagement />);
-
-		fireEvent.mouseEnter(await screen.findByTestId("model-fit-browse-tested-fit-granite-4.1-3b"));
-		expect(await screen.findByText(/Compares the tested file's size with this machine's free memory\./)).toBeTruthy();
-		expect(screen.queryByText(/The tested quant does not fit this machine\./)).toBeNull();
-	});
-
-	it("explains a Won't fit badge as the picker offering smaller quants", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(catalogWithTested({ ...testedGranite, fitVerdict: "WontFit" }));
-
-		renderWithProviders(<ModelManagement />);
-
-		fireEvent.mouseEnter(await screen.findByTestId("model-fit-browse-tested-fit-granite-4.1-3b"));
-		expect(await screen.findByText(/The tested quant does not fit this machine\./)).toBeTruthy();
-		expect(screen.queryByText(/Compares the tested file's size/)).toBeNull();
-	});
-
-	// A second observer of the profile query: it renders in the same commit that hands the settled profile to the tested
-	// list, so once it shows, the list's refetch effect has run.
-	function ProfileSettledProbe() {
-		const { isSuccess } = useQuery({
-			queryKey: fakeQueryKey("getHardwareProfile") as unknown[],
-			queryFn: queryFns.getHardwareProfile,
+	it("marks a model verified on this node once its load test passed", async () => {
+		queryFns.listRuntimeModels.mockResolvedValue({
+			models: [{ ...vllmModel, verification: { verified: true, running: false, budgetSupported: false } }],
+			runtimes: [],
 		});
-		return isSuccess ? <span data-testid="profile-settled" /> : null;
-	}
 
-	// Lands on the page with the catalog answering before the hardware profile, as on a direct first landing; the
-	// profile settles a second later (Date is faked so the two dataUpdatedAt stamps cannot share a millisecond).
-	async function landWithProfileSettlingAfterCatalog(): Promise<void> {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		let settleProfile: ((value: typeof hardwareProfile) => void) | undefined;
-		queryFns.getHardwareProfile.mockReturnValue(
-			new Promise((resolve) => {
-				settleProfile = resolve;
-			}),
-		);
+		renderWithProviders(<ModelManagement />);
 
-		renderWithProviders(
-			<>
-				<ModelManagement />
-				<ProfileSettledProbe />
-			</>,
-		);
-		await screen.findByTestId("model-fit-browse-tested-quant-granite-4.1-3b");
-		vi.setSystemTime(Date.now() + 1000);
-		settleProfile?.(hardwareProfile);
-		await screen.findByTestId("profile-settled");
-	}
-
-	it("refetches the tested list once the hardware profile settles so the fit badge appears without user action", async () => {
-		queryFns.getModelCatalogInfo
-			.mockResolvedValueOnce(catalogWithTested({ ...testedGranite, fitVerdict: "Unknown" }))
-			.mockResolvedValue(catalogWithTested(testedGranite));
-
-		await landWithProfileSettlingAfterCatalog();
-
-		expect((await screen.findByTestId("model-fit-browse-tested-fit-granite-4.1-3b")).textContent).toBe("Fits");
-		expect(queryFns.getModelCatalogInfo).toHaveBeenCalledTimes(2);
-		expect(queryFns.getHardwareProfile).toHaveBeenCalledTimes(1);
+		const table = await screen.findByTestId("installed-models-table");
+		expect((await within(table).findAllByText("Verified on this node")).length).toBeGreaterThan(0);
+		expect(within(table).queryByText("Verify to use")).toBeNull();
 	});
 
-	it("does not refetch the tested list when no verdict is Unknown", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(catalogWithTested(testedGranite));
+	// C-2: what the old vLLM card showed: download progress, the budget badge, when it was verified, unrecorded directories.
+	it("shows a download's progress, the verification's time and budget, and the directories no record accounts for", async () => {
+		queryFns.listRuntimeModels.mockResolvedValue({
+			models: [
+				{ ...vllmModel, state: "Downloading", downloadedBytes: 536_870_912, totalBytes: 1_073_741_824, verification: null },
+				{
+					...vllmModel,
+					routingModelId: "rt:vllm/other",
+					artifactKey: "other",
+					displayName: "Other",
+					verification: { verified: true, verifiedAtUtc: "2026-11-30T10:44:46Z", running: false, budgetSupported: true },
+				},
+			],
+			runtimes: [{ runtimeId: "vllm", unrecordedDirectories: ["/models/vllm/stray"] }],
+		});
 
-		await landWithProfileSettlingAfterCatalog();
+		renderWithProviders(<ModelManagement />);
 
-		expect(screen.getByTestId("model-fit-browse-tested-fit-granite-4.1-3b").textContent).toBe("Fits");
-		expect(queryFns.getModelCatalogInfo).toHaveBeenCalledTimes(1);
+		const table = await screen.findByTestId("installed-models-table");
+		expect((await within(table).findAllByText("512.0 MiB of 1.0 GiB")).length).toBeGreaterThan(0);
+		expect(within(table).getAllByText("Thinking budget supported").length).toBeGreaterThan(0);
+		// Visible text, not a hover-only tooltip, so keyboard and touch users read it too (F-5).
+		expect(within(table).getAllByText(/^Verified .*2026/).length).toBeGreaterThan(0);
+		const unrecorded = screen.getByTestId("runtime-unrecorded-vllm");
+		expect(within(unrecorded).getByText("Unrecorded model directories. The node never deletes these.")).toBeTruthy();
+		expect(within(unrecorded).getByText("/models/vllm/stray")).toBeTruthy();
 	});
 
-	it("marks a tested model installed when any quant of its repo is installed and offers its Download as another quant", async () => {
+	// U10: before the runtimes listing answers, a row names its runtime and shows a loading state, never the raw id.
+	it("names a row's runtime and shows its state loading before the runtimes listing answers", async () => {
 		queryFns.listLocalModels.mockResolvedValue({
 			items: [
 				{
-					modelName: "unsloth/Granite-4.1-3b-GGUF:Q8_0",
-					provider: "llamacpp",
+					modelName: "rt:llamacpp/org/m:Q4_K_M",
+					runtimeId: "llamacpp",
+					artifactKey: "org/m:Q4_K_M",
 					isSelected: false,
 					kind: "Chat",
 					detectedKind: "Chat",
@@ -703,284 +673,187 @@ describe("ModelManagement", () => {
 				},
 			],
 		});
-		queryFns.getModelCatalogInfo.mockResolvedValue(
-			catalogWithTested(testedGranite, { ...testedGranite, id: "qwen3.5-4b", ggufRepo: "unsloth/Qwen3.5-4B-GGUF" }),
-		);
+		queryFns.listRuntimes.mockReturnValue(new Promise(() => undefined));
+		queryFns.listRuntimeModels.mockReturnValue(new Promise(() => undefined));
 
 		renderWithProviders(<ModelManagement />);
 
-		expect((await screen.findByTestId("model-fit-browse-tested-installed-granite-4.1-3b")).textContent).toBe("Installed");
-		expect(screen.queryByTestId("model-fit-browse-tested-installed-qwen3.5-4b")).toBeNull();
-		const installed = screen.getByTestId("model-fit-browse-tested-download-granite-4.1-3b") as HTMLButtonElement;
-		expect(installed.disabled).toBe(false);
-		expect(installed.textContent).toBe("Other quant");
-		const notInstalled = screen.getByTestId("model-fit-browse-tested-download-qwen3.5-4b") as HTMLButtonElement;
-		expect(notInstalled.disabled).toBe(false);
-		expect(notInstalled.textContent).toBe("Download");
+		const table = await screen.findByTestId("installed-models-table");
+		expect((await within(table).findAllByText("llama.cpp")).length).toBeGreaterThan(0);
+		expect(within(table).queryByText("llamacpp")).toBeNull();
+		expect(within(table).getAllByLabelText("Reading the model state…").length).toBeGreaterThan(0);
 	});
 
-	it("brings the tested list back and hides the results when the search is cleared", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(catalogWithTested(testedGranite));
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [ggufRepo] });
-
-		renderWithProviders(<ModelManagement />);
-
-		expect(await screen.findByTestId("model-fit-browse-tested-table")).toBeTruthy();
-		// No clear control while there is nothing to clear.
-		expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
-		fireEvent.change(screen.getByTestId("model-fit-browse-input"), { target: { value: "llama" } });
-		fireEvent.click(screen.getByTestId("model-fit-browse-search-button"));
-		expect(await screen.findByTestId("model-fit-browse-table")).toBeTruthy();
-		expect(screen.queryByTestId("model-fit-browse-tested-table")).toBeNull();
-
-		fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-
-		expect(await screen.findByTestId("model-fit-browse-tested-table")).toBeTruthy();
-		expect(screen.queryByTestId("model-fit-browse-table")).toBeNull();
-		expect((screen.getByTestId("model-fit-browse-input") as HTMLInputElement).value).toBe("");
-		expect(useGgufBrowseStore.getState().browseQuery).toBe("");
-		expect((screen.getByTestId("model-fit-browse-search-button") as HTMLButtonElement).disabled).toBe(true);
-	});
-
-	it("preselects the tested quant when the picker opens from a tested row", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(catalogWithTested(testedGranite));
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/granite-4.1-3b-GGUF",
-			hasProjector: false,
-			files: [ggufFile("Q4_K_M", 2_099_502_400, "Fits"), ggufFile("Q8_0", 3_600_000_000, "Fits", true)],
+	// C-9: a model the list does not offer has no details, kind or fit yet; its dialog shows only its launch options.
+	it("opens only the launch options of a model the list does not offer, and reads no details for it", async () => {
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [] });
+		queryFns.getRuntimeModelOptions.mockResolvedValue({
+			modelId: vllmModel.routingModelId,
+			fields: [],
+			values: {},
+			editable: false,
+			notices: [],
+			warnings: [],
 		});
 
 		renderWithProviders(<ModelManagement />);
 
-		fireEvent.click(await screen.findByTestId("model-fit-browse-tested-download-granite-4.1-3b"));
-		await waitFor(() => expect((screen.getByLabelText("Q4_K_M") as HTMLInputElement).checked).toBe(true));
-		expect((screen.getByLabelText("Q8_0") as HTMLInputElement).checked).toBe(false);
+		const dialog = await openDetailsDialog(vllmModel.routingModelId);
+		expect(
+			within(dialog)
+				.getAllByRole("tab")
+				.map((tab) => tab.textContent),
+		).toEqual(["Launch options"]);
+		expect(await within(dialog).findByText("This runtime has no launch options for this model.")).toBeTruthy();
+		expect(queryFns.getLocalModelDetails).not.toHaveBeenCalled();
 	});
 
-	it("keeps the picker's recommendation when the tested quant won't fit", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue(catalogWithTested({ ...testedGranite, fitVerdict: "WontFit" }));
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/granite-4.1-3b-GGUF",
-			hasProjector: false,
-			files: [ggufFile("Q2_K", 1_200_000_000, "Tight", true), ggufFile("Q4_K_M", 2_099_502_400, "WontFit")],
-		});
+	// F1: a details read the node refuses shows the node's reason instead of a dialog of Unknown fields.
+	it("shows the server's refusal in the details dialog", async () => {
+		queryFns.getLocalModelDetails.mockRejectedValue(new ApiError(400, { detail: "Invalid model identifier" } as never));
 
 		renderWithProviders(<ModelManagement />);
 
-		fireEvent.click(await screen.findByTestId("model-fit-browse-tested-download-granite-4.1-3b"));
-		await waitFor(() => expect((screen.getByLabelText("Q2_K") as HTMLInputElement).checked).toBe(true));
-		expect((screen.getByLabelText("Q4_K_M") as HTMLInputElement).checked).toBe(false);
+		const dialog = await openDetailsDialog("llama3:8b");
+		expect(await within(dialog).findByText("Invalid model identifier")).toBeTruthy();
 	});
 
-	it("lists the tested catalog models before any search and opens the quant picker for one", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue({
-			catalogVersion: "2026.10.2",
-			source: "bundled",
-			modelCount: 45,
-			refreshSourceConfigured: false,
-			testedModels: [testedGranite],
+	// Simple mode (Q-E): the installed list holds only models of runtimes that are ready.
+	it("lists only the models of ready runtimes in simple mode", async () => {
+		queryFns.getNodeSettings.mockResolvedValue({ uiMode: "simple" });
+		queryFns.listRuntimes.mockResolvedValue({
+			runtimes: [llamaRuntime, { ...vllmRuntime, setup: { state: "NotInstalled", install: { isRunning: false } } }],
 		});
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/granite-4.1-3b-GGUF",
-			files: [{ fileName: "granite-4.1-3b-Q4_K_M.gguf", quant: "Q4_K_M", isDynamic: false, sizeBytes: 2_099_502_400 }],
-		});
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [] });
 
-		renderWithProviders(<ModelManagement />);
+		renderWithProviders(<ModelManagement />, { withRouter: true });
 
-		const row = await screen.findByTestId("model-fit-browse-tested-row-granite-4.1-3b");
-		expect(row.textContent).toContain("Granite 4.1 3B");
-		expect(row.textContent).toContain("3.4B");
-		expect(row.textContent).toContain("Tool-capable small model with no thinking mode.");
-		fireEvent.click(screen.getByTestId("model-fit-browse-tested-download-granite-4.1-3b"));
-
-		// The same quant picker a browse row opens, inspecting the tested model's repo.
-		const dialog = await screen.findByRole("dialog");
-		expect(dialog.textContent).toContain("unsloth/granite-4.1-3b-GGUF");
-		fireEvent.click(await within(dialog).findByLabelText("Q4_K_M"));
-		fireEvent.click(screen.getByTestId("gguf-download-confirm"));
-		await waitFor(() =>
-			expect(mutationFns.startGgufDownload.mock.calls[0]?.[0]).toEqual({
-				body: { repoId: "unsloth/granite-4.1-3b-GGUF", fileName: "granite-4.1-3b-Q4_K_M.gguf", quant: "Q4_K_M" },
-			}),
-		);
+		await screen.findByTestId("model-details-button-llama3:8b");
+		expect(await screen.findByTestId("runtime-setup-line-vllm")).toBeTruthy();
+		expect(screen.queryByTestId("model-details-button-rt:vllm/qwen3.5-9b-nvfp4")).toBeNull();
 	});
 
-	it("hides the tested catalog models once a search is submitted", async () => {
-		queryFns.getModelCatalogInfo.mockResolvedValue({
-			catalogVersion: "2026.10.2",
-			source: "bundled",
-			modelCount: 45,
-			refreshSourceConfigured: false,
-			testedModels: [testedGranite],
-		});
-
-		renderWithProviders(<ModelManagement />);
-
-		expect(await screen.findByTestId("model-fit-browse-tested-table")).toBeTruthy();
-		fireEvent.change(screen.getByTestId("model-fit-browse-input"), { target: { value: "llama" } });
-		fireEvent.click(screen.getByTestId("model-fit-browse-search-button"));
-
-		await waitFor(() => expect(screen.queryByTestId("model-fit-browse-tested-table")).toBeNull());
-	});
-
-	it("shows no tested block and no error when the catalog read fails", async () => {
-		queryFns.getModelCatalogInfo.mockRejectedValue(new Error("catalog unavailable"));
-
-		renderWithProviders(<ModelManagement />);
-
-		expect(await screen.findByTestId("model-fit-browse-card")).toBeTruthy();
-		await waitFor(() => expect(queryFns.getModelCatalogInfo).toHaveBeenCalled());
-		expect(screen.queryByTestId("model-fit-browse-tested-table")).toBeNull();
-		expect(screen.queryByTestId("model-fit-browse-error")).toBeNull();
-	});
-
-	it("downloads a chosen quant from the browse quant picker", async () => {
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [ggufRepo] });
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/llama-3.1-8b-gguf",
-			files: [
-				{ fileName: "llama-3.1-8b-Q4_K_M.gguf", quant: "Q4_K_M", isDynamic: false, sizeBytes: 5_000_000_000 },
-				{ fileName: "llama-3.1-8b-UD-Q4_K_XL.gguf", quant: "UD-Q4_K_XL", isDynamic: true, sizeBytes: 6_000_000_000 },
+	it("opens the runtime's inspect step for a hit and adds the confirmed variant", async () => {
+		queryFns.searchRuntimes.mockResolvedValue({
+			sections: [
+				{
+					runtimeId: "llamacpp",
+					displayName: "llama.cpp",
+					formats: ["Gguf"],
+					hits: [
+						{
+							repo: "unsloth/granite-4.1-3b-GGUF",
+							downloads: 10,
+							likes: 1,
+							lastModified: "2026-10-01T00:00:00Z",
+							isGated: false,
+							isTrustedPublisher: true,
+							compatibility: "Servable",
+							compatibilityReasons: [],
+						},
+					],
+				},
 			],
+			catalog: [],
 		});
-		useGgufBrowseStore.setState({ browseQuery: "llama" });
+		mutationFns.inspectRuntimeArtifact.mockResolvedValue({
+			runtimeId: "llamacpp",
+			repo: "unsloth/granite-4.1-3b-GGUF",
+			revision: "a".repeat(40),
+			isGated: false,
+			isTrustedPublisher: true,
+			variants: [
+				{ id: "granite-Q8_0.gguf", label: "Q8_0", sizeBytes: 3_000_000_000, recommended: false, fit: { verdict: "Tight" } },
+				{ id: "granite-Q4_K_M.gguf", label: "Q4_K_M", sizeBytes: 2_000_000_000, recommended: true, fit: { verdict: "Fits" } },
+			],
+			hasProjector: false,
+			refusals: [],
+			warnings: [],
+			detectedCapabilities: [],
+		});
+		mutationFns.addRuntimeModel.mockResolvedValue({ routingModelId: "rt:llamacpp/unsloth/granite-4.1-3b-GGUF:Q4_K_M" });
 
 		renderWithProviders(<ModelManagement />);
 
-		// Clicking a browse row opens the quant picker rather than downloading the default quant directly.
-		fireEvent.click(await screen.findByTestId("model-fit-browse-download-unsloth/llama-3.1-8b-gguf"));
-
-		// Pick the Unsloth Dynamic quant, then confirm — the exact file name is sent so it resolves unambiguously.
-		fireEvent.click(await screen.findByLabelText("UD-Q4_K_XL"));
-		fireEvent.click(screen.getByTestId("gguf-download-confirm"));
-
+		fireEvent.click(await screen.findByRole("button", { name: "Add unsloth/granite-4.1-3b-GGUF to llama.cpp" }));
 		await waitFor(() =>
-			expect(mutationFns.startGgufDownload.mock.calls[0]?.[0]).toEqual({
-				body: { repoId: "unsloth/llama-3.1-8b-gguf", fileName: "llama-3.1-8b-UD-Q4_K_XL.gguf", quant: "UD-Q4_K_XL" },
+			expect(mutationFns.inspectRuntimeArtifact.mock.calls[0]?.[0]).toEqual({
+				body: { runtimeId: "llamacpp", repo: "unsloth/granite-4.1-3b-GGUF" },
 			}),
 		);
-	});
-
-	// Starting a download of an installed model verifies it first, which can take many seconds: the picker must stay open
-	// with its confirm button busy for that whole wait, and close only once the request has settled.
-	it.each([
-		["succeeds", false],
-		["fails", true],
-	])("keeps the quant picker open and busy until the start request %s", async (_outcome, fails) => {
-		const errorToast = vi.spyOn(toast, "error");
-		let settle: () => void = () => undefined;
-		mutationFns.startGgufDownload.mockImplementation(
-			() =>
-				new Promise((resolve, reject) => {
-					settle = () =>
-						fails
-							? reject(new Error("start failed"))
-							: resolve({ modelName: "unsloth/llama-3.1-8b-gguf", alreadyInFlight: false });
-				}),
-		);
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [ggufRepo] });
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/llama-3.1-8b-gguf",
-			files: [{ fileName: "llama-3.1-8b-Q4_K_M.gguf", quant: "Q4_K_M", isDynamic: false, sizeBytes: 5_000_000_000 }],
-		});
-		useGgufBrowseStore.setState({ browseQuery: "llama" });
-
-		renderWithProviders(<ModelManagement />);
-		fireEvent.click(await screen.findByTestId("model-fit-browse-download-unsloth/llama-3.1-8b-gguf"));
-		fireEvent.click(await screen.findByLabelText("Q4_K_M"));
-		fireEvent.click(screen.getByTestId("gguf-download-confirm"));
-
-		await waitFor(() => expect(mutationFns.startGgufDownload).toHaveBeenCalledTimes(1));
-		const confirm = screen.getByTestId("gguf-download-confirm") as HTMLButtonElement;
-		await waitFor(() => expect(confirm.disabled).toBe(true));
-
-		expect(errorToast).not.toHaveBeenCalled();
-
-		settle();
-		await waitFor(() => expect(screen.queryByTestId("gguf-download-confirm")).toBeNull());
-		if (fails) {
-			expect(errorToast).toHaveBeenCalledTimes(1);
-			expect(useGgufBrowseStore.getState().inFlightDownloads).not.toContain("unsloth/llama-3.1-8b-gguf");
-		} else {
-			expect(errorToast).not.toHaveBeenCalled();
-			expect(useGgufBrowseStore.getState().inFlightDownloads).toContain("unsloth/llama-3.1-8b-gguf");
-		}
-
-		errorToast.mockRestore();
-	});
-
-	// The projector choice is the dialog's; what matters on the wire is the body this page actually sends. A repo with no
-	// projector must keep today's shape exactly — the key absent, not `false` — so the server default still applies.
-	it("omits includeProjector entirely for a repo that ships no vision projector", async () => {
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [ggufRepo] });
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/llama-3.1-8b-gguf",
-			hasProjector: false,
-			projectorSizeBytes: null,
-			files: [{ fileName: "llama-3.1-8b-Q4_K_M.gguf", quant: "Q4_K_M", isDynamic: false, sizeBytes: 5_000_000_000 }],
-		});
-		useGgufBrowseStore.setState({ browseQuery: "llama" });
-
-		renderWithProviders(<ModelManagement />);
-
-		fireEvent.click(await screen.findByTestId("model-fit-browse-download-unsloth/llama-3.1-8b-gguf"));
-		expect(await screen.findByTestId("gguf-download-row-Q4_K_M")).toBeTruthy();
-		expect(screen.queryByTestId("gguf-download-include-projector")).toBeNull();
-		fireEvent.click(screen.getByTestId("gguf-download-confirm"));
-
-		await waitFor(() => expect(mutationFns.startGgufDownload).toHaveBeenCalledTimes(1));
-		const body = mutationFns.startGgufDownload.mock.calls[0]?.[0]?.body as Record<string, unknown>;
-		// An undefined value would be dropped by JSON.stringify, but assert the round-tripped body so the wire is what
-		// is pinned here rather than the in-memory variables object.
-		expect(JSON.parse(JSON.stringify(body))).toEqual({
-			repoId: "unsloth/llama-3.1-8b-gguf",
-			fileName: "llama-3.1-8b-Q4_K_M.gguf",
-			quant: "Q4_K_M",
-		});
-	});
-
-	it("sends includeProjector false when the operator clears the checkbox for a vision repo", async () => {
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [ggufRepo] });
-		queryFns.inspectGgufRepository.mockResolvedValue({
-			repoId: "unsloth/llama-3.1-8b-gguf",
-			hasProjector: true,
-			projectorSizeBytes: 1_073_741_824,
-			files: [{ fileName: "llama-3.1-8b-Q4_K_M.gguf", quant: "Q4_K_M", isDynamic: false, sizeBytes: 5_000_000_000 }],
-		});
-		useGgufBrowseStore.setState({ browseQuery: "llama" });
-
-		renderWithProviders(<ModelManagement />);
-
-		fireEvent.click(await screen.findByTestId("model-fit-browse-download-unsloth/llama-3.1-8b-gguf"));
-		fireEvent.click(await screen.findByTestId("gguf-download-include-projector"));
-		fireEvent.click(screen.getByTestId("gguf-download-confirm"));
-
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(await within(dialog).findByRole("button", { name: "Add and download (1.9 GiB)" }));
 		await waitFor(() =>
-			expect(mutationFns.startGgufDownload.mock.calls[0]?.[0]).toEqual({
+			expect(mutationFns.addRuntimeModel.mock.calls[0]?.[0]).toEqual({
 				body: {
-					repoId: "unsloth/llama-3.1-8b-gguf",
-					fileName: "llama-3.1-8b-Q4_K_M.gguf",
-					quant: "Q4_K_M",
-					includeProjector: false,
+					runtimeId: "llamacpp",
+					repo: "unsloth/granite-4.1-3b-GGUF",
+					revision: "a".repeat(40),
+					variantId: "granite-Q4_K_M.gguf",
+					manifestDigest: undefined,
+					confirmedDownloadBytes: 2_000_000_000,
+					includeProjector: undefined,
+					confirmUnverifiedPublisher: undefined,
 				},
 			}),
 		);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	});
 
-	it("falls back to the default quant when the picker has no files to offer", async () => {
-		queryFns.browseGgufRepositories.mockResolvedValue({ items: [ggufRepo] });
-		// Degraded/empty inspection (e.g. HF unreachable → 200 empty list) must not strand the operator.
-		queryFns.inspectGgufRepository.mockResolvedValue({ repoId: "unsloth/llama-3.1-8b-gguf", files: [] });
-		useGgufBrowseStore.setState({ browseQuery: "llama" });
+	it("adds a curated vLLM catalog row by its catalog id and shows the tested GGUF's fit", async () => {
+		queryFns.getModelCatalogInfo.mockResolvedValue({
+			catalogVersion: "2026.10.3",
+			source: "bundled",
+			modelCount: 1,
+			refreshSourceConfigured: false,
+			testedModels: [
+				{
+					id: "qwen3.5-9b",
+					displayName: "Qwen3.5 9B",
+					publisher: "Qwen",
+					ggufRepo: "unsloth/Qwen3.5-9B-GGUF",
+					license: "apache-2.0",
+					totalParamsB: 9,
+					testedQuant: "Q4_K_M",
+					testedSizeBytes: 5_000_000_000,
+					fitVerdict: "Fits",
+				},
+			],
+		});
+		queryFns.searchRuntimes.mockResolvedValue({
+			sections: [],
+			catalog: [
+				{
+					catalogModelId: "qwen3.5-9b",
+					displayName: "Qwen3.5 9B",
+					publisher: "Qwen",
+					license: "apache-2.0",
+					gguf: { repo: "unsloth/Qwen3.5-9B-GGUF", tested: true, testedQuant: "Q4_K_M", testedSizeBytes: 5_000_000_000 },
+					vllm: {
+						artifactKey: "qwen3.5-9b-nvfp4",
+						catalogModelId: "qwen3.5-9b",
+						displayName: "Qwen3.5 9B (NVFP4)",
+						repo: "org/Qwen3.5-9B-NVFP4",
+						approxDownloadBytes: 8_000_000_000,
+						gpuMemoryGiB: 13.4,
+						minComputeCapability: "12.0",
+					},
+				},
+			],
+		});
+		mutationFns.addRuntimeModel.mockResolvedValue({ routingModelId: "rt:vllm/qwen3.5-9b-nvfp4" });
 
 		renderWithProviders(<ModelManagement />);
 
-		fireEvent.click(await screen.findByTestId("model-fit-browse-download-unsloth/llama-3.1-8b-gguf"));
-		fireEvent.click(await screen.findByTestId("gguf-download-default"));
+		const card = await screen.findByTestId("catalog-card-qwen3.5-9b");
+		const ggufRow = within(card).getByTestId("catalog-row-gguf");
+		expect(await within(ggufRow).findByText("Fits")).toBeTruthy();
+		expect(within(ggufRow).getByText("Tested configuration")).toBeTruthy();
 
+		fireEvent.click(within(card).getByRole("button", { name: "Add org/Qwen3.5-9B-NVFP4 to vLLM" }));
 		await waitFor(() =>
-			expect(mutationFns.startGgufDownload.mock.calls[0]?.[0]).toEqual({
-				body: { repoId: "unsloth/llama-3.1-8b-gguf", fileName: undefined, quant: "Q4_K_M" },
+			expect(mutationFns.addRuntimeModel.mock.calls[0]?.[0]).toEqual({
+				body: { runtimeId: "vllm", catalogModelId: "qwen3.5-9b" },
 			}),
 		);
 	});

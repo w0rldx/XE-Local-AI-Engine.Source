@@ -24,11 +24,9 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
     /// <summary>Cap on how much of a llama-server error body is carried into the failure message (and therefore the log).</summary>
     private const int MaxDetailLength = 512;
 
-    /// <summary>
-    ///     How many times a request re-ensures around a profiling spawn before degrading. Profiling holds the per-key
-    ///     single-flight gate through its own teardown, so one re-ensure normally suffices.
-    /// </summary>
-    private const int MaxProfilingReEnsures = 3;
+    /// <summary>How many times a request re-ensures around a profiling spawn, or a child gone before its lease, before degrading: the model proxy's limit.</summary>
+    /// <remarks>Profiling holds the per-key single-flight gate through its own teardown, so one re-ensure normally suffices.</remarks>
+    private const int MaxReEnsures = 3;
 
     private const string BackgroundVetoMessage = "The embedding model was ejected by the operator; background embedding waits until it is loaded again.";
 
@@ -41,7 +39,7 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
     private readonly ILlamaServerProcessSupervisor _supervisor;
     private readonly ModelResidencyIntent _intent;
 
-    private IEmbeddingGenerator<string, Embedding<float>>? _inner;
+    private BoundGenerator? _inner;
 
     public DeferredLlamaServerEmbeddingGenerator(ILlamaServerProcessSupervisor supervisor,
         string modelName,
@@ -80,8 +78,8 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
                 })
                 : exception;
 
-            // Self-heal seam, mirroring DeferredLlamaServerChatClient.InvalidateInner: the cached adapter is bound to ONE endpoint for this generator's whole
-            // lifetime, and the cancellation guard is the chat client's, in the same operand order. Why both, and why the drop is latent-only today: wiki 03.
+            // Self-heal seam, mirroring DeferredLlamaServerChatClient.InvalidateInner: the cached adapter keeps its endpoint until a grant names another,
+            // and the cancellation guard is the chat client's, in the same operand order. Why both: wiki 03.
             if (!cancellationToken.IsCancellationRequested && LlamaServerConnectionFailure.IsServerGone(exception))
             {
                 InvalidateInner();
@@ -107,18 +105,17 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
     ///     The adapter to embed through, together with the request-lifetime lease over its process.
     /// </summary>
     /// <remarks>
-    ///     A profiling or benchmark spawn owning this key is refused and RETRIED rather than embedded around; a draining
-    ///     eject is refused outright. Both give up as <see cref="IOException" />, the transport-failure set every caller
-    ///     already handles, once the bounded retry is spent, so retrieval degrades to its lexical fallback instead of
-    ///     failing unclassified; a background refusal under an operator's eject mark is the typed veto instead. Why a
-    ///     retry rather than proceeding: wiki 03.
+    ///     Ensure and lease are not atomic, so the batch goes to the granted endpoint, rebinding the cached adapter when it differs. A
+    ///     profiling spawn owning the key, or no process behind a supervised key, is retried, bounded; a draining eject is refused. Both
+    ///     give up as <see cref="IOException" /> for the lexical fallback, or the typed veto under an operator's eject mark. A configured
+    ///     external attachment proceeds leaseless. Wiki 03, "Deferred chat / embedding clients".
     /// </remarks>
     private async Task<LeasedInner> EnsureLeasedInnerAsync(CancellationToken ct)
     {
         var attempt = 0;
         while (true)
         {
-            var (inner, fromCache) = await EnsureInnerAsync(ct).ConfigureAwait(false);
+            var inner = await EnsureInnerAsync(ct).ConfigureAwait(false);
             var acquisition = _supervisor.TryAcquireInferenceLease(_modelName, ModelRole.Embedding);
             if (acquisition.ProcessEvicting)
             {
@@ -127,16 +124,31 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
                 throw IsBackgroundVetoed() ? new OperatorEjectedException(BackgroundVetoMessage, refusal) : refusal;
             }
 
-            // "Not running" read against a CACHED adapter is ambiguous (wiki 03), so drop the adapter and take the answer from a process this call actually
-            // resolved. A second "not running", now after a real ensure, means genuinely absent and proceeds leaseless.
-            var unresolved = acquisition.Lease is null && !acquisition.ProcessProfiling && fromCache;
-            if (!acquisition.ProcessProfiling && !unresolved)
+            if (acquisition.Lease is { } lease)
             {
-                return new LeasedInner(inner, acquisition.Lease);
+                if (acquisition.Endpoint is not { } granted || granted.BaseAddress == inner.Address)
+                {
+                    return new LeasedInner(inner.Generator, lease);
+                }
+
+                try
+                {
+                    return new LeasedInner(await BindAsync(granted.BaseAddress, ct).ConfigureAwait(false), lease);
+                }
+                catch
+                {
+                    lease.Dispose();
+                    throw;
+                }
+            }
+
+            if (!acquisition.ProcessProfiling && _supervisor.IsExternallyAttached(_modelName, ModelRole.Embedding))
+            {
+                return new LeasedInner(inner.Generator, Lease: null);
             }
 
             InvalidateInner();
-            if (attempt++ >= MaxProfilingReEnsures)
+            if (attempt++ >= MaxReEnsures)
             {
                 throw new IOException(acquisition.ProcessProfiling
                     ? "The embedding model is being profiled by a benchmark right now; this request was not started."
@@ -155,7 +167,7 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
     /// </remarks>
     private void InvalidateInner()
     {
-        Interlocked.Exchange(ref _inner, null)?.Dispose();
+        Interlocked.Exchange(ref _inner, null)?.Generator.Dispose();
     }
 
     /// <summary>Whether this background generator's failure belongs to an operator eject that still marks the embedder.</summary>
@@ -204,29 +216,29 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
             return this;
         }
 
-        return _inner?.GetService(serviceType, serviceKey);
+        return Volatile.Read(ref _inner)?.Generator.GetService(serviceType, serviceKey);
     }
 
     public void Dispose()
     {
-        _inner?.Dispose();
+        _inner?.Generator.Dispose();
         _initGate.Dispose();
     }
 
-    private async Task<ResolvedInner> EnsureInnerAsync(CancellationToken ct)
+    private async Task<BoundGenerator> EnsureInnerAsync(CancellationToken ct)
     {
         var existing = Volatile.Read(ref _inner);
         if (existing is not null)
         {
-            return new ResolvedInner(existing, FromCache: true);
+            return existing;
         }
 
         await _initGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_inner is not null)
+            if (_inner is { } raced)
             {
-                return new ResolvedInner(_inner, FromCache: true);
+                return raced;
             }
 
             LlamaServerEndpoint endpoint;
@@ -248,11 +260,7 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
                 throw new IOException(exception.Message, exception);
             }
 
-#pragma warning disable CA2000 // Ownership moves to _inner through Volatile.Write, which the analyzer cannot see; Dispose releases it.
-            var built = LlamaServerOpenAIAdapterFactory.CreateEmbeddingGenerator(endpoint.BaseAddress, _modelName, _networkTimeout);
-#pragma warning restore CA2000
-            Volatile.Write(ref _inner, built);
-            return new ResolvedInner(built, FromCache: false);
+            return Rebind(endpoint.BaseAddress);
         }
         finally
         {
@@ -260,9 +268,42 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
         }
     }
 
+    /// <summary>The cached adapter when it already talks to <paramref name="address" />, otherwise a new one that does, replacing it.</summary>
+    private async Task<IEmbeddingGenerator<string, Embedding<float>>> BindAsync(Uri address, CancellationToken ct)
+    {
+        await _initGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return _inner is { } current && current.Address == address ? current.Generator : Rebind(address).Generator;
+        }
+        finally
+        {
+            _initGate.Release();
+        }
+    }
+
+    // Called under _initGate.
+    private BoundGenerator Rebind(Uri address)
+    {
+#pragma warning disable CA2000 // Ownership moves to _inner through the exchange, which the analyzer cannot see; Dispose releases it.
+        var built = new BoundGenerator
+        {
+            Generator = LlamaServerOpenAIAdapterFactory.CreateEmbeddingGenerator(address, _modelName, _networkTimeout),
+            Address = address
+        };
+#pragma warning restore CA2000
+        Interlocked.Exchange(ref _inner, built)?.Generator.Dispose();
+        return built;
+    }
+
     /// <summary>The adapter to embed through and the request-lifetime lease over its process, if one was taken.</summary>
     private readonly record struct LeasedInner(IEmbeddingGenerator<string, Embedding<float>> Inner, ILlamaServerInferenceLease? Lease);
 
-    /// <summary>The cached or freshly built adapter, and whether it came from the cache.</summary>
-    private readonly record struct ResolvedInner(IEmbeddingGenerator<string, Embedding<float>> Inner, bool FromCache);
+    /// <summary>The cached adapter and the address it talks to, swapped as one reference so a lock-free read never pairs one with the other's.</summary>
+    private sealed class BoundGenerator
+    {
+        public required IEmbeddingGenerator<string, Embedding<float>> Generator { get; init; }
+
+        public required Uri Address { get; init; }
+    }
 }

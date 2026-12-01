@@ -13,6 +13,12 @@ public sealed record ProcessLaunchAdmission
 
     public required ResolvedLaunchArguments ResolvedArguments { get; init; }
 
+    /// <summary>
+    ///     The model's pressure-free resolve when admission ran: the frozen profile an explore under free-VRAM pressure stood in
+    ///     for. The spawn launches a pressure explore only while the pressure-free resolve still equals it; null accepts none.
+    /// </summary>
+    public ResolvedLaunchArguments? PressureFreeArguments { get; init; }
+
     public required ProcessContextAllocation Allocation { get; init; }
 
     /// <summary>

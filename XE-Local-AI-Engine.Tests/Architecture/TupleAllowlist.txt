@@ -134,7 +134,6 @@ XE-Local-AI-Engine.Tests/Endpoints/Drafting/DraftEndpointTests.cs|2
 XE-Local-AI-Engine.Tests/Endpoints/GraphWorkflows/V1/GraphWorkflowSteerEndpointTests.cs|2
 XE-Local-AI-Engine.Tests/Endpoints/Images/ImageJobEndpointTests.cs|19
 XE-Local-AI-Engine.Tests/Endpoints/Images/UploadedImageEndpointTests.cs|9
-XE-Local-AI-Engine.Tests/Endpoints/LocalModels/ModelLaunchArgumentsValidationTests.cs|4
 XE-Local-AI-Engine.Tests/Endpoints/ModelFit/V1/GetRuntimeResidentsEndpointTests.cs|2
 XE-Local-AI-Engine.Tests/Endpoints/ModelFit/V1/GetRuntimeResourcesEndpointTests.cs|2
 XE-Local-AI-Engine.Tests/Endpoints/ModelFit/V1/ListRunningModelsEndpointTests.cs|2

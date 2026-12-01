@@ -37,6 +37,12 @@ const DEGRADATION_NOTICES: Record<KnowledgeSearchDegradation, DegradationNotice>
 		fallback:
 			"The embedding model changed since some documents were indexed, or the pinned embedding model is not installed. Those results come from keyword matching only until the documents are reindexed with the pinned model.",
 	},
+	// A stale pin needs a re-select, not a reindex: the same model's vectors stay valid.
+	EmbedderStale: {
+		key: "pages.knowledgeBase.search.degradation.embedderStale",
+		fallback:
+			"The embedding model selected in Node Settings can no longer be used under its saved name. Re-select it in Node Settings; the indexed documents stay valid when it is the same model. Until then these results come from keyword matching only.",
+	},
 };
 
 // Semantic-search probe: a query box + ranked hit list (title · section · score · snippet). Distinguishes the

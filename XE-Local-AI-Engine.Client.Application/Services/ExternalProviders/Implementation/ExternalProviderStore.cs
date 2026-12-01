@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
@@ -100,11 +101,11 @@ public sealed class ExternalProviderStore : IExternalProviderStore, IDisposable
             var index = connections.FindIndex(connection => IsSameId(connection.Id, merged.Id));
             if (index < 0)
             {
-                // Reserved for the engine-managed connection; a connection stored under it before the reservation stays editable.
-                if (string.Equals(merged.Id, ExternalProviderConfigProjection.ManagedConnectionId, StringComparison.Ordinal))
+                // The retired vLLM slug stays reserved; a connection stored under it before the reservation stays editable.
+                if (string.Equals(merged.Id, StaleModelReference.RetiredVllmConnectionId, StringComparison.Ordinal))
                 {
                     throw new ExternalProviderValidationException(
-                        $"The connection id '{ExternalProviderConfigProjection.ManagedConnectionId}' is reserved for this node's vLLM models. Choose another id.");
+                        $"The connection id '{StaleModelReference.RetiredVllmConnectionId}' is reserved: this node's vLLM models are named rt:vllm/<model>. Choose another id.");
                 }
 
                 if (connections.Count >= ExternalProviderStoreSchema.MaxConnections)

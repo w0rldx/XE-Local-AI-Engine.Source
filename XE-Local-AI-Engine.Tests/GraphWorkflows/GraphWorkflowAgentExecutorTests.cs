@@ -15,7 +15,6 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Chat;
-using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
@@ -77,7 +76,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_PreservesExplicitSystemSamplingSchemaAndPinnedModel()
     {
         const string prompt = "llm-explicit-package";
-        const string model = "pinned-chat.gguf";
+        const string model = "rt:llamacpp/pinned-chat.gguf";
         await using var harness = new GraphWorkflowHarness(Host);
         harness.Invocations.Script(prompt, new GraphWorkflowScriptedTurn
         {
@@ -116,7 +115,7 @@ public sealed class GraphWorkflowAgentExecutorTests
                                                                  "nodes": [
                                                                    { "key": "start", "kind": "Start" },
                                                                    { "key": "analyze", "kind": "LlmCall",
-                                                                     "config": { "prompt": "{{prompt}}", "model": "pinned-chat.gguf", "inputBindings": { "previous": "run.previous" } } },
+                                                                     "config": { "prompt": "{{prompt}}", "model": "rt:llamacpp/pinned-chat.gguf", "inputBindings": { "previous": "run.previous" } } },
                                                                    { "key": "done", "kind": "End", "config": { "outcome": "report", "resultPath": "input.output.text" } }
                                                                  ],
                                                                  "edges": [
@@ -144,7 +143,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_TheCapacityServiceRefuses_FailsOnceAsCapacityRejectedWithItsReason()
     {
         const string prompt = "llm-capacity-refused";
-        const string model = $"llm-{GraphWorkflowModels.OvercommittedMarker}.gguf";
+        const string model = $"rt:llamacpp/llm-{GraphWorkflowModels.OvercommittedMarker}.gguf";
         await using var harness = new GraphWorkflowHarness(Host);
         var runId = await StartToTheAgentAsync(harness,
             LlmGraph($$"""{ "prompt": "{{prompt}}", "model": "{{model}}" }""", """, "maxAttempts": 2"""));
@@ -162,7 +161,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_WithAMissingBinding_FailsBeforeCapacityAndInvocation()
     {
         const string prompt = "llm-missing-binding";
-        const string model = "missing-binding-chat.gguf";
+        const string model = "rt:llamacpp/missing-binding-chat.gguf";
         await using var harness = new GraphWorkflowHarness(Host);
         var runId = await StartToTheAgentAsync(harness,
             LlmGraph($$"""{ "prompt": "{{prompt}}", "model": "{{model}}", "inputBindings": { "customer": "run.input.customer" } }"""),
@@ -180,13 +179,15 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_WithANonChatInstalledModel_FailsBeforeCapacityAndInvocation()
     {
         const string prompt = "llm-non-chat-model";
-        const string model = "embedding-model.gguf";
+        // Only the operator's override, stored by artifact key, says embedder: the name and the detected kind say chat.
+        const string artifactKey = "reclassified-model.gguf";
+        const string model = "rt:llamacpp/" + artifactKey;
         await using var harness = GraphWorkflowHarness.PrivateAgentHost();
         harness.Services.GetRequiredService<IModelClassificationStore>()
-               .GetByNameAsync(model, Arg.Any<CancellationToken>())
+               .GetByNameAsync(artifactKey, Arg.Any<CancellationToken>())
                .Returns(new ModelClassificationRecord
                {
-                   ModelName = model,
+                   ModelName = artifactKey,
                    Digest = null,
                    DetectedKind = ModelKind.Chat,
                    DetectedCapabilitiesJson = null,
@@ -208,10 +209,11 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_WithAnUninstalledModel_FailsBeforeCapacityAndInvocation()
     {
         const string prompt = "llm-uninstalled-model";
-        const string model = "missing-model.gguf";
+        const string key = "missing-model.gguf";
+        const string model = "rt:llamacpp/" + key;
         await using var harness = GraphWorkflowHarness.PrivateAgentHost();
         harness.Services.GetRequiredService<IGgufModelStore>()
-               .ExistsAsync(model, Arg.Any<CancellationToken>())
+               .ExistsAsync(key, Arg.Any<CancellationToken>())
                .Returns(false);
         var runId = await StartToTheAgentAsync(harness, LlmGraph($$"""{ "prompt": "{{prompt}}", "model": "{{model}}" }"""));
 
@@ -275,7 +277,7 @@ public sealed class GraphWorkflowAgentExecutorTests
 
         // A BOUND agent, because the offer under test is a bound definition's: an unbound node takes the default
         // persona's own catalog offer, which is the node's tool state rather than anything a test scripts.
-        var agentDefinitionId = await SeedAgentAsync(harness, "graph-local-unattended");
+        var agentDefinitionId = await SeedAgentAsync(harness, "rt:llamacpp/graph-local-unattended");
         var runId = await StartToTheAgentAsync(harness,
             Graph(instructions,
                 $$"""
@@ -345,7 +347,7 @@ public sealed class GraphWorkflowAgentExecutorTests
             services.RemoveAll<IAgentDefinitionResolver>();
             services.AddSingleton(resolver);
         });
-        var agentDefinitionId = await SeedAgentAsync(harness, "graph-local-web-agent");
+        var agentDefinitionId = await SeedAgentAsync(harness, "rt:llamacpp/graph-local-web-agent");
         var runId = await StartToTheAgentAsync(harness,
             Graph(instructions,
                 $$"""
@@ -573,9 +575,10 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_OnALocalModel_StillNeedsTheInstalledGgufWhenCloudRunsAreAllowed()
     {
         const string prompt = "llm-local-uninstalled-allowed";
-        const string model = "missing-local-model.gguf";
+        const string key = "missing-local-model.gguf";
+        const string model = "rt:llamacpp/" + key;
         await using var harness = CloudAllowedHost();
-        harness.Services.GetRequiredService<IGgufModelStore>().ExistsAsync(model, Arg.Any<CancellationToken>()).Returns(false);
+        harness.Services.GetRequiredService<IGgufModelStore>().ExistsAsync(key, Arg.Any<CancellationToken>()).Returns(false);
         var runId = await StartToTheAgentAsync(harness, LlmGraph($$"""{ "prompt": "{{prompt}}", "model": "{{model}}" }"""));
 
         var analyze = await AdvanceUntilTerminalAsync(harness, runId);
@@ -589,11 +592,9 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ALlmCall_OnALocalModelServedByAnotherProvider_IsStillRefusedWhenCloudRunsAreAllowed()
     {
         const string prompt = "llm-other-provider-allowed";
-        const string model = "qwen3:8b";
+        // A node-local vLLM model: graph LLM nodes run on llama.cpp GGUFs only, and the llama gate refuses it.
+        const string model = "rt:vllm/qwen3:8b";
         await using var harness = CloudAllowedHost();
-        harness.Services.GetRequiredService<ILocalModelProviderResolver>()
-               .ResolveProviderNameForModelAsync(model, Arg.Any<CancellationToken>())
-               .Returns("another-runtime");
         var runId = await StartToTheAgentAsync(harness, LlmGraph($$"""{ "prompt": "{{prompt}}", "model": "{{model}}" }"""));
 
         var analyze = await AdvanceUntilTerminalAsync(harness, runId);
@@ -611,7 +612,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task AToolRequiringAgentOnANonToolModel_IsRefusedBeforeCapacityAndBeforeAnyInvocation()
     {
         const string instructions = "tools-refused";
-        const string model = "graph-notools-refused";
+        const string model = "rt:llamacpp/graph-notools-refused";
         await using var harness = new GraphWorkflowHarness(Host);
         var agentDefinitionId = await SeedAgentAsync(harness, model, ["read_file"]);
         var runId = await StartToTheAgentAsync(harness, Graph(instructions, $$"""
@@ -633,13 +634,13 @@ public sealed class GraphWorkflowAgentExecutorTests
     {
         const string instructions = "no-tools-runs";
         await using var harness = new GraphWorkflowHarness(Host);
-        var agentDefinitionId = await SeedAgentAsync(harness, "graph-notools-plain");
+        var agentDefinitionId = await SeedAgentAsync(harness, "rt:llamacpp/graph-notools-plain");
         var runId = await StartToTheAgentAsync(harness, Graph(instructions, $$"""
                                                                               , "agentDefinitionId": "{{agentDefinitionId}}"
                                                                               """));
 
         AssertEx.Equal(GraphWorkflowNodeRunStatus.Succeeded, (await AdvanceUntilTerminalAsync(harness, runId)).Status);
-        AssertEx.Equal("graph-notools-plain", harness.Invocations.PackageFor(instructions).ModelProfile);
+        AssertEx.Equal("rt:llamacpp/graph-notools-plain", harness.Invocations.PackageFor(instructions).ModelProfile);
     }
 
     /// <summary>
@@ -652,7 +653,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     {
         const string inherits = "honor-pin-inherited";
         const string overrides = "honor-pin-overridden";
-        const string model = "graph-local-override";
+        const string model = "rt:llamacpp/graph-local-override";
         await using var harness = new GraphWorkflowHarness(Host);
 
         var inheritedRun = await StartToTheAgentAsync(harness, Graph(inherits));
@@ -677,7 +678,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ANodeOverridingACloudPinnedAgent_RunsOnItsOwnLocalModel()
     {
         const string instructions = "override-a-cloud-pin";
-        const string model = "graph-local-over-a-pin";
+        const string model = "rt:llamacpp/graph-local-over-a-pin";
         await using var harness = new GraphWorkflowHarness(Host);
         var agentDefinitionId = await SeedAgentAsync(harness, "graph-cloud-pinned-agent");
         var graph = Graph(instructions, $$"""
@@ -697,8 +698,8 @@ public sealed class GraphWorkflowAgentExecutorTests
     ///     so a package carrying <see langword="false" /> is the proof; the thinking model is the other half of the pair.
     /// </summary>
     [Test]
-    [Arguments("capabilities-plain", "graph-local-plain", false)]
-    [Arguments("capabilities-thinking", "graph-local-thinking-model", true)]
+    [Arguments("capabilities-plain", "rt:llamacpp/graph-local-plain", false)]
+    [Arguments("capabilities-thinking", "rt:llamacpp/graph-local-thinking-model", true)]
     public async Task TheModelsThinkingCapabilities_ReachThePackage(string instructions, string model, bool expected)
     {
         await using var harness = new GraphWorkflowHarness(Host);
@@ -725,7 +726,7 @@ public sealed class GraphWorkflowAgentExecutorTests
 
         // A model name of this test's own: the reservation assertion counts rows for one name, and the shared local
         // default is every sibling's name too.
-        const string model = "graph-local-completed";
+        const string model = "rt:llamacpp/graph-local-completed";
         await using var harness = new GraphWorkflowHarness(Host);
         harness.Invocations.Script(instructions, new GraphWorkflowScriptedTurn
         {
@@ -829,7 +830,7 @@ public sealed class GraphWorkflowAgentExecutorTests
         {
             Outcome = GraphWorkflowTurnOutcome.Fails
         });
-        const string model = "graph-local-provider-failed";
+        const string model = "rt:llamacpp/graph-local-provider-failed";
 
         // One attempt, so one turn and one reservation. An Agent node left to itself declares THREE — the parser's
         // work-node default — and the retry stage would then run this failure twice more.
@@ -852,7 +853,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ATurnThatFaultsInsteadOfAnswering_FailsTheNodeOnceRatherThanRethrowingForever()
     {
         const string instructions = "turn-faults-on-release";
-        const string model = "graph-local-faultyrelease";
+        const string model = "rt:llamacpp/graph-local-faultyrelease";
         await using var harness = new GraphWorkflowHarness(Host);
         harness.Invocations.Script(instructions, new GraphWorkflowScriptedTurn
         {
@@ -915,7 +916,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task ATurnCancelledBySomethingOtherThanThisNode_SettlesTheRowCancelledRatherThanFailed()
     {
         const string instructions = "cancelled-by-a-force-eject";
-        const string model = "graph-local-force-ejected";
+        const string model = "rt:llamacpp/graph-local-force-ejected";
         await using var harness = new GraphWorkflowHarness(Host);
         harness.Invocations.Script(instructions, new GraphWorkflowScriptedTurn
         {
@@ -949,7 +950,7 @@ public sealed class GraphWorkflowAgentExecutorTests
         const string instructions = "capacity-refuses-the-node";
 
         // The marker is what makes this node's model more than the fake node can admit. See GraphWorkflowModels.
-        const string model = $"graph-local-{GraphWorkflowModels.OvercommittedMarker}";
+        const string model = $"rt:llamacpp/graph-local-{GraphWorkflowModels.OvercommittedMarker}";
         await using var harness = new GraphWorkflowHarness(Host);
 
         // Two attempts declared, so a retry WOULD happen if the class were retryable: the budget is not what stops it.
@@ -1032,7 +1033,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task AnAgentsOwnPin_IsTheEffectiveModelWhenTheNodeNamesNone()
     {
         const string instructions = "inherit-the-agents-pin";
-        const string pin = "graph-local-agent-pin";
+        const string pin = "rt:llamacpp/graph-local-agent-pin";
         await using var harness = new GraphWorkflowHarness(Host);
         var agentDefinitionId = await SeedAgentAsync(harness, pin);
         var runId = await StartToTheAgentAsync(harness,
@@ -1075,7 +1076,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task AnUnforeseenExceptionInTheTurn_SettlesTheRowInsteadOfFaultingTheTask()
     {
         const string instructions = "unforeseen-throw";
-        const string model = "graph-local-unforeseen";
+        const string model = "rt:llamacpp/graph-local-unforeseen";
         await using var harness = new GraphWorkflowHarness(Host);
         harness.Invocations.Script(instructions, new GraphWorkflowScriptedTurn
         {
@@ -1273,7 +1274,7 @@ public sealed class GraphWorkflowAgentExecutorTests
     public async Task StoppingATurn_AsksTheRunnerOnceAndSettlesTheRowCancelled()
     {
         const string instructions = "stop-a-parked-turn";
-        const string model = "graph-local-stopped";
+        const string model = "rt:llamacpp/graph-local-stopped";
 
         // A private host: a parked turn holds the node-wide invocation slot, which on a shared host is every sibling's.
         await using var harness = GraphWorkflowHarness.PrivateAgentHost();

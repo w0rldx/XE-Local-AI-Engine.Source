@@ -149,7 +149,11 @@ internal sealed class HfHubClient
     ///     part of the cache key AND escaped into its own path segment: it is untrusted repo input, and a branch name
     ///     like <c>refs/pr/1</c> is one segment to the Hub, not three.
     /// </remarks>
-    public Task<HubModelDetail?> GetRepoAsync(string repoId, string? revision, CancellationToken ct)
+    public Task<HubModelDetail?> GetRepoAsync(string repoId, string? revision, CancellationToken ct) =>
+        GetRepoAsync(repoId, revision, refresh: false, ct);
+
+    /// <summary>As <see cref="GetRepoAsync(string, string?, CancellationToken)" />; <paramref name="refresh" /> reads the Hub past the cache and stores its answer.</summary>
+    public Task<HubModelDetail?> GetRepoAsync(string repoId, string? revision, bool refresh, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoId);
 
@@ -161,7 +165,7 @@ internal sealed class HfHubClient
 
         var url = BuildRepoUrl(repoId, revision);
         var cacheKey = string.IsNullOrWhiteSpace(revision) ? repoId : $"{repoId}@{revision}";
-        return _repoDetailCache.GetOrAddAsync(cacheKey, _options.HubMetadataCacheTtl, token => FetchRepoAsync(url, repoId, token), ct);
+        return _repoDetailCache.GetOrAddAsync(cacheKey, _options.HubMetadataCacheTtl, token => FetchRepoAsync(url, repoId, token), refresh, ct);
     }
 
     /// <summary>The default branch's detail read past the cache, so a pin names the commit the branch points at now.</summary>

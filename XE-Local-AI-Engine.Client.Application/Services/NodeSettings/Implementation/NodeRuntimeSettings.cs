@@ -11,6 +11,7 @@ using XE_Local_AI_Engine.Client.Services.ExternalApps;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Sandbox;
 using XE_Local_AI_Engine.Client.Services.Scheduler;
 using XE_Local_AI_Engine.Client.Services.Transcription;
@@ -892,6 +893,13 @@ public sealed class NodeRuntimeSettings : INodeRuntimeSettings
     private async Task<string> ResolveNodeLocalDefaultModelNameAsync(StoredNodeSettings stored, CancellationToken cancellationToken)
     {
         var inherited = ResolveDefaultModelName(stored);
+
+        // A stale default is returned as it is, never replaced by the seed: the step's own guard reports it and skips.
+        if (StaleModelReference.IsStale(inherited, _modelTrustResolver.Value))
+        {
+            return inherited;
+        }
+
         return await BackgroundModelLocalityGuard.IsNodeLocalAsync(inherited, _modelTrustResolver.Value, cancellationToken) ? inherited : _defaultModelSeed;
     }
 

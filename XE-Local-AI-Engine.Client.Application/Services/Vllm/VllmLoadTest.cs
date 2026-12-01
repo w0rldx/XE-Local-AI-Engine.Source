@@ -159,7 +159,7 @@ public sealed class VllmLoadTest : IDisposable
         VllmServerLease lease;
         try
         {
-            lease = await _coordinator.AcquireAsync(modelId, ct);
+            lease = await _coordinator.AcquireForVerificationAsync(modelId, ct);
         }
         catch (ManagedModelBusyException)
         {
@@ -188,10 +188,11 @@ public sealed class VllmLoadTest : IDisposable
                 return Refused(VllmActionOutcome.Busy, ModelLockBusy);
             }
 
-            // Under the lock and on the running server: the key this run proves is the one now in force, and the steps and budget
-            // probe test the entry read with it, so an edit that finished before the lease is the setting tested, not the one before.
-            var key = await _models.CurrentVerificationKeyAsync(modelId, ct);
-            if (key is null || _models.FindEntry(modelId) is not { } entry)
+            // Under the lock: the key recorded is the probed generation's own, and only while it is still the one in force, so a
+            // generation started before an edit or a runtime change never earns the newer launch a pass.
+            var key = lease.LaunchKey;
+            if (key is null || !string.Equals(key, await _models.CurrentVerificationKeyAsync(modelId, ct), StringComparison.Ordinal)
+                            || _models.FindEntry(modelId) is not { } entry)
             {
                 return Refused(VllmActionOutcome.Failed, "The model or the vLLM runtime changed while the server started. Verify again.");
             }

@@ -278,7 +278,7 @@ public sealed class ExternalModelPolicyGateTests
 
     private static ModelCapabilityResolver CreateCapabilityResolver()
     {
-        return new ModelCapabilityResolver(Substitute.For<IGgufModelCapabilityResolver>(), Trust());
+        return new ModelCapabilityResolver(FakeInferenceRuntime.Registry(), Trust());
     }
 
     private static ILocalToolOfferProvider CreateOfferProvider(FakeModelTrustResolver? trust = null)

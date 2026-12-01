@@ -174,7 +174,7 @@ public sealed class NodeChatStreamServiceSandboxReleaseTests
         gguf.ResolveOrNullAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(new GgufModelCapabilities(SupportsThinking: false, SupportsTools: true, SupportsVision: false));
 
-        return new ModelCapabilityResolver(gguf, new FakeModelTrustResolver());
+        return new ModelCapabilityResolver(FakeInferenceRuntime.Registry(FakeInferenceRuntime.LlamaFromGguf(gguf)), new FakeModelTrustResolver());
     }
 
     private static INodeChatPersistenceService CreatePersistence(Guid conversationId, Guid assistantMessageId, Guid requestId)

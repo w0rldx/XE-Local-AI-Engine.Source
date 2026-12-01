@@ -14,8 +14,10 @@ using XE_Local_AI_Engine.Client.Services.DocumentIngestion;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
@@ -459,6 +461,51 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
         AssertEx.Equal(0, provider.GenerateCallCount, "A missing pin must never embed the query with another installed model.");
     }
 
+    /// <summary>
+    ///     A retained bare pin whose GGUF and vectors are still present is a stale id to re-select, not a changed or missing embedder:
+    ///     search reports EmbedderStale alone, so the page asks for a re-select rather than a reindex.
+    /// </summary>
+    [Test]
+    public async Task SearchAsync_WhenThePinIsARetainedBareKey_ReportsEmbedderStale_NotEmbedderChanged()
+    {
+        var databasePath = GetDatabasePath("search-pin-stale.sqlite");
+        var documentId = Guid.NewGuid();
+        var chunkId = Guid.NewGuid();
+
+        await MigrateAsync(databasePath);
+        await SeedDocumentAsync(databasePath, documentId, ResolvedGgufName, KnowledgeDocumentStatus.Indexed);
+        await SeedChunkAsync(databasePath, documentId, chunkId, "current lexical content");
+
+        var provider = new FixedEmbeddingProvider(Descriptor(ResolvedGgufName));
+        await using var context = AgentDefinitionTestContextFactory.CreateForMigration(databasePath, _keyHolder);
+        var service = CreateSearchService(context,
+            EmptyVectorSearch(),
+            CreateProviderResolver(provider),
+            ftsHits:
+            [
+                new FtsSearchHit
+                {
+                    ChunkId = chunkId,
+                    DocumentId = documentId,
+                    Bm25Score = -1.0
+                }
+            ],
+            settingsStore: new FakeNodeSettingsStore(new StoredNodeSettings
+            {
+                KnowledgeEmbeddingModelName = ResolvedGgufName
+            }));
+
+        var result = await service.SearchAsync(new KnowledgeSearchRequest
+        {
+            Query = "current lexical content",
+            Limit = 5
+        }, CancellationToken.None);
+
+        AssertEx.Equal(1, result.Results.Count);
+        AssertEx.Equal("LexicalOnly,EmbedderStale", string.Join(",", result.Degradations));
+        AssertEx.Equal(0, provider.GenerateCallCount, "A stale pin must never embed the query.");
+    }
+
     [Test]
     public async Task ResetStale_WithAPin_InstallingASecondEmbedderLeavesTheCorpusFresh()
     {
@@ -504,7 +551,7 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
             await CreateIngestionService(context, store).RunAsync(firstId, CancellationToken.None);
         }
 
-        AssertEx.Equal(ResolvedGgufName, store.Current.KnowledgeEmbeddingModelName);
+        AssertEx.Equal(RoutingId(ResolvedGgufName), store.Current.KnowledgeEmbeddingModelName);
         AssertEx.Equal(1, store.WriteCount);
 
         await using (var context = AgentDefinitionTestContextFactory.CreateForMigration(databasePath, _keyHolder))
@@ -514,6 +561,38 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
 
         AssertEx.Equal(KnowledgeDocumentStatus.Indexed.ToString(), await ReadStatusAsync(databasePath, secondId));
         AssertEx.Equal(1, store.WriteCount, "The pin is write-once: a later index commit never rewrites it.");
+    }
+
+    [Test]
+    public async Task RunAsync_AfterTheAutoPin_TheNextDocumentStillEmbedsWithThePinnedModel()
+    {
+        // The resolver reads the store the first commit pins into, so a pin it could not route would fail the second run.
+        var databasePath = GetDatabasePath("ingestion-pin-read-back.sqlite");
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+
+        await MigrateAsync(databasePath);
+        await SeedDocumentAsync(databasePath, firstId, ConfiguredName, KnowledgeDocumentStatus.Pending);
+        await SeedDocumentAsync(databasePath, secondId, ConfiguredName, KnowledgeDocumentStatus.Pending);
+        var store = new FakeNodeSettingsStore(new StoredNodeSettings());
+
+        await using (var context = AgentDefinitionTestContextFactory.CreateForMigration(databasePath, _keyHolder))
+        {
+            await CreateIngestionService(context, store, resolverStore: store).RunAsync(firstId, CancellationToken.None);
+        }
+
+        var pinned = await new EmbeddingModelResolver(Options.Create(new KnowledgeBaseOptions()), store)
+            .ResolveAsync(new FixedEmbeddingProvider(Descriptor(ResolvedGgufName)), CancellationToken.None);
+        AssertEx.False(pinned.PinnedModelStale, "The node's own pin must be a routing id the resolver can route.");
+        AssertEx.True(pinned.IsConfident);
+
+        await using (var context = AgentDefinitionTestContextFactory.CreateForMigration(databasePath, _keyHolder))
+        {
+            await CreateIngestionService(context, store, resolverStore: store).RunAsync(secondId, CancellationToken.None);
+        }
+
+        AssertEx.Equal(KnowledgeDocumentStatus.Indexed.ToString(), await ReadStatusAsync(databasePath, secondId));
+        AssertEx.Equal(ResolvedGgufName, await ReadDocumentModelAsync(databasePath, secondId), "The document stamp stays the artifact key.");
     }
 
     [Test]
@@ -605,7 +684,7 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
         var databasePath = GetDatabasePath("search-non-nomic-cache.sqlite");
         var options = Options.Create(new KnowledgeBaseOptions
         {
-            EmbeddingModelName = nonNomicModel
+            EmbeddingModelName = RoutingId(nonNomicModel)
         });
         var provider = new FixedEmbeddingProvider(Descriptor(nonNomicModel));
         var vectorSearch = EmptyVectorSearch();
@@ -650,7 +729,8 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
         });
         var resolution = new EmbeddingModelResolution
         {
-            Name = ResolvedGgufName,
+            RoutingModelId = RoutingId(ResolvedGgufName),
+            ArtifactKey = ResolvedGgufName,
             IsConfident = true,
             RevisionFingerprint = ResolvedRevisionFingerprint
         };
@@ -696,7 +776,8 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
         });
         var resolution = new EmbeddingModelResolution
         {
-            Name = ResolvedGgufName,
+            RoutingModelId = RoutingId(ResolvedGgufName),
+            ArtifactKey = ResolvedGgufName,
             IsConfident = true,
             RevisionFingerprint = ResolvedRevisionFingerprint
         };
@@ -895,10 +976,10 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
 
     // The identity a gemma corpus got before profiles existed, and the one it gets now; both spelled out, not derived.
     private static string UntaggedGemmaIdentity(EmbeddingModelResolution gemma) =>
-        $"{gemma.Name}@{gemma.RevisionFingerprint}::native:v1:{Dimensions}";
+        $"{gemma.ArtifactKey}@{gemma.RevisionFingerprint}::native:v1:{Dimensions}";
 
     private static string TaggedGemmaIdentity(EmbeddingModelResolution gemma) =>
-        $"{gemma.Name}@{gemma.RevisionFingerprint}::{GemmaIdentityTag}+native:v1:{Dimensions}";
+        $"{gemma.ArtifactKey}@{gemma.RevisionFingerprint}::{GemmaIdentityTag}+native:v1:{Dimensions}";
 
     // The query vector the fake generator returns, so a stored copy would score ~1 if the identity filter let it through.
     private static float[] QueryVector()
@@ -977,8 +1058,12 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
     private static FakeNodeSettingsStore PinnedStore(string pin) =>
         new(new StoredNodeSettings
         {
-            KnowledgeEmbeddingModelName = pin
+            KnowledgeEmbeddingModelName = RoutingId(pin)
         });
+
+    // The engine names a local model by routing id; the artifact key stays the vector identity.
+    private static string RoutingId(string artifactKey) =>
+        RuntimeModelId.Format(RuntimeIds.LlamaCpp, artifactKey);
 
     private static KnowledgeDocumentCatalogService CreateCatalogService(NodeChatDbContext context,
         KnowledgeEmbeddingVectorMode vectorMode = KnowledgeEmbeddingVectorMode.Matryoshka512)
@@ -1266,8 +1351,11 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
     {
         return new LocalModelDescriptor
         {
-            ModelName = modelName,
-            ProviderName = "llamacpp",
+            ModelName = RoutingId(modelName),
+            ProviderName = EngineRuntimeModelProvider.Name,
+            RuntimeId = RuntimeIds.LlamaCpp,
+            ArtifactKey = modelName,
+            ServesEmbeddings = true,
             IsAvailable = true,
             SizeBytes = 1024,
             ModifiedAt = DateTimeOffset.UnixEpoch,
@@ -1295,7 +1383,7 @@ public sealed class KnowledgeEmbeddingModelIdentityTests : IDisposable
             _models = models;
         }
 
-        public string ProviderName => "llamacpp";
+        public string ProviderName => EngineRuntimeModelProvider.Name;
 
         public int GenerateCallCount => Volatile.Read(ref _generateCallCount);
 

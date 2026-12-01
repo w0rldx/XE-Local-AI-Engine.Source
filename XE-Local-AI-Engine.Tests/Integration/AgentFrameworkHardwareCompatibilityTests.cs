@@ -12,9 +12,9 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
@@ -262,7 +262,7 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
                 new()
                 {
                     ModelName = ModelName,
-                    ProviderName = LlamaServerProviderConstants.ProviderName,
+                    ProviderName = EngineRuntimeModelProvider.Name,
                     IsAvailable = true,
                     SizeBytes = _sizeBytes,
                     ModifiedAt = File.GetLastWriteTimeUtc(_modelPath),

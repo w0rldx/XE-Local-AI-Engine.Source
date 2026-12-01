@@ -18,14 +18,17 @@ using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Events.Implementation;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Scheduler;
 using XE_Local_AI_Engine.Client.Services.Scheduler.Handlers;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Agents;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -43,11 +46,15 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 public sealed class RunSavedAgentHandlerTests
 {
     private const string AgentIdString = "11111111-1111-1111-1111-111111111111";
-    private const string EffectiveLocalModel = "local-default-model";
+    private const string EffectiveLocalModel = "rt:llamacpp/local-default-model";
+    private const string PinnedLocalModel = "rt:llamacpp/pinned-local-model";
     private const string Prompt = "Summarize the overnight error logs.";
     private const string Answer = "Two disk warnings overnight, both on the backup volume.";
 
     private static readonly Guid AgentId = Guid.Parse(AgentIdString);
+
+    /// <summary>A name the trust resolver classifies as cloud, so it is not stale.</summary>
+    private static readonly string CloudModel = CodexModelCatalog.ModelIds[0];
 
     [Test]
     public void Descriptor_ClaimsReservedTemplateIdAndAllowsAgentCreation()
@@ -132,16 +139,47 @@ public sealed class RunSavedAgentHandlerTests
     public async Task ExecuteAsync_WhenAgentPinsLocalModel_BindsThePinnedModel()
     {
         using var harness = new Harness();
-        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "pinned-local-model"));
+        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: PinnedLocalModel));
         harness.Resolver
                .ResolveAsync(Arg.Any<Guid?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
-               .Returns(new ResolvedAgentRuntime("SCAFFOLD+PERSONA", [], "pinned-local-model", null, 7, AgentId, "Pinned Agent", []));
+               .Returns(new ResolvedAgentRuntime("SCAFFOLD+PERSONA", [], PinnedLocalModel, null, 7, AgentId, "Pinned Agent", []));
 
         await harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None);
 
         AssertEx.Equal(expected: 1, harness.RunCount);
-        AssertEx.Equal("pinned-local-model", harness.CapturedPackage!.ModelProfile!);
+        AssertEx.Equal(PinnedLocalModel, harness.CapturedPackage!.ModelProfile!);
+        // The store is artifact-domain: it is asked for the key, never the routing id.
         await harness.Gguf.Received(1).ExistsAsync("pinned-local-model", Arg.Any<CancellationToken>());
+    }
+
+    // D5 order rule: a stale pin gets the shared text before the capability, cloud, installed or capacity gates run.
+    [Test]
+    public async Task ExecuteAsync_WhenThePinIsABareName_RefusesWithTheSharedTextBeforeAnyGate()
+    {
+        using var harness = new Harness();
+        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "pinned-local-model"));
+
+        var exception = await AssertEx.ThrowsAsync<ScheduledJobExecutionException>(() => harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None));
+
+        AssertEx.Equal(StaleModelReference.Describe("the agent 'Log Summarizer'", "pinned-local-model"), exception.Message);
+        AssertEx.Equal(expected: 0, harness.RunCount);
+        _ = await harness.Capability.DidNotReceive().ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await harness.Capacity.DidNotReceive().DecideAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>());
+        await harness.Dispatcher.DidNotReceive().ReportInvocationAssignedAsync(Arg.Any<RuntimePackage>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ExecuteAsync_WhenTheNodeDefaultIsStale_FailsWithTheResolversSharedTextWithoutRunning()
+    {
+        using var harness = new Harness();
+        var stale = new StaleModelReferenceException("the node default", "local-default-model", EffectiveLocalModel);
+        harness.LocalDefault.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns<string?>(_ => throw stale);
+
+        var exception = await AssertEx.ThrowsAsync<ScheduledJobExecutionException>(() => harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None));
+
+        AssertEx.Equal(stale.Message, exception.Message);
+        AssertEx.Equal(expected: 0, harness.RunCount);
+        await harness.Capacity.DidNotReceive().DecideAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>());
     }
 
     // A missing GGUF is refused before capacity, whose unknown footprint reads as "insufficient capacity". The refusal
@@ -150,12 +188,12 @@ public sealed class RunSavedAgentHandlerTests
     public async Task ExecuteAsync_WhenThePinnedLlamaModelIsNotInstalled_RefusesNamingTheModelBeforeCapacity()
     {
         using var harness = new Harness();
-        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "missing-model"));
+        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "rt:llamacpp/missing-model"));
         harness.Gguf.ExistsAsync("missing-model", Arg.Any<CancellationToken>()).Returns(false);
 
         var exception = await AssertEx.ThrowsAsync<ScheduledJobExecutionException>(() => harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None));
 
-        AssertEx.Equal("The agent 'Log Summarizer' is pinned to model 'missing-model', which is not installed on this node. Install the model or re-pin the agent.",
+        AssertEx.Equal("The agent 'Log Summarizer' is pinned to model 'rt:llamacpp/missing-model', which is not installed on this node. Install the model or re-pin the agent.",
             exception.Message);
         AssertEx.Equal(expected: 0, harness.RunCount);
         await harness.Capacity.DidNotReceive().DecideAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>());
@@ -163,25 +201,25 @@ public sealed class RunSavedAgentHandlerTests
         await harness.Dispatcher.Received(1).ReportInvocationFailedAsync(Arg.Any<Guid>(), exception.Message, FailureCategory.ModelUnavailable);
     }
 
-    // Only llama.cpp serves GGUFs from the store, so a pin another provider serves is never refused for a missing GGUF.
+    // Only llama.cpp serves GGUFs from the store, so a pin another runtime serves is never refused for a missing GGUF.
     [Test]
-    public async Task ExecuteAsync_WhenThePinnedModelRoutesToAnotherProvider_RunsWithoutAGguf()
+    public async Task ExecuteAsync_WhenThePinnedModelRoutesToAnotherRuntime_RunsWithoutAGguf()
     {
         using var harness = new Harness();
-        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "qwen3:8b"));
-        harness.Providers.ResolveProviderNameForModelAsync("qwen3:8b", Arg.Any<CancellationToken>()).Returns("another-runtime");
-        harness.Gguf.ExistsAsync("qwen3:8b", Arg.Any<CancellationToken>()).Returns(false);
+        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "rt:vllm/org/qwen3"));
+        harness.Gguf.ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
 
         await harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None);
 
         AssertEx.Equal(expected: 1, harness.RunCount);
+        _ = await harness.Gguf.DidNotReceive().ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
     public async Task ExecuteAsync_WhenEffectiveModelIsCloud_RejectsUpFrontWithoutRunning()
     {
         using var harness = new Harness();
-        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "azure-gpt"));
+        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: CloudModel));
         harness.Capability.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(SupportsThinking: true, SupportsTools: true, IsCloud: true));
 
         var exception = await AssertEx.ThrowsAsync<ScheduledJobExecutionException>(() => harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None));
@@ -243,7 +281,7 @@ public sealed class RunSavedAgentHandlerTests
     {
         using var harness = new Harness();
         harness.RuntimeSettings.GetAllowCloudModelUnattendedRunsAsync(Arg.Any<CancellationToken>()).Returns(true);
-        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "azure-gpt"));
+        harness.Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: CloudModel));
         harness.Capability.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(SupportsThinking: true, SupportsTools: true, IsCloud: true));
         var autoTool = new AllowedToolDto
         {
@@ -265,10 +303,10 @@ public sealed class RunSavedAgentHandlerTests
         await harness.Handler.ExecuteAsync(Context(ValidParams()), CancellationToken.None);
 
         AssertEx.Equal(expected: 1, harness.RunCount);
-        AssertEx.Equal("azure-gpt", harness.CapturedPackage!.ModelProfile);
+        AssertEx.Equal(CloudModel, harness.CapturedPackage!.ModelProfile);
         // The real cloud flag reaches the resolver, which is what withholds the node-local-data tools while that switch is off.
         await harness.Resolver.Received(1)
-                     .ResolveAsync(AgentId, "azure-gpt", Arg.Any<string?>(), true, true, true, Arg.Any<CancellationToken>());
+                     .ResolveAsync(AgentId, CloudModel, Arg.Any<string?>(), true, true, true, Arg.Any<CancellationToken>());
         AssertEx.Equal("get_current_time", string.Join(',', harness.CapturedPackage.AllowedTools.Select(static tool => tool.Name)));
     }
 
@@ -360,7 +398,7 @@ public sealed class RunSavedAgentHandlerTests
         using var harness = new Harness(RealDispatcher());
         ledger.Wire(harness);
         var otherAgentId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-        harness.Store.GetByIdAsync(otherAgentId, Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "other-local-model"));
+        harness.Store.GetByIdAsync(otherAgentId, Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: "rt:llamacpp/other-local-model"));
         var firstRunGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.FirstRunGate = firstRunGate;
 
@@ -834,7 +872,6 @@ public sealed class RunSavedAgentHandlerTests
             LocalDefault.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(EffectiveLocalModel);
             Store.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(BuildDefinition(modelProfile: null));
             Capability.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(SupportsThinking: true, SupportsTools: true, IsCloud: false));
-            Providers.ResolveProviderNameForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(LlamaServerProviderConstants.ProviderName);
             Gguf.ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
             Capacity
                 .DecideAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>())
@@ -900,7 +937,8 @@ public sealed class RunSavedAgentHandlerTests
             services.AddSingleton<ILocalChatRuntimePackageBuilder, LocalChatRuntimePackageBuilder>();
             services.AddSingleton(Runner);
             services.AddSingleton(Dispatcher);
-            services.AddSingleton(Providers);
+            services.AddSingleton<IModelTrustResolver>(new FakeModelTrustResolver());
+            services.AddSingleton(Substitute.For<ILocalModelProviderResolver>());
             services.AddSingleton(Gguf);
             services.AddSingleton(ChatPersistence);
             var provider = services.BuildServiceProvider();
@@ -937,9 +975,6 @@ public sealed class RunSavedAgentHandlerTests
         public INodeRuntimeSettings RuntimeSettings { get; } = StubNodeRuntimeSettings.Create().Build();
 
         public ICapacityService Capacity { get; } = Substitute.For<ICapacityService>();
-
-        /// <summary>Routes every model to llama-server until a test remaps one.</summary>
-        public ILocalModelProviderResolver Providers { get; } = Substitute.For<ILocalModelProviderResolver>();
 
         /// <summary>Reports every model installed until a test removes one.</summary>
         public IGgufModelStore Gguf { get; } = Substitute.For<IGgufModelStore>();

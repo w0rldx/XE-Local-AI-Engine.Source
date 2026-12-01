@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Common.Caching;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 
@@ -58,9 +59,9 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
         ArgumentNullException.ThrowIfNull(existing);
         ArgumentNullException.ThrowIfNull(candidates);
 
-        // Disabled gate: with the master switch off or no provider configured, semantic dedup is a clean no-op and the
-        // caller keeps its lexical-only result; no provider is resolved and no embedding client is constructed.
-        if (!_options.SemanticDedupEnabled || string.IsNullOrWhiteSpace(_options.SemanticDedupEmbeddingProviderName))
+        // Disabled gate: with the master switch off, semantic dedup is a clean no-op and the caller keeps its
+        // lexical-only result; no provider is resolved and no embedding client is constructed.
+        if (!_options.SemanticDedupEnabled)
         {
             return MemorySemanticDedupResult.NotApplied;
         }
@@ -98,10 +99,9 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
         IReadOnlyList<MemoryDedupCandidate> candidates,
         CancellationToken cancellationToken)
     {
-        // Resolve the provider, then the ACTUAL installed embedding model on it. IsConfident is the outage guard: a
+        // Resolve the ACTUAL installed embedding model on the engine. IsConfident is the outage guard: a
         // non-confident resolution skips semantic dedup, so no transient outage silently swallows a candidate.
-        var providerName = _options.SemanticDedupEmbeddingProviderName;
-        var provider = _providerResolver.ResolveProvider(providerName);
+        var provider = _providerResolver.ResolveProvider(EngineRuntimeModelProvider.Name);
         var resolution = await _embeddingModelResolver.ResolveAsync(provider, cancellationToken);
         if (!resolution.IsConfident)
         {
@@ -109,12 +109,12 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
             return MemorySemanticDedupResult.NotApplied;
         }
 
-        var model = resolution.Name;
+        var model = resolution.RoutingModelId;
 
         using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
         {
             ModelName = model,
-            ProviderName = providerName,
+            ProviderName = EngineRuntimeModelProvider.Name,
 
             // No user waits on dedup, so an operator's eject keeps this load out (typed veto) until a user reloads it.
             ResidencyIntent = ModelResidencyIntent.Background

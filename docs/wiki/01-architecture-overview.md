@@ -291,8 +291,12 @@ Application and agent code depend only on `ILocalModelProvider` / `IChatClient` 
 `Pull/Delete/Warm/UnloadModelAsync`). **Provider-specific SDK types never leak across this seam** —
 they stay inside the provider projects (`LlamaServerLocalModelProvider`, `ExternalOpenAiModelProvider`).
 Docker and Azure are source-scan-only, with no compile-asset boundary yet.
-Exactly **two** production classes implement `ILocalModelProvider` — `LlamaServerLocalModelProvider` (`llamacpp`,
-the default) and `ExternalOpenAiModelProvider` (`external`, the operator's OpenAI-compatible connections). The
+Exactly **two** `ILocalModelProvider` registrations route models: `EngineRuntimeModelProvider` (`engine`, the default),
+which serves every model the node runs on its own runtimes by routing id `rt:{runtimeId}/{artifactKey}`, and
+`ExternalOpenAiModelProvider` (`external`, the operator's OpenAI-compatible connections). The engine reaches each
+runtime through the runtime contract in `Providers.Abstractions/Runtimes/` (`IInferenceRuntime` plus per-runtime facets,
+collected by `InferenceRuntimeRegistry`); llama.cpp (`LlamaCppServing` over `LlamaServerLocalModelProvider`) and vLLM
+(`VllmServing`) implement it ([ADR 0027](../adr/0027-unified-model-runtimes.md)). The
 remaining `Providers.*` projects sit alongside that seam rather than on it: `Abstractions` (contracts), `HuggingFace` (the
 `IGgufModelStore` the llama-server provider delegates model acquisition to), `CodexOAuth` (a cloud
 `IChatClient` factory, not an `ILocalModelProvider`), `Capabilities` (hardware probing),
@@ -320,7 +324,8 @@ deliberately **defined inside the provider** so the supervisor depends only on i
 `Client.Application` (preserving the one-way arrow). The in-project `DefaultInferenceProfileResolver`
 (`Implementation/DefaultInferenceProfileResolver.cs`) always returns explore-mode so the provider self-satisfies;
 the real DB-backed implementation in `Client.Application` (replays a frozen profile or triggers explore) is
-DI-injected over it. Two real `--list-devices` consumers sit alongside it: the process VRAM-budget probe
+DI-injected over it, and it also stamps a model's typed per-model launch options (`threads`, `threads-batch`, read
+through `LlamaCppLaunchOptions`) onto the resolved arguments; there is no free-form argument input. Two real `--list-devices` consumers sit alongside it: the process VRAM-budget probe
 (`Implementation/LlamaListDevicesProcessVramBudgetProbe.cs`, `IProcessVramBudgetProbe`) and the structured
 device-inventory probe (`Implementation/LlamaDeviceInventoryProbe.cs`, `ILlamaDeviceInventoryProbe`) behind the
 runtime device audit. See [Local Runtime & Providers](03-local-runtime-and-providers.md).
@@ -331,11 +336,12 @@ the runtime client selects/routes per send rather than caching one baked-in clie
 `RuntimeChatClient` (`Client.Application/Services/CloudProviders/Implementation/RuntimeChatClient.cs`)
 re-selects local vs cloud and the target llama-server process by `ChatOptions.ModelId` on each request.
 
-`LocalModelProviderResolver` maps `ModelName` → `ProviderName` over the persisted `model_provider_map` and then
-`ProviderName` → `ILocalModelProvider` over the registered set. **An unmapped name defaults to `llamacpp`**: the
-shipped default model is a GGUF, so a name with no map row — a pre-existing GGUF install, or a registry/map
-divergence — still routes to llama.cpp. A chat turn on a model that is not installed fails with `FailureCategory.ModelNotInstalled`:
-the capacity gate reports the missing model instead of a capacity shortage. The resolver constructor validates that its default provider is registered, and `llamacpp`
+`LocalModelProviderResolver` routes by **inspecting the id**, without a store read: an `ext:` id goes to the external
+provider (except one on the retired `xe-vllm` slug), and every other id goes to the default provider, the engine. The
+engine serves a well-formed `rt:` id of a registered runtime and refuses anything else (a bare name, a malformed or
+case-variant `rt:` value, the retired slug) with the shared stale-id text from `StaleModelReference`, naming the
+installed `rt:` id when one matches. `model_provider_map` is not read for routing. A chat turn on a model that is not installed fails with `FailureCategory.ModelNotInstalled`:
+the capacity gate reports the missing model instead of a capacity shortage. The resolver constructor validates that its default provider is registered, and `engine`
 always is. The supervisor's loaded-cap is surfaced through the same resolver for the preview reject-at-start check.
 See [Chat](05-chat.md) and [Agent Mode](04-agent-mode.md).
 

@@ -205,6 +205,15 @@ describe("KnowledgeSearchPanel degradation notice", () => {
 		);
 	});
 
+	it("asks for a re-select of a stale embedder pin, not a reindex", () => {
+		renderWithMantine(<KnowledgeSearchPanel search={searchBag([hit()], ["LexicalOnly", "EmbedderStale"])} />);
+
+		const notice = screen.getByTestId("knowledge-search-degradation-EmbedderStale").textContent ?? "";
+		expect(notice).toContain("Re-select it in Node Settings");
+		expect(notice).not.toContain("reindexed");
+		expect(screen.queryByTestId("knowledge-search-degradation-EmbedderChanged")).toBeNull();
+	});
+
 	it("skips a degradation value it has no notice for instead of throwing", () => {
 		const unknown = "SomethingNewer" as UseKnowledgeSearchResult["degradations"][number];
 		renderWithMantine(<KnowledgeSearchPanel search={searchBag([hit()], [unknown, "LexicalOnly"])} />);

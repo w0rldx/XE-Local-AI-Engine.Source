@@ -40,6 +40,12 @@ public abstract record LocalModelDetailsResolution
     /// <summary>An external OpenAI-compatible registration; the operator's declarations are the only detail source.</summary>
     public sealed record External(ExternalProviderModelRegistration Registration) : LocalModelDetailsResolution;
 
+    /// <summary>A model of another engine runtime (vLLM); the window it is launched with is its one detail, <see langword="null" /> when unknown.</summary>
+    public sealed record Runtime : LocalModelDetailsResolution
+    {
+        public required int? ContextLength { get; init; }
+    }
+
     /// <summary>
     ///     An installed GGUF served by llama.cpp. <paramref name="EffectiveContextTokens" /> and <paramref name="ExpertsOffloaded" /> describe
     ///     the running process when one is warm, and are <see langword="null" /> otherwise (including when the probe failed).
