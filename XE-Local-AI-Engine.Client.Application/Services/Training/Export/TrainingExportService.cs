@@ -28,6 +28,9 @@ using XE_Local_AI_Engine.Providers.Training.Contracts;
 /// </remarks>
 public sealed class TrainingExportService : ITrainingExportService
 {
+    /// <summary>The export job contract <c>export.py</c> validates (<c>exportlib.CONTRACT_VERSION</c>); independent of the training job's.</summary>
+    public const int ExportJobContractVersion = 1;
+
     private const string MergedCheckpointDirectoryName = "merged-hf";
 
     /// <summary>How many trailing subprocess lines reach the run's log tail. Enough to carry a stack, not a whole build log.</summary>
@@ -706,7 +709,7 @@ public sealed class TrainingExportService : ITrainingExportService
     {
         var job = new TrainingExportJobConfigV1
         {
-            ContractVersion = TrainingRunStdioParser.ContractVersion,
+            ContractVersion = ExportJobContractVersion,
             BasePath = plan.BaseCheckpointDirectory,
             AdapterDir = plan.AdapterDirectory,
             OutputDir = plan.StagedDirectory

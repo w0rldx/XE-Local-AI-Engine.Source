@@ -81,6 +81,20 @@ public sealed class ArtifactQualityServiceTests
     }
 
     [Test]
+    public async Task Decide_BaseAndTunedScoredUnderDifferentScorerVersions_FailsClosed()
+    {
+        // No regression on paper: the gate must still refuse, because the two accuracies were measured by different rules.
+        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, tunedScorerVersion: EvaluationScorer.Version);
+
+        var artifact = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
+
+        var decision = AssertEx.NotNull(ArtifactQualityService.ReadDecision(artifact));
+        AssertEx.Equal(ArtifactQualityOutcome.Failed, decision.Outcome);
+        AssertEx.True(decision.FailureCodes.Contains(ArtifactQualityService.ScorerVersionMismatchCode, StringComparer.Ordinal),
+            "Evidence from two scorer versions is not evidence of a comparison.");
+    }
+
+    [Test]
     public async Task Decide_BenchmarkRegressionIsAdvisoryWhenAccuracyDoesNotRegress()
     {
         var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, benchmarkRegression: true);
@@ -416,7 +430,8 @@ public sealed class ArtifactQualityServiceTests
             bool storedDeltasTampered = false,
             bool comparisonRunMismatch = false,
             bool evaluationRunMismatch = false,
-            bool unlinked = false)
+            bool unlinked = false,
+            int tunedScorerVersion = 1)
         {
             var runId = Guid.NewGuid();
             var artifactId = Guid.NewGuid();
@@ -530,7 +545,9 @@ public sealed class ArtifactQualityServiceTests
                         SampleId = firstSampleId,
                         Kind = "tool",
                         Passed = aggregateDelta >= 0 && !currentEvaluationRegressed,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        // The base side's entries carry no stamp, so they read as version 1.
+                        ScorerVersion = tunedScorerVersion
                     }
                 ];
             var baseEvaluation = Evaluation(runId, "base:Q4_K_M", "v1:base", membership, EvaluationModelTargetKind.InstalledModel, null,

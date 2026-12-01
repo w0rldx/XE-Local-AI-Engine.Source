@@ -108,6 +108,26 @@ public sealed class ComparisonReportServiceTests
     }
 
     [Test]
+    public async Task Create_WhenTheTwoSidesWereScoredUnderDifferentScorerVersions_IsRejected()
+    {
+        // Same freeze, same hold-out: only the rules differ. The base side predates the version stamp (reads as 1).
+        var membership = Membership([SampleId(1), SampleId(2)]);
+        var current = CompleteVerdicts(membership).Select(entry => new TrainingEvaluationResultEntry
+        {
+            SampleId = entry.SampleId,
+            Kind = entry.Kind,
+            Passed = entry.Passed,
+            ScoredBy = entry.ScoredBy,
+            ScorerVersion = EvaluationScorer.Version
+        }).ToArray();
+
+        var rejection = await AssertRejectedAsync(Evaluation("base-model", membership, CompleteVerdicts(membership)),
+            Evaluation("tuned-model", membership, current));
+
+        AssertEx.Equal(ComparisonReportService.ScorerVersionMismatchMessage, rejection.Message);
+    }
+
+    [Test]
     public async Task Create_WhenTheTwoSidesScoredDifferentHoldoutSamples_IsRejected()
     {
         var membership = Membership([SampleId(1), SampleId(2)]);
@@ -283,7 +303,7 @@ public sealed class ComparisonReportServiceTests
     }
 
     [Test]
-    public async Task Suggest_WhenTheRunHasNoInstalledBase_SaysTheAccuracyComparisonIsUnavailable()
+    public async Task Suggest_WhenTheRunHasNoInstalledBase_SaysTheToolCallMatchComparisonIsUnavailable()
     {
         var runId = Guid.NewGuid();
         var runs = Substitute.For<ITrainingRunStore>();
@@ -296,7 +316,7 @@ public sealed class ComparisonReportServiceTests
         var suggestion = await service.SuggestAsync(runId);
 
         AssertEx.Null(suggestion.BaseModelName);
-        AssertEx.True(suggestion.UnavailableReason!.Contains("accuracy comparison is unavailable", StringComparison.Ordinal));
+        AssertEx.True(suggestion.UnavailableReason!.Contains("tool-call match comparison is unavailable", StringComparison.Ordinal));
     }
 
     [Test]

@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Training.Export;
 
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -59,6 +60,23 @@ public sealed class TrainingExportServiceTests : IDisposable
         AssertEx.Null(harness.Spawner.Requests[0].GgufPyDirectory);
         AssertEx.Equal(Harness.GgufPyDirectory, harness.Spawner.Requests[1].GgufPyDirectory);
         AssertEx.Equal(TrainingArtifactSmokeState.Passed, harness.RecordedSmokeState);
+    }
+
+    [Test]
+    public async Task Export_MergeJob_StaysOnExportContractOne()
+    {
+        // export.py validates its own contract (exportlib.CONTRACT_VERSION = 1); the training job moving to 2 must not drag it along.
+        using var harness = Harness.Create(this);
+        string? jobJson = null;
+        harness.ScriptMergedPipeline(onMerge: request => jobJson = File.ReadAllText(request.Arguments[^1]));
+
+        _ = await harness.StartAsync(TrainingArtifactKind.MergedGguf);
+        await harness.DrainAsync();
+
+        using var job = JsonDocument.Parse(AssertEx.NotNull(jobJson, "The merge step was spawned with its job file."));
+        AssertEx.Equal(expected: 1, job.RootElement.GetProperty("contractVersion").GetInt32());
+        AssertEx.Equal(TrainingExportService.ExportJobContractVersion, job.RootElement.GetProperty("contractVersion").GetInt32());
+        AssertEx.NotEqual(TrainingJobConfigV1.CurrentContractVersion, TrainingExportService.ExportJobContractVersion);
     }
 
     [Test]
@@ -729,10 +747,15 @@ public sealed class TrainingExportServiceTests : IDisposable
         }
 
         /// <summary>merge → convert → quantize, each writing the file the next step expects to find.</summary>
-        public void ScriptMergedPipeline()
+        /// <param name="onMerge">Sees the merge step's request while its job file still exists.</param>
+        public void ScriptMergedPipeline(Action<TrainingSpawnRequest>? onMerge = null)
         {
             _ = Spawner
-                .Then(exitCode: 0, _ => Directory.CreateDirectory(Path.Combine(_stagedDirectory, "merged-hf")))
+                .Then(exitCode: 0, request =>
+                {
+                    onMerge?.Invoke(request);
+                    Directory.CreateDirectory(Path.Combine(_stagedDirectory, "merged-hf"));
+                })
                 .Then(exitCode: 0, request => File.WriteAllText(request.Arguments[4], "f16"))
                 .Then(exitCode: 0, request => File.WriteAllText(request.Arguments[1], "quantized"));
         }

@@ -114,13 +114,165 @@ public sealed class TrainingRunServiceTests : IDisposable
             }));
 
         AssertEx.Equal(TrainingRunService.HoldoutTooSmallMessage(3, 0.25), rejection.Message);
-        AssertEx.Contains(rejection.Message, "has 3 reviewable samples");
+        AssertEx.Contains(rejection.Message, "has 3 usable samples");
         AssertEx.Contains(rejection.Message, "25% of each sample kind, so at least one kind needs 4 samples");
         var runStore = new TrainingRunStore(context, TimeProvider.System);
         AssertEx.Null(await runStore.ClaimNextAsync(), "A refused creation must queue nothing.");
         var frozenDirectory = Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen");
         AssertEx.True(!Directory.Exists(frozenDirectory) || Directory.GetFiles(frozenDirectory).Length == 0,
             "A refused creation must not leave a frozen copy on disk.");
+    }
+
+    [Test]
+    public async Task RunCreate_ABadSampleTheSplitWouldHoldOut_StaysInTheFileButJoinsNeitherSide()
+    {
+        // Five samples at a quarter: the every-Nth pick takes index 0, which is the Bad one.
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, sampleCount: 5, badCount: 1);
+        var service = BuildService(context);
+        var samples = await new TrainingDatasetStore(context, TimeProvider.System).ListAllSamplesAsync(fixture.DatasetId);
+        var bad = samples.Single(sample => sample.Label == TrainingSampleLabel.Bad);
+        AssertEx.True(TrainingRunService.Split(samples, holdoutFraction: 0.25).Holdout.Contains(bad.Id),
+            "Precondition: without the label filter the split holds the Bad sample out.");
+
+        var run = await service.CreateAsync(new CreateTrainingRunCommand
+        {
+            DatasetId = fixture.DatasetId,
+            ExpectedDatasetVersion = fixture.DatasetVersion,
+            BaseArtifactId = fixture.BaseArtifactId,
+            LicenseConfirmed = true
+        });
+
+        var freeze = ReadFreeze(run);
+        AssertEx.False(freeze.HoldoutSampleIds.Contains(bad.Id), "A Bad sample would be scored as the target answer.");
+        AssertEx.False(freeze.TrainSampleIds.Contains(bad.Id), "The split covers only usable samples.");
+        AssertEx.Equal(expected: 1, freeze.HoldoutSampleIds.Count);
+        AssertEx.Equal(expected: 3, freeze.TrainSampleIds.Count);
+        var plaintext = await BuildWorkspace().ReadFrozenDatasetAsync(fixture.DatasetId, freeze.FreezeId, CancellationToken.None);
+        var lines = FrozenTrainingCorpus.Read(plaintext.Span, freeze);
+        AssertEx.Equal(expected: 5, lines.Count, "The frozen file stays the canonical export, Bad rows included.");
+        AssertEx.Equal(TrainingSampleLabel.Bad, lines.Single(line => line.Id == bad.Id).Label);
+    }
+
+    [Test]
+    public async Task RunCreate_WhenEverySampleIsBad_IsRefusedWithItsOwnMessage()
+    {
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, sampleCount: 8, badCount: 8);
+        var service = BuildService(context);
+
+        var rejection = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() =>
+            service.CreateAsync(new CreateTrainingRunCommand
+            {
+                DatasetId = fixture.DatasetId,
+                ExpectedDatasetVersion = fixture.DatasetVersion,
+                BaseArtifactId = fixture.BaseArtifactId,
+                LicenseConfirmed = true
+            }));
+
+        AssertEx.Equal(TrainingRunService.NoEligibleSamplesMessage, rejection.Message);
+        AssertEx.Null(await new TrainingRunStore(context, TimeProvider.System).ClaimNextAsync(), "A refused creation must queue nothing.");
+        var frozenDirectory = Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen");
+        AssertEx.True(!Directory.Exists(frozenDirectory) || Directory.GetFiles(frozenDirectory).Length == 0,
+            "A refused creation must not leave a frozen copy on disk.");
+    }
+
+    [Test]
+    public async Task RunCreate_RecordsThePinnedToolSchemasInOrderOnAV3Freeze()
+    {
+        const string definition = """
+            {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
+              {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}","requiresApproval":false,"category":"ReadLocal"},
+              {"name":"clock","description":null,"parameterSchema":null,"requiresApproval":false,"category":"ReadLocal"}]}
+            """;
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, definitionJson: definition);
+        var service = BuildService(context);
+
+        var run = await service.CreateAsync(new CreateTrainingRunCommand
+        {
+            DatasetId = fixture.DatasetId,
+            ExpectedDatasetVersion = fixture.DatasetVersion,
+            BaseArtifactId = fixture.BaseArtifactId,
+            LicenseConfirmed = true
+        });
+
+        var freeze = ReadFreeze(run);
+        AssertEx.Equal(expected: 3, freeze.SchemaVersion);
+        AssertEx.True(freeze.Tools.Select(tool => tool.Name).SequenceEqual(["weather", "clock"]), "The snapshot order is kept.");
+        AssertEx.Equal("""{"type":"object","properties":{"city":{"type":"string"}}}""", freeze.Tools[0].ParameterSchema!);
+        AssertEx.Null(freeze.Tools[1].ParameterSchema);
+        AssertEx.Equal(expected: 0.25, freeze.HoldoutFraction);
+    }
+
+    [Test]
+    public async Task RunCreate_AfterTheLiveDefinitionDiverges_FreezesThePinnedToolsAndHoldoutFraction()
+    {
+        const string pinned = """
+            {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
+              {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\"}","requiresApproval":false,"category":"ReadLocal"}]}
+            """;
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, definitionJson: pinned);
+        var datasets = new TrainingDatasetStore(context, TimeProvider.System);
+        var dataset = AssertEx.NotNull(await datasets.GetDatasetAsync(fixture.DatasetId));
+        var live = AssertEx.NotNull(await datasets.GetDefinitionAsync(dataset.DefinitionId));
+        _ = await datasets.UpdateDefinitionAsync(live.Id, live.Version, new TrainingDefinitionInput
+        {
+            Name = live.Name,
+            Kind = live.Kind,
+            DefinitionJson = Encoding.UTF8.GetBytes("""
+                {"schemaVersion":1,"holdoutFraction":0.5,"tools":[
+                  {"name":"edited_tool","description":"Edited","parameterSchema":null,"requiresApproval":false,"category":"ReadLocal"}]}
+                """)
+        });
+        var service = BuildService(context);
+
+        var run = await service.CreateAsync(new CreateTrainingRunCommand
+        {
+            DatasetId = fixture.DatasetId,
+            ExpectedDatasetVersion = fixture.DatasetVersion,
+            BaseArtifactId = fixture.BaseArtifactId,
+            LicenseConfirmed = true
+        });
+
+        var freeze = ReadFreeze(run);
+        AssertEx.Equal("weather", freeze.Tools.Single().Name, "The freeze uses the pinned tools, not the live edit.");
+        AssertEx.Equal(expected: 0.25, freeze.HoldoutFraction, "The freeze uses the pinned hold-out share, not the live edit.");
+        AssertEx.Equal(expected: 1, freeze.HoldoutSampleIds.Count, "A quarter of four samples is held back, not half.");
+    }
+
+    [Test]
+    public async Task RunCreate_OnAnUnpinnedDataset_IsRefusedBeforeAnythingIsWritten()
+    {
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context);
+        var cleared = await context.Database.ExecuteSqlInterpolatedAsync($"UPDATE training_datasets SET definition_json = NULL WHERE id = {fixture.DatasetId}");
+        AssertEx.Equal(expected: 1, cleared, "Precondition: the dataset's pin was removed.");
+        var service = BuildService(context);
+
+        var rejection = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() =>
+            service.CreateAsync(new CreateTrainingRunCommand
+            {
+                DatasetId = fixture.DatasetId,
+                ExpectedDatasetVersion = fixture.DatasetVersion,
+                BaseArtifactId = fixture.BaseArtifactId,
+                LicenseConfirmed = true
+            }));
+
+        AssertEx.Equal(DatasetDefinitionService.UnpinnedDatasetReason, rejection.Message);
+        AssertEx.False(Directory.Exists(Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen")),
+            "Nothing is written for a dataset whose definition is unknown.");
     }
 
     [Test]
@@ -353,15 +505,15 @@ public sealed class TrainingRunServiceTests : IDisposable
     private TrainingRunWorkspace BuildWorkspace() =>
         new(new FakeNodeDataDirectory(_root), _keyHolder);
 
-    /// <summary>A quarter is held back, so the default four samples hold back exactly one.</summary>
-    private static async Task<RunFixture> SeedAsync(NodeChatDbContext context, int sampleCount = 4)
+    /// <summary>A quarter is held back, so the default four samples hold back exactly one. The first <paramref name="badCount" /> samples are labelled Bad.</summary>
+    private static async Task<RunFixture> SeedAsync(NodeChatDbContext context, int sampleCount = 4, int badCount = 0, string? definitionJson = null)
     {
         var datasets = new TrainingDatasetStore(context, TimeProvider.System);
         var definition = await datasets.CreateDefinitionAsync(new TrainingDefinitionInput
         {
             Name = "tool calling",
             Kind = TrainingDatasetKind.ToolCalling,
-            DefinitionJson = Encoding.UTF8.GetBytes("""{"schemaVersion":1,"holdoutFraction":0.25}""")
+            DefinitionJson = Encoding.UTF8.GetBytes(definitionJson ?? """{"schemaVersion":1,"holdoutFraction":0.25}""")
         });
         var dataset = await datasets.CreateDatasetAndEnqueueAsync(new TrainingDatasetEnqueueCommand
         {
@@ -376,7 +528,7 @@ public sealed class TrainingRunServiceTests : IDisposable
             {
                 DatasetId = dataset.Id,
                 Kind = "tool-call",
-                Label = TrainingSampleLabel.Good,
+                Label = index < badCount ? TrainingSampleLabel.Bad : TrainingSampleLabel.Good,
                 ContentJson = Encoding.UTF8.GetBytes($$"""{"schemaVersion":1,"parts":[{"kind":"user","sequence":0,"content":"q{{index}}"}]}"""),
                 ValidationJson = null,
                 Provenance = TrainingSampleProvenance.Generated,

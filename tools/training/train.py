@@ -3,13 +3,14 @@
 Input is a single ``job.json`` (see ``TrainingJobConfigV1`` on the C# side); output is a LoRA adapter plus its
 tokenizer in ``outputDir``, and a JSON-lines protocol on stdout that the host parses.
 
-The protocol (contract version 1). One JSON object per line; the host ignores every line that is not one, because
+The protocol (contract version 2). One JSON object per line; the host ignores every line that is not one, because
 importing unsloth and torch prints banner text this script does not control:
 
-    {"event": "handshake", "contractVersion": 1, ...versions}
+    {"event": "handshake", "contractVersion": 2, ...versions}
     {"event": "phase",     "phase": "loading" | "tokenizing" | "training" | "saving"}
     {"event": "progress",  "step", "totalSteps", "epoch", "loss", "lr", "vramBytes"}
-    {"event": "heartbeat", "phase"}                       -- at least every 30 s during long silent phases
+    {"event": "heartbeat", "phase"}       -- every 20 s until the first optimizer step and while saving; in between,
+                                             once per micro-batch from the training loop itself
     {"event": "artifact",  "kind": "HfAdapterDir", "path"}
     {"event": "done",      "cancelled": bool}
     {"event": "error",     "category", "message"}
@@ -33,15 +34,21 @@ import traceback
 from trainlib import (
     CANCELLED_EXIT_CODE,
     CONTRACT_VERSION,
+    DatasetError,
+    Heartbeat,
+    StepLiveness,
     assert_safe_chat_template_names,
-    collect_tools,
-    delimiter_before,
-    has_tool_calls,
+    check_dataset_lengths,
+    emit,
+    empty_reasoning_scaffold,
     load_samples,
+    render,
     to_messages,
+    tool_call_supervision_problem,
+    tool_template_problem,
+    tools_from_config,
+    turn_delimiters,
 )
-
-HEARTBEAT_SECONDS = 20
 
 # LoRA targets for every Llama-architecture model this feature supports (Llama, Qwen, SmolLM, Mistral): the four
 # attention projections plus the three MLP projections. The names are shared across the family.
@@ -55,47 +62,10 @@ TARGET_MODULES = [
     "down_proj",
 ]
 
-_TOOL_PROBE_TOOL = "get_weather"
-_TOOL_PROBE_ARGUMENT = "Paris, France"
-
-
-def emit(event, **fields):
-    """Writes one protocol line. Flushed every time: the host's watchdog reads liveness from these arriving."""
-    payload = {"event": event}
-    payload.update(fields)
-    print(json.dumps(payload), flush=True)
-
 
 def fail(category, message):
     emit("error", category=category, message=message)
     sys.exit(1)
-
-
-class _Heartbeat:
-    """Emits a heartbeat while a long phase produces no other output.
-
-    Loading a 4-bit checkpoint and tokenizing a dataset can both run for minutes in silence, and the host cannot
-    tell that apart from a wedged CUDA call. The beat is what makes the inactivity watchdog safe to keep short.
-    """
-
-    def __init__(self):
-        self._phase = "loading"
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def phase(self, name):
-        self._phase = name
-        emit("phase", phase=name)
-
-    def stop(self):
-        self._stop.set()
-
-    def _run(self):
-        while not self._stop.wait(HEARTBEAT_SECONDS):
-            emit("heartbeat", phase=self._phase)
 
 
 def read_config(path):
@@ -106,92 +76,22 @@ def read_config(path):
     return config
 
 
-def render(tokenizer, messages, tools=None):
-    return tokenizer.apply_chat_template(
-        messages,
-        tools=tools or None,
-        tokenize=False,
-        # Training time: the trailing "assistant turn start" tokens are an inference-time affordance and would
-        # pollute the sequence here.
-        add_generation_prompt=False,
-    )
-
-
 def verify_tool_template(tokenizer):
-    """Renders one synthetic tool call and fails fast when the template drops it.
-
-    Not every base chat template has a tool branch. A template without one either silently renders nothing for
-    ``tool_calls`` or raises — and the silent case is the dangerous one: the run would train for hours on a model
-    that never sees its own tool-call syntax.
-    """
-    tools = [
-        {
-            "type": "function",
-            "function": {
-                "name": _TOOL_PROBE_TOOL,
-                "description": "Get current weather for a location.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"location": {"type": "string"}},
-                    "required": ["location"],
-                },
-            },
-        }
-    ]
-    messages = [
-        {"role": "user", "content": "weather?"},
-        {
-            "role": "assistant",
-            "tool_calls": [
-                {
-                    "type": "function",
-                    "function": {"name": _TOOL_PROBE_TOOL, "arguments": {"location": _TOOL_PROBE_ARGUMENT}},
-                }
-            ],
-        },
-        {"role": "tool", "content": "22"},
-    ]
-    try:
-        text = render(tokenizer, messages, tools)
-    except Exception as error:  # noqa: BLE001 - any template failure is the same actionable outcome
-        fail("template", f"The base model's chat template cannot render tool calls: {error}")
-
-    if _TOOL_PROBE_TOOL not in text or _TOOL_PROBE_ARGUMENT not in text:
-        fail(
-            "template",
-            "The base model's chat template silently drops tool calls, so this dataset cannot train it. "
-            "Choose a base checkpoint whose template supports tool use.",
-        )
+    """Fails fast when the template drops a tool call or the tool offer (``trainlib.tool_template_problem``)."""
+    problem = tool_template_problem(lambda messages, tools: render(tokenizer, messages, tools))
+    if problem:
+        fail("template", problem)
 
 
-def derive_delimiters(tokenizer):
-    """Reads the instruction/response turn delimiters out of the model's OWN chat template."""
-    user_marker = "USERCONTENT"
-    assistant_marker = "ASSISTANTCONTENT"
-    rendered = render(
-        tokenizer,
-        [
-            {"role": "user", "content": user_marker},
-            {"role": "assistant", "content": assistant_marker},
-        ],
-    )
-
-    instruction = delimiter_before(rendered, user_marker, ("user",))
-    # Gemma names the assistant turn "model"; every other family in scope names it "assistant".
-    response = delimiter_before(rendered, assistant_marker, ("assistant", "model"))
-    if not instruction or not response:
+def derive_delimiters(tokenizer, tools):
+    """Reads the instruction/response turn delimiters out of the model's OWN chat template, as the rows render it."""
+    delimiters = turn_delimiters(lambda messages, offer: render(tokenizer, messages, offer), tools)
+    if not delimiters:
         fail(
             "template",
             "The base model's chat template has no recognisable turn delimiters, so loss masking cannot be applied.",
         )
-    return instruction, response
-
-
-def build_dataset(tokenizer, records, tools):
-    from datasets import Dataset
-
-    texts = [render(tokenizer, to_messages(record), tools) for record in records]
-    return Dataset.from_dict({"text": texts})
+    return delimiters
 
 
 def main():
@@ -204,6 +104,7 @@ def main():
     output_dir = config["outputDir"]
 
     import torch
+    from datasets import Dataset
     from transformers import TrainerCallback
     from trl import SFTConfig, SFTTrainer
     from unsloth import FastLanguageModel, is_bfloat16_supported
@@ -225,7 +126,10 @@ def main():
         fail("dataset", str(error)[:1000] or type(error).__name__)
     if not records:
         fail("dataset", "Every sample in the frozen dataset was excluded; there is nothing to train on.")
-    tools = collect_tools(records)
+    try:
+        tools = tools_from_config(config)
+    except ValueError as error:
+        fail("contract", str(error))
 
     cancelled = threading.Event()
 
@@ -236,7 +140,7 @@ def main():
 
     signal.signal(signal.SIGTERM, handle_sigterm)
 
-    heartbeat = _Heartbeat()
+    heartbeat = Heartbeat()
     heartbeat.start()
     try:
         heartbeat.phase("loading")
@@ -255,8 +159,6 @@ def main():
         # than after an hour of training.
         assert_safe_chat_template_names(tokenizer, config["basePath"])
 
-        instruction_part, response_part = derive_delimiters(tokenizer)
-
         model = FastLanguageModel.get_peft_model(
             model,
             r=int(options.get("loraR", 16)),
@@ -273,13 +175,31 @@ def main():
         )
 
         heartbeat.phase("tokenizing")
-        # Only meaningful once the dataset is known to contain calls: a template with no tool branch is only a
-        # problem for a dataset that needs one.
-        if has_tool_calls(records):
+        # A template with no tool branch is a problem for any run that offers tools: every row renders the offer.
+        if tools:
             verify_tool_template(tokenizer)
-        dataset = build_dataset(tokenizer, records, tools)
+        # After the tool check, so a template that cannot render tools fails as "template" rather than here.
+        instruction_part, response_part = derive_delimiters(tokenizer, tools)
+        scaffold = empty_reasoning_scaffold(lambda m, offer: render(tokenizer, m, offer), tools, response_part)
+        # One set of arguments for the probe below and the trainer's masking, so the probe tests what trains.
+        masking = {
+            "instruction_part": instruction_part,
+            "response_part": response_part,
+            "mask_out_tokens": [scaffold] if scaffold else None,
+        }
+        if tools:
+            mask = train_on_responses_only(None, tokenizer=tokenizer, return_function=True, **masking)
+            problem = tool_call_supervision_problem(tokenizer, mask)
+            if problem:
+                fail("template", problem)
+        texts = [render(tokenizer, to_messages(record), tools) for record in records]
+        try:
+            check_dataset_lengths(tokenizer, texts, max_seq_length)
+        except DatasetError as error:
+            fail("dataset", str(error))
+        dataset = Dataset.from_dict({"text": texts})
 
-        class ProgressCallback(TrainerCallback):
+        class ProgressCallback(StepLiveness, TrainerCallback):
             def on_log(self, args, state, control, logs=None, **kwargs):
                 if not logs:
                     return
@@ -295,6 +215,7 @@ def main():
                 emit("progress", **payload)
 
             def on_step_end(self, args, state, control, **kwargs):
+                super().on_step_end(args, state, control, **kwargs)
                 if cancelled.is_set():
                     # A latch: transformers never unsets it, and the loop breaks after this step completes.
                     control.should_training_stop = True
@@ -325,22 +246,22 @@ def main():
                 packing=False,
                 dataset_text_field="text",
                 report_to="none",
+                # The adapter is saved explicitly below and the work dir is deleted afterwards; a default checkpoint
+                # write (every 500 steps and at the end) would run silent while the heartbeat thread is armed.
+                save_strategy="no",
                 # Live-found: `datasets` defaults num_proc from the CPU count and forks a multiprocessing Manager for
                 # tokenization; inside this sandboxed, CUDA-initialized process the forked child dies (EOFError on the
                 # manager pipe). One process is correct here - the datasets are small and the model is
                 # already on the GPU.
                 dataset_num_proc=1,
             ),
-            callbacks=[ProgressCallback()],
+            callbacks=[ProgressCallback(heartbeat)],
         )
 
-        # Masks everything except the assistant response spans to -100. Applied AFTER construction so it operates
-        # on the already-tokenized dataset regardless of how TRL templated it.
-        trainer = train_on_responses_only(
-            trainer,
-            instruction_part=instruction_part,
-            response_part=response_part,
-        )
+        # Masks everything except the assistant response spans to -100, and the template's empty reasoning scaffold
+        # inside them. Applied AFTER construction so it operates on the already-tokenized dataset regardless of how
+        # TRL templated it.
+        trainer = train_on_responses_only(trainer, **masking)
 
         heartbeat.phase("training")
         trainer.train()

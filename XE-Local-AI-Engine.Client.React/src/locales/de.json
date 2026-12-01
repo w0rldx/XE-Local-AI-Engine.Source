@@ -8816,7 +8816,7 @@
 				"title": "Vergleichsberichte"
 			},
 			"report": {
-				"accuracy": "Hold-out-Genauigkeit",
+				"accuracy": "Übereinstimmung der Tool-Aufrufe (Hold-out)",
 				"base": "Basis",
 				"benchmark": "Benchmark-Differenzen",
 				"compareLive": "Ausgaben live auf der Benchmark-Seite vergleichen",
@@ -8825,10 +8825,10 @@
 				"judgeScore": "Judge-Bewertung",
 				"kind": "Beispielart",
 				"overall": "Gesamt",
-				"samples": "{{passed}} von {{scored}} Beispielen",
+				"samples": "{{passed}} von {{scored}} Beispielen stimmten überein",
 				"tokensPerSecond": "Token pro Sekunde",
 				"tuned": "Feinabgestimmt",
-				"unavailable": "Der Genauigkeitsvergleich ist nicht verfügbar.",
+				"unavailable": "Der Vergleich der Tool-Aufrufe ist nicht verfügbar.",
 				"userScore": "Ihre Bewertung"
 			}
 		},

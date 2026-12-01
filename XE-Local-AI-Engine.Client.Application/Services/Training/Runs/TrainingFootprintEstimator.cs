@@ -115,18 +115,19 @@ public static class TrainingFootprintEstimator
         var weightBytes = files.Where(static file => string.Equals(file.Role, "Weights", StringComparison.OrdinalIgnoreCase))
                                .Where(static file => file.FileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase))
                                .Sum(static file => file.SizeBytes);
-        var bytesPerParameter = BytesPerParameter(config.TorchDtype);
+        var bytesPerParameter = BytesPerParameter(config.DeclaredDtype);
         return bytesPerParameter <= 0 ? 0 : (long)(weightBytes / bytesPerParameter);
     }
 
-    private static double BytesPerParameter(string? torchDtype) =>
-        torchDtype?.ToUpperInvariant() switch
+    private static double BytesPerParameter(string? dtype) =>
+        dtype?.ToUpperInvariant() switch
         {
             "FLOAT32" or "FLOAT" => 4,
+            "BFLOAT16" or "FLOAT16" or "HALF" => 2,
             "FLOAT8_E4M3FN" or "FLOAT8_E5M2" or "INT8" or "UINT8" => 1,
-            // bfloat16/float16, and the safe assumption for an undeclared dtype: a 2-byte guess on a 1-byte checkpoint
-            // over-counts parameters, which over-counts the footprint, which refuses rather than admits.
-            _ => 2
+            // Undeclared or unrecognised: 1 byte over-counts parameters for any wider whole-byte storage (refuse, not admit).
+            // It does NOT bound packed sub-byte weights (4-bit or lower), which hold more than one parameter per byte.
+            _ => 1
         };
 
     /// <summary>Tolerant <c>config.json</c> read: only a document that will not parse at all returns null.</summary>
@@ -155,7 +156,8 @@ public static class TrainingFootprintEstimator
                     NumAttentionHeads = config.NumAttentionHeads ?? text.NumAttentionHeads,
                     VocabSize = config.VocabSize ?? text.VocabSize,
                     MaxPositionEmbeddings = config.MaxPositionEmbeddings ?? text.MaxPositionEmbeddings,
-                    TorchDtype = config.TorchDtype ?? text.TorchDtype,
+                    // Root before text_config, dtype before torch_dtype at each level; DeclaredDtype then reads Dtype first.
+                    Dtype = config.Dtype ?? config.TorchDtype ?? text.Dtype ?? text.TorchDtype,
                     LayerTypes = config.LayerTypes ?? text.LayerTypes,
                     FullAttentionInterval = config.FullAttentionInterval ?? text.FullAttentionInterval,
                     // The trace reads the text model's own value, as transformers' get_text_config does.

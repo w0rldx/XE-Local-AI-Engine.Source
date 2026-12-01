@@ -9,6 +9,12 @@ using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 /// <summary>Versioned canonical JSONL codec for the immutable corpus shared by training and evaluation.</summary>
 internal static class FrozenTrainingCorpus
 {
+    /// <summary>
+    ///     The shape of one corpus line, versioned apart from <see cref="TrainingRunFreezeV1.CurrentSchemaVersion" />: the
+    ///     freeze record can grow (v3 added tools) while every existing frozen file and user download keeps its lines.
+    /// </summary>
+    public const int LineSchemaVersion = 2;
+
     public static ReadOnlyMemory<byte> Write(IEnumerable<TrainingSampleRecord> samples)
     {
         ArgumentNullException.ThrowIfNull(samples);
@@ -47,7 +53,7 @@ internal static class FrozenTrainingCorpus
             if (root.TryGetProperty("sampleId", out var sampleIdElement))
             {
                 if (!root.TryGetProperty("schemaVersion", out var schemaVersion)
-                    || schemaVersion.GetInt32() != TrainingRunFreezeV1.CurrentSchemaVersion)
+                    || schemaVersion.GetInt32() != LineSchemaVersion)
                 {
                     throw new InvalidOperationException("The frozen corpus line has an unsupported schema version.");
                 }
@@ -93,7 +99,7 @@ internal static class FrozenTrainingCorpus
     public static string WriteLine(TrainingSampleRecord sample, TrainingSampleContentV1 content) =>
         JsonSerializer.Serialize(new
         {
-            schemaVersion = TrainingRunFreezeV1.CurrentSchemaVersion,
+            schemaVersion = LineSchemaVersion,
             sampleId = sample.Id,
             sequence = sample.Sequence,
             kind = sample.Kind,

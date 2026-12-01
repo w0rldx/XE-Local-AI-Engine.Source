@@ -187,6 +187,12 @@ public sealed class TrainingEvaluationResultEntry
     public required string ScoredBy { get; init; }
 
     public string? Reason { get; init; }
+
+    /// <summary>
+    ///     The scorer rules this verdict was reached under (the application's <c>EvaluationScorer.Version</c>). A verdict
+    ///     written before the version was recorded reads as 1. Verdicts of different versions are never compared or mixed.
+    /// </summary>
+    public int ScorerVersion { get; init; } = 1;
 }
 
 /// <summary>The persisted results document. One flat list — the merge is by <c>SampleId</c>, so no nesting buys anything.</summary>

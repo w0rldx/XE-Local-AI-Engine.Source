@@ -197,6 +197,10 @@ public sealed class TrainingRunService : ITrainingRunService
 
     private async Task<TrainingRunFreezeV1> MaterializeFreezeAsync(TrainingDatasetRecord dataset, Guid freezeId, CancellationToken cancellationToken)
     {
+        // The body the dataset PINNED at creation: the tools its samples demonstrate and the hold-out share it declared.
+        // The live definition may have changed since, and training against it would teach schemas the data never used.
+        var definition = ReadPinnedDefinition(dataset);
+
         // The export service is the canonical writer: template-agnostic JSONL with rejected samples excluded.
         // Re-implementing the same line format here would guarantee the two drift apart.
         var canonical = await _exportService.ExportAsync(dataset.Id, DatasetExportFormat.Jsonl, cancellationToken);
@@ -207,8 +211,17 @@ public sealed class TrainingRunService : ITrainingRunService
         }
 
         var samples = await _datasetStore.ListAllSamplesAsync(dataset.Id, cancellationToken);
-        var eligible = samples.Where(static sample => sample.ReviewState != TrainingSampleReviewState.Rejected).ToArray();
-        var holdoutFraction = await ResolveHoldoutFractionAsync(dataset, cancellationToken);
+        // Bad rows stay in the frozen file (the trainer drops them itself) but join neither side of the split: a held-out
+        // Bad sample would be scored as the target answer, rewarding the very call it demonstrates as wrong.
+        var eligible = samples.Where(static sample => sample.ReviewState != TrainingSampleReviewState.Rejected
+                                                      && sample.Label != TrainingSampleLabel.Bad)
+                              .ToArray();
+        if (eligible.Length == 0)
+        {
+            throw new TrainingRunRejectedException(NoEligibleSamplesMessage);
+        }
+
+        var holdoutFraction = Math.Clamp(definition.HoldoutFraction, DatasetDefinitionBodyV1.MinHoldoutFraction, DatasetDefinitionBodyV1.MaxHoldoutFraction);
         var split = Split(eligible, holdoutFraction);
         if (split.Holdout.Count == 0)
         {
@@ -227,8 +240,26 @@ public sealed class TrainingRunService : ITrainingRunService
             HoldoutFraction = holdoutFraction,
             TrainSampleIds = split.Train,
             HoldoutSampleIds = split.Holdout,
-            HoldoutSequences = split.HoldoutSequences
+            HoldoutSequences = split.HoldoutSequences,
+            Tools = definition.Tools
         };
+    }
+
+    /// <summary>The refusal for a dataset whose every sample is labelled Bad or rejected, so nothing can be trained on or held out.</summary>
+    internal const string NoEligibleSamplesMessage =
+        "The dataset has no usable samples to train on: every sample is labelled Bad or was rejected in review.";
+
+    private static DatasetDefinitionBodyV1 ReadPinnedDefinition(TrainingDatasetRecord dataset)
+    {
+        try
+        {
+            return DatasetDefinitionService.ReadPinnedBody(dataset)
+                   ?? throw new TrainingRunRejectedException(DatasetDefinitionService.UnpinnedDatasetReason);
+        }
+        catch (TrainingValidationException exception)
+        {
+            throw new TrainingRunRejectedException(exception.Message, exception);
+        }
     }
 
     /// <summary>The refusal for a dataset too small for <see cref="Split" /> to hold back a single sample of any kind.</summary>
@@ -242,30 +273,7 @@ public sealed class TrainingRunService : ITrainingRunService
         }
 
         return string.Create(CultureInfo.InvariantCulture,
-            $"The dataset has {sampleCount} reviewable samples, too few to hold any back for evaluation: the hold-out takes {Math.Round(holdoutFraction * 100)}% of each sample kind, so at least one kind needs {needed} samples.");
-    }
-
-    private async Task<double> ResolveHoldoutFractionAsync(TrainingDatasetRecord dataset, CancellationToken cancellationToken)
-    {
-        var definition = await _datasetStore.GetDefinitionAsync(dataset.DefinitionId, cancellationToken);
-        if (definition is null)
-        {
-            return DatasetDefinitionBodyV1.DefaultHoldoutFraction;
-        }
-
-        DatasetDefinitionBodyV1? body = null;
-        try
-        {
-            body = JsonSerializer.Deserialize<DatasetDefinitionBodyV1>(definition.DefinitionJson.Span, TrainingJson.Options);
-        }
-        catch (JsonException)
-        {
-            // A definition body this node can no longer read still has a usable default; the split is not the place
-            // to fail a run over it.
-        }
-
-        var fraction = body?.HoldoutFraction ?? DatasetDefinitionBodyV1.DefaultHoldoutFraction;
-        return Math.Clamp(fraction, DatasetDefinitionBodyV1.MinHoldoutFraction, DatasetDefinitionBodyV1.MaxHoldoutFraction);
+            $"The dataset has {sampleCount} usable samples (not Bad, not rejected), too few to hold any back for evaluation: the hold-out takes {Math.Round(holdoutFraction * 100)}% of each sample kind, so at least one kind needs {needed} samples.");
     }
 
     private async Task<TrainingRunRecord> EnqueueAsync(CreateTrainingRunCommand command,

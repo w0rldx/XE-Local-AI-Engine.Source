@@ -14,6 +14,9 @@ using XE_Local_AI_Engine.Client.Services.Training.Export;
 /// </summary>
 public sealed class ComparisonReportService
 {
+    internal const string ScorerVersionMismatchMessage =
+        "The two evaluations were scored under different versions of the scoring rules, so their tool-call match rates cannot be subtracted. Re-run the older evaluation.";
+
     private readonly IBenchmarkRunStore _benchmarks;
     private readonly ITrainingEvaluationStore _evaluations;
     private readonly ITrainingRunStore _runs;
@@ -158,7 +161,7 @@ public sealed class ComparisonReportService
 
         if (left.DatasetId != right.DatasetId)
         {
-            throw new EvaluationRejectedException("The two evaluations scored different datasets, so their accuracies cannot be subtracted. Evaluate both models against one dataset.");
+            throw new EvaluationRejectedException("The two evaluations scored different datasets, so their tool-call match rates cannot be subtracted. Evaluate both models against one dataset.");
         }
 
         if (!string.Equals(left.DatasetContentFingerprint, right.DatasetContentFingerprint, StringComparison.Ordinal))
@@ -170,7 +173,12 @@ public sealed class ComparisonReportService
         // Order-insensitive: scoring walks the frozen order, but two freezes of one set are still the same hold-out.
         if (!left.HoldoutSampleIds.ToHashSet().SetEquals(right.HoldoutSampleIds))
         {
-            throw new EvaluationRejectedException("The two evaluations scored different hold-out samples, so their accuracies are not comparable. Both sides must come from the same freeze.");
+            throw new EvaluationRejectedException("The two evaluations scored different hold-out samples, so their tool-call match rates are not comparable. Both sides must come from the same freeze.");
+        }
+
+        if (!EvaluationScorer.SameScorerVersion(baseEvaluation, tunedEvaluation))
+        {
+            throw new EvaluationRejectedException(ScorerVersionMismatchMessage);
         }
 
         return trainingRunId;
@@ -218,7 +226,7 @@ public sealed class ComparisonReportService
     {
         if (baseModelName is null)
         {
-            return "This run was not started from an installed model, so its base cannot be evaluated; the accuracy comparison is unavailable.";
+            return "This run was not started from an installed model, so its base cannot be evaluated; the tool-call match comparison is unavailable.";
         }
 
         return tunedModelName is null

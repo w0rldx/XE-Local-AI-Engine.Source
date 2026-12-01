@@ -40,12 +40,13 @@ export function ComparisonReportCard({ report, onDelete }: { report: ComparisonR
 
 				{deltas == null || !deltas.accuracyAvailable ? (
 					<Alert color="yellow" icon={<IconAlertTriangle size={16} />}>
-						{deltas?.unavailableReason ?? t("training.comparisons.report.unavailable", "The accuracy comparison is unavailable.")}
+						{deltas?.unavailableReason ??
+							t("training.comparisons.report.unavailable", "The tool-call match comparison is unavailable.")}
 					</Alert>
 				) : (
 					<Stack gap="xs">
 						<Text fw={500} size="sm">
-							{t("training.comparisons.report.accuracy", "Hold-out accuracy")}
+							{t("training.comparisons.report.accuracy", "Hold-out tool-call match")}
 						</Text>
 						<Table.ScrollContainer minWidth={520}>
 							<Table data-testid="training-comparison-accuracy-table" striped={true} withTableBorder={true}>
@@ -79,16 +80,24 @@ export function ComparisonReportCard({ report, onDelete }: { report: ComparisonR
 						</Table.ScrollContainer>
 						<Group gap="lg">
 							<Text c="dimmed" size="xs">
-								{`${deltas.baseModelName} · ${t("training.comparisons.report.samples", "{{passed}} of {{scored}} samples", {
-									passed: deltas.basePassedCount,
-									scored: deltas.baseScoredCount,
-								})}`}
+								{`${deltas.baseModelName} · ${t(
+									"training.comparisons.report.samples",
+									"{{passed}} of {{scored}} samples matched",
+									{
+										passed: deltas.basePassedCount,
+										scored: deltas.baseScoredCount,
+									},
+								)}`}
 							</Text>
 							<Text c="dimmed" size="xs">
-								{`${deltas.tunedModelName} · ${t("training.comparisons.report.samples", "{{passed}} of {{scored}} samples", {
-									passed: deltas.tunedPassedCount,
-									scored: deltas.tunedScoredCount,
-								})}`}
+								{`${deltas.tunedModelName} · ${t(
+									"training.comparisons.report.samples",
+									"{{passed}} of {{scored}} samples matched",
+									{
+										passed: deltas.tunedPassedCount,
+										scored: deltas.tunedScoredCount,
+									},
+								)}`}
 							</Text>
 						</Group>
 					</Stack>

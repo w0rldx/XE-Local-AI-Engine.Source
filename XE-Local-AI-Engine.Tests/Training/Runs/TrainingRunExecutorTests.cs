@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
@@ -39,7 +40,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
     {
         await using var harness = await Harness.CreateAsync(this,
         [
-            """{"event":"handshake","contractVersion":1}""",
+            """{"event":"handshake","contractVersion":2}""",
             """{"event":"phase","phase":"training"}""",
             """{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__"}""",
             """{"event":"done","cancelled":false}"""
@@ -52,6 +53,63 @@ public sealed class TrainingRunExecutorTests : IDisposable
         AssertEx.Equal(Harness.Pgid, receipt.Pgid);
         AssertEx.NotNullOrEmpty(receipt.RunToken, "The run token is what proves identity to the reaper.");
         _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId, TrainingWorkStatus.Succeeded, null, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Execute_WritesTrainingJobContractTwoWithTheFrozenToolsInOrder()
+    {
+        DatasetToolSnapshotV1[] tools =
+        [
+            new("weather", "Forecast", """{"type":"object"}""", RequiresApproval: true, ToolCategory.Network),
+            new("clock", null, null, RequiresApproval: false, ToolCategory.ReadLocal)
+        ];
+        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""], tools: tools);
+
+        await harness.ExecuteAsync();
+
+        using var job = JsonDocument.Parse(AssertEx.NotNull(harness.Spawner.JobJson, "The trainer was spawned with a job file."));
+        var root = job.RootElement;
+        AssertEx.Equal(expected: 2, root.GetProperty("contractVersion").GetInt32());
+        AssertEx.Equal(TrainingJobConfigV1.CurrentContractVersion, root.GetProperty("contractVersion").GetInt32());
+        var written = root.GetProperty("tools").EnumerateArray().ToArray();
+        AssertEx.Equal(expected: 2, written.Length);
+        // The wire shape train.py reads: exactly name, description, parameterSchema; nothing the trainer has no use for.
+        // train.py reads by key, so member order is not part of the contract.
+        AssertEx.True(written[0].EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
+                .SequenceEqual(["description", "name", "parameterSchema"]),
+            "A tool carries exactly name, description and parameterSchema.");
+        AssertEx.Equal("weather", written[0].GetProperty("name").GetString()!);
+        AssertEx.Equal("Forecast", written[0].GetProperty("description").GetString()!);
+        AssertEx.Equal("""{"type":"object"}""", written[0].GetProperty("parameterSchema").GetString()!);
+        AssertEx.Equal("clock", written[1].GetProperty("name").GetString()!);
+        AssertEx.Equal(JsonValueKind.Null, written[1].GetProperty("parameterSchema").ValueKind);
+        AssertEx.Equal(JsonValueKind.Null, written[1].GetProperty("description").ValueKind);
+    }
+
+    [Test]
+    public async Task Execute_ANoToolV3Freeze_WritesAnEmptyToolListAndRuns()
+    {
+        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""]);
+
+        await harness.ExecuteAsync();
+
+        using var job = JsonDocument.Parse(AssertEx.NotNull(harness.Spawner.JobJson, "The trainer was spawned with a job file."));
+        AssertEx.Equal(expected: 0, job.RootElement.GetProperty("tools").GetArrayLength());
+        _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId, TrainingWorkStatus.Succeeded, null, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task Execute_AFreezeOlderThanToolSchemas_FailsBeforeReservingCapacity(int schemaVersion)
+    {
+        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""], freezeSchemaVersion: schemaVersion);
+
+        await harness.ExecuteAsync();
+
+        _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId, TrainingWorkStatus.Failed, TrainingRunExecutor.LegacyFreezeReason, Arg.Any<CancellationToken>());
+        _ = await harness.Capacity.DidNotReceiveWithAnyArgs().ReserveAsync(default!, default);
+        AssertEx.Null(harness.Spawner.LastRequest, "Nothing is spawned for a run that cannot be trained honestly.");
     }
 
     [Test]
@@ -420,6 +478,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
         public FakeTrainingProcessHandle Handle { get; }
         public TrainingRunCancellationRegistry Cancellations { get; }
         public TrainingRunWorkspace Workspace { get; }
+        public required ITrainingCapacityGate Capacity { get; init; }
 
         /// <summary>The executor's clock. Frozen unless a test moves it, so the watchdog fires only when asked.</summary>
         public ManualTimeProvider Clock { get; }
@@ -436,7 +495,9 @@ public sealed class TrainingRunExecutorTests : IDisposable
             TimeSpan? maxRunDuration = null,
             bool exitsOnStreamClose = true,
             TimeSpan? exitGracePeriod = null,
-            bool ignoresStop = false)
+            bool ignoresStop = false,
+            int freezeSchemaVersion = TrainingRunFreezeV1.CurrentSchemaVersion,
+            IReadOnlyList<DatasetToolSnapshotV1>? tools = null)
         {
             var clock = new ManualTimeProvider();
             var runId = Guid.NewGuid();
@@ -460,7 +521,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
             var spawner = new FakeTrainingProcessSpawner(handle);
 
             var store = Substitute.For<ITrainingRunStore>();
-            var run = Run(runId, datasetId, freezeId);
+            var run = Run(runId, datasetId, freezeId, freezeSchemaVersion, tools ?? []);
             _ = store.TransitionAsync(runId, Arg.Any<long>(), Arg.Any<TrainingRunStatus>(), Arg.Any<CancellationToken>())
                      .Returns(callInfo => Task.FromResult(run with
                      {
@@ -567,7 +628,10 @@ public sealed class TrainingRunExecutorTests : IDisposable
                 handle,
                 cancellations,
                 workspace,
-                clock);
+                clock)
+            {
+                Capacity = capacity
+            };
 
             _ = store.SetLaunchReceiptAsync(runId, Arg.Any<ReadOnlyMemory<byte>?>(), Arg.Any<CancellationToken>())
                      .Returns(callInfo =>
@@ -674,7 +738,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
             await Task.CompletedTask;
         }
 
-        private static TrainingRunRecord Run(Guid runId, Guid datasetId, Guid freezeId) =>
+        private static TrainingRunRecord Run(Guid runId, Guid datasetId, Guid freezeId, int freezeSchemaVersion, IReadOnlyList<DatasetToolSnapshotV1> tools) =>
             new()
             {
                 Id = runId,
@@ -683,9 +747,11 @@ public sealed class TrainingRunExecutorTests : IDisposable
                 DatasetRevision = 1,
                 FreezeJson = JsonSerializer.SerializeToUtf8Bytes(new TrainingRunFreezeV1
                 {
+                    SchemaVersion = freezeSchemaVersion,
                     FreezeId = freezeId,
                     DatasetContentFingerprint = "v1:abc",
-                    DatasetRevision = 1
+                    DatasetRevision = 1,
+                    Tools = tools
                 }, TrainingJson.Options),
                 BaseArtifactId = Guid.NewGuid(),
                 LinkedInstalledModelName = null,

@@ -8816,7 +8816,7 @@
 				"title": "Comparison reports"
 			},
 			"report": {
-				"accuracy": "Hold-out accuracy",
+				"accuracy": "Hold-out tool-call match",
 				"base": "Base",
 				"benchmark": "Benchmark deltas",
 				"compareLive": "Compare outputs live on the benchmarks page",
@@ -8825,10 +8825,10 @@
 				"judgeScore": "Judge score",
 				"kind": "Sample kind",
 				"overall": "Overall",
-				"samples": "{{passed}} of {{scored}} samples",
+				"samples": "{{passed}} of {{scored}} samples matched",
 				"tokensPerSecond": "Tokens per second",
 				"tuned": "Tuned",
-				"unavailable": "The accuracy comparison is unavailable.",
+				"unavailable": "The tool-call match comparison is unavailable.",
 				"userScore": "Your score"
 			}
 		},

@@ -2,7 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.Training.Runs;
 
 using System.Text.Json;
 
-/// <summary>Every event <c>train.py</c> can emit on stdout. Contract version 1.</summary>
+/// <summary>Every event a training-runtime script can emit on stdout. The parser reads them whatever job contract version the script speaks.</summary>
 public enum TrainingStdioEventKind
 {
     Handshake,
@@ -74,8 +74,7 @@ public sealed class TrainingStdioEvent
 /// </remarks>
 public static class TrainingRunStdioParser
 {
-    public const int ContractVersion = 1;
-
+    // Version-agnostic on purpose: training, export and Model Lab each own their job contract version.
     /// <summary>Returns the parsed event, or null when the line is banner text rather than protocol.</summary>
     public static TrainingStdioEvent? ParseOrNull(string? line)
     {

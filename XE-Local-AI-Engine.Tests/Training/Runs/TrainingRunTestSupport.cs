@@ -154,9 +154,14 @@ internal sealed class FakeTrainingProcessSpawner : ITrainingProcessSpawner
 
     public TrainingSpawnRequest? LastRequest { get; private set; }
 
+    /// <summary>The <c>--config</c> job file as it stood at spawn; the executor deletes its work directory afterwards.</summary>
+    public string? JobJson { get; private set; }
+
     public ITrainingProcessHandle Spawn(TrainingSpawnRequest request)
     {
         LastRequest = request;
+        // The executor's argv is [script, "--config", job.json].
+        JobJson = File.ReadAllText(request.Arguments[^1]);
         return _handle;
     }
 }

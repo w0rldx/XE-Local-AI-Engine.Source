@@ -36,6 +36,15 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
     private readonly ITrainingRunEventBuffer _events;
     private readonly ILogger<EvaluationRunExecutor> _logger;
     private const int EvaluationContextTokens = 4096;
+
+    internal const string BadHoldoutReason =
+        "The training run's hold-out contains samples labelled Bad, which cannot be scored as target answers. Start a new training run to re-freeze the dataset, then evaluate that run.";
+
+    internal const string ScorerVersionChangedReason =
+        "This evaluation was partly scored under an earlier version of the scoring rules, so it cannot be resumed. Re-run the evaluation.";
+
+    internal const string UnreadableResultsReason =
+        "This evaluation's stored results could not be read back in full, so it cannot be resumed. Re-run the evaluation.";
     private readonly ITransientLlamaServerEvaluationHarness _evaluationHarness;
     private readonly IInferenceChatClientFactory _chatClientFactory;
     private readonly ITrainingEvaluationInstalledModelLeaseProvider _installedModels;
@@ -116,6 +125,19 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
     {
         var membership = Read<TrainingEvaluationMembershipV1>(evaluation.MembershipJson)
                          ?? throw new EvaluationRejectedException("The evaluation's frozen membership could not be read.");
+        var stored = TrainingEvaluationResults.Read(evaluation.ResultsJson);
+        // Read decodes an unreadable blob as empty; resuming from that would silently re-score what was already scored.
+        if (stored.Count != evaluation.ScoredCount)
+        {
+            throw new EvaluationRejectedException(UnreadableResultsReason);
+        }
+
+        // No backfill: verdicts reached under other rules cannot be completed with today's, nor re-scored without the model.
+        if (stored.Any(static entry => entry.ScorerVersion != EvaluationScorer.Version))
+        {
+            throw new EvaluationRejectedException(ScorerVersionChangedReason);
+        }
+
         var context = await LoadAsync(evaluation, membership, cancellationToken);
 
         var running = evaluation.Status == TrainingEvaluationStatus.Running
@@ -416,27 +438,13 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
         {
             // Defensive fallback for a malformed legacy corpus. New freezes validate complete membership before the
             // loop, but preserving a verdict here keeps an old resume cursor able to reach TotalCount.
-            return new TrainingEvaluationResultEntry
-            {
-                SampleId = sampleId,
-                Kind = "unknown",
-                Passed = false,
-                ScoredBy = EvaluationScorer.Deterministic,
-                Reason = "The hold-out sample is not present in the frozen corpus."
-            };
+            return EvaluationScorer.Fail(sampleId, "unknown", "The hold-out sample is not present in the frozen corpus.");
         }
 
         var content = Read<TrainingSampleContentV1>(sample.ContentJson);
         if (content is null)
         {
-            return new TrainingEvaluationResultEntry
-            {
-                SampleId = sampleId,
-                Kind = sample.Kind,
-                Passed = false,
-                ScoredBy = EvaluationScorer.Deterministic,
-                Reason = "The hold-out sample's frozen trajectory could not be read."
-            };
+            return EvaluationScorer.Fail(sampleId, sample.Kind, "The hold-out sample's frozen trajectory could not be read.");
         }
 
         if (EvaluationScorer.RejectMultiCall(sampleId, sample.Kind, content) is { } unsupported)
@@ -447,14 +455,7 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
         var prompt = EvaluationScorer.ReadUserPrompt(content);
         if (string.IsNullOrWhiteSpace(prompt))
         {
-            return new TrainingEvaluationResultEntry
-            {
-                SampleId = sampleId,
-                Kind = sample.Kind,
-                Passed = false,
-                ScoredBy = EvaluationScorer.Deterministic,
-                Reason = "The hold-out sample carries no user turn to replay."
-            };
+            return EvaluationScorer.Fail(sampleId, sample.Kind, "The hold-out sample carries no user turn to replay.");
         }
 
         var expectation = EvaluationScorer.ReadExpectation(content, context.Tools);
@@ -484,26 +485,12 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new TrainingEvaluationResultEntry
-            {
-                SampleId = sampleId,
-                Kind = sample.Kind,
-                Passed = false,
-                ScoredBy = EvaluationScorer.Deterministic,
-                Reason = $"The model did not answer within {StructuredAgentRunner.TurnTimeout.TotalMinutes:0} minutes."
-            };
+            return EvaluationScorer.Fail(sampleId, sample.Kind, $"The model did not answer within {StructuredAgentRunner.TurnTimeout.TotalMinutes:0} minutes.");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             // One sample's transport or model failure is that sample's verdict, never the evaluation's.
-            return new TrainingEvaluationResultEntry
-            {
-                SampleId = sampleId,
-                Kind = sample.Kind,
-                Passed = false,
-                ScoredBy = EvaluationScorer.Deterministic,
-                Reason = TrainingAiClientPolicy.TranslateProviderFailure(activity, exception)
-            };
+            return EvaluationScorer.Fail(sampleId, sample.Kind, TrainingAiClientPolicy.TranslateProviderFailure(activity, exception));
         }
 
         var calls = response.Messages
@@ -515,7 +502,7 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
                                 ArgumentsJson = SerializeArguments(call.Arguments)
                             })
                             .ToArray();
-        return EvaluationScorer.Score(sampleId, sample.Kind, expectation, calls);
+        return EvaluationScorer.Score(sampleId, sample.Kind, expectation, calls, response.Text, response.FinishReason);
     }
 
     private async Task<EvaluationContext> LoadAsync(TrainingEvaluationRecord evaluation,
@@ -567,6 +554,13 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
         if (byId.Count != wanted.Count)
         {
             throw new EvaluationRejectedException("The immutable training corpus does not contain every frozen hold-out sample.");
+        }
+
+        // Freezes made before Bad samples were excluded from the split can hold one out; scoring it would grade the
+        // model against the call the sample demonstrates as wrong.
+        if (byId.Values.Any(static sample => sample.Label == TrainingSampleLabel.Bad))
+        {
+            throw new EvaluationRejectedException(BadHoldoutReason);
         }
 
         // The SAME snapshot the samples were generated against, declaration-only. Offering the live catalog instead

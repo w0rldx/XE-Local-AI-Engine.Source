@@ -22,8 +22,8 @@ public interface ITrainingRunExecutor
 /// <remarks>
 ///     The launch receipt is persisted immediately after the spawn, before any output is read, because that is the only window
 ///     in which a host crash could otherwise strand a trainer holding the whole GPU with nothing on disk to identify it by. Two
-///     independent bounds sit over the stream — an inactivity watchdog (a trainer wedged on a CUDA call prints nothing at all,
-///     which is precisely why the heartbeat event exists) and a max-duration backstop — and a third after it, because waiting
+///     independent bounds sit over the stream — an inactivity watchdog (no protocol event; past the first optimizer step only
+///     real progress counts) and a max-duration backstop — and a third after it, because waiting
 ///     on a trainer that never exits holds the capacity reservation open. See docs/wiki/18-training.md ("4. Training runs").
 /// </remarks>
 public sealed class TrainingRunExecutor : ITrainingRunExecutor
@@ -40,6 +40,9 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
     ///     looks at the status.
     /// </remarks>
     private const int KilledExitCode = 137;
+
+    /// <summary>The refusal for a run whose freeze predates <see cref="TrainingRunFreezeV1.ToolsSchemaVersion" />.</summary>
+    internal const string LegacyFreezeReason = "This run was frozen before tool schemas were recorded; start a new run to re-freeze.";
 
     /// <summary>How often progress and the log tail are flushed. A trainer logs every step; the database does not need to.</summary>
     private static readonly TimeSpan PersistInterval = TimeSpan.FromSeconds(1);
@@ -116,6 +119,14 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
             if (freeze is null)
             {
                 await TerminalizeAsync(run.Id, TrainingWorkStatus.Failed, "The run's frozen dataset record could not be read.");
+                return;
+            }
+
+            // Before any reservation: an older freeze never recorded the tool schemas, and training it without them
+            // would teach calls against schemas the model is never shown.
+            if (freeze.SchemaVersion < TrainingRunFreezeV1.ToolsSchemaVersion)
+            {
+                await TerminalizeAsync(run.Id, TrainingWorkStatus.Failed, LegacyFreezeReason);
                 return;
             }
 
@@ -457,13 +468,20 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
         TrainingRunWorkspace.CreateOwnerOnlyDirectory(staged);
         var job = new TrainingJobConfigV1
         {
-            ContractVersion = TrainingRunStdioParser.ContractVersion,
+            ContractVersion = TrainingJobConfigV1.CurrentContractVersion,
             RunId = run.Id,
             BasePath = BaseArtifactManifest.ResolveDirectory(_dataDirectory, run.BaseArtifactId),
             DatasetPath = datasetPath,
             WorkDir = _workspace.WorkDirectory(run.Id),
             OutputDir = staged,
             HoldoutSequences = freeze.HoldoutSequences,
+            Tools = freeze.Tools.Select(static tool => new TrainingJobToolV1
+                          {
+                              Name = tool.Name,
+                              Description = tool.Description,
+                              ParameterSchema = tool.ParameterSchema
+                          })
+                          .ToArray(),
             Options = options
         };
         var path = _workspace.JobConfigPath(run.Id);

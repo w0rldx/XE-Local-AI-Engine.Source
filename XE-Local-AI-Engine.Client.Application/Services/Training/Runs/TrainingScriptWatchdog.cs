@@ -4,7 +4,9 @@ using XE_Local_AI_Engine.Providers.Training.Contracts;
 
 /// <summary>The bounds over one supervised Python script: its silence, its total duration and its exit. A script that breaks one has its process group killed.</summary>
 /// <remarks>
-///     A script wedged on a CUDA call prints nothing and cannot honor a cooperative stop, while it holds the GPU. The output loop and
+///     Silence means no protocol event, not no output. A script wedged on a CUDA call cannot honor a cooperative stop while it holds
+///     the GPU, and a heartbeat thread would keep emitting beside it, so <c>train.py</c> stops its thread heartbeats once training is
+///     armed and from the first optimizer step only real progress counts as activity. The output loop and
 ///     a cancel write the instants and the watchdog loop reads them, so each is one word. The first failure reason recorded is the one kept.
 /// </remarks>
 internal sealed class TrainingScriptWatchdog

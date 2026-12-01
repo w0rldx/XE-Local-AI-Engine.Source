@@ -28,6 +28,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
 {
     private static readonly Guid DatasetId = Guid.NewGuid();
     private static readonly Guid SampleId = Guid.NewGuid();
+    private static readonly Guid SecondSampleId = Guid.NewGuid();
 
     /// <summary>What the run froze and the membership carries; later live-dataset changes are irrelevant to replay.</summary>
     private static readonly string FrozenFingerprint = "v1:" + new string('a', count: 64);
@@ -192,6 +193,85 @@ public sealed class EvaluationRunExecutorTests : IDisposable
     }
 
     [Test]
+    public async Task Evaluation_AFreezeFromBeforeToolSchemas_StillReadsItsV2CorpusAndEvaluates()
+    {
+        var datasets = Substitute.For<ITrainingDatasetStore>();
+        _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool")));
+        var evaluation = Evaluation();
+        TrainingEvaluationResultEntry? verdict = null;
+        var store = StoreFor(evaluation);
+        _ = store.AppendResultsAsync(evaluation.Id, Arg.Do<IReadOnlyList<TrainingEvaluationResultEntry>>(items => verdict = items.Single()),
+            Arg.Any<CancellationToken>()).Returns(evaluation);
+        using var client = new RecordingChatClient();
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation, FrozenFixtureMode.FreezeV2);
+
+        await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
+
+        AssertEx.NotNull(client.LastOptions, "A v2 freeze is evaluable: only training needs the tools a v3 freeze records.");
+        _ = await store.Received(1).CompleteAsync(evaluation.Id, TrainingWorkStatus.Succeeded, null, Arg.Any<CancellationToken>());
+        AssertEx.Equal(SampleId, AssertEx.NotNull(verdict, "The held-out sample was scored.").SampleId);
+        AssertEx.Equal(EvaluationScorer.Version, verdict!.ScorerVersion);
+    }
+
+    [Test]
+    public async Task Evaluation_ABadSampleHeldOutByAnOldFreeze_IsRefusedBeforeScoring()
+    {
+        var datasets = Substitute.For<ITrainingDatasetStore>();
+        _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool")));
+        var evaluation = Evaluation();
+        var store = StoreFor(evaluation);
+        using var client = new RecordingChatClient();
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation, FrozenFixtureMode.BadHoldout);
+
+        await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
+
+        _ = await store.Received(1).CompleteAsync(evaluation.Id, TrainingWorkStatus.Failed, EvaluationRunExecutor.BadHoldoutReason, Arg.Any<CancellationToken>());
+        AssertEx.Null(client.LastOptions, "A Bad sample must never be scored as a target answer.");
+        _ = await store.DidNotReceiveWithAnyArgs().AppendResultsAsync(Guid.Empty, [], default);
+    }
+
+    [Test]
+    [Arguments(null, false)]
+    [Arguments(1, false)]
+    [Arguments(2, true)]
+    public async Task Evaluation_ResumingVerdictsOfAnotherScorerVersion_IsRefused(int? storedVersion, bool resumes)
+    {
+        // A previous attempt scored the first of two hold-out samples; absent scorerVersion is a verdict from before it
+        // was recorded (1).
+        var versionField = storedVersion is { } version ? $",\"scorerVersion\":{version}" : string.Empty;
+        var results = Encoding.UTF8.GetBytes(
+            $$"""{"schemaVersion":1,"entries":[{"sampleId":"{{SampleId}}","kind":"tool-call","passed":true,"scoredBy":"deterministic"{{versionField}}}]}""");
+        var datasets = Substitute.For<ITrainingDatasetStore>();
+        _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool")));
+        var evaluation = Evaluation([SampleId, SecondSampleId]) with
+        {
+            ResultsJson = results,
+            ScoredCount = 1
+        };
+        var appended = new List<Guid>();
+        var store = StoreFor(evaluation);
+        _ = store.AppendResultsAsync(evaluation.Id, Arg.Do<IReadOnlyList<TrainingEvaluationResultEntry>>(items => appended.AddRange(items.Select(static item => item.SampleId))),
+            Arg.Any<CancellationToken>()).Returns(evaluation);
+        using var client = new RecordingChatClient();
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation);
+
+        await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
+
+        if (resumes)
+        {
+            AssertEx.Equal(SecondSampleId, appended.Single(), "A resume scores only the sample the earlier attempt did not reach.");
+            _ = await store.Received(1).CompleteAsync(evaluation.Id, TrainingWorkStatus.Succeeded, null, Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            _ = await store.Received(1).CompleteAsync(evaluation.Id, TrainingWorkStatus.Failed, EvaluationRunExecutor.ScorerVersionChangedReason,
+                Arg.Any<CancellationToken>());
+            AssertEx.Null(client.LastOptions, "No verdict of today's rules may be mixed with an older scorer's.");
+            AssertEx.Empty(appended);
+        }
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task Evaluation_HarnessOrClientConstructionFailure_IsSanitizedBeforePersistenceAndEvents(bool failDuringClientConstruction)
@@ -332,6 +412,30 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         AssertEx.True(requests.All(static request => request.ContextTokens == 4096));
         AssertEx.True(requests.All(static request => request.LaunchPolicy == LlamaServerBenchmarkLaunchPolicy.DeterministicV1));
         AssertEx.NotEqual(requests[0].ModelFilePath, requests[1].ModelFilePath);
+    }
+
+    [Test]
+    public async Task Evaluation_ResumingResultsThatDecodeShortOfTheScoredCount_IsRefusedBeforeHarnessLaunch()
+    {
+        // ScoredCount says one sample was scored, but the stored blob decodes to no entries.
+        var evaluation = Evaluation([SampleId, SecondSampleId]) with
+        {
+            ResultsJson = Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"entries\":[{\"sampleId\":"),
+            ScoredCount = 1
+        };
+        var datasets = Substitute.For<ITrainingDatasetStore>();
+        _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool")));
+        var store = StoreFor(evaluation);
+        var harness = EvaluationHarness();
+        using var client = new RecordingChatClient();
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation, evaluationHarness: harness);
+
+        await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
+
+        AssertEx.Empty(harness.ReceivedCalls());
+        _ = await store.Received(1).CompleteAsync(evaluation.Id, TrainingWorkStatus.Failed, EvaluationRunExecutor.UnreadableResultsReason,
+            Arg.Any<CancellationToken>());
+        _ = await store.DidNotReceiveWithAnyArgs().AppendResultsAsync(Guid.Empty, [], default);
     }
 
     [Test]
@@ -477,17 +581,19 @@ public sealed class EvaluationRunExecutorTests : IDisposable
             FreezeId = membership.FreezeId,
             DatasetContentFingerprint = membership.DatasetContentFingerprint,
             HoldoutSampleIds = membership.HoldoutSampleIds,
-            HoldoutSequences = [0]
+            HoldoutSequences = [.. membership.HoldoutSampleIds.Select(static (_, index) => index)]
         };
         var corpus = mode switch
         {
             FrozenFixtureMode.LegacyV1 => Encoding.UTF8.GetBytes(
                 """{"sequence":0,"kind":"tool-call","label":"Good","reviewState":"Approved","parts":[{"kind":"user","sequence":0,"content":"call the tool"},{"kind":"tool","sequence":1,"toolName":"pinned_tool","arguments":"{}"}]}""" +
                 "\n"),
+            FrozenFixtureMode.FreezeV2 => LegacyV2CorpusLine("Good"),
+            FrozenFixtureMode.BadHoldout => LegacyV2CorpusLine("Bad"),
             FrozenFixtureMode.MissingHoldout => FrozenTrainingCorpus.Write([Sample(Guid.NewGuid())]),
-            _ => FrozenTrainingCorpus.Write([Sample()])
+            _ => FrozenTrainingCorpus.Write(membership.HoldoutSampleIds.Select(static (id, index) => Sample(id, sequence: index)))
         };
-        if (mode == FrozenFixtureMode.LegacyV1)
+        if (mode is FrozenFixtureMode.LegacyV1)
         {
             freeze = freeze with
             {
@@ -513,8 +619,11 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         }
 
         await workspace.WriteFrozenDatasetAsync(DatasetId, freeze.FreezeId, corpus, CancellationToken.None);
+        var freezeJson = mode is FrozenFixtureMode.FreezeV2 or FrozenFixtureMode.BadHoldout
+            ? LegacyV2Freeze(freeze.FreezeId, freeze.FrozenCopySha256)
+            : JsonSerializer.SerializeToUtf8Bytes(freeze, TrainingJson.Options);
         var runs = Substitute.For<ITrainingRunStore>();
-        _ = runs.GetAsync(membership.TrainingRunId, Arg.Any<CancellationToken>()).Returns(Run(membership.TrainingRunId, freeze));
+        _ = runs.GetAsync(membership.TrainingRunId, Arg.Any<CancellationToken>()).Returns(Run(membership.TrainingRunId, freezeJson));
         if (artifact is not null)
         {
             _ = runs.GetArtifactAsync(artifact.Id, Arg.Any<CancellationToken>()).Returns(artifact);
@@ -563,14 +672,25 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         return store;
     }
 
-    private static TrainingRunRecord Run(Guid runId, TrainingRunFreezeV1 freeze) =>
+    /// <summary>A schema-2 freeze record exactly as it was written before tool schemas were recorded: no <c>tools</c> key.</summary>
+    private static byte[] LegacyV2Freeze(Guid freezeId, string frozenCopySha256) =>
+        Encoding.UTF8.GetBytes(
+            $$"""{"schemaVersion":2,"freezeId":"{{freezeId}}","datasetContentFingerprint":"{{FrozenFingerprint}}","datasetRevision":1,"frozenCopySha256":"{{frozenCopySha256}}","holdoutFraction":0.2,"trainSampleIds":[],"holdoutSampleIds":["{{SampleId}}"],"holdoutSequences":[0]}""");
+
+    /// <summary>One corpus line in the schema-2 line shape a v2 freeze wrote, holding <see cref="SampleId" /> out.</summary>
+    private static byte[] LegacyV2CorpusLine(string label) =>
+        Encoding.UTF8.GetBytes(
+            $$"""{"schemaVersion":2,"sampleId":"{{SampleId}}","sequence":0,"kind":"tool-call","label":"{{label}}","reviewState":"Approved","systemInstructions":"","parts":[{"kind":"user","sequence":0,"content":"call the tool"},{"kind":"tool","sequence":1,"toolName":"pinned_tool","arguments":"{}"}]}""" +
+            "\n");
+
+    private static TrainingRunRecord Run(Guid runId, ReadOnlyMemory<byte> freezeJson) =>
         new()
         {
             Id = runId,
             DatasetId = DatasetId,
             DatasetContentFingerprint = FrozenFingerprint,
             DatasetRevision = 1,
-            FreezeJson = JsonSerializer.SerializeToUtf8Bytes(freeze, TrainingJson.Options),
+            FreezeJson = freezeJson,
             BaseArtifactId = Guid.NewGuid(),
             LinkedInstalledModelName = "tuned-model",
             LinkedModelContentFingerprint = "v1:base",
@@ -639,7 +759,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
             UpdatedAtUtc = 0
         };
 
-    private static TrainingSampleRecord Sample(Guid? sampleId = null)
+    private static TrainingSampleRecord Sample(Guid? sampleId = null, int sequence = 0)
     {
         var content = new TrainingSampleContentV1
         {
@@ -653,7 +773,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         {
             Id = sampleId ?? SampleId,
             DatasetId = DatasetId,
-            Sequence = 0,
+            Sequence = sequence,
             Kind = "tool-call",
             Label = TrainingSampleLabel.Good,
             ReviewState = TrainingSampleReviewState.Approved,
@@ -666,7 +786,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         };
     }
 
-    private static TrainingEvaluationRecord Evaluation()
+    private static TrainingEvaluationRecord Evaluation(IReadOnlyList<Guid>? holdoutSampleIds = null)
     {
         var membership = new TrainingEvaluationMembershipV1
         {
@@ -674,7 +794,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
             FreezeId = Guid.NewGuid(),
             DatasetId = DatasetId,
             DatasetContentFingerprint = FrozenFingerprint,
-            HoldoutSampleIds = [SampleId]
+            HoldoutSampleIds = holdoutSampleIds ?? [SampleId]
         };
         return new TrainingEvaluationRecord
         {
@@ -689,7 +809,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
             // Already Running, so the executor scores without a transition the fake store would have to model.
             Status = TrainingEvaluationStatus.Running,
             ResultsJson = null,
-            TotalCount = 1,
+            TotalCount = membership.HoldoutSampleIds.Count,
             ScoredCount = 0,
             PassedCount = 0,
             PerKindJson = null,
@@ -835,7 +955,13 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         Corrupt,
         FreezeMismatch,
         MissingHoldout,
-        LegacyV1
+        LegacyV1,
+
+        /// <summary>A freeze written before tool schemas were recorded (schema 2); its corpus lines are unchanged.</summary>
+        FreezeV2,
+
+        /// <summary>A freeze from before Bad samples were kept out of the split, holding a Bad sample out.</summary>
+        BadHoldout
     }
 
     /// <summary>Records the offers and the system turn the executor composed; it never calls anything back.</summary>

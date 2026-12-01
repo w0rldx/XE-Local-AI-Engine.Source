@@ -161,19 +161,31 @@ public static class TrainingLifecycleE2ETestDoubles
 
     public sealed class ProcessSpawner : ITrainingProcessSpawner
     {
+        /// <summary>The Python scripts' own constants, written out: the double stands in for them, not for the host.</summary>
+        private const int TrainJobContractVersion = 2;
+
+        private const int ExportJobContractVersion = 1;
+
         public ITrainingProcessHandle Spawn(TrainingSpawnRequest request)
         {
             IReadOnlyList<string> lines = [];
             if (request.Arguments[0].EndsWith("train.py", StringComparison.Ordinal))
             {
                 using var job = JsonDocument.Parse(File.ReadAllBytes(request.Arguments[2]));
+                // Plays train.py's side of the contract (trainlib.CONTRACT_VERSION = 2): a job it would refuse fails here too.
+                RequireContract(job, TrainJobContractVersion, "train.py");
+                if (job.RootElement.GetProperty("tools").ValueKind != JsonValueKind.Array)
+                {
+                    throw new InvalidOperationException("train.py job carries no tools array.");
+                }
+
                 var output = job.RootElement.GetProperty("outputDir").GetString()!;
                 var adapter = Path.Combine(output, "adapter");
                 Directory.CreateDirectory(adapter);
                 File.WriteAllText(Path.Combine(adapter, "adapter_config.json"), "{}");
                 lines =
                 [
-                    "{\"event\":\"handshake\",\"contractVersion\":1}",
+                    $"{{\"event\":\"handshake\",\"contractVersion\":{TrainJobContractVersion}}}",
                     "{\"event\":\"phase\",\"phase\":\"training\"}",
                     JsonSerializer.Serialize(new
                     {
@@ -186,6 +198,7 @@ public static class TrainingLifecycleE2ETestDoubles
             else if (request.Arguments[0].EndsWith("export.py", StringComparison.Ordinal))
             {
                 using var job = JsonDocument.Parse(File.ReadAllBytes(request.Arguments[2]));
+                RequireContract(job, ExportJobContractVersion, "export.py");
                 Directory.CreateDirectory(Path.Combine(job.RootElement.GetProperty("outputDir").GetString()!, "merged-hf"));
             }
             else if (request.Arguments[0].Contains("convert_hf_to_gguf", StringComparison.Ordinal))
@@ -202,6 +215,15 @@ public static class TrainingLifecycleE2ETestDoubles
             }
 
             return new Handle(lines);
+        }
+
+        private static void RequireContract(JsonDocument job, int expected, string script)
+        {
+            var actual = job.RootElement.GetProperty("contractVersion").GetInt32();
+            if (actual != expected)
+            {
+                throw new InvalidOperationException($"{script} speaks job contract {expected}, the host wrote {actual}.");
+            }
         }
 
         private sealed class Handle : ITrainingProcessHandle

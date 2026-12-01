@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Training.Evaluation;
 
 using System.Text.Json;
+using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
@@ -21,19 +22,44 @@ internal static class EvaluationScorer
     /// <summary>The only provenance v1 emits.</summary>
     public const string Deterministic = "deterministic";
 
+    /// <summary>
+    ///     The scoring rules every verdict is stamped with (<see cref="TrainingEvaluationResultEntry.ScorerVersion" />).
+    ///     2: a no-tool sample also needs a non-empty answer, and a response cut off by its output budget says so.
+    ///     Bump it whenever a verdict for the same response could change.
+    /// </summary>
+    public const int Version = 2;
+
+    public const string OutOfBudgetReason = "The model ran out of output budget before answering.";
+
+    public const string NoAnswerReason = "The model gave no answer.";
+
+    /// <param name="answerText">The response's answer text; reasoning carried as separate content is not part of it.</param>
+    /// <param name="finishReason">Why the model stopped, when the runtime said.</param>
     public static TrainingEvaluationResultEntry Score(Guid sampleId,
         string kind,
         EvaluationExpectation expectation,
-        IReadOnlyList<EvaluationToolCall> actual)
+        IReadOnlyList<EvaluationToolCall> actual,
+        string? answerText,
+        ChatFinishReason? finishReason)
     {
         ArgumentNullException.ThrowIfNull(expectation);
         ArgumentNullException.ThrowIfNull(actual);
 
+        var answered = HasAnswer(answerText);
+        if (actual.Count == 0 && !answered && finishReason == ChatFinishReason.Length)
+        {
+            return Fail(sampleId, kind, OutOfBudgetReason);
+        }
+
         if (string.IsNullOrWhiteSpace(expectation.ToolName))
         {
-            return actual.Count == 0
-                ? Pass(sampleId, kind)
-                : Fail(sampleId, kind, $"The sample demonstrates a no-tool answer but the model called '{actual[0].ToolName}'.");
+            // Not calling a tool is only half of a no-tool answer: an empty or reasoning-only reply answered nothing.
+            if (actual.Count > 0)
+            {
+                return Fail(sampleId, kind, $"The sample demonstrates a no-tool answer but the model called '{actual[0].ToolName}'.");
+            }
+
+            return answered ? Pass(sampleId, kind) : Fail(sampleId, kind, NoAnswerReason);
         }
 
         if (actual.Count == 0)
@@ -209,22 +235,75 @@ internal static class EvaluationScorer
         }
     }
 
+    /// <summary>Whether two evaluations' verdicts were all reached under one scorer version (an empty side constrains nothing).</summary>
+    public static bool SameScorerVersion(TrainingEvaluationRecord left, TrainingEvaluationRecord right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        return TrainingEvaluationResults.Read(left.ResultsJson)
+                                        .Concat(TrainingEvaluationResults.Read(right.ResultsJson))
+                                        .Select(static entry => entry.ScorerVersion)
+                                        .Distinct()
+                                        .Count() <= 1;
+    }
+
+    /// <summary>Non-whitespace text left once the leading reasoning is removed.</summary>
+    /// <remarks>
+    ///     Reasoning is every leading <c>&lt;think&gt;…&lt;/think&gt;</c> block, plus the text before a <c>&lt;/think&gt;</c>
+    ///     with no opener ahead of it: a template that opens the block in the prompt leaves only the close in the reply.
+    ///     An unclosed opener is reasoning that never reached an answer.
+    /// </remarks>
+    internal static bool HasAnswer(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        const string thinkOpen = "<think>";
+        const string thinkClose = "</think>";
+        var rest = text.AsSpan();
+        var firstOpen = rest.IndexOf(thinkOpen, StringComparison.OrdinalIgnoreCase);
+        var firstClose = rest.IndexOf(thinkClose, StringComparison.OrdinalIgnoreCase);
+        if (firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen))
+        {
+            rest = rest[(firstClose + thinkClose.Length)..];
+        }
+
+        rest = rest.TrimStart();
+        while (rest.StartsWith(thinkOpen, StringComparison.OrdinalIgnoreCase))
+        {
+            var end = rest[thinkOpen.Length..].IndexOf(thinkClose, StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+            {
+                return false;
+            }
+
+            rest = rest[(thinkOpen.Length + end + thinkClose.Length)..].TrimStart();
+        }
+
+        return !rest.IsEmpty;
+    }
+
     private static TrainingEvaluationResultEntry Pass(Guid sampleId, string kind) =>
         new()
         {
             SampleId = sampleId,
             Kind = kind,
             Passed = true,
-            ScoredBy = Deterministic
+            ScoredBy = Deterministic,
+            ScorerVersion = Version
         };
 
-    private static TrainingEvaluationResultEntry Fail(Guid sampleId, string kind, string reason) =>
+    /// <summary>A failed verdict under the current <see cref="Version" />; every verdict the executor writes comes from here or <see cref="Score" />.</summary>
+    internal static TrainingEvaluationResultEntry Fail(Guid sampleId, string kind, string reason) =>
         new()
         {
             SampleId = sampleId,
             Kind = kind,
             Passed = false,
             ScoredBy = Deterministic,
-            Reason = reason
+            Reason = reason,
+            ScorerVersion = Version
         };
 }

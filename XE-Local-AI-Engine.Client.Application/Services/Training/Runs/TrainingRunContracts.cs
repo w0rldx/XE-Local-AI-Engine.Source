@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.Training.Runs;
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 
 /// <summary>
 ///     The resolved hyper-parameters a run trains under, persisted (encrypted) in <c>training_runs.options_json</c>.
@@ -44,7 +45,11 @@ public sealed record TrainingRunOptionsV1
 /// </summary>
 public sealed record TrainingRunFreezeV1
 {
-    public const int CurrentSchemaVersion = 2;
+    /// <summary>3 added <see cref="Tools" />. A run frozen earlier cannot train: its tool schemas were never recorded.</summary>
+    public const int CurrentSchemaVersion = 3;
+
+    /// <summary>The first schema version that records <see cref="Tools" />.</summary>
+    public const int ToolsSchemaVersion = 3;
 
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
 
@@ -69,6 +74,12 @@ public sealed record TrainingRunFreezeV1
     ///     is the form the trainer can act on — without it the split would be recorded but never applied.
     /// </summary>
     public IReadOnlyList<int> HoldoutSequences { get; init; } = [];
+
+    /// <summary>
+    ///     The pinned definition's tool snapshot, in its order, so the trainer renders the same schemas the samples were
+    ///     generated against. Empty on a v3 freeze is a no-tool dataset; empty below v3 means "never recorded".
+    /// </summary>
+    public IReadOnlyList<DatasetToolSnapshotV1> Tools { get; init; } = [];
 }
 
 /// <summary>
@@ -166,8 +177,19 @@ public sealed record BaseCheckpointConfigV1
     [JsonPropertyName("max_position_embeddings")]
     public int? MaxPositionEmbeddings { get; init; }
 
+    /// <summary>The storage dtype as current transformers writes it. A non-string value (a per-module map) reads as undeclared.</summary>
+    [JsonPropertyName("dtype")]
+    [JsonConverter(typeof(StringOrNullConverter))]
+    public string? Dtype { get; init; }
+
+    /// <summary>The older spelling of <see cref="Dtype" />, read only when <c>dtype</c> is absent.</summary>
     [JsonPropertyName("torch_dtype")]
+    [JsonConverter(typeof(StringOrNullConverter))]
     public string? TorchDtype { get; init; }
+
+    /// <summary><c>dtype</c>, else <c>torch_dtype</c>; null when neither is a string.</summary>
+    [JsonIgnore]
+    public string? DeclaredDtype => Dtype ?? TorchDtype;
 
     /// <summary>Each block's kind, in order, on a model that mixes them.</summary>
     [JsonPropertyName("layer_types")]
@@ -194,6 +216,26 @@ public sealed record BaseCheckpointConfigV1
     /// <summary>The nested text model of a multimodal checkpoint; <see cref="TrainingFootprintEstimator.ReadConfigOrNull" /> lifts its fields to this level.</summary>
     [JsonPropertyName("text_config")]
     public BaseCheckpointConfigV1? TextConfig { get; init; }
+
+    /// <summary>Reads a JSON string, and any other JSON value as null rather than failing the whole document.</summary>
+    private sealed class StringOrNullConverter : JsonConverter<string?>
+    {
+        public override bool HandleNull => true;
+
+        public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.String)
+            {
+                return reader.GetString();
+            }
+
+            reader.Skip();
+            return null;
+        }
+
+        public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value);
+    }
 }
 
 /// <summary>What one run is expected to cost, and whether the host can pay it.</summary>

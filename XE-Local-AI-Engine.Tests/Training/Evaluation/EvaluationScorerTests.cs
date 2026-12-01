@@ -1,6 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Training.Evaluation;
 
+using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Tools;
+using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Evaluation;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -18,7 +20,7 @@ public sealed class EvaluationScorerTests
     [Test]
     public void Score_WhenTheCallMatches_Passes()
     {
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin","days":3}"""),
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin","days":3}"""),
         [
             new EvaluationToolCall
             {
@@ -36,7 +38,7 @@ public sealed class EvaluationScorerTests
     public void Score_IgnoresArgumentOrder()
     {
         // Property order is formatting, not meaning: the same call with its keys the other way round must still pass.
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin","days":3}"""),
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin","days":3}"""),
         [
             new EvaluationToolCall
             {
@@ -63,7 +65,7 @@ public sealed class EvaluationScorerTests
     [Test]
     public void Score_WhenTheToolNameDiffers_Fails()
     {
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
         [
             new EvaluationToolCall
             {
@@ -79,7 +81,7 @@ public sealed class EvaluationScorerTests
     [Test]
     public void Score_WhenTheArgumentValuesDiffer_Fails()
     {
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
         [
             new EvaluationToolCall
             {
@@ -96,7 +98,7 @@ public sealed class EvaluationScorerTests
     {
         // The required property is missing — caught by the same validator the generation pipeline's argument layer
         // uses, so "valid arguments" means one thing across the module.
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
         [
             new EvaluationToolCall
             {
@@ -111,26 +113,22 @@ public sealed class EvaluationScorerTests
     [Test]
     public void Score_WhenTheModelMakesNoCall_Fails()
     {
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""), []);
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""), []);
 
         AssertEx.False(entry.Passed);
         AssertEx.True(entry.Reason!.Contains("no tool call", StringComparison.Ordinal));
     }
 
     [Test]
-    public void Score_OnANoToolSample_PassesOnlyWhenNothingIsCalled()
+    public void Score_OnANoToolSample_PassesOnlyWhenNothingIsCalledAndSomethingIsAnswered()
     {
-        var expectation = new EvaluationExpectation
-        {
-            ToolName = null,
-            ArgumentsJson = null,
-            ParameterSchema = null
-        };
+        var expectation = NoTool();
 
-        AssertEx.True(EvaluationScorer.Score(SampleId, "no-tool", expectation, []).Passed,
-            "A no-tool sample passes by the model NOT calling anything.");
+        var answered = EvaluationScorer.Score(SampleId, "no-tool", expectation, [], "It is sunny in Berlin.", ChatFinishReason.Stop);
+        AssertEx.True(answered.Passed, "A no-tool sample passes by the model answering without calling anything.");
+        AssertEx.Equal(EvaluationScorer.Version, answered.ScorerVersion, "Every verdict carries the rules it was reached under.");
 
-        var extra = EvaluationScorer.Score(SampleId, "no-tool", expectation, [
+        var extra = ScoreCalls(SampleId, "no-tool", expectation, [
             new EvaluationToolCall
             {
                 ToolName = "get_weather",
@@ -142,9 +140,78 @@ public sealed class EvaluationScorerTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments("  \n ")]
+    [Arguments("<think>The user wants weather, but I will just stop.</think>")]
+    [Arguments("  <THINK>reasoning</Think>  \n")]
+    [Arguments("<think>reasoning that was never closed")]
+    public void Score_OnANoToolSample_WithNoAnswerText_FailsAsNoAnswer(string? text)
+    {
+        var entry = EvaluationScorer.Score(SampleId, "no-tool", NoTool(), [], text, ChatFinishReason.Stop);
+
+        AssertEx.False(entry.Passed, "Not calling a tool is only half of a no-tool answer.");
+        AssertEx.Equal(EvaluationScorer.NoAnswerReason, entry.Reason);
+        AssertEx.Equal(EvaluationScorer.Version, entry.ScorerVersion);
+    }
+
+    [Test]
+    public void Score_OnANoToolSample_AnswerAfterAThinkBlock_Passes()
+    {
+        var entry = EvaluationScorer.Score(SampleId, "no-tool", NoTool(), [], "<think>no tool needed</think>\nParis is the capital.", finishReason: null);
+
+        AssertEx.True(entry.Passed, "Text after the reasoning block is the answer.");
+    }
+
+    [Test]
+    public void Score_WhenTheOutputBudgetRanOutBeforeAnything_SaysSo()
+    {
+        var noTool = EvaluationScorer.Score(SampleId, "no-tool", NoTool(), [], "<think>still thinking", ChatFinishReason.Length);
+        var toolCall = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""), [], answerText: null, ChatFinishReason.Length);
+
+        AssertEx.False(noTool.Passed);
+        AssertEx.Equal(EvaluationScorer.OutOfBudgetReason, noTool.Reason);
+        AssertEx.False(toolCall.Passed);
+        AssertEx.Equal(EvaluationScorer.OutOfBudgetReason, toolCall.Reason, "A truncated reply is not a model that chose not to call.");
+    }
+
+    [Test]
+    [Arguments("Paris.", true)]
+    [Arguments("<think>a</think>Paris.", true)]
+    [Arguments("<think>a</think>\n<THINK>b</Think>\nParis.", true)]
+    [Arguments("<think>a</think><think>b</think>  ", false)]
+    [Arguments("the user wants weather</think>\nParis.", true)]
+    [Arguments("the user wants weather</think> \n", false)]
+    [Arguments("the user wants weather</think><think>more</think>Paris.", true)]
+    [Arguments("<think>never closed", false)]
+    [Arguments("<think>a</think>\n<think>never closed", false)]
+    [Arguments(" \n\t ", false)]
+    public void HasAnswer_ConsumesEveryLeadingReasoningBlock(string text, bool expected)
+    {
+        AssertEx.Equal(expected, EvaluationScorer.HasAnswer(text), text);
+    }
+
+    [Test]
+    public void Score_WhenTheBudgetRanOutAfterAnAnswer_ScoresTheAnswer()
+    {
+        var entry = EvaluationScorer.Score(SampleId, "no-tool", NoTool(), [], "A long but present answer", ChatFinishReason.Length);
+        var call = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
+        [
+            new EvaluationToolCall
+            {
+                ToolName = "get_weather",
+                ArgumentsJson = """{"city":"Berlin"}"""
+            }
+        ], answerText: null, ChatFinishReason.Length);
+
+        AssertEx.True(entry.Passed, "An answer that was cut short is still an answer for a no-tool sample.");
+        AssertEx.True(call.Passed, "A cut-off reply that made the expected call is judged on the call.");
+    }
+
+    [Test]
     public void Score_WhenTheModelMakesExtraCalls_Fails()
     {
-        var entry = EvaluationScorer.Score(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
+        var entry = ScoreCalls(SampleId, "tool-call", Expected("""{"city":"Berlin"}"""),
         [
             new EvaluationToolCall
             {
@@ -240,6 +307,18 @@ public sealed class EvaluationScorerTests
     }
 
     private static Guid SampleId => new("6f9619ff-8b86-d011-b42d-00c04fc964ff");
+
+    /// <summary>A response that made tool calls: no answer text, finished to call tools.</summary>
+    private static TrainingEvaluationResultEntry ScoreCalls(Guid sampleId, string kind, EvaluationExpectation expectation, IReadOnlyList<EvaluationToolCall> calls) =>
+        EvaluationScorer.Score(sampleId, kind, expectation, calls, answerText: null, ChatFinishReason.ToolCalls);
+
+    private static EvaluationExpectation NoTool() =>
+        new()
+        {
+            ToolName = null,
+            ArgumentsJson = null,
+            ParameterSchema = null
+        };
 
     private static EvaluationExpectation Expected(string argumentsJson) =>
         new()

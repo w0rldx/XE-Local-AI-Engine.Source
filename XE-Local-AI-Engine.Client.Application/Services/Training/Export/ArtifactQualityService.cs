@@ -27,6 +27,9 @@ public sealed class ArtifactQualityService : IArtifactQualityService
         + "Create a new training run with linkedModelName set to the installed GGUF of its base model to quality-check and promote its artifacts.";
 
     public const string RevalidationEvidenceReusedCode = "RevalidationEvidenceReused";
+
+    /// <summary>The failure code for base and tuned verdicts reached under different scorer versions (<c>EvaluationScorer.Version</c>).</summary>
+    public const string ScorerVersionMismatchCode = "ScorerVersionMismatch";
     private const int MaxDecisionHistoryEntries = 64;
     private readonly ITrainingEvaluationStore _evaluations;
     private readonly ITrainingRunStore _runs;
@@ -282,6 +285,11 @@ public sealed class ArtifactQualityService : IArtifactQualityService
             || !left.HoldoutSampleIds.ToHashSet().SetEquals(right.HoldoutSampleIds))
         {
             failures.Add("FrozenMembershipMismatch");
+        }
+
+        if (!EvaluationScorer.SameScorerVersion(baseEvaluation, tunedEvaluation))
+        {
+            failures.Add(ScorerVersionMismatchCode);
         }
 
         var baseExecution = ReadExecutionProvenance(baseEvaluation);
