@@ -97,6 +97,8 @@ exit 1
 FAKE_NO_GPU
 
 APPHOST="${PROJECT_ROOT}/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj"
+# dev-start.sh refuses an aspire whose `doctor --self` row is not the Aspire.Hosting.AppHost pin; the fakes report the pin.
+ASPIRE_PIN="$(sed -n 's/.*Include="Aspire\.Hosting\.AppHost" Version="\([^"]*\)".*/\1/p' "${PROJECT_ROOT}/Directory.Packages.props")"
 # Behaviour by FAKE_ASPIRE_MODE: idle (nothing runs), running (this checkout's host is up), start-fails, start-slow.
 cat >"${TEMP_ROOT}/bin/aspire" <<FAKE_ASPIRE
 #!/usr/bin/env bash
@@ -105,6 +107,7 @@ case "\${FAKE_ASPIRE_MODE:-idle}:\$1" in
   running:ps) printf '[{"appHostPath":"%s","appHostPid":424242,"status":"running","dashboardUrl":"https://localhost:1/login?t=x"}]\n' "${APPHOST}" ;;
   running:describe) printf '{"resources":[{"displayName":"app","resourceType":"Project","state":"Running","healthStatus":"Healthy","urls":[]}]}\n' ;;
   *:ps) printf '[]\n' ;;
+  *:doctor) printf '{"installations":[{"version":"%s+0123456789abcdef","status":"ok"}]}\n' "${ASPIRE_PIN}" ;;
   start-fails:start) echo "simulated aspire start failure" >&2; exit 1 ;;
   start-slow:start) : >"${TEMP_ROOT}/start-reached"; sleep 3; exit 1 ;;
 esac
@@ -171,6 +174,28 @@ install_model "org/Small-GGUF:Q4_K_M" "org-small-q4.gguf" "small-weights"
 out="$(FAKE_ASPIRE_MODE=running run_matrix --variant cpu)"; status=$?
 check "a host already running => exit 3" "3" "${status}"
 check_contains "the verified model was hashed first" "verified   small sha256 matches" "${out}"
+
+# Another checkout's AppHost is refused before any aspire call or build: the runner guards only its own Client output.
+: >"${FAKE_LOG}"
+out="$(PATH="${TEMP_ROOT}/bin:${PATH}" NO_BUILD_LOCK=1 NO_GUARD=1 \
+  XE_ASPIRE_APPHOST="${TEMP_ROOT}/other-checkout/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj" \
+  XE_MODEL_MATRIX_MANIFEST="${TEMP_ROOT}/manifest.json" HuggingFace__ModelsDirectory="${TEMP_ROOT}/models" \
+  "${RUNNER}" --evidence "${TEMP_ROOT}/evidence" --variant cpu 2>&1)"; status=$?
+check "another checkout's AppHost => exit 2" "2" "${status}"
+check_contains "the foreign AppHost is named" "is another checkout's AppHost" "${out}"
+check "no aspire call for a foreign AppHost" "" "$(cat "${FAKE_LOG}")"
+
+# The same refusal holds when inherited Git settings point at that other checkout: the runner's own root comes from its
+# script directory, never from `git rev-parse`.
+git init -q "${TEMP_ROOT}/other-checkout"
+out="$(PATH="${TEMP_ROOT}/bin:${PATH}" NO_BUILD_LOCK=1 NO_GUARD=1 \
+  GIT_DIR="${TEMP_ROOT}/other-checkout/.git" GIT_WORK_TREE="${TEMP_ROOT}/other-checkout" \
+  XE_ASPIRE_APPHOST="${TEMP_ROOT}/other-checkout/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj" \
+  XE_MODEL_MATRIX_MANIFEST="${TEMP_ROOT}/manifest.json" HuggingFace__ModelsDirectory="${TEMP_ROOT}/models" \
+  "${RUNNER}" --evidence "${TEMP_ROOT}/evidence" --variant cpu 2>&1)"; status=$?
+check "another checkout's AppHost under its inherited GIT_DIR => exit 2" "2" "${status}"
+check_contains "the foreign AppHost under inherited Git is named" "is another checkout's AppHost" "${out}"
+check "no aspire call for a foreign AppHost under inherited Git" "" "$(cat "${FAKE_LOG}")"
 
 : >"${FAKE_LOG}"
 out="$(FAKE_ASPIRE_MODE=start-fails run_matrix --variant cpu)"; status=$?
@@ -294,6 +319,27 @@ out="$(FAKE_ASPIRE_MODE=start-fails run_matrix --variant cpu)"; status=$?
 check "the teardown run still exits 5" "5" "${status}"
 check_absent "the teardown stops no foreign llama-server" "cleanup: stopping llama-server" "${out}"
 check "a foreign llama-server survives the runner's teardown" "0" "$(kill -0 "${FOREIGN_PID}" 2>/dev/null; echo "$?")"
+
+# The runner builds the AppHost and starts it with --no-build, which skips only the AppHost build: Aspire still builds
+# the Client into its bin/Debug while the app starts. So the assembly snapshot follows a healthy app, and an empty one
+# fails the run instead of silently guarding nothing.
+echo "== build/guard/start source contract =="
+runner_source="$(cat "${RUNNER}")"
+check_contains "an empty snapshot fails the run" "grep -qv '^#' \"\${guard_snapshot}\" || {" "${runner_source}"
+# shellcheck disable=SC2016  # literal source fragment, must not expand
+check_absent "the snapshot is never skipped for a missing output tree" '&& -d "${CLIENT_DEBUG_ROOT}"' "${runner_source}"
+# shellcheck disable=SC2016  # literal source fragment, must not expand
+build_line="$(grep -nF 'dotnet build "${ASPIRE_APPHOST}" --configuration Debug' "${RUNNER}" | cut -d: -f1)"
+start_line="$(grep -nF 'dev-start.sh" --no-build' "${RUNNER}" | cut -d: -f1)"
+ready_line="$(grep -nF 's" aspire wait app' "${RUNNER}" | cut -d: -f1)"
+snapshot_line="$(grep -nF 'assembly-guard.sh" snapshot' "${RUNNER}" | cut -d: -f1)"
+CHECKS=$((CHECKS + 1))
+if [[ ! "${build_line}" =~ ^[0-9]+$ || ! "${start_line}" =~ ^[0-9]+$ || ! "${ready_line}" =~ ^[0-9]+$ \
+  || ! "${snapshot_line}" =~ ^[0-9]+$ || "${build_line}" -ge "${start_line}" || "${start_line}" -ge "${ready_line}" \
+  || "${ready_line}" -ge "${snapshot_line}" ]]; then
+  echo "  FAIL: expected AppHost build -> dev-start --no-build -> aspire wait app -> assembly snapshot; got lines ${build_line}, ${start_line}, ${ready_line}, ${snapshot_line}" >&2
+  FAILED=$((FAILED + 1))
+fi
 
 echo
 if [[ "${FAILED}" -ne 0 ]]; then

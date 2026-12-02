@@ -935,6 +935,21 @@ the net10.0 assemblies showed `.Abstractions` identical, `.Workflows` adding one
 (`AwaitingPlanReviewStateKey`), and `Microsoft.Agents.AI` making `PerServiceCallChatHistoryPersistingChatClient`
 public with a non-public constructor plus a `LocalHistoryConversationId` constant, none used here. `WorkflowBuilder`,
 `Workflow` and the internal checkpoint types are untouched, so the four axes and the ruling stand at 1.27.0.
+Re-run for 1.27.0 → 1.28.0 on 2026-12-01: `HandoffWorkflowContractTests` (3), `FrameworkApprovalGateTests` (13) and
+`AgentSkillsProviderContractTests` (10) passed, with `AgentTelemetrySensitiveDataTests` and
+`ProviderChatClientTelemetryTests` for the release's telemetry changes and the whole `AI.Agent.Tests` project (536).
+The nuspec sets move only the trio's own version and the Microsoft.Extensions.AI floor (10.11.0, below the 10.11.1 pin).
+An XML-doc member diff of the net10.0 assemblies shows `.Abstractions` identical, `Microsoft.Agents.AI` adding two
+internal `AgentModeProvider` helpers, and `.Workflows` changing only `WorkflowTelemetryContext`: upstream PR #9899
+renames the invocation span `workflow_invoke` to `invoke_workflow` for an unnamed workflow and
+`invoke_workflow {workflow name}` for a named one (filter on `gen_ai.operation.name="invoke_workflow"`, not the span
+name) and `workflow.name` to `gen_ai.workflow.name`, and PR #9994 stops emitting `executor.input`, `executor.output` and `message.content` and makes
+`WorkflowTelemetryOptions.EnableSensitiveData` a no-op. Nothing here reads those names or sets that option (the
+`EnableSensitiveData` sites are MEAI's `OpenTelemetryChatClient`); the spans still export through
+`AddSource("Microsoft.Agents.AI*")`, now without payloads. `ChatClientAgent`'s constructors,
+`DisableApprovalResponseBinding`, `AgentSkillsProviderOptions` and the single `MAAI001` reference are unchanged, so the
+MAF traps stand. `WorkflowBuilder` is still build-once, `WorkflowInfo` still only matches, and resume still takes a
+code-built `Workflow`, so the four axes and the ruling stand at 1.28.0.
 
 ### `Microsoft.Extensions.AI.OpenAI` and the plain `OpenAI` SDK move together, and NuGet will not tell you
 

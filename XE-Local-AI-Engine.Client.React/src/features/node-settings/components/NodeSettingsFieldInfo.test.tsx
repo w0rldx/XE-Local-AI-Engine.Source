@@ -144,9 +144,9 @@ describe("node settings help cards", () => {
 		fireEvent.mouseEnter(buttons[0] as HTMLElement);
 		const card = await screen.findByRole("tooltip");
 		expect(card.textContent).toContain(fieldTexts["llamaChatCacheRam"]?.info);
-		expect(screen.getByRole("radiogroup", { name: `${label}Needs restart` })).toBeDefined();
+		expect(screen.getByRole("radiogroup", { name: `${label} Needs restart` })).toBeDefined();
 		const reuse = fieldTexts["chatCacheReuse"]?.label ?? "";
-		expect(screen.getByRole("textbox", { name: `${reuse}Needs restart` })).toBeDefined();
+		expect(screen.getByRole("textbox", { name: `${reuse} Needs restart` })).toBeDefined();
 	});
 
 	it("shows a switch's card on hover, and a click on the icon does not toggle the switch", async () => {

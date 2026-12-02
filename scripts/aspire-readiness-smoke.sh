@@ -4,6 +4,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# Exports this AppHost version's ASPIRE_HOME for `aspire wait` below.
+# shellcheck source=scripts/dev-aspire-common.sh
+source "${SCRIPT_DIR}/dev-aspire-common.sh"
 TIMEOUT_SECONDS="${XE_ASPIRE_SMOKE_TIMEOUT_SECONDS:-180}"
 CLEANUP_ARMED=false
 

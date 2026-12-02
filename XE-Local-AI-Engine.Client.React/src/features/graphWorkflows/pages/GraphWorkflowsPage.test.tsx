@@ -10,46 +10,49 @@ import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // React Flow measures its container and jsdom reports 0×0, so a real `<ReactFlow>` paints no viewport and no card —
-// the same note the canvas and run-graph tests carry. The editor hook's own `applyNodeChanges`/`layout` stay real.
-vi.mock("@xyflow/react", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@xyflow/react")>()),
-	Background: () => null,
-	Controls: () => null,
-	Handle: () => null,
-	ReactFlowProvider: ({ children }: { readonly children: React.ReactNode }) => children,
-	useReactFlow: () => ({ screenToFlowPosition: () => ({ x: 0, y: 0 }), fitView: () => Promise.resolve(true) }),
-	// One button per node, so a card click is reachable: selecting a node is a search-param write, and that write is
-	// what the navigation guard used to block. A click reports React Flow's select change and then the click itself, as
-	// React Flow does; the editor selects from the first, the run view from the second. The edges are echoed as text.
-	ReactFlow: ({
-		nodes,
-		edges,
-		onNodeClick,
-		onNodesChange,
-	}: {
-		readonly nodes?: readonly { readonly id: string }[];
-		readonly edges?: readonly { readonly source: string; readonly target: string }[];
-		readonly onNodeClick?: (event: unknown, node: { readonly id: string }) => void;
-		readonly onNodesChange?: (changes: readonly { type: "select"; id: string; selected: boolean }[]) => void;
-	}) => (
-		<div data-testid="react-flow">
-			{(nodes ?? []).map((node) => (
-				<button
-					key={node.id}
-					type="button"
-					data-testid={`flow-node-${node.id}`}
-					onClick={(event) => {
-						onNodesChange?.([{ type: "select", id: node.id, selected: true }]);
-						onNodeClick?.(event, node);
-					}}
-				>
-					{node.id}
-				</button>
-			))}
-			<output data-testid="flow-edges">{(edges ?? []).map((edge) => `${edge.source}>${edge.target}`).join(",")}</output>
-		</div>
-	),
-}));
+// the same note the canvas and run-graph tests carry. The editor hook's own change application and `layout` stay real.
+vi.mock("@xyflow/react", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@xyflow/react")>();
+	return {
+		...actual,
+		Background: () => null,
+		Controls: () => null,
+		Handle: () => null,
+		ReactFlowProvider: ({ children }: { readonly children: React.ReactNode }) => children,
+		useReactFlow: () => ({ screenToFlowPosition: () => ({ x: 0, y: 0 }), fitView: () => Promise.resolve(true) }),
+		// One button per node, so a card click is reachable: selecting a node is a search-param write, and that write is
+		// what the navigation guard used to block. A click reports React Flow's select change and then the click itself, as
+		// React Flow does; the editor selects from the first, the run view from the second. The edges are echoed as text.
+		ReactFlow: ({
+			nodes,
+			edges,
+			onNodeClick,
+			onNodesChange,
+		}: {
+			readonly nodes?: readonly { readonly id: string }[];
+			readonly edges?: readonly { readonly source: string; readonly target: string }[];
+			readonly onNodeClick?: (event: unknown, node: { readonly id: string }) => void;
+			readonly onNodesChange?: (changes: import("@xyflow/react").NodeChangeset) => void;
+		}) => (
+			<div data-testid="react-flow">
+				{(nodes ?? []).map((node) => (
+					<button
+						key={node.id}
+						type="button"
+						data-testid={`flow-node-${node.id}`}
+						onClick={(event) => {
+							onNodesChange?.(new actual.NodeChangeset([{ type: "select", id: node.id, selected: true }]));
+							onNodeClick?.(event, node);
+						}}
+					>
+						{node.id}
+					</button>
+				))}
+				<output data-testid="flow-edges">{(edges ?? []).map((edge) => `${edge.source}>${edge.target}`).join(",")}</output>
+			</div>
+		),
+	};
+});
 
 // Monaco is ~3 MB behind a lazy import and wants a layout engine. The documents are other files' subject.
 vi.mock("@/core/ui/components/CodeEditor/CodeEditor", () => ({

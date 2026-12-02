@@ -264,9 +264,9 @@ describe("LoadedModelsPage eject confirmation focus", () => {
 		render(page(true));
 		const eject = await openConfirmFrom("alpha");
 		fireEvent.click(screen.getByTestId("confirm-accept"));
+		// Under the real exit transition Mantine's focus return (a timer started at close) runs before the unmount, and
+		// onClosed runs in the unmount's own task, so once the dialog is gone no close-time focus work is left to run.
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		// The dialog's onClosed runs a frame after it unmounts; a frame queued now runs after it.
-		await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 		expect(document.activeElement).toBe(eject);
 
 		// A click on blank page space: the Eject stays mounted.
@@ -281,15 +281,15 @@ describe("LoadedModelsPage eject confirmation focus", () => {
 		const first = held();
 		const second = held();
 		runningState.mutateAsync.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-		render(page());
+		// The real exit transition, so beta's close-time focus work is all done once its dialog is gone and the blur below
+		// comes last: an instant close leaves Mantine's focus-return timer pending past the unmount.
+		render(page(true));
 		await openConfirmFrom("alpha");
 		fireEvent.click(screen.getByTestId("confirm-accept"));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		const beta = await openConfirmFrom("beta");
 		fireEvent.click(screen.getByTestId("confirm-accept"));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		// Beta's onClosed runs a frame after its dialog unmounts; a frame queued now runs after it, so the blur comes last.
-		await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 		expect(document.activeElement).toBe(beta);
 		// A click on blank page space while beta's request is still pending.
 		beta.blur();

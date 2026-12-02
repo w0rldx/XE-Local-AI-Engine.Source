@@ -665,8 +665,9 @@ out="$(ledger_finalize 2>&1)"
 check_contains "--no-tools says the feature was NOT verified" "NOT verified" "${out}"
 check_contains "--no-tools names the flag that caused it" "--no-tools" "${out}"
 
-# The smoke owns one build lock for the whole run. Its explicit AppHost build must therefore
-# finish before the assembly snapshot, and Aspire must be told not to build again afterwards.
+# The smoke owns one build lock for the whole run. It builds the AppHost itself and starts it with --no-build, which
+# skips only the AppHost build: Aspire still builds the Client into its bin/Debug while the app starts. So the
+# assembly snapshot follows a healthy app, and an empty one fails the run instead of silently guarding nothing.
 echo "== build/guard/start source contract =="
 smoke_source="$(cat "${SMOKE}")"
 # These are literal source fragments; expansion would defeat the contract check.
@@ -678,20 +679,30 @@ check_contains "the exact configured AppHost is selected" \
 check_contains "the exact AppHost is built in Debug" \
   'dotnet build "${ASPIRE_APPHOST}" --configuration Debug' "${smoke_source}"
 # shellcheck disable=SC2016  # literal source fragment, must not expand
-check_contains "dev-start cannot rebuild after the guard snapshot" \
+check_contains "dev-start does not rebuild the AppHost" \
   '"${GPU_SMOKE_SCRIPT_DIR}/dev-start.sh" --no-build' "${smoke_source}"
+# shellcheck disable=SC2016  # literal source fragment, must not expand
+check_contains "the guard snapshot is the Client's Debug output" \
+  'snapshot "${guard_snapshot}" --root "${CLIENT_DEBUG_ROOT}"' "${smoke_source}"
+check_contains "an empty snapshot fails the run" "grep -qv '^#' \"\${guard_snapshot}\" || {" "${smoke_source}"
+# shellcheck disable=SC2016  # literal source fragment, must not expand
+check "the snapshot is never skipped for a missing output tree" "0" \
+  "$(grep -cF '&& -d "${CLIENT_DEBUG_ROOT}"' "${SMOKE}")"
 
 # shellcheck disable=SC2016  # literal source fragment, must not expand
 build_match="$(grep -nF 'dotnet build "${ASPIRE_APPHOST}" --configuration Debug' "${SMOKE}")"
-snapshot_match="$(grep -nF 'assembly-guard.sh" snapshot' "${SMOKE}")"
 start_match="$(grep -nF 'dev-start.sh" --no-build' "${SMOKE}")"
+ready_match="$(grep -nF 's" aspire wait app' "${SMOKE}")"
+snapshot_match="$(grep -nF 'assembly-guard.sh" snapshot' "${SMOKE}")"
 build_line="${build_match%%:*}"
-snapshot_line="${snapshot_match%%:*}"
 start_line="${start_match%%:*}"
+ready_line="${ready_match%%:*}"
+snapshot_line="${snapshot_match%%:*}"
 CHECKS=$((CHECKS + 1))
-if [[ ! "${build_line}" =~ ^[0-9]+$ || ! "${snapshot_line}" =~ ^[0-9]+$ || ! "${start_line}" =~ ^[0-9]+$ \
-  || "${build_line}" -ge "${snapshot_line}" || "${snapshot_line}" -ge "${start_line}" ]]; then
-  echo "  FAIL: expected AppHost build -> assembly snapshot -> dev-start --no-build; got lines ${build_line}, ${snapshot_line}, ${start_line}" >&2
+if [[ ! "${build_line}" =~ ^[0-9]+$ || ! "${start_line}" =~ ^[0-9]+$ || ! "${ready_line}" =~ ^[0-9]+$ \
+  || ! "${snapshot_line}" =~ ^[0-9]+$ || "${build_line}" -ge "${start_line}" || "${start_line}" -ge "${ready_line}" \
+  || "${ready_line}" -ge "${snapshot_line}" ]]; then
+  echo "  FAIL: expected AppHost build -> dev-start --no-build -> aspire wait app -> assembly snapshot; got lines ${build_line}, ${start_line}, ${ready_line}, ${snapshot_line}" >&2
   FAILED=$((FAILED + 1))
 fi
 
@@ -789,14 +800,41 @@ check "an unknown option => exit 2" "2" "${status}"
 out="$(PATH="${TEMP_ROOT}/bin:${PATH}" NO_BUILD_LOCK=1 "${SMOKE}" --model 2>&1)"; status=$?
 check "--model without a value => exit 2" "2" "${status}"
 
+# Another checkout's AppHost is refused before anything is built or started: the smoke guards only its own Client
+# output, so a foreign AppHost would launch binaries the guard never sees.
+out="$(PATH="${TEMP_ROOT}/bin:${PATH}" NO_BUILD_LOCK=1 \
+  XE_ASPIRE_APPHOST="${TEMP_ROOT}/other-checkout/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj" \
+  "${SMOKE}" 2>&1)"; status=$?
+check "another checkout's AppHost => exit 2" "2" "${status}"
+check_contains "the foreign AppHost is named" "is another checkout's AppHost" "${out}"
+CHECKS=$((CHECKS + 1))
+if [[ "${out}" == *"Building this worktree's AppHost"* ]]; then
+  echo "  FAIL: a foreign AppHost must be refused before the build" >&2
+  FAILED=$((FAILED + 1))
+fi
+
+# The same refusal holds when inherited Git settings point at that other checkout: the smoke's own root comes from its
+# script directory, never from `git rev-parse`.
+git init -q "${TEMP_ROOT}/other-checkout"
+out="$(PATH="${TEMP_ROOT}/bin:${PATH}" NO_BUILD_LOCK=1 \
+  GIT_DIR="${TEMP_ROOT}/other-checkout/.git" GIT_WORK_TREE="${TEMP_ROOT}/other-checkout" \
+  XE_ASPIRE_APPHOST="${TEMP_ROOT}/other-checkout/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj" \
+  "${SMOKE}" 2>&1)"; status=$?
+check "another checkout's AppHost under its inherited GIT_DIR => exit 2" "2" "${status}"
+check_contains "the foreign AppHost under inherited Git is named" "is another checkout's AppHost" "${out}"
+
 # An infrastructure abort must NOT be exit 1. This script is what a pre-RC checklist keys on, and
 # "the GPU did not do the work" (a product defect that blocks an RC) must be distinguishable from
 # "the AppHost never came up on this laptop" (local, blocks nothing). Here dev-status reports
 # stopped so the run proceeds, then `aspire start` fails => dev-start.sh fails => exit 5, and
 # crucially NO summary block is printed because nothing was ever judged.
+# dev-start.sh refuses an aspire whose `doctor --self` row is not the Aspire.Hosting.AppHost pin, so the fake reports the pin.
+FAKE_ASPIRE_VERSION="$(sed -n 's/.*Include="Aspire\.Hosting\.AppHost" Version="\([^"]*\)".*/\1/p' "${PROJECT_ROOT}/Directory.Packages.props")"
+export FAKE_ASPIRE_VERSION
 cat >"${TEMP_ROOT}/bin/aspire" <<'FAKE_ASPIRE_START_FAILS'
 #!/usr/bin/env bash
 case "$1" in
+  doctor) printf '{"installations":[{"version":"%s","status":"ok"}]}\n' "${FAKE_ASPIRE_VERSION}"; exit 0 ;;
   ps)    printf '[]\n'; exit 0 ;;   # nothing running -> dev-status exits 3 -> the smoke proceeds
   start) echo "simulated aspire start failure" >&2; exit 1 ;;
 esac
@@ -807,6 +845,7 @@ chmod 700 "${TEMP_ROOT}/bin/aspire"
 out="$(PATH="${TEMP_ROOT}/bin:${PATH}" NO_BUILD_LOCK=1 NO_GUARD=1 XE_ASPIRE_APPHOST="${APPHOST}" "${SMOKE}" 2>&1)"; status=$?
 check "a failed AppHost start => exit 5, not 1" "5" "${status}"
 check_contains "the infrastructure abort names the instance lock" "instance.lock" "${out}"
+check_contains "dev-start got as far as aspire start" "Aspire failed to start" "${out}"
 CHECKS=$((CHECKS + 1))
 if [[ "${out}" == *"=== Summary ==="* ]]; then
   echo "  FAIL: an infrastructure abort must not print a summary — nothing was judged" >&2

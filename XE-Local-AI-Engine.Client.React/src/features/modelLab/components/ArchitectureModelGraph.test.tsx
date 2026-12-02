@@ -26,7 +26,7 @@ vi.mock("@xyflow/react", () => ({
 	Controls: () => null,
 	ReactFlow: ({
 		id,
-		colorMode,
+		forceColorMode,
 		nodes,
 		edges,
 		onNodeClick,
@@ -38,7 +38,7 @@ vi.mock("@xyflow/react", () => ({
 		ariaLabelConfig,
 	}: {
 		id?: string;
-		colorMode?: string;
+		forceColorMode?: string;
 		nodes: Node<{ label: ReactNode }>[];
 		edges: Edge[];
 		onNodeClick?: (event: unknown, node: Node) => void;
@@ -53,7 +53,7 @@ vi.mock("@xyflow/react", () => ({
 		<div
 			data-testid="react-flow"
 			data-flow-id={id}
-			data-color-mode={colorMode}
+			data-color-mode={forceColorMode}
 			data-fit-min-zoom={fitViewOptions?.minZoom}
 			data-fit-max-zoom={fitViewOptions?.maxZoom}
 			data-fit-padding={fitViewOptions?.padding}

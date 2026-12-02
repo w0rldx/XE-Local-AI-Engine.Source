@@ -152,7 +152,8 @@ public sealed class LayerDependencyTests
             ["XE-Local-AI-Engine.Desktop"] = [],
             // The terminal client reaches the node over loopback REST and SignalR only; its hub records are copies.
             ["XE-Local-AI-Engine.Cli"] = [],
-            ["XE-Local-AI-Engine.AppHost"] = ["XE-Local-AI-Engine.Client"],
+            // The AppHost adds the Client by path (AddDotnetProject); Aspire builds it, so no ProjectReference.
+            ["XE-Local-AI-Engine.AppHost"] = [],
             ["XE-Local-AI-Engine.ServiceDefaults"] = ["XE-Local-AI-Engine.AI.Contracts"],
             ["XE-Local-AI-Engine.Providers.Abstractions"] = [],
             ["XE-Local-AI-Engine.Providers.Capabilities"] = ["XE-Local-AI-Engine.Providers.Abstractions"],
@@ -245,6 +246,7 @@ public sealed class LayerDependencyTests
             [
                 "Aspire.Hosting.AppHost",
                 "Aspire.Hosting.Browsers",
+                "Aspire.Hosting.Dotnet",
                 "Aspire.Hosting.JavaScript",
                 "CommunityToolkit.Aspire.Hosting.Sqlite"
             ],

@@ -4,6 +4,7 @@
 // review (nothing), and what Accept, Undo, Reject and a stale proposal do to the canvas and its dirty check.
 
 import { act, renderHook } from "@testing-library/react";
+import { EdgeChangeset, NodeChangeset } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
 
 import { useGraphWorkflowEditor } from "@/features/graphWorkflows/hooks/useGraphWorkflowEditor";
@@ -45,8 +46,8 @@ function mutateEverything(result: Editor): void {
 		result.current.removeEdge("e2");
 		result.current.autoArrange();
 		result.current.onConnect({ source: "start", target: "done", sourceHandle: null, targetHandle: null });
-		result.current.onNodesChange([{ type: "remove", id: "merge" }]);
-		result.current.onEdgesChange([{ type: "remove", id: "e8" }]);
+		result.current.onNodesChange(new NodeChangeset([{ type: "remove", id: "merge" }]));
+		result.current.onEdgesChange(new EdgeChangeset([{ type: "remove", id: "e8" }]));
 	});
 }
 
@@ -139,10 +140,12 @@ describe("useGraphWorkflowEditor designer states", () => {
 		});
 
 		act(() => {
-			result.current.onNodesChange([
-				{ type: "dimensions", id: "note", dimensions: { width: 180, height: 60 } },
-				{ type: "select", id: "note", selected: true },
-			]);
+			result.current.onNodesChange(
+				new NodeChangeset([
+					{ type: "dimensions", id: "note", dimensions: { width: 180, height: 60 } },
+					{ type: "select", id: "note", selected: true },
+				]),
+			);
 		});
 		expect(result.current.canUndoAccept).toBe(true);
 

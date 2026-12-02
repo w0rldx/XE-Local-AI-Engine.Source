@@ -1,17 +1,6 @@
 {
   "schemaVersion": 1,
   "components": {
-    "pkg:npm/%40microsoft/signalr@10.0.11": {
-      "license": "MIT",
-      "basis": "The exact v10.0.11 source tag and npm package metadata both declare MIT; the npm tarball omits the license file.",
-      "files": [
-        {
-          "path": "third-party/npm/microsoft-signalr-10.0.11-LICENSE.txt",
-          "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
-          "source": "https://raw.githubusercontent.com/dotnet/aspnetcore/v10.0.11/LICENSE.txt"
-        }
-      ]
-    },
     "pkg:npm/%40t3-oss/env-core@0.13.11": {
       "license": "MIT",
       "basis": "The exact package tag resolves to the pinned source commit and its repository license; the npm tarball omits the license file.",
@@ -20,6 +9,17 @@
           "path": "third-party/npm/t3-env-core-0.13.11-LICENSE.txt",
           "sha256": "a45df7d7f8a36144864a3ac08a25be6856d455239dfcbf502519245e1e1f87df",
           "source": "https://raw.githubusercontent.com/t3-oss/t3-env/23ddb79a92800665daa54b90c99f7c1099eeb6fb/LICENSE"
+        }
+      ]
+    },
+    "pkg:npm/react-compiler-runtime@1.0.0": {
+      "license": "MIT",
+      "basis": "The npm metadata declares MIT and records the facebook/react gitHead; the package directory at that commit has no license file of its own, so this is the repository's MIT license at the exact gitHead. The npm tarball omits the file.",
+      "files": [
+        {
+          "path": "third-party/npm/react-compiler-runtime-1.0.0-LICENSE.txt",
+          "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
+          "source": "https://raw.githubusercontent.com/facebook/react/5c15c1cd3442f28044217703b5625f98c40042ee/LICENSE"
         }
       ]
     },
@@ -56,14 +56,14 @@
         }
       ]
     },
-    "pkg:npm/rrweb@2.2.0": {
+    "pkg:npm/rrweb@2.2.2": {
       "license": "MIT",
       "basis": "The signed npm provenance identifies the pinned upstream gitHead; the exact source license and npm metadata both declare MIT while the npm tarball omits the file.",
       "files": [
         {
-          "path": "third-party/npm/rrweb-2.2.0-LICENSE.txt",
+          "path": "third-party/npm/rrweb-2.2.2-LICENSE.txt",
           "sha256": "e49e62397b603438476e0d6b5ca3b6e6d4f23a80594e596aff29ac04fa3e1b1c",
-          "source": "https://raw.githubusercontent.com/rrweb-io/rrweb/e051ddbf36cc9abdecd33933511967ea055fe3a4/LICENSE"
+          "source": "https://raw.githubusercontent.com/rrweb-io/rrweb/801c984d205bfab0f162d775b38033bd09c86b7a/LICENSE"
         }
       ]
     },

@@ -9,9 +9,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CENTRAL_PACKAGES = REPO_ROOT / "Directory.Packages.props"
 APPHOST_PROJECT = REPO_ROOT / "XE-Local-AI-Engine.AppHost" / "XE-Local-AI-Engine.AppHost.csproj"
 
-ASPIRE_RELEASE_VERSION = "13.6.5"
-ASPIRE_BROWSERS_VERSION = "13.6.5-preview.1.26559.7"
-SQLITE_TOOLKIT_VERSION = "13.6.1"
+ASPIRE_RELEASE_VERSION = "17.0.0"
+ASPIRE_BROWSERS_VERSION = "17.0.0-preview.1.26567.5"
+SQLITE_TOOLKIT_VERSION = "17.0.0"
 
 
 def central_package_versions() -> dict[str, str]:
@@ -23,12 +23,10 @@ def central_package_versions() -> dict[str, str]:
     }
 
 
-def apphost_sdk_version() -> str:
+def apphost_sdk() -> str | None:
     root = ET.parse(APPHOST_PROJECT).getroot()
     sdk = root.find("Sdk")
-    if sdk is None or sdk.attrib.get("Name") != "Aspire.AppHost.Sdk":
-        raise AssertionError("AppHost project must declare Aspire.AppHost.Sdk")
-    return sdk.attrib["Version"]
+    return root.attrib.get("Sdk") or (sdk.attrib.get("Name") if sdk is not None else None)
 
 
 class AspireVersionTupleContractTests(unittest.TestCase):
@@ -36,11 +34,14 @@ class AspireVersionTupleContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.packages = central_package_versions()
 
-    def test_apphost_sdk_and_stable_hosting_packages_share_release_version(self) -> None:
+    def test_apphost_uses_the_plain_sdk_not_the_obsolete_aspire_sdk(self) -> None:
+        """Aspire 17 deprecates Aspire.AppHost.Sdk (ASPIRE012); the hosting package pins carry the version."""
+        self.assertEqual("Microsoft.NET.Sdk", apphost_sdk())
+
+    def test_stable_hosting_packages_share_release_version(self) -> None:
         versions = {
-            "Aspire.AppHost.Sdk": apphost_sdk_version(),
-            "Aspire.Hosting.AppHost": self.packages["Aspire.Hosting.AppHost"],
-            "Aspire.Hosting.JavaScript": self.packages["Aspire.Hosting.JavaScript"],
+            name: self.packages[name]
+            for name in ("Aspire.Hosting.AppHost", "Aspire.Hosting.Dotnet", "Aspire.Hosting.JavaScript")
         }
 
         self.assertEqual(

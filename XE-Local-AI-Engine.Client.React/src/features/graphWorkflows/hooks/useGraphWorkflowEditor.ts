@@ -4,14 +4,7 @@
 // Everything derived (`graph`, `issues`, `isDirty`) is memoized off `nodes`/`edges`, so a panel never has to remember
 // to re-run the validator after an edit. Nothing here touches the network: the page owns the queries.
 
-import {
-	applyEdgeChanges,
-	applyNodeChanges,
-	type OnConnect,
-	type OnEdgesChange,
-	type OnNodesChange,
-	type XYPosition,
-} from "@xyflow/react";
+import type { OnConnect, OnEdgesChange, OnNodesChange, XYPosition } from "@xyflow/react";
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import {
@@ -206,20 +199,20 @@ export function useGraphWorkflowEditor(initial: GraphWorkflowGraph | undefined):
 		}
 		// React Flow reports its own measuring and selection through here too; neither is an edit, and counting them would
 		// withdraw the Undo offer the moment an accepted graph renders.
-		if (changes.some((change) => change.type !== "dimensions" && change.type !== "select")) {
+		if (changes.toArray().some((change) => change.type !== "dimensions" && change.type !== "select")) {
 			setUndoSnapshot(undefined);
 		}
-		setNodes((current) => applyNodeChanges(changes, [...current]));
+		setNodes((current) => changes.applyTo([...current]));
 	}, []);
 
 	const onEdgesChange = useCallback<OnEdgesChange<GraphWorkflowCanvasEdge>>((changes) => {
 		if (modeRef.current !== "editing") {
 			return;
 		}
-		if (changes.some((change) => change.type !== "select")) {
+		if (changes.toArray().some((change) => change.type !== "select")) {
 			setUndoSnapshot(undefined);
 		}
-		setEdges((current) => applyEdgeChanges(changes, [...current]));
+		setEdges((current) => changes.applyTo([...current]));
 	}, []);
 
 	const onConnect = useCallback<OnConnect>(

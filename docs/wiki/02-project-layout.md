@@ -66,7 +66,7 @@ Every project below is grounded in its `.csproj` (`Sdk=` / `OutputType` / `Proje
 
 | Project | SDK / kind | Role |
 |---|---|---|
-| `XE-Local-AI-Engine.AppHost` | `Aspire.AppHost.Sdk` 13.5.4, `Exe`, `IsAspireHost` | **Dev-only orchestration.** `AppHost.cs` wires three resources: the `Client` app (`app`, https), the Vite React app (`client-react`, port 5175), and a SQLite resource (`node-sqlite`) while supplying the node key used by application-level field encryption. Hosting packages are `Aspire.Hosting.AppHost` 13.5.4, `Aspire.Hosting.JavaScript` 13.5.4, `Aspire.Hosting.Browsers` 13.5.4-preview.1.26464.4, and `CommunityToolkit.Aspire.Hosting.Sqlite` 13.5.0. Inference runs inside `Client`; the AppHost has no model-runtime resource. |
+| `XE-Local-AI-Engine.AppHost` | `Microsoft.NET.Sdk`, `Exe`; `IsAspireHost` comes from the `Aspire.Hosting.AppHost` package | **Dev-only orchestration.** `AppHost.cs` wires three resources: the `Client` app (`app`, https, added by path with `AddDotnetProject`), the Vite React app (`client-react`, port 5175), and a SQLite resource (`node-sqlite`) while supplying the node key used by application-level field encryption. Hosting packages are `Aspire.Hosting.AppHost` 17.0.0, `Aspire.Hosting.Dotnet` 17.0.0, `Aspire.Hosting.JavaScript` 17.0.0, `Aspire.Hosting.Browsers` 17.0.0-preview.1.26567.5, and `CommunityToolkit.Aspire.Hosting.Sqlite` 17.0.0. Inference runs inside `Client`; the AppHost has no model-runtime resource. |
 | `XE-Local-AI-Engine.ServiceDefaults` | `Microsoft.NET.Sdk`, `IsAspireSharedProject` | Shared cross-cutting defaults: OpenTelemetry instrumentation/exporter, `Microsoft.Extensions.Http.Resilience`, service discovery. Referenced by `Client` and `Client.Application`. |
 
 ### Providers (`/Src/Providers/`)
@@ -127,7 +127,7 @@ Solid arrows are `ProjectReference` edges (verified from each `.csproj`).
       Training + Vllm also ► Python; LlamaServer, StableDiffusionCpp, WhisperCpp, Python + Vllm also ► ProcessSupervision,
       which itself references only Abstractions)
 
-AppHost ──► Client            (orchestrates; not referenced back)
+AppHost ── by path ──► Client   (AddDotnetProject; no ProjectReference, not referenced back)
 WindowsLauncher ── child process ──► published Client executable
 Cli (xe) ── loopback REST + SignalR ──► a running Client node
 ```
@@ -143,7 +143,7 @@ Notable edges:
 - **`Client` (Web) references a narrower set** — `AI.Agent`, `Client.Application`, `Client.Persistence`, `Providers.Abstractions`, `ServiceDefaults`, `AI.Contracts`. It reaches the concrete providers transitively through `Client.Application`.
 - **Providers reference `Providers.Abstractions` only** (verified for `Capabilities`, `CodexOAuth` and `HuggingFace`), with THREE reviewed exceptions: `LlamaServer`, `OpenAICompat` and `CodexOAuth` also reference the leaf `Providers.OpenAICompatible.Core` so the OpenAI wire layer, including the one stateless Responses options builder Codex and Responses-surface external models share, exists once; `LlamaServer`, `StableDiffusionCpp`, `WhisperCpp`, `Python` and `Vllm` also reference `Providers.ProcessSupervision` so the process-group, Job Object and plain handles, the stderr tail and the stale reaper exist once instead of five times; and `Training` and `Vllm` also reference `Providers.Python` so uv acquisition, the uv environment allow-list and the scrubbed runner exist once for Training, the vLLM runtime and the compute tool ([ADR 0016](../adr/0016-managed-python-shared-uv-layer.md), [ADR 0025](../adr/0025-managed-vllm-runtime.md)). `Providers.ProcessSupervision` is leaf-like, not a leaf: its one reference is `Providers.Abstractions`; `Providers.Python` references it and `Providers.Abstractions`. Apart from those reviewed edges, `Capabilities` is the only provider that another non-abstraction project depends on beyond the normal app/test edges.
 - **`Providers.Abstractions` and `AI.Contracts` are leaves** (no outbound project references) — the bottom of the layering. `Client.Persistence` sits one step above: its only project reference is `Providers.Abstractions`.
-- **`AppHost` references `Client`** for dev orchestration but nothing references `AppHost`.
+- **`AppHost` has no project references.** It adds `Client` by path (`AddDotnetProject`) and Aspire builds it before launch; nothing references `AppHost`.
 - **`WindowsLauncher` is an assembly leaf.** It references no product project; the packaged launcher starts the published `Client` executable as a child process after Velopack lifecycle handling.
 
 ## The layering rule

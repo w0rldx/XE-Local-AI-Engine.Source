@@ -33,7 +33,7 @@ Aspire hosting remains independent of the shell. Packaged browser and headless m
 
 ## 1. Aspire AppHost (dev/integration)
 
-`XE-Local-AI-Engine.AppHost/AppHost.cs` is a thin Aspire orchestration host (`IsAspireHost=true`). The AppHost SDK is 13.5.4. It references only the `Client` project and four hosting packages: `Aspire.Hosting.AppHost` 13.5.4, `Aspire.Hosting.JavaScript` 13.5.4, `Aspire.Hosting.Browsers` 13.5.4-preview.1.26464.4, and `CommunityToolkit.Aspire.Hosting.Sqlite` 13.5.0.
+`XE-Local-AI-Engine.AppHost/AppHost.cs` is a thin Aspire orchestration host on `Microsoft.NET.Sdk`, with no project references; its hosting packages are listed in [02](02-project-layout.md). It needs the Aspire CLI bundle (ASPIRE013): `XePinAspireCliBundle` stamps `<home>/bundle` once its release marker names the paired version, else extracts it via dnx. A CLI prunes other releases' layouts in its home, so each Aspire.Hosting.AppHost version gets `~/.aspire-versions/<version>` (`XeResolveAspireHome`), for the build, the lifecycle scripts (`dev-aspire-common.sh`), CI and a direct `dotnet run`'s CLI state (`DnxPinned`, runtime beside the CLI; POSIX only, on Windows set `ASPIRE_HOME` in the shell); an explicit `ASPIRE_HOME` wins. Install routes and what stays in `~/.aspire`: `scripts/README-dev-stop.md`.
 
 From the repository root, use the worktree-scoped lifecycle wrappers:
 
@@ -45,20 +45,15 @@ scripts/dev-stop.sh
 
 Start always uses Aspire isolated mode, so parallel worktrees receive randomized ports and isolated
 user secrets. Status output is an allowlisted projection: resource state/health and query-free URLs,
-not raw environment/properties or dashboard login tokens. Stop is AppHost-qualified and contains a
-bounded Aspire 13.4 snapshot fallback. It anchors the DCP sibling by its exact
-`--monitor <AppHost PID>` token pair, follows the complete descendant closure regardless of process
-name, and revalidates each PID's kernel start time before signalling. Unrelated processes are
-untouched and do not invalidate successful teardown of the selected graph; Aspire
-query/malformed-JSON failures remain nonzero rather than being treated as stopped. For a live
-integration probe, `scripts/aspire-readiness-smoke.sh` starts a fresh instance, uses `aspire wait app`
-for readiness, and traps cleanup through that scoped stop path.
+not raw environment/properties or dashboard login tokens. Stop is AppHost-qualified with a bounded
+snapshot fallback (`scripts/README-dev-stop.md`, which also covers the live integration probe
+`scripts/aspire-readiness-smoke.sh`); Aspire query failures stay nonzero.
 
 What it wires (`AppHost.cs`):
 
 - **`node-sqlite-key`** — an Aspire parameter marked sensitive (`builder.AddParameter("node-sqlite-key", secret: true)`). **No value is tracked**: a committed default would let anyone with the source derive the keys for data created under it. Seeding is the dev scripts' job: `dev_ensure_node_operator_secret` (`scripts/dev-aspire-common.sh`) mints a per-checkout base64 32-byte secret at `XE-Local-AI-Engine.AppHost/.data/node.key` (owner-only, `.gitignore`d) on first use and reuses it afterwards, and `scripts/dev-start.sh` hands it to Aspire as the environment variable `Parameters__node-sqlite-key` — the env form of the `Parameters:node-sqlite-key` configuration key Aspire resolves the parameter from. `--non-interactive` rules out a prompt and `--isolated` rules out the normal user-secrets store, so configuration is the only route. The value never reaches a command line, only process environments. A developer starting the AppHost some other way (IDE F5, bare `aspire run`) is prompted for the parameter instead, or can set it with `dotnet user-secrets set "Parameters:node-sqlite-key" <base64-32-byte> --project XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj`.
 - **`node-sqlite`** — a SQLite resource (`builder.AddSqlite(...)`) backed by a file under `.data/node-sqlite/node-chat.db`. In Development it also enables `WithSqliteWeb()` (a browser DB inspector).
-- **`app`** — the node web server (`AddProject<XE_Local_AI_Engine_Client>("app", "https")`) with external HTTP endpoints, `ASPIRE_ENABLED=true`, `ASPNETCORE_ENVIRONMENT=Development`, the SQLite key piped in as `XE_NODE_SQLITE_KEY`, `NodeAuth__Jwt__*` issuer/audience, a `WithReference`/`WaitFor` dependency on the SQLite resource, and two health checks (`/health/live`, `/health/ready`). Extra development URLs are surfaced for `/scalar` and `/openapi/local/v1/v1.json`.
+- **`app`** — the node web server (`AddDotnetProject` by path, `https` launch profile; Aspire builds it) with external HTTP endpoints, `ASPIRE_ENABLED=true`, `ASPNETCORE_ENVIRONMENT=Development`, the SQLite key piped in as `XE_NODE_SQLITE_KEY`, `NodeAuth__Jwt__*` issuer/audience, a `WithReference`/`WaitFor` dependency on the SQLite resource, and two health checks (`/health/live`, `/health/ready`). Extra development URLs are surfaced for `/scalar` and `/openapi/local/v1/v1.json`.
 - **`client-react`** — the Vite dev server (`AddViteApp(...)` with `WithPnpm()`), HTTPS endpoint on port **5175**, proxying to the `app` HTTPS endpoint via `VITE_PROXY_TARGET`, `WaitFor(app)`, and isolated Chromium browser logs.
   - **Exactly one endpoint, reconfigured rather than added.** `AddViteApp` already provisions one endpoint named `http` that the Vite dev server binds to, passing that endpoint's port to Vite through `--port`. Adding a second endpoint leaves the original `http` one claimed by the DCP proxy but never served, because Vite listens on a single port only — it accepts TCP and never responds. The AppHost therefore configures that same `http` endpoint to serve HTTPS on the fixed dev port, which is what `AddViteApp` itself upgrades when its cert mechanism is used. Since Vite receives the port through `--port`, the endpoint's own target-port environment variable name is irrelevant (nothing in `vite.config` reads it); only the scheme and the fixed host port matter.
 

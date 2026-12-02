@@ -29,7 +29,7 @@ import { createProvidersWrapper } from "@/test/RenderWithProviders";
 const fitView = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 
 interface ReactFlowMockProps {
-	readonly colorMode?: string;
+	readonly forceColorMode?: string;
 	readonly nodes: readonly Node[];
 	readonly edges: readonly Edge[];
 	readonly nodeTypes: NodeTypes;
@@ -51,7 +51,7 @@ vi.mock("@xyflow/react", () => ({
 	ReactFlowProvider: ({ children }: { children: ReactNode }) => children,
 	useReactFlow: () => ({ fitView }),
 	ReactFlow: ({
-		colorMode,
+		forceColorMode,
 		nodes,
 		edges,
 		nodeTypes,
@@ -65,7 +65,7 @@ vi.mock("@xyflow/react", () => ({
 	}: ReactFlowMockProps) => (
 		<div
 			data-testid="react-flow"
-			data-color-mode={colorMode}
+			data-color-mode={forceColorMode}
 			data-edges={edges.map((edge) => edge.id).join(" ")}
 			data-min-zoom={minZoom}
 			data-nodes-draggable={String(nodesDraggable)}

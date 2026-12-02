@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { isAxiosError } from "axios";
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { getNodeAuthStatus, loginNodeAuth, setupNodeAuth } from "@/core/auth/api/NodeAuthApi";
@@ -45,10 +46,7 @@ function getErrorMessage(error: unknown, t: (key: string) => string): string {
 	return t("auth.setup.errorGeneric");
 }
 
-function validate(
-	values: SetupFormValues,
-	t: (key: string, options?: Record<string, unknown>) => string,
-): Partial<Record<keyof SetupFormValues, string>> {
+function validate(values: SetupFormValues, t: TFunction): Partial<Record<keyof SetupFormValues, string>> {
 	const errors: Partial<Record<keyof SetupFormValues, string>> = {};
 
 	if (!/^\S+@\S+\.\S+$/.test(values.email.trim())) {

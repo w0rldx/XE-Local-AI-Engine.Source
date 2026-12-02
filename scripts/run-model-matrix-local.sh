@@ -72,9 +72,9 @@
 set -uo pipefail
 
 MATRIX_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-if ! MATRIX_PROJECT_ROOT="$(git -C "${MATRIX_SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null)"; then
-  MATRIX_PROJECT_ROOT="$(cd "${MATRIX_SCRIPT_DIR}/.." && pwd -P)"
-fi
+# The checkout is the directory above this script, never `git rev-parse`: an inherited GIT_DIR/GIT_WORK_TREE would
+# name another checkout, and the foreign-AppHost refusal below compares against this root.
+MATRIX_PROJECT_ROOT="$(cd "${MATRIX_SCRIPT_DIR}/.." && pwd -P)"
 DRIVER="${MATRIX_SCRIPT_DIR}/model-matrix-driver.py"
 MANIFEST="${XE_MODEL_MATRIX_MANIFEST:-${MATRIX_SCRIPT_DIR}/model-matrix/models.json}"
 export XE_MODEL_MATRIX_EMAIL="${XE_MODEL_MATRIX_EMAIL:-admin@localhost.test}"
@@ -126,6 +126,13 @@ log "=== Preflight ==="
 for tool in dotnet python3 aspire; do
   command -v "${tool}" >/dev/null 2>&1 || prereq_fail "${tool} is not on PATH."
 done
+# Exports this AppHost version's ASPIRE_HOME for the build and `aspire wait` below (dev-aspire-common.sh).
+# shellcheck source=scripts/dev-aspire-common.sh
+source "${MATRIX_SCRIPT_DIR}/dev-aspire-common.sh"
+# This matrix certifies THIS checkout's Client build (CLIENT_DEBUG_ROOT, the assembly guard). Another checkout's
+# AppHost would build and launch that checkout's Client, which the guard never sees.
+[[ "${DEV_APPHOST}" == "$(cd "${MATRIX_PROJECT_ROOT}" && pwd -P)/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj" ]] \
+  || prereq_fail "XE_ASPIRE_APPHOST=${XE_ASPIRE_APPHOST:-} is another checkout's AppHost; this matrix runs ${MATRIX_PROJECT_ROOT} only. Unset it."
 [[ -f "${MANIFEST}" ]] || prereq_fail "manifest not found at ${MANIFEST}"
 case "${VARIANT}" in
   cuda)
@@ -246,16 +253,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# The AppHost is built here and dev-start runs with --no-build, which skips only the AppHost build: Aspire still
+# builds the Client into its bin/Debug while the app starts. The assembly snapshot therefore waits for a healthy app.
 log "=== Building this checkout's AppHost ==="
 dotnet build "${ASPIRE_APPHOST}" --configuration Debug --nologo >"${EVIDENCE}/build.log" 2>&1 || {
   echo "[model-matrix] the AppHost Debug build failed (${EVIDENCE}/build.log); nothing was judged." >&2
   exit 5
 }
-
-if [[ -z "${NO_GUARD:-}" && -d "${CLIENT_DEBUG_ROOT}" ]]; then
-  GUARD_STATE="$(mktemp)"
-  "${MATRIX_PROJECT_ROOT}/scripts/assembly-guard.sh" snapshot "${GUARD_STATE}" --root "${CLIENT_DEBUG_ROOT}"
-fi
 
 log "=== Starting this checkout's AppHost ==="
 CLEANUP_ARMED="true"
@@ -269,6 +273,18 @@ timeout "$((READY_TIMEOUT_SECONDS + 15))s" aspire wait app --apphost "${ASPIRE_A
   echo "[model-matrix] the app resource did not become healthy within ${READY_TIMEOUT_SECONDS}s." >&2
   exit 5
 }
+# The binaries the healthy app runs from; a run that changes them is void (exit 75).
+if [[ -z "${NO_GUARD:-}" ]]; then
+  guard_snapshot="$(mktemp)"
+  "${MATRIX_PROJECT_ROOT}/scripts/assembly-guard.sh" snapshot "${guard_snapshot}" --root "${CLIENT_DEBUG_ROOT}"
+  grep -qv '^#' "${guard_snapshot}" || {
+    rm -f -- "${guard_snapshot}"
+    echo "[model-matrix] the app is healthy but ${CLIENT_DEBUG_ROOT} holds no assemblies, so the contamination guard" >&2
+    echo "[model-matrix] would watch nothing. Find where the app's binaries went (dev-status.sh), or set NO_GUARD=1." >&2
+    exit 5
+  }
+  GUARD_STATE="${guard_snapshot}"
+fi
 BASE_URL="$("${MATRIX_SCRIPT_DIR}/dev-status.sh" --json | python3 "${DRIVER}" base-url)" || BASE_URL=""
 [[ -n "${BASE_URL}" ]] || { echo "[model-matrix] could not discover the app base URL from dev-status.sh --json." >&2; exit 5; }
 log "base URL   ${BASE_URL}"

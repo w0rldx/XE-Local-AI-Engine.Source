@@ -18,6 +18,10 @@ Starts the current checkout/worktree's explicit AppHost with Aspire isolated
 mode, randomized ports, isolated user secrets, and non-interactive output.
 Once the host is up it writes the loopback app and dashboard URLs, the AppHost
 PID, the start time and the checkout to .tmp/dev-endpoints.json (no token).
+
+--no-build skips only the AppHost build (build it first). Aspire still builds
+the Client project into its bin/Debug while the app starts, so the app is not
+running until that build has finished: wait with `aspire wait app`.
 EOF
     exit 0
     ;;
@@ -50,6 +54,11 @@ fi
 
 args=(start --apphost "${DEV_APPHOST}" --isolated --format Json --non-interactive --nologo)
 [[ "${NO_BUILD}" == "true" ]] && args+=(--no-build)
+# The CLI otherwise builds against its leased versions/<fingerprint> layout, which a later CLI copy of the same release
+# may prune; stamp the home's stable bundle link instead, unless the caller chose a bundle or CLI path.
+if [[ -z "${AspireCliBundlePath:-}" && -z "${AspireCliPath:-}" && -n "${ASPIRE_HOME:-}" ]]; then
+  export AspireCliBundlePath="${ASPIRE_HOME}/bundle"
+fi
 
 # `--non-interactive` means Aspire can never prompt for the required `node-sqlite-key` parameter, and
 # `--isolated` means it does not read the normal user-secrets store, so the value has to arrive as
@@ -212,7 +221,7 @@ start_status="$(tr -d '[:space:]' <"${start_status_file}")"
   exit 1
 }
 if [[ "${start_status}" -ne 0 ]]; then
-  echo "[dev-start] Aspire failed to start ${DEV_APPHOST}; inspect ~/.aspire/logs for the scoped CLI log." >&2
+  echo "[dev-start] Aspire failed to start ${DEV_APPHOST}; inspect ${ASPIRE_HOME:-~/.aspire}/logs for the scoped CLI log." >&2
   exit 1
 fi
 

@@ -204,7 +204,7 @@ function GraphWorkflowRunGraphViewInner({ canvas, selectedNodeKey, onSelectNode 
 			{mismatch}
 			<div style={{ height: "100%", minHeight: 320 }} data-testid="graph-workflow-run-graph">
 				<ReactFlow
-					colorMode={colorMode}
+					forceColorMode={colorMode}
 					nodes={nodes}
 					edges={canvas.edges}
 					nodeTypes={runNodeTypes}

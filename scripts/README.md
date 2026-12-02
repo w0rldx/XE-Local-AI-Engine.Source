@@ -9,7 +9,7 @@ Stopping a dev host safely: [README-dev-stop.md](README-dev-stop.md).
 - [`aspire-readiness-smoke.sh`](aspire-readiness-smoke.sh) — Bounded live readiness smoke for this worktree's isolated Aspire AppHost.
 - [`assembly-guard.sh`](assembly-guard.sh) — detect a test run whose assemblies were overwritten underneath it.
 - [`build-lock-status.sh`](build-lock-status.sh) — who holds the shared build lock, for how long, how far along, and who waits.
-- [`dev-aspire-common.sh`](dev-aspire-common.sh) — Shared, side-effect-free helpers for the worktree-scoped Aspire scripts.
+- [`dev-aspire-common.sh`](dev-aspire-common.sh) — Shared helpers for the worktree-scoped Aspire scripts.
 - [`dev-start.sh`](dev-start.sh) — Start this checkout/worktree's AppHost in isolated mode.
 - [`dev-status.sh`](dev-status.sh) — Show a filtered, token-free view of this worktree's Aspire instance.
 - [`dev-stop-select.py`](dev-stop-select.py) — Select processes provably attached to one Aspire AppHost from a /proc snapshot.

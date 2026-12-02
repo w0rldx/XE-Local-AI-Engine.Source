@@ -40,7 +40,7 @@
 #   --snapshot       After settings: stop the host, save the node state to .tmp/lab/<profile>/snapshot, restart.
 #   --download       Install a missing model through the node from the profile's `modelSource`.
 #   --no-link        Do not hard-link a missing model from the user-level store (XE_LAB_MODEL_SOURCE_DIR).
-#   --no-build       Pass --no-build to dev-start.sh.
+#   --no-build       Pass --no-build to dev-start.sh (skips only the AppHost build; Aspire still builds the Client).
 #   --cpu            Accept whatever managed llama.cpp runtime the node selects for this host (the CUDA prebuilt on
 #                    Linux x64 NVIDIA, Vulkan or CPU elsewhere). The name predates the managed CUDA prebuilt.
 #                    Without this flag the caller must export a bring-your-own llama-server
@@ -76,9 +76,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-if ! ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null)"; then
-  ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
-fi
+# The checkout is the directory above this script, never `git rev-parse`: an inherited GIT_DIR/GIT_WORK_TREE would
+# name another checkout, whose lab and node state --fresh would then delete.
+ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 GPU_DRIVER="${SCRIPT_DIR}/gpu-smoke-driver.py"
 LAB_DRIVER="${SCRIPT_DIR}/lab-driver.py"
 MATRIX_DRIVER="${SCRIPT_DIR}/model-matrix-driver.py"
@@ -98,6 +98,9 @@ if [[ -n "${XE_NODE_OPERATOR_SECRET_FILE:-}" && "$(cd "$(dirname "${XE_NODE_OPER
   exit 2
 fi
 export XE_NODE_OPERATOR_SECRET_FILE="${APPHOST_DATA}/node.key"
+# Exports this AppHost version's ASPIRE_HOME for `aspire wait` below.
+# shellcheck source=scripts/dev-aspire-common.sh
+source "${SCRIPT_DIR}/dev-aspire-common.sh"
 CLIENT_DIR="${ROOT}/XE-Local-AI-Engine.Client"
 EMAIL="${LAB_EMAIL:-admin@localhost.test}"
 PASSWORD="${LAB_PASSWORD:-!Demo1234567}"

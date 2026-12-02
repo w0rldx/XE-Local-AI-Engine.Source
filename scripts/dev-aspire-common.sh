@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Shared, side-effect-free helpers for the worktree-scoped Aspire scripts.
+# Shared helpers for the worktree-scoped Aspire scripts. Loading this file has one side effect: it exports
+# ASPIRE_HOME (see below).
 
 set -uo pipefail
 
@@ -89,26 +90,57 @@ dev_warn_orphaned_dev_data() {
   echo "[dev-aspire] Encrypted *.enc credential files beside the key ring are orphaned with it." >&2
 }
 
-# One actionable line for a missing CLI and for one that is on PATH but does not run (a version-manager shim
-# whose Node lacks the package): install the AppHost's Aspire.AppHost.Sdk version under the repo's pinned Node.
-# An optional argument leads the line (the failed probe's own error). Printed before any caller redirects the
-# aspire queries' streams.
+# The Aspire.Hosting.AppHost pin in the AppHost checkout's Directory.Packages.props; empty when there is none.
+dev_aspire_apphost_pin() {
+  sed -n 's/.*Include="Aspire\.Hosting\.AppHost" Version="\([^"]*\)".*/\1/p' \
+    "$(dirname "$(dirname "${DEV_APPHOST}")")/Directory.Packages.props" 2>/dev/null | head -n 1
+}
+
+# One Aspire home per Aspire.Hosting.AppHost version, the same default as the AppHost build (XeResolveAspireHome in
+# its csproj) and CI: an Aspire CLI that extracts its bundle deletes every other version's layout in its home, so in a
+# shared ~/.aspire one release's start removes the runtime another checkout's build stamped. An explicit ASPIRE_HOME
+# wins. Exported at load, so every aspire call of a script that sources this file uses it.
+if [[ -z "${ASPIRE_HOME:-}" ]]; then
+  DEV_ASPIRE_PIN="$(dev_aspire_apphost_pin)" || true
+  [[ -z "${DEV_ASPIRE_PIN}" ]] || export ASPIRE_HOME="${HOME}/.aspire-versions/${DEV_ASPIRE_PIN}"
+fi
+
+# One actionable line for a missing CLI, one that is on PATH but does not run (a version-manager shim whose Node
+# lacks the package) and one whose version is not the AppHost pin: install the CLI matching the pin under the repo's
+# pinned Node, the only supported route (scripts/README-dev-stop.md says why). An optional argument leads the line
+# (the failed probe's own error). Printed before any caller redirects the aspire queries' streams.
 dev_aspire_cli_hint() {
-  local sdk node
-  sdk="$(sed -n 's/.*Name="Aspire\.AppHost\.Sdk" Version="\([^"]*\)".*/\1/p' "${DEV_APPHOST}" 2>/dev/null | head -n 1)" || true
+  local version node
+  version="$(dev_aspire_apphost_pin)" || true
   node="$(sed -n 's/^node = "\([^"]*\)".*/\1/p' "${DEV_PROJECT_ROOT}/mise.toml" 2>/dev/null | head -n 1)" || true
-  echo "[dev-aspire] ${1:-}The Aspire CLI is missing or does not run. Install it under the repo's pinned Node: mise exec node${node:+@${node}} -- npm install -g @microsoft/aspire-cli${sdk:+@${sdk}}, then mise reshim (other installs: https://aspire.dev/get-started/install-cli/)." >&2
+  echo "[dev-aspire] ${1:-}The Aspire CLI is missing, does not run or does not match the AppHost pin. Install it under the repo's pinned Node: mise exec node${node:+@${node}} -- npm install -g @microsoft/aspire-cli${version:+@${version}}, then mise reshim." >&2
 }
 
 # dev-start.sh's probe: an aspire on PATH that cannot run must stop the launch with its first error line and the
 # remedy, not as an unreadable query. A scratch XDG_DATA_HOME without MISE_DATA_DIR may send a mise shim to an empty
 # tool store, so that case also names the variable; the install remedy always follows, as the probe cannot tell
-# which. Only here, so dev-status and dev-stop add no aspire call to every query they make.
+# which. A CLI that runs but is another release than the Aspire.Hosting.AppHost pin is refused the same way: the CLI
+# drives the AppHost's backchannel, and a CLI of another release is not paired with it. The release comes from the
+# running binary's own row in `aspire doctor --self`, not from `aspire --version`, which reports ASPIRE_CLI_VERSION
+# when that is set. Only here, so dev-status and dev-stop add no aspire call to every query they make.
 dev_require_runnable_aspire() {
-  local err reason xdg default_xdg
-  err="$(timeout "${DEV_QUERY_TIMEOUT}s" aspire --version 2>&1 >/dev/null)" && return 0
-  err="$(printf '%s\n' "${err}" | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}')" || true
-  reason="aspire --version failed${err:+: ${err:0:200}}. "
+  local err reason xdg default_xdg out version pin
+  err="$(mktemp)" || return 2
+  if out="$(timeout "${DEV_QUERY_TIMEOUT}s" aspire doctor --self --format json --nologo --non-interactive 2>"${err}")"; then
+    rm -f -- "${err}"
+    # The self row's version reads e.g. 17.0.0+<commit>; compare the release part only. No row, or one whose status
+    # is not ok, reads as no version.
+    version="$(printf '%s' "${out}" | python3 -c 'import json, sys
+row = (json.load(sys.stdin).get("installations") or [{}])[0]
+print(row.get("version", "") if row.get("status") == "ok" else "")' 2>/dev/null \
+      | sed -n 's/^[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9A-Za-z.-]*\).*/\1/p' | head -n 1)" || true
+    pin="$(dev_aspire_apphost_pin)" || true
+    [[ -z "${pin}" || "${version}" == "${pin}" ]] && return 0
+    dev_aspire_cli_hint "aspire doctor --self reports ${version:-no version}, but the AppHost pins Aspire ${pin}. "
+    return 2
+  fi
+  err="$(sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "${err}"; rm -f -- "${err}")" || true
+  reason="aspire doctor --self failed${err:+: ${err:0:200}}. "
   if [[ -n "${XDG_DATA_HOME:-}" && -z "${MISE_DATA_DIR:-}" ]]; then
     xdg="$(realpath -- "${XDG_DATA_HOME}" 2>/dev/null || printf '%s' "${XDG_DATA_HOME}")"
     default_xdg="$(realpath -- "${HOME}/.local/share" 2>/dev/null || printf '%s' "${HOME}/.local/share")"

@@ -31,9 +31,10 @@
 # xformers is not a direct dependency: unsloth pulls a prebuilt wheel transitively and
 # PyTorch SDPA is the documented fallback, so nothing here needs a CUDA build step.
 #
-# Dependabot alerts that cannot be taken while unsloth==2026.10.11 is the pin:
+# Dependabot alerts that cannot be taken while unsloth==2026.11.12 is the pin:
 #   * datasets 4.8.5, floor 5.0.1 (GHSA-379c-qx7v-6h59, folder-based builders; dismissed
-#     2026-10-07): unsloth caps datasets<5.0.0; train.py only builds an in-memory Dataset.
+#     2026-10-07): unsloth core caps datasets<5.0.0 (unsloth_zoo 2026.11.12 alone would allow
+#     <=5.2.0); train.py only builds an in-memory Dataset.
 #   * transformers, no patched release (GHSA-x9r9-c232-4q39, load_custom_generate writes a
 #     remote module before the trust prompt; dismissed 2026-10-07 as not used): the runtime never
 #     calls generate(custom_generate=...).
@@ -48,6 +49,10 @@
 # `uv lock --upgrade-package transformers --upgrade-package datasets`; torch additionally
 # needs a non-cu13 wheel unsloth admits on https://download.pytorch.org/whl/cu129/torch/ and
 # the torchvision built against it.
+# Last re-check 2026-12-01 at unsloth/unsloth_zoo 2026.11.12: unsloth core still caps
+# datasets<5.0.0, transformers<=5.17.0 and torch<2.15.0 (unsloth_zoo now allows <=5.2.0,
+# <=5.18.0 and <2.16.0), so the recipe moved nothing: datasets 4.8.5, fsspec 2026.2.0 and
+# transformers 5.17.0 stay and the three alerts above stay dismissed.
 
 [project]
 name = "xe-training-runtime"
@@ -57,10 +62,10 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
     "torch==2.13.0",
     "torchvision==0.28.0",
-    "unsloth==2026.10.11",
+    "unsloth==2026.11.12",
     "bitsandbytes==0.50.2",
     "triton>=3.3.1",
-    # The highest transformers unsloth 2026.10.11 permits (<=5.17.0). llama.cpp's
+    # The highest transformers unsloth 2026.11.12 permits (<=5.17.0; unsloth_zoo allows 5.18.0). llama.cpp's
     # requirements-convert_legacy_llama.txt names transformers==4.57.6 at the pinned commit;
     # the convert scripts run on 5.17.0 in this venv, verified by the live GPU gate's export.
     "transformers==5.17.0",

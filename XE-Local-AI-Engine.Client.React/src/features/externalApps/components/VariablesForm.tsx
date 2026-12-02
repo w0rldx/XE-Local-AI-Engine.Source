@@ -124,7 +124,7 @@ function VariableField({ definition, value, stored, issue, isNewlyRequired, disa
 	const type = toExternalAppVariableType(definition.type);
 	const required = definition.required === true;
 	// The issue's `messageKey` is already fully qualified, so it is translated with no prefix of this component's own.
-	const error = issue ? t(issue.messageKey, issue.params) : undefined;
+	const error = issue ? t(issue.messageKey, issue.params ?? {}) : undefined;
 	const shared = {
 		label: definition.label ?? name,
 		description: isNewlyRequired ? (

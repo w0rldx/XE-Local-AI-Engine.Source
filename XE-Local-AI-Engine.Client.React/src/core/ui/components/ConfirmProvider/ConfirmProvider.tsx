@@ -44,15 +44,24 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 		handleClose();
 	}, [handleClose]);
 
-	// Mantine reports the exit transition's end just before the update that unmounts the dialog; a frame later that
-	// commit is done and focus inside it has fallen to the body. Taking the callback runs it once.
-	const handleExitTransitionEnd = useCallback(() => {
-		const onClosed = onClosedRef.current;
-		onClosedRef.current = undefined;
-		if (onClosed !== undefined) {
-			requestAnimationFrame(onClosed);
-		}
-	}, []);
+	// Runs when the dialog's content unmounts, inside the commit that removes it: the microtask runs once that commit
+	// is done, when focus inside the dialog has fallen to the body. A frame-based wait is not ordered after the commit
+	// (Mantine's exit timer schedules the unmount as a non-urgent render), and the exit-transition callback fires before
+	// it. A dialog still unanswered has no close to report and keeps its callback: Strict Mode's development replay
+	// runs this cleanup right after the open, and the provider itself may be unmounting.
+	const runOnClosedAfterUnmount = useCallback(
+		() => () => {
+			if (resolveRejectRef.current !== null) {
+				return;
+			}
+			const onClosed = onClosedRef.current;
+			onClosedRef.current = undefined;
+			if (onClosed !== undefined) {
+				queueMicrotask(onClosed);
+			}
+		},
+		[],
+	);
 
 	// Read at call time, not captured at render: a flow resuming after an await must see a confirmation opened meanwhile.
 	const hasPending = useCallback(() => resolveRejectRef.current !== null, []);
@@ -65,7 +74,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 			<DialogShell
 				opened={isOpen}
 				onClose={handleCancel}
-				onExitTransitionEnd={handleExitTransitionEnd}
 				title={options.title || t("common.confirmation", "Confirmation")}
 				size="sm"
 				showCloseButton={false}
@@ -73,7 +81,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 				raised={true}
 				attributes={{ content: { [CONFIRM_DIALOG_ATTRIBUTE]: "" } }}
 			>
-				<Stack gap="md">
+				<Stack gap="md" ref={runOnClosedAfterUnmount}>
 					{options.description && (
 						<Text
 							className="leading-relaxed"

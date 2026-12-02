@@ -1,6 +1,7 @@
 import { useDisclosure } from "@mantine/hooks";
 import { useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
+import { flushSync } from "react-dom";
 
 import { nodeCapabilities } from "@/capabilities/NodeCapabilities";
 import { Layout } from "@/core/layout/components/Layout/Layout";
@@ -32,15 +33,14 @@ export function AppLayout() {
 	const { report, pending } = useReportProblem(openDiagnostics);
 	const [aboutOpened, { open: openAbout, close: closeAbout }] = useDisclosure(false);
 	// Only the drawer opens this About, and its item is gone by the time About closes, so Mantine's focus return finds
-	// nothing; the drawer's toggle takes focus instead. The frame runs after the unmount commit.
+	// nothing; the drawer's toggle takes focus instead. flushSync commits the unmount before the check, so it holds
+	// whatever priority the close came with; a frame is not ordered after a non-urgent commit.
 	const closeAboutToDrawerToggle = () => {
-		closeAbout();
-		requestAnimationFrame(() => {
-			const active = document.activeElement;
-			if (active === null || active === document.body || !active.isConnected) {
-				document.getElementById(DRAWER_TOGGLE_ID)?.focus();
-			}
-		});
+		flushSync(closeAbout);
+		const active = document.activeElement;
+		if (active === null || active === document.body || !active.isConnected) {
+			document.getElementById(DRAWER_TOGGLE_ID)?.focus();
+		}
 	};
 
 	return (

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Stop only the Aspire instance registered for this checkout/worktree's AppHost.
+# XE_DEV_STOP_SETTLE_SECONDS (default 20): how long scoped processes may exit on their own after `aspire stop`.
 # XE_DEV_STOP_GRACE_SECONDS (default 35): how long SIGTERMed scoped survivors may drain before SIGKILL.
 
 set -euo pipefail
@@ -20,9 +21,11 @@ current checkout/worktree. XE_ASPIRE_APPHOST may select another explicit
 AppHost. It never uses `aspire stop --all` and never scans for another
 worktree's processes.
 
-Scoped processes still alive after `aspire stop` get SIGTERM and then up to
-XE_DEV_STOP_GRACE_SECONDS (default 35, whole seconds) to finish their shutdown
-drain before SIGKILL.
+Scoped processes get up to XE_DEV_STOP_SETTLE_SECONDS (default 20, whole
+seconds) after `aspire stop` to exit on their own; DCP stops its resources and
+removes its containers in that window. Any still alive then get SIGTERM and up
+to XE_DEV_STOP_GRACE_SECONDS (default 35, whole seconds) to finish their
+shutdown drain before SIGKILL.
 
 After a proven stop (or when nothing runs) it removes .tmp/dev-endpoints.json.
 EOF
@@ -35,10 +38,14 @@ dev_require_tools
 PROC_ROOT="${XE_ASPIRE_PROC_ROOT:-/proc}"
 [[ -d "${PROC_ROOT}" ]] || { echo "[dev-stop] Process root not found: ${PROC_ROOT}" >&2; exit 2; }
 GRACE_SECONDS="${XE_DEV_STOP_GRACE_SECONDS:-35}"
-[[ "${GRACE_SECONDS}" =~ ^[0-9]+$ ]] || {
-  echo "[dev-stop] XE_DEV_STOP_GRACE_SECONDS must be a whole number of seconds: ${GRACE_SECONDS}" >&2
+SETTLE_SECONDS="${XE_DEV_STOP_SETTLE_SECONDS:-20}"
+[[ "${GRACE_SECONDS}" =~ ^[0-9]+$ && "${SETTLE_SECONDS}" =~ ^[0-9]+$ ]] || {
+  echo "[dev-stop] XE_DEV_STOP_GRACE_SECONDS and XE_DEV_STOP_SETTLE_SECONDS must be whole numbers of seconds." >&2
   exit 2
 }
+# Base 10: Bash arithmetic reads a leading zero as octal, and `08` would abort the teardown mid-way.
+GRACE_SECONDS=$((10#${GRACE_SECONDS}))
+SETTLE_SECONDS=$((10#${SETTLE_SECONDS}))
 
 if app_json="$(dev_matching_app_json)"; then
   :
@@ -116,14 +123,22 @@ for _ in $(seq 1 20); do
   sleep 0.5
 done
 
-# Aspire 13.4 can unregister the AppHost while leaving detached DCP descendants.
-# Signal only snapshot-selected survivors, even when the registry entry vanished.
-survivors=()
-for pid in "${scoped_pids[@]}"; do
-  identity_matches "${pid}" && survivors+=("${pid}") || true
+# `aspire stop` returns once the AppHost is unregistered; its detached DCP then stops the resources, removes their
+# containers and exits on its own (about 12 s with Aspire 17). A signal before that interrupts the cleanup: DCP
+# then needs SIGKILL and leaves its containers behind. So wait for the snapshot first, and signal only what is
+# still alive after the settle budget, even when the registry entry vanished.
+survivors=("${scoped_pids[@]}")
+for ((tick = 0; ; tick++)); do
+  alive=()
+  for pid in "${survivors[@]}"; do
+    identity_matches "${pid}" && alive+=("${pid}") || true
+  done
+  survivors=("${alive[@]}")
+  [[ ${#survivors[@]} -gt 0 && ${tick} -lt $((SETTLE_SECONDS * 2)) ]] || break
+  sleep 0.5
 done
 if [[ ${#survivors[@]} -gt 0 ]]; then
-  echo "[dev-stop] Aspire 13.4 fallback: SIGTERM scoped survivors: ${survivors[*]}"
+  echo "[dev-stop] Still alive after a ${SETTLE_SECONDS}s settle: SIGTERM scoped survivors: ${survivors[*]}"
   for pid in "${survivors[@]}"; do
     identity_matches "${pid}" && kill -TERM "${pid}" 2>/dev/null || true
   done

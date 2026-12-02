@@ -31,9 +31,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-if ! ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null)"; then
-  ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
-fi
+# The checkout is the directory above this script, never `git rev-parse`: an inherited GIT_DIR/GIT_WORK_TREE would
+# name another checkout's lab.
+ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//; $d'; }
 die() { local code="$1"; shift; echo "[lab-api] $*" >&2; exit "${code}"; }
 

@@ -214,7 +214,7 @@ export function ArchitectureModelGraph({
 			>
 				<ReactFlow
 					id="model-lab-model-graph"
-					colorMode={colorMode}
+					forceColorMode={colorMode}
 					nodes={nodes}
 					edges={edges}
 					minZoom={0.1}

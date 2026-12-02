@@ -82,57 +82,57 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@mantine/charts@9.8.1",
+			"id": "frontend:@mantine/charts@9.8.2",
 			"name": "@mantine/charts",
-			"version": "9.8.1",
+			"version": "9.8.2",
 			"license": "MIT",
 			"homepageUrl": "https://mantine.dev/",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@mantine/colors-generator@9.8.1",
+			"id": "frontend:@mantine/colors-generator@9.8.2",
 			"name": "@mantine/colors-generator",
-			"version": "9.8.1",
+			"version": "9.8.2",
 			"license": "MIT",
 			"homepageUrl": "https://mantine.dev",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@mantine/core@9.8.1",
+			"id": "frontend:@mantine/core@9.8.2",
 			"name": "@mantine/core",
-			"version": "9.8.1",
+			"version": "9.8.2",
 			"license": "MIT",
 			"homepageUrl": "https://mantine.dev/",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@mantine/hooks@9.8.1",
+			"id": "frontend:@mantine/hooks@9.8.2",
 			"name": "@mantine/hooks",
-			"version": "9.8.1",
+			"version": "9.8.2",
 			"license": "MIT",
 			"homepageUrl": "https://mantine.dev",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@mantine/notifications@9.8.1",
+			"id": "frontend:@mantine/notifications@9.8.2",
 			"name": "@mantine/notifications",
-			"version": "9.8.1",
+			"version": "9.8.2",
 			"license": "MIT",
 			"homepageUrl": "https://mantine.dev",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@mantine/store@9.8.1",
+			"id": "frontend:@mantine/store@9.8.2",
 			"name": "@mantine/store",
-			"version": "9.8.1",
+			"version": "9.8.2",
 			"license": "MIT",
 			"homepageUrl": "https://mantine.dev",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@microsoft/signalr@10.0.11",
+			"id": "frontend:@microsoft/signalr@11.0.0",
 			"name": "@microsoft/signalr",
-			"version": "10.0.11",
+			"version": "11.0.0",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/dotnet/aspnetcore/tree/main/src/SignalR#readme",
 			"source": "frontend"
@@ -210,17 +210,17 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@tanstack/query-core@5.108.0",
+			"id": "frontend:@tanstack/query-core@5.108.4",
 			"name": "@tanstack/query-core",
-			"version": "5.108.0",
+			"version": "5.108.4",
 			"license": "MIT",
 			"homepageUrl": "https://tanstack.com/query",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@tanstack/react-query@5.108.0",
+			"id": "frontend:@tanstack/react-query@5.108.4",
 			"name": "@tanstack/react-query",
-			"version": "5.108.0",
+			"version": "5.108.4",
 			"license": "MIT",
 			"homepageUrl": "https://tanstack.com/query",
 			"source": "frontend"
@@ -242,9 +242,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@tanstack/react-virtual@3.14.26",
+			"id": "frontend:@tanstack/react-virtual@3.14.28",
 			"name": "@tanstack/react-virtual",
-			"version": "3.14.26",
+			"version": "3.14.28",
 			"license": "MIT",
 			"homepageUrl": "https://tanstack.com/virtual",
 			"source": "frontend"
@@ -266,9 +266,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@tanstack/virtual-core@3.19.11",
+			"id": "frontend:@tanstack/virtual-core@3.19.13",
 			"name": "@tanstack/virtual-core",
-			"version": "3.19.11",
+			"version": "3.19.13",
 			"license": "MIT",
 			"homepageUrl": "https://tanstack.com/virtual",
 			"source": "frontend"
@@ -506,17 +506,17 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@xyflow/react@12.12.0",
+			"id": "frontend:@xyflow/react@13.0.2",
 			"name": "@xyflow/react",
-			"version": "12.12.0",
+			"version": "13.0.2",
 			"license": "MIT",
 			"homepageUrl": "https://reactflow.dev",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:@xyflow/system@0.0.83",
+			"id": "frontend:@xyflow/system@1.0.0",
 			"name": "@xyflow/system",
-			"version": "0.0.83",
+			"version": "1.0.0",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/xyflow/xyflow#readme",
 			"source": "frontend"
@@ -1409,6 +1409,14 @@
 			"source": "backend"
 		},
 		{
+			"id": "frontend:has-flag@4.0.0",
+			"name": "has-flag",
+			"version": "4.0.0",
+			"license": "MIT",
+			"homepageUrl": "https://github.com/sindresorhus/has-flag#readme",
+			"source": "frontend"
+		},
+		{
 			"id": "frontend:has-symbols@1.1.0",
 			"name": "has-symbols",
 			"version": "1.1.0",
@@ -1553,17 +1561,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "frontend:i18next@26.5.12",
+			"id": "frontend:i18next@27.2.7",
 			"name": "i18next",
-			"version": "26.5.12",
+			"version": "27.2.7",
 			"license": "MIT",
 			"homepageUrl": "https://www.i18next.com",
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:i18next-browser-languagedetector@8.2.4",
+			"id": "frontend:i18next-browser-languagedetector@8.3.1",
 			"name": "i18next-browser-languagedetector",
-			"version": "8.2.4",
+			"version": "8.3.1",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/i18next/i18next-browser-languageDetector",
 			"source": "frontend"
@@ -1665,9 +1673,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:katex@0.18.10",
+			"id": "frontend:katex@0.19.1",
 			"name": "katex",
-			"version": "0.18.10",
+			"version": "0.19.1",
 			"license": "MIT",
 			"homepageUrl": "https://katex.org",
 			"source": "frontend"
@@ -2089,25 +2097,25 @@
 			"source": "frontend"
 		},
 		{
-			"id": "backend:Microsoft.Agents.AI@1.27.0",
+			"id": "backend:Microsoft.Agents.AI@1.28.0",
 			"name": "Microsoft.Agents.AI",
-			"version": "1.27.0",
+			"version": "1.28.0",
 			"license": "MIT",
 			"homepageUrl": "https://learn.microsoft.com/agent-framework/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Agents.AI.Abstractions@1.27.0",
+			"id": "backend:Microsoft.Agents.AI.Abstractions@1.28.0",
 			"name": "Microsoft.Agents.AI.Abstractions",
-			"version": "1.27.0",
+			"version": "1.28.0",
 			"license": "MIT",
 			"homepageUrl": "https://learn.microsoft.com/agent-framework/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Agents.AI.Workflows@1.27.0",
+			"id": "backend:Microsoft.Agents.AI.Workflows@1.28.0",
 			"name": "Microsoft.Agents.AI.Workflows",
-			"version": "1.27.0",
+			"version": "1.28.0",
 			"license": "MIT",
 			"homepageUrl": "https://learn.microsoft.com/agent-framework/",
 			"source": "backend"
@@ -2369,9 +2377,9 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.AI.Evaluation@10.10.0",
+			"id": "backend:Microsoft.Extensions.AI.Evaluation@10.11.0",
 			"name": "Microsoft.Extensions.AI.Evaluation",
-			"version": "10.10.0",
+			"version": "10.11.0",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2881,25 +2889,25 @@
 			"source": "frontend"
 		},
 		{
-			"id": "backend:ModelContextProtocol@2.3.0",
+			"id": "backend:ModelContextProtocol@2.4.0",
 			"name": "ModelContextProtocol",
-			"version": "2.3.0",
+			"version": "2.4.0",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://csharp.sdk.modelcontextprotocol.io/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:ModelContextProtocol.AspNetCore@2.3.0",
+			"id": "backend:ModelContextProtocol.AspNetCore@2.4.0",
 			"name": "ModelContextProtocol.AspNetCore",
-			"version": "2.3.0",
+			"version": "2.4.0",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://csharp.sdk.modelcontextprotocol.io/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:ModelContextProtocol.Core@2.3.0",
+			"id": "backend:ModelContextProtocol.Core@2.4.0",
 			"name": "ModelContextProtocol.Core",
-			"version": "2.3.0",
+			"version": "2.4.0",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://csharp.sdk.modelcontextprotocol.io/",
 			"source": "backend"
@@ -3313,6 +3321,14 @@
 			"source": "frontend"
 		},
 		{
+			"id": "frontend:react-compiler-runtime@1.0.0",
+			"name": "react-compiler-runtime",
+			"version": "1.0.0",
+			"license": "MIT",
+			"homepageUrl": "https://github.com/facebook/react#readme",
+			"source": "frontend"
+		},
+		{
 			"id": "frontend:react-dom@19.3.1",
 			"name": "react-dom",
 			"version": "19.3.1",
@@ -3329,9 +3345,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:react-i18next@17.1.9",
+			"id": "frontend:react-i18next@18.0.3",
 			"name": "react-i18next",
-			"version": "17.1.9",
+			"version": "18.0.3",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/i18next/react-i18next",
 			"source": "frontend"
@@ -3537,9 +3553,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:rrweb@2.2.0",
+			"id": "frontend:rrweb@2.2.2",
 			"name": "rrweb",
-			"version": "2.2.0",
+			"version": "2.2.2",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/rrweb-io/rrweb#readme",
 			"source": "frontend"
@@ -3865,9 +3881,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:supports-color@10.2.2",
+			"id": "frontend:supports-color@7.2.0",
 			"name": "supports-color",
-			"version": "10.2.2",
+			"version": "7.2.0",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/chalk/supports-color#readme",
 			"source": "frontend"
@@ -4264,9 +4280,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:ws@7.5.13",
+			"id": "frontend:ws@7.5.14",
 			"name": "ws",
-			"version": "7.5.13",
+			"version": "7.5.14",
 			"license": "MIT",
 			"homepageUrl": "https://github.com/websockets/ws",
 			"source": "frontend"
@@ -4285,14 +4301,6 @@
 			"version": "4.6.7",
 			"license": "MIT",
 			"homepageUrl": "https://zod.dev",
-			"source": "frontend"
-		},
-		{
-			"id": "frontend:zustand@4.5.7",
-			"name": "zustand",
-			"version": "4.5.7",
-			"license": "MIT",
-			"homepageUrl": "https://github.com/pmndrs/zustand",
 			"source": "frontend"
 		},
 		{

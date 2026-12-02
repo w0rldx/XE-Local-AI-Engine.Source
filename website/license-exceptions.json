@@ -1,5 +1,11 @@
 {
   "packages": {
+    "argparse@3.0.4": {
+      "license": "PSF-2.0",
+      "reason": "Dependency of js-yaml@5.5.0 used only by its command-line tool (bin/js-yaml.mjs); scripts/licenses.mjs imports the library entry, which never loads argparse, and none of it is in the built site. PSF-2.0 is the permissive Python Software Foundation license, compatible with Apache-2.0; used unmodified.",
+      "approvedBy": "operator",
+      "approvedOn": "2026-12-01"
+    },
     "lightningcss-android-arm64@1.33.0": {
       "license": "MPL-2.0",
       "reason": "Native binary of lightningcss@1.33.0 for android-arm64, an optional dependency pnpm installs only on that platform. All platform packages in the lockfile are listed so the check passes on every contributor OS; staleness is judged against the lockfile, not the local install. Build-time only, unmodified.",

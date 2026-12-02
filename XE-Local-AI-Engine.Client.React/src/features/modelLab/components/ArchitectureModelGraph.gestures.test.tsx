@@ -93,8 +93,9 @@ describe("ArchitectureModelGraph gestures", () => {
 		fireEvent(window, mouse("mousemove", 40, 50));
 		fireEvent(window, mouse("mouseup", 40, 50));
 
-		expect(before).toBe("translate(0px,0px) scale(1)");
-		expect(viewportTransform(container)).toBe("translate(30px,40px) scale(1)");
+		// jsdom 31 serializes the transform canonically: a zero second translate argument is dropped, a comma takes a space.
+		expect(before).toBe("translate(0px) scale(1)");
+		expect(viewportTransform(container)).toBe("translate(30px, 40px) scale(1)");
 	});
 
 	it("leaves a one-finger swipe to the page", () => {

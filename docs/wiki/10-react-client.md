@@ -605,7 +605,7 @@ Dates follow the **UI language, not the browser locale**. `formatTimestamp` and 
 
 Numbers follow the same rule: every count, score and measured value goes through `formatNumber` or one of its named siblings (`formatCount`, `formatTokensCompact`, `formatCostUsd`) in `core/formatting/NumberFormatting.ts`, which cache one formatter per language and option set and fall back the same way on a malformed tag, and `pnpm run lint` (`CheckI18nDefaults.mjs`) fails on an `Intl` formatter or a `toLocale*String` call outside `src/core/formatting/`.
 
-Critical config (documented inline): `interpolation: { escapeValue: false }`. React already escapes text nodes at render time, so i18next's own HTML escaping is redundant and would corrupt interpolated values — e.g. a model name like `hf.co/unsloth/…` would have its `/` rendered as the literal `&#x2F;` in a toast. Disabling it stays XSS-safe because React performs the escaping.
+Critical config (documented inline): `interpolation: { escapeValue: false }`. React already escapes text nodes at render time, so i18next's own HTML escaping is redundant and would corrupt interpolated values — e.g. a model name containing `R&D` would show the literal `&amp;` in a toast (i18next 27 no longer escapes `/`). Disabling it stays XSS-safe because React performs the escaping.
 
 ---
 

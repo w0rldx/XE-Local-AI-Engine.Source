@@ -18,6 +18,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { isAxiosError } from "axios";
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { getNodeAuthStatus, unlockNodeVault, unlockNodeVaultWithRecovery } from "@/core/auth/api/NodeAuthApi";
@@ -27,8 +28,6 @@ import { unmetPasswordRules } from "@/core/auth/models/PasswordPolicy";
 import { getSafeRedirectPath } from "@/core/auth/utils/RedirectPath";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { StandaloneScreenControls } from "@/core/ui/components/StandaloneScreenControls/StandaloneScreenControls";
-
-type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 interface RecoveryFormValues {
 	recoveryCode: string;
@@ -76,7 +75,7 @@ async function waitForUnlockedHost(isCancelled: () => boolean): Promise<boolean>
 	return false;
 }
 
-function getErrorMessage(error: unknown, recovery: boolean, t: Translate): string {
+function getErrorMessage(error: unknown, recovery: boolean, t: TFunction): string {
 	if (isAxiosError<NodeAuthErrorResponse>(error)) {
 		const status = error.response?.status;
 		if (status === 429) {
@@ -100,7 +99,7 @@ function getErrorMessage(error: unknown, recovery: boolean, t: Translate): strin
 	return t("auth.vault.errorGeneric");
 }
 
-function validateRecovery(values: RecoveryFormValues, t: Translate): Partial<Record<keyof RecoveryFormValues, string>> {
+function validateRecovery(values: RecoveryFormValues, t: TFunction): Partial<Record<keyof RecoveryFormValues, string>> {
 	const errors: Partial<Record<keyof RecoveryFormValues, string>> = {};
 	if (values.recoveryCode.trim().length === 0) {
 		errors.recoveryCode = t("auth.vault.validationRecoveryCodeRequired");

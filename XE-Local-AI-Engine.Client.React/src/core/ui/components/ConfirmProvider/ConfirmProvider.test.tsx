@@ -2,7 +2,7 @@
 
 import { MantineProvider } from "@mantine/core";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { use } from "react";
+import { StrictMode, use } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmProvider } from "@/core/ui/components/ConfirmProvider/ConfirmProvider";
@@ -20,7 +20,8 @@ function AskButton() {
 	);
 }
 
-// Hands the test the provider's confirm, rendered under a real (non-zero) modal transition.
+// Hands the test the provider's confirm, rendered under a real (non-zero) modal transition and in Strict Mode, as
+// Main.tsx mounts the app: its development replay of ref callbacks must not drop a pending dialog's onClosed.
 function renderWithSlowModal(): { readonly confirm: ConfirmContextType["confirm"] } {
 	installJsdomEnvironmentMocks();
 	const captured: { confirm?: ConfirmContextType["confirm"] } = {};
@@ -29,14 +30,16 @@ function renderWithSlowModal(): { readonly confirm: ConfirmContextType["confirm"
 		return null;
 	}
 	render(
-		<MantineProvider
-			env="default"
-			theme={{ components: { Modal: { defaultProps: { transitionProps: { duration: 30, exitDuration: 30 } } } } }}
-		>
-			<ConfirmProvider>
-				<Capture />
-			</ConfirmProvider>
-		</MantineProvider>,
+		<StrictMode>
+			<MantineProvider
+				env="default"
+				theme={{ components: { Modal: { defaultProps: { transitionProps: { duration: 30, exitDuration: 30 } } } } }}
+			>
+				<ConfirmProvider>
+					<Capture />
+				</ConfirmProvider>
+			</MantineProvider>
+		</StrictMode>,
 	);
 	if (captured.confirm === undefined) {
 		throw new Error("ConfirmProvider gave no confirm");

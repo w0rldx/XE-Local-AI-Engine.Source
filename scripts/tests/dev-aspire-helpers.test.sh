@@ -14,14 +14,19 @@ cat >"${TEMP_ROOT}/bin/aspire" <<'FAKE'
 set -euo pipefail
 printf '%q ' "$@" >>"${FAKE_ASPIRE_LOG}"
 printf '\n' >>"${FAKE_ASPIRE_LOG}"
+[[ "${1:-}" != start ]] || printf '%s\n' "${AspireCliBundlePath:-<unset>}" >"${FAKE_ASPIRE_LOG}.bundle"
 case "${1:-}" in
-  --version)
+  # Like the real CLI: --version reports ASPIRE_CLI_VERSION when set, the self row the installed build.
+  --version) printf '%s\n' "${ASPIRE_CLI_VERSION:-${FAKE_CLI_VERSION}}" ;;
+  doctor)
     [[ "${FAKE_VERSION_MODE:-ok}" != "fail" ]] || { echo "simulated: no aspire-cli under this Node" >&2; exit 1; }
     if [[ "${FAKE_VERSION_MODE:-ok}" == "fail-noisy" ]]; then
       printf '\n   %s   \nsecond line\n' "$(printf 'x%.0s' $(seq 1 250))" >&2
       exit 1
     fi
-    echo "13.6.5"
+    [[ "${FAKE_VERSION_MODE:-ok}" != "garbage" ]] || { printf '{not-json\n'; exit 0; }
+    printf '{"checks":[],"installations":[{"path":"/x/aspire","version":"%s","channel":"stable","status":"%s"}]}\n' \
+      "${FAKE_CLI_VERSION}" "${FAKE_SELF_STATUS:-ok}"
     ;;
   ps)
     [[ "${FAKE_PS_MODE:-ok}" != "fail" ]] || exit 1
@@ -74,6 +79,29 @@ export XE_DEV_STATUS_SKIP_LAB_SCAN=1
 # The real AppHost path is targeted, so keep the endpoints file out of the real checkout's .tmp/.
 export XE_DEV_ENDPOINTS_FILE="${TEMP_ROOT}/endpoints/dev-endpoints.json"
 
+# One Aspire home per Aspire.Hosting.AppHost version: loading the helpers exports it unless ASPIRE_HOME is set, and the
+# AppHost build (XeResolveAspireHome) and the CI bundle cache use the same layout, so none of the three prunes another
+# version's runtime or misses the bundle another one extracted.
+aspire_pin="$(sed -n 's/.*Include="Aspire\.Hosting\.AppHost" Version="\([^"]*\)".*/\1/p' "${PROJECT_ROOT}/Directory.Packages.props")"
+[[ -n "${aspire_pin}" ]] || { echo "FAIL: no Aspire.Hosting.AppHost pin in Directory.Packages.props" >&2; exit 1; }
+# shellcheck disable=SC2016  # expanded by the inner shell
+home_of='source "$1/dev-aspire-common.sh"; printf "%s" "${ASPIRE_HOME}"'
+default_home="$(env -u ASPIRE_HOME bash -c "${home_of}" _ "${SCRIPT_DIR}")"
+[[ "${default_home}" == "${HOME}/.aspire-versions/${aspire_pin}" ]] \
+  || { echo "FAIL: default Aspire home is ${default_home}, not ${HOME}/.aspire-versions/${aspire_pin}" >&2; exit 1; }
+explicit_home="$(ASPIRE_HOME="${TEMP_ROOT}/explicit-home" bash -c "${home_of}" _ "${SCRIPT_DIR}")"
+[[ "${explicit_home}" == "${TEMP_ROOT}/explicit-home" ]] \
+  || { echo "FAIL: an explicit ASPIRE_HOME was replaced by ${explicit_home}" >&2; exit 1; }
+# shellcheck disable=SC2016  # literal MSBuild and workflow expressions
+grep -Fq '/.aspire-versions/$(_AspireAppHostPackageVersion)</_XeAspireHome>' "${APPHOST}" \
+  || { echo "FAIL: the AppHost build no longer defaults to ~/.aspire-versions/<version>" >&2; exit 1; }
+# shellcheck disable=SC2016  # literal workflow expression
+for cached in bundle .aspire-bundle-version 'versions/${{ steps.aspire-apphost.outputs.version }}_*'; do
+  grep -Fxq "            ~/.aspire-versions/\${{ steps.aspire-apphost.outputs.version }}/${cached}" \
+    "${PROJECT_ROOT}/.github/workflows/build-and-test.yml" \
+    || { echo "FAIL: the CI bundle cache misses the per-version Aspire home's ${cached}" >&2; exit 1; }
+done
+
 assert_not_contains() {
   local value="$1" forbidden="$2"
   [[ "${value}" != *"${forbidden}"* ]] || {
@@ -97,8 +125,10 @@ assert_process_gone() {
 # error line, when there was a probe), nothing on stdout, exits 2 and launches nothing (the only aspire call is the
 # probe, or none). Arguments after the expected lead, hint and aspire log are env assignments for dev-start alone;
 # XDG_DATA_HOME and MISE_DATA_DIR start unset.
-sdk_version="$(sed -n 's/.*Name="Aspire\.AppHost\.Sdk" Version="\([^"]*\)".*/\1/p' "${APPHOST}")"
-[[ -n "${sdk_version}" ]] || { echo "FAIL: no Aspire.AppHost.Sdk version in ${APPHOST}" >&2; exit 1; }
+sdk_version="$(sed -n 's/.*Include="Aspire\.Hosting\.AppHost" Version="\([^"]*\)".*/\1/p' "${PROJECT_ROOT}/Directory.Packages.props")"
+[[ -n "${sdk_version}" ]] || { echo "FAIL: no Aspire.Hosting.AppHost pin in ${PROJECT_ROOT}/Directory.Packages.props" >&2; exit 1; }
+# The fake reports the paired CLI, in the real CLI's `<version>+<commit>` form, unless a case overrides it.
+export FAKE_CLI_VERSION="${sdk_version}+0123456789abcdef"
 run_refused_start() {
   local expected_log="$1" status
   shift
@@ -118,32 +148,58 @@ assert_cli_hint() {
   local lead="$1" expected="$2" expected_log="$3"
   shift 3
   run_refused_start "${expected_log}" "$@"
-  [[ "$(cat "${TEMP_ROOT}/hint.err")" == "[dev-aspire] ${lead}The Aspire CLI is missing or does not run"*"${expected}, then mise reshim"* ]] \
+  [[ "$(cat "${TEMP_ROOT}/hint.err")" == "[dev-aspire] ${lead}The Aspire CLI is missing, does not run or does not match the AppHost pin. "*"${expected}, then mise reshim." ]] \
     || { echo "FAIL: wanted the hint led by '${lead}' naming ${expected} ($*), got: $(cat "${TEMP_ROOT}/hint.err")" >&2; exit 1; }
 }
-probe_lead="aspire --version failed: simulated: no aspire-cli under this Node. "
-assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "--version " FAKE_VERSION_MODE=fail
+probe_lead="aspire doctor --self failed: simulated: no aspire-cli under this Node. "
+assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail
 # A scratch XDG_DATA_HOME without MISE_DATA_DIR: the probe's error, the MISE_DATA_DIR remedy, then the install hint.
 scratch_lead="${probe_lead}If this is a scratch XDG_DATA_HOME, it hides mise's tool store: export MISE_DATA_DIR=${HOME}/.local/share/mise. Otherwise: "
-assert_cli_hint "${scratch_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "--version " FAKE_VERSION_MODE=fail \
+assert_cli_hint "${scratch_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail \
   XDG_DATA_HOME="${TEMP_ROOT}/xdg"
 # XDG_DATA_HOME set to the default (through a symlink, in a fake HOME) hides nothing: the install hint alone.
 mkdir -p "${TEMP_ROOT}/home/.local/share"
 ln -s "${TEMP_ROOT}/home/.local/share" "${TEMP_ROOT}/share-link"
-assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "--version " FAKE_VERSION_MODE=fail \
+assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail \
   HOME="${TEMP_ROOT}/home" XDG_DATA_HOME="${TEMP_ROOT}/home/.local/share"
-assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "--version " FAKE_VERSION_MODE=fail \
+assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail \
   HOME="${TEMP_ROOT}/home" XDG_DATA_HOME="${TEMP_ROOT}/share-link"
 # Both set: the tool store is reachable, so the failure is the CLI's own and the install hint stays.
-assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "--version " FAKE_VERSION_MODE=fail \
+assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail \
   XDG_DATA_HOME="${TEMP_ROOT}/xdg" MISE_DATA_DIR="${TEMP_ROOT}/mise"
 # Only the first non-blank error line leads, trimmed and capped at 200 characters.
-assert_cli_hint "aspire --version failed: $(printf 'x%.0s' $(seq 1 200)). " "npm install -g @microsoft/aspire-cli@${sdk_version}" \
-  "--version " FAKE_VERSION_MODE=fail-noisy
-# No Sdk line in the AppHost (a fake one): the hint drops the version.
-printf '<Project Sdk="Microsoft.NET.Sdk"/>\n' >"${TEMP_ROOT}/NoSdk.csproj"
-assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli" "--version " FAKE_VERSION_MODE=fail \
-  XE_ASPIRE_APPHOST="${TEMP_ROOT}/NoSdk.csproj"
+assert_cli_hint "aspire doctor --self failed: $(printf 'x%.0s' $(seq 1 200)). " "npm install -g @microsoft/aspire-cli@${sdk_version}" \
+  "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail-noisy
+# A CLI that runs but is not the AppHost pin's release (the 13.x CLI against a 17.x AppHost) is refused the same way,
+# led by both versions; an unreadable version, a self row that is not ok and no self row are refused too.
+assert_cli_hint "aspire doctor --self reports 13.6.5, but the AppHost pins Aspire ${sdk_version}. " \
+  "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_CLI_VERSION=13.6.5+b33d222049f1ecc3
+assert_cli_hint "aspire doctor --self reports ${sdk_version}-preview.1, but the AppHost pins Aspire ${sdk_version}. " \
+  "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_CLI_VERSION="${sdk_version}-preview.1"
+assert_cli_hint "aspire doctor --self reports no version, but the AppHost pins Aspire ${sdk_version}. " \
+  "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_CLI_VERSION="update available"
+assert_cli_hint "aspire doctor --self reports no version, but the AppHost pins Aspire ${sdk_version}. " \
+  "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_SELF_STATUS=failed
+assert_cli_hint "aspire doctor --self reports no version, but the AppHost pins Aspire ${sdk_version}. " \
+  "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=garbage
+# ASPIRE_CLI_VERSION in the caller's environment changes what `aspire --version` reports, not the release the probe
+# reads: an installed 13.6.5 emulating the pin is still refused, and the paired CLI emulating 13.6.5 is still accepted.
+assert_cli_hint "aspire doctor --self reports 13.6.5, but the AppHost pins Aspire ${sdk_version}. " \
+  "npm install -g @microsoft/aspire-cli@${sdk_version}" "doctor --self --format json --nologo --non-interactive " FAKE_CLI_VERSION=13.6.5+b33d222049f1ecc3 \
+  ASPIRE_CLI_VERSION="${sdk_version}"
+# shellcheck disable=SC2016  # expanded by the inner shell
+ASPIRE_CLI_VERSION=13.6.5 bash -c 'source "$1/dev-aspire-common.sh"; dev_require_runnable_aspire' _ "${SCRIPT_DIR}" \
+  || { echo "FAIL: the paired CLI was refused under ASPIRE_CLI_VERSION=13.6.5" >&2; exit 1; }
+# shellcheck disable=SC2016  # expanded by the inner shell
+bash -c 'source "$1/dev-aspire-common.sh"; dev_require_runnable_aspire' _ "${SCRIPT_DIR}" \
+  || { echo "FAIL: the paired CLI was refused" >&2; exit 1; }
+# A fake AppHost whose checkout pins no Aspire.Hosting.AppHost: the hint drops the version.
+mkdir -p "${TEMP_ROOT}/nopin/AppHost"
+printf '<Project Sdk="Microsoft.NET.Sdk"/>\n' >"${TEMP_ROOT}/nopin/AppHost/AppHost.csproj"
+printf '<Project><ItemGroup><PackageVersion Include="Other" Version="1.0.0" /></ItemGroup></Project>\n' \
+  >"${TEMP_ROOT}/nopin/Directory.Packages.props"
+assert_cli_hint "${probe_lead}" "npm install -g @microsoft/aspire-cli" "doctor --self --format json --nologo --non-interactive " FAKE_VERSION_MODE=fail \
+  XE_ASPIRE_APPHOST="${TEMP_ROOT}/nopin/AppHost/AppHost.csproj"
 # No aspire on PATH: only the tools dev-start needs before the check, linked into a bare directory.
 mkdir -p "${TEMP_ROOT}/no-aspire"
 for tool in bash dirname basename realpath sed head; do
@@ -167,6 +223,9 @@ set -e
 
 start_output="$("${SCRIPT_DIR}/dev-start.sh")"
 assert_not_contains "${start_output}" "start-secret"
+# The build stamps the Aspire home's stable bundle link, not the CLI's prunable versions/<fingerprint> layout.
+[[ "$(cat "${FAKE_ASPIRE_LOG}.bundle")" == "${ASPIRE_HOME:-${default_home}}/bundle" ]] \
+  || { echo "FAIL: dev-start passed AspireCliBundlePath=$(cat "${FAKE_ASPIRE_LOG}.bundle")" >&2; exit 1; }
 grep -q -- '--isolated' "${FAKE_ASPIRE_LOG}"
 grep -Fq -- "--apphost ${APPHOST}" "${FAKE_ASPIRE_LOG}"
 
@@ -245,17 +304,33 @@ link_survivor() {
 }
 now_ms() { date +%s%3N; }
 
+# A scoped process that exits on its own inside the settle budget (DCP after `aspire stop`) is never signalled,
+# and its exit ends the wait early. The zero-padded budget is read as base 10, not as an invalid octal number.
+sleep 1 &
+settling_pid=$!
+link_survivor "${settling_pid}"
+: >"${FAKE_ASPIRE_STATE}"
+started_ms="$(now_ms)"
+settle_output="$(XE_DEV_STOP_SETTLE_SECONDS=08 "${SCRIPT_DIR}/dev-stop.sh")"
+elapsed_ms=$(( $(now_ms) - started_ms ))
+assert_not_contains "${settle_output}" "SIGTERM"
+[[ "${settle_output}" == *"[dev-stop] Stopped." ]] || { echo "FAIL: settled stop output: ${settle_output}" >&2; exit 1; }
+(( elapsed_ms < 6000 )) || { echo "FAIL: settle wait did not exit early (${elapsed_ms} ms)" >&2; exit 1; }
+assert_process_gone "${settling_pid}"
+rm -rf -- "${XE_ASPIRE_PROC_ROOT:?}/${settling_pid}"
+
 sleep 60 &
 draining_pid=$!
 link_survivor "${draining_pid}"
 : >"${FAKE_ASPIRE_STATE}"
 started_ms="$(now_ms)"
-grace_output="$(XE_DEV_STOP_GRACE_SECONDS=20 "${SCRIPT_DIR}/dev-stop.sh")"
+grace_output="$(XE_DEV_STOP_SETTLE_SECONDS=01 XE_DEV_STOP_GRACE_SECONDS=09 "${SCRIPT_DIR}/dev-stop.sh")"
 elapsed_ms=$(( $(now_ms) - started_ms ))
-[[ "${grace_output}" == *"SIGTERM scoped survivors: ${draining_pid}"* ]]
+[[ "${grace_output}" == *"Still alive after a 1s settle: SIGTERM scoped survivors: ${draining_pid}"* ]]
 assert_not_contains "${grace_output}" "SIGKILL"
-# A survivor that exits on SIGTERM ends the wait early, well inside the 20 s budget.
-(( elapsed_ms < 4000 )) || { echo "FAIL: grace wait did not exit early (${elapsed_ms} ms)" >&2; exit 1; }
+# SIGTERM comes only after the settle budget, and a survivor that exits on it ends the grace wait early, well
+# inside the 9 s budget.
+(( elapsed_ms >= 1000 && elapsed_ms < 5000 )) || { echo "FAIL: settle then grace took ${elapsed_ms} ms" >&2; exit 1; }
 assert_process_gone "${draining_pid}"
 rm -rf -- "${XE_ASPIRE_PROC_ROOT:?}/${draining_pid}"
 
@@ -264,7 +339,7 @@ stubborn_pid=$!
 link_survivor "${stubborn_pid}"
 : >"${FAKE_ASPIRE_STATE}"
 started_ms="$(now_ms)"
-grace_output="$(XE_DEV_STOP_GRACE_SECONDS=1 "${SCRIPT_DIR}/dev-stop.sh")"
+grace_output="$(XE_DEV_STOP_SETTLE_SECONDS=0 XE_DEV_STOP_GRACE_SECONDS=1 "${SCRIPT_DIR}/dev-stop.sh")"
 elapsed_ms=$(( $(now_ms) - started_ms ))
 [[ "${grace_output}" == *"Grace period of 1s elapsed; SIGKILL scoped survivors: ${stubborn_pid}"* ]]
 (( elapsed_ms >= 1000 )) || { echo "FAIL: SIGKILL came before the grace budget (${elapsed_ms} ms)" >&2; exit 1; }

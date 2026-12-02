@@ -12,7 +12,9 @@ import { renderWithProviders } from "@/test/RenderWithProviders";
 vi.mock("@xyflow/react", () => ({
 	Background: () => null,
 	Controls: () => null,
-	ReactFlow: ({ colorMode }: { colorMode?: string }) => <div data-testid="react-flow" data-color-mode={colorMode} />,
+	ReactFlow: ({ forceColorMode }: { forceColorMode?: string }) => (
+		<div data-testid="react-flow" data-color-mode={forceColorMode} />
+	),
 }));
 
 describe("ArchitecturePyTorchGraph", () => {

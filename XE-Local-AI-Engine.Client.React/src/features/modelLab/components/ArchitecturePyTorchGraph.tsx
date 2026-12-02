@@ -116,7 +116,7 @@ export function ArchitecturePyTorchGraph({ graph, rootName, selectedNodeId, onSe
 					key={graph.graphId}
 					// Its own id: React Flow keys a canvas's markers and descriptions by it, and other graphs can be on screen too.
 					id="model-lab-pytorch-graph"
-					colorMode={colorMode}
+					forceColorMode={colorMode}
 					nodes={nodes}
 					edges={edges}
 					minZoom={0.1}

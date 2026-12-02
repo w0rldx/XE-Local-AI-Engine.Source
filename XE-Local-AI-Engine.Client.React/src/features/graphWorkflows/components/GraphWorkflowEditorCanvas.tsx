@@ -30,7 +30,6 @@ import {
 	type EdgeChange,
 	type Node,
 	type NodeChange,
-	type NodeSelectionChange,
 	type NodeTypes,
 	type OnEdgesChange,
 	type OnNodesChange,
@@ -95,9 +94,14 @@ function parsePalettePayload(raw: string): GraphWorkflowNodeKind | undefined {
 
 /** What a React Flow change batch selects, if anything. Single selection, so there is at most one. */
 function selectedIdOf(
-	changes: readonly (NodeChange<GraphWorkflowCanvasNode> | EdgeChange<GraphWorkflowCanvasEdge>)[],
+	changes: Iterable<NodeChange<GraphWorkflowCanvasNode> | EdgeChange<GraphWorkflowCanvasEdge>>,
 ): string | undefined {
-	return changes.find((change): change is NodeSelectionChange => change.type === "select" && change.selected)?.id;
+	for (const change of changes) {
+		if (change.type === "select" && change.selected) {
+			return change.id;
+		}
+	}
+	return undefined;
 }
 
 export interface GraphWorkflowEditorCanvasProps {
@@ -363,7 +367,7 @@ function GraphWorkflowEditorCanvasInner({
 				data-mode={editor.mode}
 			>
 				<ReactFlow
-					colorMode={colorMode}
+					forceColorMode={colorMode}
 					nodes={renderNodes}
 					edges={renderEdges}
 					nodeTypes={nodeTypes}

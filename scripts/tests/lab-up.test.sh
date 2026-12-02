@@ -55,7 +55,7 @@ FAKE_HOME="${TEMP_ROOT}/home"
 mkdir -p "${REPO}/scripts/lab/profiles" "${REAL}" "${REPO}/XE-Local-AI-Engine.AppHost" "${CTL}" "${BIN}" \
   "${REPO}/XE-Local-AI-Engine.Client.Persistence/Migrations" "${REPO}/XE-Local-AI-Engine.Client" \
   "${FAKE_HOME}/.local/share/mise" "${FAKE_HOME}/.local/share/XE-Local-AI-Engine"
-cp "${SRC}/lab-up.sh" "${SRC}/lab-api.sh" "${REPO}/scripts/"
+cp "${SRC}/lab-up.sh" "${SRC}/lab-api.sh" "${SRC}/dev-aspire-common.sh" "${REPO}/scripts/"
 cp "${SRC}/lab-driver.py" "${SRC}/gpu-smoke-driver.py" "${SRC}/model-matrix-driver.py" "${REAL}/"
 LAB="${REPO}/.tmp/lab/test"
 # The copies must resolve ROOT to ${REPO}, never to a real checkout (whose .data, node-settings and lab dir may be live).
@@ -668,6 +668,21 @@ check_contains "the foreign AppHost is named" "names another AppHost" "${ERR}"
 check "no dev script ran for a foreign AppHost" "0" "$(count_lines "${CTL}/apphost.log")"
 check "--fresh with a foreign AppHost deleted nothing" "db-v1" "$(cat "${DATA}/node.db" 2>/dev/null)"
 check "no manifest for a refused AppHost" "absent" "$([[ -e "${MANIFEST}" ]] && echo present || echo absent)"
+# Inherited Git settings naming a second checkout do not move the lab: its root is the directory above the script, so
+# --fresh (refused here, as the host runs) asks only about this checkout's AppHost and leaves that checkout's state alone.
+OTHER_CHECKOUT="${TEMP_ROOT}/other-checkout"
+git init -q "${OTHER_CHECKOUT}"
+mkdir -p "${OTHER_CHECKOUT}/XE-Local-AI-Engine.AppHost/.data"
+echo other-db >"${OTHER_CHECKOUT}/XE-Local-AI-Engine.AppHost/.data/node.db"
+: >"${CTL}/apphost.log"
+run_lab GIT_DIR="${OTHER_CHECKOUT}/.git" GIT_WORK_TREE="${OTHER_CHECKOUT}" -- --fresh
+check "--fresh under another checkout's GIT_DIR on a running host => exit 3" "3" "${STATUS}"
+check "under another checkout's GIT_DIR, dev-status saw this checkout's AppHost" "dev-status ${OWN_APPHOST} ${OWN_KEY}" \
+  "$(sort -u "${CTL}/apphost.log")"
+check "--fresh under another checkout's GIT_DIR kept this checkout's .data" "db-v1" "$(cat "${DATA}/node.db" 2>/dev/null)"
+check "--fresh under another checkout's GIT_DIR left that checkout alone" "other-db" \
+  "$(cat "${OTHER_CHECKOUT}/XE-Local-AI-Engine.AppHost/.data/node.db" 2>/dev/null)"
+check "no lab dir in the other checkout" "absent" "$([[ -e "${OTHER_CHECKOUT}/.tmp" ]] && echo present || echo absent)"
 rm -f -- "${MANIFEST}"
 (cd "${REPO}" && "${TEST_ENV[@]}" XE_ASPIRE_APPHOST=XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj \
   "${REPO}/scripts/lab-up.sh" --profile test --cpu --until host >/dev/null 2>"${CTL}/stderr")
@@ -687,7 +702,6 @@ check "--fresh with a foreign secret file kept dp-keys" "present" "$([[ -d "${CL
 check "a relative secret path naming this checkout's node.key is accepted" "0" "$?"
 check "the accepted secret path reaches dev-status as the absolute path" "dev-status ${OWN_APPHOST} ${OWN_KEY}" \
   "$(sort -u "${CTL}/apphost.log")"
-
 echo "== 16. lab ownership (OWNER file) =="
 # A second profile gets its own lab dir, so the `test` lab's manifest (read by section 10) stays as it is.
 cp "${REPO}/scripts/lab/profiles/test.json" "${REPO}/scripts/lab/profiles/owner.json"

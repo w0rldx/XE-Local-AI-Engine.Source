@@ -8,7 +8,7 @@
 
 import { MantineProvider } from "@mantine/core";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import type { Edge, Node, ReactFlowProps } from "@xyflow/react";
+import { type Edge, EdgeChangeset, type Node, NodeChangeset, type ReactFlowProps } from "@xyflow/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -280,21 +280,23 @@ describe("GraphWorkflowEditorCanvas connecting", () => {
 /** What React Flow reports when a pointer click or Enter / Space on a focused element selects `id` alone. */
 function selectNode(id: string, deselected?: string): void {
 	act(() => {
-		flowProps().onNodesChange?.([
-			{ type: "select", id, selected: true },
-			...(deselected === undefined ? [] : [{ type: "select" as const, id: deselected, selected: false }]),
-		]);
+		flowProps().onNodesChange?.(
+			new NodeChangeset([
+				{ type: "select", id, selected: true },
+				...(deselected === undefined ? [] : [{ type: "select" as const, id: deselected, selected: false }]),
+			]),
+		);
 	});
 }
 
 /** As {@link selectNode}, in React Flow's order for an edge: the edge's select first, then the node's deselect. */
 function selectEdge(id: string, deselectedNode?: string): void {
 	act(() => {
-		flowProps().onEdgesChange?.([{ type: "select", id, selected: true }]);
+		flowProps().onEdgesChange?.(new EdgeChangeset([{ type: "select", id, selected: true }]));
 	});
 	if (deselectedNode !== undefined) {
 		act(() => {
-			flowProps().onNodesChange?.([{ type: "select", id: deselectedNode, selected: false }]);
+			flowProps().onNodesChange?.(new NodeChangeset([{ type: "select", id: deselectedNode, selected: false }]));
 		});
 	}
 }
@@ -307,7 +309,7 @@ describe("GraphWorkflowEditorCanvas selection and issues", () => {
 			</MantineProvider>,
 		);
 
-		expect(flowProps().colorMode).toBe(scheme);
+		expect(flowProps().forceColorMode).toBe(scheme);
 	});
 
 	it("selects a node, selects an edge, and clears both on a pane click", () => {
@@ -350,7 +352,7 @@ describe("GraphWorkflowEditorCanvas selection and issues", () => {
 		expect(flowProps().deleteKeyCode).toEqual(["Delete", "Backspace"]);
 
 		act(() => {
-			flowProps().onNodesChange?.([{ type: "remove", id: "analyze" }]);
+			flowProps().onNodesChange?.(new NodeChangeset([{ type: "remove", id: "analyze" }]));
 		});
 		expect(flowNodes().some((node) => node.id === "analyze")).toBe(false);
 	});
@@ -508,7 +510,7 @@ describe("GraphWorkflowEditorCanvas designer states", () => {
 
 		selectNode("note");
 		act(() => {
-			flowProps().onNodesChange?.([{ type: "remove", id: "note" }]);
+			flowProps().onNodesChange?.(new NodeChangeset([{ type: "remove", id: "note" }]));
 		});
 
 		expect(screen.getByTestId("harness-selection").textContent).toBe("note");

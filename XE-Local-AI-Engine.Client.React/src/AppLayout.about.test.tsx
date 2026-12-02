@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppLayout } from "@/AppLayout";
 // Loaded up front, so the lazy About resolves at once and opens while the drawer is still leaving.
 import "@/features/about/components/AboutDialog/AboutDialog";
+import { holdAnimationFrames } from "@/test/HoldAnimationFrames";
 import { installJsdomEnvironmentMocks } from "@/test/MantineTestRender";
 import { createTestQueryClient } from "@/test/RenderWithProviders";
 
@@ -81,8 +82,11 @@ describe("About opened from the mobile drawer", () => {
 		Object.defineProperty(window, "innerHeight", { writable: true, configurable: true, value: originalHeight });
 	});
 
-	// The drawer item that opened About is gone by the time About closes, so Mantine's focus return has nowhere to go.
-	it("hands focus to the drawer toggle once About and the drawer have both closed", async () => {
+	async function openAboutFromDrawer(): Promise<{
+		readonly toggle: HTMLElement;
+		readonly drawer: HTMLElement;
+		readonly about: HTMLElement;
+	}> {
 		renderPhoneShell();
 		const toggle = await screen.findByRole("button", { name: "Open navigation" });
 		toggle.focus();
@@ -92,10 +96,28 @@ describe("About opened from the mobile drawer", () => {
 		fireEvent.click(within(drawer).getByText("About"));
 		const about = await screen.findByRole("dialog", { name: "About stub" });
 		await waitFor(() => expect(about.contains(document.activeElement)).toBe(true));
+		return { toggle, drawer, about };
+	}
+
+	// The drawer item that opened About is gone by the time About closes, so Mantine's focus return has nowhere to go.
+	it("hands focus to the drawer toggle once About and the drawer have both closed", async () => {
+		const { toggle, drawer, about } = await openAboutFromDrawer();
 		expect(drawer.isConnected).toBe(true);
 		fireEvent.click(within(about).getByRole("button", { name: "Close about" }));
 
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 2000 });
 		await waitFor(() => expect(document.activeElement).toBe(toggle));
+	});
+
+	// A frame is not ordered after the commit that removes About, so the handoff must not wait for one: with every frame
+	// held, focus is already on the toggle when the close returns.
+	it("hands focus to the drawer toggle in the commit that closes About, without waiting for a frame", async () => {
+		const { toggle, about } = await openAboutFromDrawer();
+		holdAnimationFrames();
+
+		fireEvent.click(within(about).getByRole("button", { name: "Close about" }));
+
+		expect(about.isConnected).toBe(false);
+		expect(document.activeElement).toBe(toggle);
 	});
 });

@@ -11,36 +11,39 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Same stand-ins as the page test: jsdom gives React Flow a 0×0 viewport, so the canvas is one button per node.
-vi.mock("@xyflow/react", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@xyflow/react")>()),
-	Background: () => null,
-	Controls: () => null,
-	Handle: () => null,
-	ReactFlowProvider: ({ children }: { readonly children: React.ReactNode }) => children,
-	useReactFlow: () => ({ screenToFlowPosition: () => ({ x: 0, y: 0 }), fitView: () => Promise.resolve(true) }),
-	// A click reports React Flow's select change, which is what the editor selects from.
-	ReactFlow: ({
-		nodes,
-		onNodesChange,
-	}: {
-		readonly nodes?: readonly { readonly id: string; readonly data: Record<string, unknown> }[];
-		readonly onNodesChange?: (changes: readonly { type: "select"; id: string; selected: boolean }[]) => void;
-	}) => (
-		<div data-testid="react-flow">
-			{(nodes ?? []).map((node) => (
-				<button
-					key={node.id}
-					type="button"
-					data-testid={`flow-node-${node.id}`}
-					data-diff={String(node.data["diff"] ?? "")}
-					onClick={() => onNodesChange?.([{ type: "select", id: node.id, selected: true }])}
-				>
-					{node.id}
-				</button>
-			))}
-		</div>
-	),
-}));
+vi.mock("@xyflow/react", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@xyflow/react")>();
+	return {
+		...actual,
+		Background: () => null,
+		Controls: () => null,
+		Handle: () => null,
+		ReactFlowProvider: ({ children }: { readonly children: React.ReactNode }) => children,
+		useReactFlow: () => ({ screenToFlowPosition: () => ({ x: 0, y: 0 }), fitView: () => Promise.resolve(true) }),
+		// A click reports React Flow's select change, which is what the editor selects from.
+		ReactFlow: ({
+			nodes,
+			onNodesChange,
+		}: {
+			readonly nodes?: readonly { readonly id: string; readonly data: Record<string, unknown> }[];
+			readonly onNodesChange?: (changes: import("@xyflow/react").NodeChangeset) => void;
+		}) => (
+			<div data-testid="react-flow">
+				{(nodes ?? []).map((node) => (
+					<button
+						key={node.id}
+						type="button"
+						data-testid={`flow-node-${node.id}`}
+						data-diff={String(node.data["diff"] ?? "")}
+						onClick={() => onNodesChange?.(new actual.NodeChangeset([{ type: "select", id: node.id, selected: true }]))}
+					>
+						{node.id}
+					</button>
+				))}
+			</div>
+		),
+	};
+});
 
 vi.mock("@/core/ui/components/CodeEditor/CodeEditor", () => ({
 	CodeEditor: ({ value, "data-testid": testId }: { value: string; "data-testid"?: string }) => (

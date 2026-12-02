@@ -5,6 +5,7 @@
 // matters, and it is fully reachable by calling it.
 
 import { act, renderHook } from "@testing-library/react";
+import { NodeChangeset } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
 
 import { useGraphWorkflowEditor } from "@/features/graphWorkflows/hooks/useGraphWorkflowEditor";
@@ -435,7 +436,7 @@ describe("useGraphWorkflowEditor dirty state", () => {
 		expect(result.current.issues).toContainEqual({ rule: "unknownConditionOperator", subject: "e3" });
 
 		act(() => {
-			result.current.onNodesChange([{ id: "analyze", type: "position", position: { x: 40, y: 40 } }]);
+			result.current.onNodesChange(new NodeChangeset([{ id: "analyze", type: "position", position: { x: 40, y: 40 } }]));
 		});
 		expect(result.current.nodes.find((node) => node.id === "analyze")?.position).toEqual({ x: 40, y: 40 });
 		expect(result.current.issues).toContainEqual({ rule: "unknownConditionOperator", subject: "e3" });

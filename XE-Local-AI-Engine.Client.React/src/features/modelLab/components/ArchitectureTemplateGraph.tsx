@@ -111,7 +111,7 @@ export function ArchitectureTemplateGraph({
 					elementsSelectable={false}
 					fitView={true}
 					fitViewOptions={fitViewOptions}
-					colorMode={colorMode}
+					forceColorMode={colorMode}
 					proOptions={{ hideAttribution: true }}
 					ariaLabelConfig={ariaLabelConfig}
 					aria-label={t("pages.modelLab.architecture.templateLabel", "Operation graph of this block kind")}

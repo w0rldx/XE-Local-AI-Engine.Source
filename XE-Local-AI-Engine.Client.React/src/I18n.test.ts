@@ -8,34 +8,28 @@ import { afterAll, describe, expect, it } from "vitest";
 import en from "@/locales/en.json";
 import { nonEnglishLocales } from "@/test/Locales";
 
-// Regression for the toast HTML-entity bug: i18next core defaults `interpolation.escapeValue` to true,
-// which HTML-escapes interpolated values ("/" → "&#x2F;") and made model names like "hf.co/unsloth/…"
-// print the literal entity in Mantine toasts. The app sets `escapeValue: false` in src/i18n.ts (React
-// escapes text nodes at render → still XSS-safe). This test pins that config so a regression is caught.
-async function interpolate(value: string, options?: { escapeValue: boolean }): Promise<string> {
-	const instance = createInstance({
-		lng: "en",
-		resources: { en: { translation: { greeting: "Pulling {{model}}" } } },
-		interpolation: options,
-	});
-	await instance.init();
-	return instance.t("greeting", { model: value });
-}
+// Regression for the toast HTML-entity bug: i18next core defaults `interpolation.escapeValue` to true, which
+// HTML-escapes interpolated values ("&" -> "&amp;"; before i18next 27 also "/" -> "&#x2F;") and made model names print
+// the literal entity in Mantine toasts. The app sets `escapeValue: false` in src/i18n.ts (React escapes text nodes at
+// render, so it stays XSS-safe). The positive case goes through the app's own instance, which vitest setup initialises
+// from src/i18n.ts, so it fails if that option is lost; the negative control shows a default instance still escapes.
+const modelName = "hf.co/unsloth/R&D-model";
+const timedOutKey = "pages.loadedModels.llamaCpp.ejectOutcome.timedOutStillBusy";
 
 describe("i18n interpolation escaping", () => {
-	it("does not HTML-escape interpolated values when escapeValue is false", async () => {
-		const result = await interpolate("hf.co/unsloth/model", { escapeValue: false });
+	it("does not HTML-escape interpolated values in the app's instance", () => {
+		const result = i18next.t(timedOutKey, { modelName });
 
-		expect(result).toBe("Pulling hf.co/unsloth/model");
-		expect(result).not.toContain("&#x2F;");
+		expect(result).toBe(en.pages.loadedModels.llamaCpp.ejectOutcome.timedOutStillBusy.replace("{{modelName}}", modelName));
 		expect(result).not.toContain("&amp;");
 	});
 
-	it("would escape the slash with the i18next default (documents the bug we disabled)", async () => {
-		const result = await interpolate("hf.co/unsloth/model");
+	it("would escape the ampersand with the i18next default (documents the bug we disabled)", async () => {
+		const instance = createInstance({ lng: "en", resources: { en: { translation: { greeting: "Pulling {{model}}" } } } });
+		await instance.init();
 
-		// Confirms the default behavior we are overriding: the bug reproduces only when escaping is on.
-		expect(result).toContain("&#x2F;");
+		// Since i18next 27 the default escape leaves "/" alone, so the ampersand is the character that still shows it.
+		expect(instance.t("greeting", { model: modelName })).toBe("Pulling hf.co/unsloth/R&amp;D-model");
 	});
 });
 

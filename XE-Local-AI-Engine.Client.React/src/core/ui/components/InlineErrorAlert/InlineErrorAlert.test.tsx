@@ -80,7 +80,8 @@ describe("InlineErrorAlert", () => {
 			<InlineErrorAlert message="Response failed." style={{ borderRadius: "4px 14px 14px 14px" }} data-testid="error" />,
 		);
 
-		expect(screen.getByTestId("error").style.borderRadius).toBe("4px 14px 14px 14px");
+		// jsdom 31 serializes the shorthand in its shortest equivalent form.
+		expect(screen.getByTestId("error").style.borderRadius).toBe("4px 14px 14px");
 	});
 
 	it("forwards spacing props", () => {

@@ -1,25 +1,93 @@
-<Project>
-  <Sdk Name="Aspire.AppHost.Sdk" Version="13.6.5"/>
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsAspireHost>true</IsAspireHost>
     <RootNamespace>XE_Local_AI_Engine.AppHost</RootNamespace>
     <UserSecretsId>2b47b277-b0a5-4afd-90bf-b644cb1b1228</UserSecretsId>
-    <!-- ASPIRE010: the AppHost CLI bundle became opt-in in Aspire 13.5.0. The dev scripts always drive
-         this AppHost through the `aspire` CLI on PATH (dev-start.sh hard-requires it), so bundling a
-         second copy of the CLI into the AppHost buys nothing. -->
-    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
+    <!-- A direct `dotnet run` delegates to an Aspire CLI. The stock mode takes any aspire on PATH that is 13.5 or newer,
+         which need not be the CLI paired with Aspire.Hosting.AppHost; DnxPinned runs the paired one through dnx. An
+         explicit mode or AspireCliPath still wins. -->
+    <AspireCliInvocationMode Condition="'$(AspireCliInvocationMode)' == ''">DnxPinned</AspireCliInvocationMode>
   </PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\XE-Local-AI-Engine.Client\XE-Local-AI-Engine.Client.csproj"/>
-  </ItemGroup>
-
+  <!-- No ProjectReference to the Client: AddDotnetProject adds it by path and Aspire builds it before launch.
+       Aspire.Hosting.AppHost makes this project an AppHost (IsAspireHost) and requires the Aspire CLI bundle
+       (ASPIRE013, not suppressible); XePinAspireCliBundle below decides which bundle. -->
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost"/>
     <PackageReference Include="Aspire.Hosting.Browsers"/>
+    <PackageReference Include="Aspire.Hosting.Dotnet"/>
     <PackageReference Include="Aspire.Hosting.JavaScript"/>
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.Sqlite"/>
   </ItemGroup>
+
+  <!-- One Aspire home per Aspire.Hosting.AppHost version, `~/.aspire-versions/<version>`, never the shared `~/.aspire`:
+       an Aspire CLI that extracts its bundle into a home deletes every other version's layout there, so in a shared
+       home one release's build or launch removes the DCP and dashboard another checkout's build stamped. The lifecycle
+       scripts (dev-aspire-common.sh) and CI use the same default; an explicit ASPIRE_HOME wins everywhere. -->
+  <Target Name="XeResolveAspireHome">
+    <Error Condition="'$(_AspireAppHostPackageVersion)' == ''"
+           Text="Aspire.Hosting.AppHost no longer defines _AspireAppHostPackageVersion; update XeResolveAspireHome in $(MSBuildProjectFile)." />
+    <PropertyGroup>
+      <_XeAspireHome>$(ASPIRE_HOME)</_XeAspireHome>
+      <_XeAspireHome Condition="'$(_XeAspireHome)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/.aspire-versions/$(_AspireAppHostPackageVersion)</_XeAspireHome>
+    </PropertyGroup>
+  </Target>
+
+  <!-- The build stamps the bundle's DCP and dashboard paths into this assembly. Left alone, the stock resolver takes
+       the first usable layout of ANY version: the one beside the `aspire` on PATH, else `<Aspire home>/bundle`. Pin it
+       to `<Aspire home>/bundle` once the release marker the CLI writes beside that link names the Aspire.Hosting.AppHost
+       version: the link survives a same-release extraction with another fingerprint, which re-points it and prunes the
+       directory it replaced, so a stamped `versions/<version>_*` path would not. When the marker names another release,
+       or a file Aspire's TryResolveBundleRoot needs is missing for this host, extract with the paired CLI package
+       through dnx, the stock fallback's own command, which needs the package feed even when the package is cached.
+       An explicit AspireCliBundlePath or AspireCliPath wins. -->
+  <Target Name="XePinAspireCliBundle" BeforeTargets="ResolveAspireCliBundlePaths" DependsOnTargets="XeResolveAspireHome"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(AspireCliBundlePath)' == '' and '$(AspireCliPath)' == ''">
+    <PropertyGroup>
+      <_XeAspireBundle>$(_XeAspireHome)/bundle</_XeAspireBundle>
+      <_XeAspireRelease>$(_XeAspireHome)/.aspire-bundle-version</_XeAspireRelease>
+      <_XeExe Condition="'$(OS)' == 'Windows_NT'">.exe</_XeExe>
+      <_XeDotnet>$(DOTNET_HOST_PATH)</_XeDotnet>
+      <_XeDotnet Condition="'$(_XeDotnet)' == ''">dotnet</_XeDotnet>
+    </PropertyGroup>
+    <!-- The executables TryResolveBundleRoot requires of a current bundle on this host; terminalhost/ is optional, but
+         an incomplete one is rejected. -->
+    <ItemGroup>
+      <_XeAspireBundleFile Include="$(_XeAspireBundle)/dcp/dcp$(_XeExe);$(_XeAspireBundle)/managed/aspire-managed$(_XeExe);$(_XeAspireBundle)/dashboard/Aspire.Dashboard$(_XeExe)" />
+      <_XeAspireBundleFile Include="$(_XeAspireBundle)/terminalhost/Aspire.TerminalHost$(_XeExe)" Condition="Exists('$(_XeAspireBundle)/terminalhost')" />
+      <_XeAspireBundleMissing Include="@(_XeAspireBundleFile)" Condition="!Exists('%(_XeAspireBundleFile.Identity)')" />
+    </ItemGroup>
+    <!-- The marker reads `<version>+<commit>|<size>|<mtime>`. -->
+    <PropertyGroup>
+      <_XeAspireBundlePaired Condition="'@(_XeAspireBundleMissing)' == '' and Exists('$(_XeAspireRelease)') and '$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText(`$(_XeAspireRelease)`)), `[+|\s][\s\S]*`, ``))' == '$(_AspireAppHostPackageVersion)'">true</_XeAspireBundlePaired>
+    </PropertyGroup>
+    <!-- A successful paired setup leaves the link on this release. -->
+    <Exec Condition="'$(_XeAspireBundlePaired)' != 'true'" Timeout="600000" EnvironmentVariables="ASPIRE_HOME=$(_XeAspireHome)"
+          Command="&quot;$(_XeDotnet)&quot; dnx --yes aspire.cli@$(_AspireAppHostPackageVersion) -- setup --force --install-path &quot;$(_XeAspireHome)&quot;" />
+    <ItemGroup Condition="'$(_XeAspireBundlePaired)' != 'true'">
+      <_XeAspireBundleMissing Remove="@(_XeAspireBundleMissing)" />
+      <_XeAspireBundleMissing Include="@(_XeAspireBundleFile)" Condition="!Exists('%(_XeAspireBundleFile.Identity)')" />
+    </ItemGroup>
+    <Error Condition="'@(_XeAspireBundleMissing)' != ''"
+           Text="The Aspire CLI bundle for Aspire.Hosting.AppHost $(_AspireAppHostPackageVersion) at $(_XeAspireBundle) is incomplete after the paired setup; missing: @(_XeAspireBundleMissing, ', ')." />
+    <PropertyGroup>
+      <AspireCliBundlePath>$(_XeAspireBundle)</AspireCliBundlePath>
+    </PropertyGroup>
+    <Message Importance="Normal" Text="Aspire CLI bundle pinned to $(AspireCliBundlePath) (Aspire.Hosting.AppHost $(_AspireAppHostPackageVersion))." />
+  </Target>
+
+  <!-- A direct `dotnet run` launches the CLI selected above (dnx, the dotnet-tool route); it keeps its state (cli/,
+       cache/, logs/) in its Aspire home but extracts its runtime beside its own executable, while the build stamps the
+       home's bundle. dotnet run takes no environment from the project (launch-profile values would override an explicit
+       ASPIRE_HOME), so the launch goes through env(1).
+       shortcut: POSIX only; a direct `dotnet run` on Windows uses the default Aspire home, wrap it in cmd when Windows
+       developers launch the AppHost that way. -->
+  <Target Name="XeAspireRunHome" AfterTargets="_AspireComputeRunArguments" DependsOnTargets="XeResolveAspireHome"
+          Condition="'$(ASPIRE_HOME)' == '' and '$(_AspireRunProject)' != '' and '$(OS)' != 'Windows_NT'">
+    <PropertyGroup>
+      <RunArguments>&quot;ASPIRE_HOME=$(_XeAspireHome)&quot; &quot;$(RunCommand)&quot; $(RunArguments)</RunArguments>
+      <RunCommand>/usr/bin/env</RunCommand>
+    </PropertyGroup>
+  </Target>
 </Project>

@@ -4,6 +4,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { isAxiosError } from "axios";
 import type { FormEvent } from "react";
 import { useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type { XeLocalAiEngineClientEndpointsAuthV1NodeLoginLockedOutResponse } from "@/core/api/generated";
@@ -21,7 +22,7 @@ type LoginLockedOutBody = Partial<XeLocalAiEngineClientEndpointsAuthV1NodeLoginL
 // Translate the raw failure into an operator-facing message instead of surfacing axios' "Request failed with
 // status code 401". 401 = wrong password, unless the body says the account is locked out; a missing response = the
 // node is unreachable; anything else is generic.
-function getErrorMessage(error: unknown, t: (key: string, options?: Record<string, unknown>) => string): string {
+function getErrorMessage(error: unknown, t: TFunction): string {
 	if (isAxiosError(error)) {
 		if (error.response?.status === 401) {
 			const body = error.response.data as LoginLockedOutBody | undefined;

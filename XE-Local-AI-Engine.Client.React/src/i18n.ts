@@ -69,8 +69,8 @@ i18next
 			lookupLocalStorage: "i18nextLng",
 		},
 		// React already escapes text nodes, so i18next's own HTML escaping is redundant and corrupts
-		// interpolated values — e.g. a model name like "hf.co/unsloth/…" turns the "/" into "&#x2F;",
-		// which then prints literally in toasts. Disabling it is the standard react-i18next config and
+		// interpolated values — e.g. a name containing "R&D" turns the "&" into "&amp;", which then
+		// prints literally in toasts. Disabling it is the standard react-i18next config and
 		// stays XSS-safe because React performs the escaping at render time.
 		interpolation: { escapeValue: false },
 		// Re-render on resource-store writes, not just language switches: a lazily-loaded bundle arrives

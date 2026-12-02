@@ -1,6 +1,6 @@
 // Vitest setup: give jsdom's `Blob` the `stream()` the Fetch API requires.
 //
-// jsdom (30.1.3) implements `Blob.prototype.arrayBuffer()` and `text()` but not `stream()`. Node 22's `Response`
+// jsdom (31.0.1) implements `Blob.prototype.arrayBuffer()` and `text()` but not `stream()`. Node 22's `Response`
 // constructor (undici) treats anything with `arrayBuffer()` and a `Blob` tag as a Blob and calls `stream()` on it,
 // throwing `TypeError: object.stream is not a function`. Node 26, the CI runtime, no longer throws but reads such a
 // body as the string "[object Blob]", so the bytes are still wrong without the polyfill.

@@ -138,9 +138,9 @@
 set -uo pipefail
 
 GPU_SMOKE_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-if ! GPU_SMOKE_PROJECT_ROOT="$(git -C "${GPU_SMOKE_SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null)"; then
-  GPU_SMOKE_PROJECT_ROOT="$(cd "${GPU_SMOKE_SCRIPT_DIR}/.." && pwd -P)"
-fi
+# The checkout is the directory above this script, never `git rev-parse`: an inherited GIT_DIR/GIT_WORK_TREE would
+# name another checkout, and the foreign-AppHost refusal below compares against this root.
+GPU_SMOKE_PROJECT_ROOT="$(cd "${GPU_SMOKE_SCRIPT_DIR}/.." && pwd -P)"
 
 DRIVER="${GPU_SMOKE_SCRIPT_DIR}/gpu-smoke-driver.py"
 SMOKE_EMAIL="${XE_GPU_SMOKE_EMAIL:-admin@localhost.test}"
@@ -794,6 +794,13 @@ log "=== Preflight ==="
 for tool in dotnet python3 aspire nvidia-smi awk; do
   command -v "${tool}" >/dev/null 2>&1 || prereq_fail "${tool} is not on PATH."
 done
+# Exports this AppHost version's ASPIRE_HOME for the build and `aspire wait` below (dev-aspire-common.sh).
+# shellcheck source=scripts/dev-aspire-common.sh
+source "${GPU_SMOKE_SCRIPT_DIR}/dev-aspire-common.sh"
+# This smoke certifies THIS checkout's Client build (CLIENT_DEBUG_ROOT, the assembly guard). Another checkout's
+# AppHost would build and launch that checkout's Client, which the guard never sees.
+[[ "${DEV_APPHOST}" == "$(cd "${GPU_SMOKE_PROJECT_ROOT}" && pwd -P)/XE-Local-AI-Engine.AppHost/XE-Local-AI-Engine.AppHost.csproj" ]] \
+  || prereq_fail "XE_ASPIRE_APPHOST=${XE_ASPIRE_APPHOST:-} is another checkout's AppHost; this smoke runs ${GPU_SMOKE_PROJECT_ROOT} only. Unset it."
 [[ -f "${DRIVER}" ]] || prereq_fail "driver not found at ${DRIVER}"
 
 # The thresholds ARE the assertion. Validate them (a non-numeric knob would otherwise abort the
@@ -876,8 +883,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# Aspire's normal start path builds the AppHost. That legitimate build must finish before the
-# assembly snapshot or the smoke contaminates its own result when the guarded Debug outputs move.
+# The AppHost is built here and dev-start runs with --no-build, which skips only the AppHost build: Aspire still
+# builds the Client into its bin/Debug while the app starts. The assembly snapshot therefore waits for a healthy app.
 log "=== Building this worktree's AppHost ==="
 dotnet build "${ASPIRE_APPHOST}" --configuration Debug --nologo || {
   echo "[gpu-smoke] the AppHost Debug build failed: ${ASPIRE_APPHOST}" >&2
@@ -892,11 +899,6 @@ BASELINE_VRAM="$(gpu_vram_now)" || prereq_fail \
              smoke is a delta against it; without one, steps 4 and 7 would compare against a phantom
              zero and pass regardless of what the GPU did."
 log "baseline VRAM ${BASELINE_VRAM}MiB (sampled before the AppHost starts)"
-
-if [[ -z "${NO_GUARD:-}" && -d "${CLIENT_DEBUG_ROOT}" ]]; then
-  GUARD_STATE="${TEMP_ROOT}/assembly-guard.state"
-  "${GPU_SMOKE_PROJECT_ROOT}/scripts/assembly-guard.sh" snapshot "${GUARD_STATE}" --root "${CLIENT_DEBUG_ROOT}"
-fi
 
 log "=== Starting this worktree's AppHost ==="
 CLEANUP_ARMED="true"
@@ -913,6 +915,18 @@ timeout "$((READY_TIMEOUT_SECONDS + 15))s" aspire wait app \
   echo "[gpu-smoke] the app resource did not become healthy within ${READY_TIMEOUT_SECONDS}s." >&2
   exit 5
 }
+
+# The binaries the healthy app runs from; a run that changes them is void (exit 75).
+if [[ -z "${NO_GUARD:-}" ]]; then
+  guard_snapshot="${TEMP_ROOT}/assembly-guard.state"
+  "${GPU_SMOKE_PROJECT_ROOT}/scripts/assembly-guard.sh" snapshot "${guard_snapshot}" --root "${CLIENT_DEBUG_ROOT}"
+  grep -qv '^#' "${guard_snapshot}" || {
+    echo "[gpu-smoke] the app is healthy but ${CLIENT_DEBUG_ROOT} holds no assemblies, so the contamination guard" >&2
+    echo "[gpu-smoke] would watch nothing. Find where the app's binaries went (dev-status.sh), or set NO_GUARD=1." >&2
+    exit 5
+  }
+  GUARD_STATE="${guard_snapshot}"
+fi
 
 # Discover the port. It changes on EVERY restart, so it is read from Aspire's own resource list
 # and never hard-coded. Prefer https: the http endpoint 307-redirects to it.
