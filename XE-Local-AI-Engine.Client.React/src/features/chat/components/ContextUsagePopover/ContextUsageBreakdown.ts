@@ -66,27 +66,31 @@ export function isSnapshotForModel(snapshot: ContextWindowSnapshot, modelName: s
 // single "used" section. Reserve, margin and free complete the window.
 export function computeContextSections(snapshot: ContextWindowSnapshot): ContextSection[] {
 	const estimated = snapshot.estimated;
-	const parts: [ContextSectionKey, number][] = estimated
+	const parts: Omit<ContextSection, "percent">[] = estimated
 		? [
-				["systemPrompt", estimated.systemPromptTokens],
-				["instructions", estimated.instructionsTokens],
-				["tools", estimated.toolSchemaTokens + estimated.toolTemplatePreambleTokens],
-				["knowledge", estimated.knowledgeTokens],
-				["attachments", estimated.attachmentTokens],
-				["compaction", estimated.compactionTokens],
-				["conversation", estimated.conversationTokens],
+				{ key: "systemPrompt", tokens: estimated.systemPromptTokens },
+				{ key: "instructions", tokens: estimated.instructionsTokens },
+				{ key: "tools", tokens: estimated.toolSchemaTokens + estimated.toolTemplatePreambleTokens },
+				{ key: "knowledge", tokens: estimated.knowledgeTokens },
+				{ key: "attachments", tokens: estimated.attachmentTokens },
+				{ key: "compaction", tokens: estimated.compactionTokens },
+				{ key: "conversation", tokens: estimated.conversationTokens },
 			]
-		: [["used", snapshot.providerInputTokens ?? 0]];
+		: [{ key: "used", tokens: snapshot.providerInputTokens ?? 0 }];
 	// Free is measured against the same basis as the categories so the bar fills exactly the window: the estimate's
 	// total when there is one, else the reported input. The "Remaining" row reports the truth (`remainingTokens`).
 	const occupied = estimated ? estimated.totalTokens : (snapshot.providerInputTokens ?? 0);
 	const free = hasKnownWindow(snapshot) ? Math.max(0, snapshot.usableWindowTokens - occupied) : 0;
-	parts.push(["reservedOutput", snapshot.reservedOutputTokens], ["safetyMargin", snapshot.safetyMarginTokens], ["free", free]);
+	parts.push(
+		{ key: "reservedOutput", tokens: snapshot.reservedOutputTokens },
+		{ key: "safetyMargin", tokens: snapshot.safetyMarginTokens },
+		{ key: "free", tokens: free },
+	);
 
 	const window = snapshot.windowTokens;
 	return parts
-		.filter(([, tokens]) => tokens > 0)
-		.map(([key, tokens]) => ({ key, tokens, percent: window > 0 ? (tokens / window) * 100 : 0 }));
+		.filter((part) => part.tokens > 0)
+		.map((part) => ({ ...part, percent: window > 0 ? (part.tokens / window) * 100 : 0 }));
 }
 
 export type ToolGroupKind = "builtIn" | "mcp" | "custom" | "skills";

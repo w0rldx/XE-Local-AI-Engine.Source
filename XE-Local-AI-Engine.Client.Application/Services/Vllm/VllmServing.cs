@@ -2,6 +2,9 @@ namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;

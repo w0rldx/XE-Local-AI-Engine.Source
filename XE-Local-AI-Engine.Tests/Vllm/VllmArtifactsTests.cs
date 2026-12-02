@@ -1,7 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Net;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmFacetRig;

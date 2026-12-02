@@ -39,7 +39,7 @@ Three facts of vLLM 0.34.0 shape the design (read from the installed locked runt
 
 ### 1. A committed support snapshot answers "does vLLM run this", bound to two versions
 
-`VllmSupportSnapshot.json` (`Client.Application/Services/Vllm/`, embedded) records what the locked runtime registers:
+`VllmSupportSnapshot.json` (`Client.Application/Services/Vllm/Catalog/`, embedded) records what the locked runtime registers:
 the vLLM and transformers versions, every architecture with its kind (`text-generation`, `multimodal`, `other`), the
 model types transformers and vLLM know, and the registered tool and reasoning parser names.
 `scripts/vllm/generate-vllm-support-snapshot.py` writes it under the runtime's own interpreter, with fixed imports, no

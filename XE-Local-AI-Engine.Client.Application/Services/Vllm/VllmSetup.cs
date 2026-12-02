@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>The managed vLLM runtime's setup facet: the runtime card's status from <see cref="VllmFacade" /> and the one server's state.</summary>

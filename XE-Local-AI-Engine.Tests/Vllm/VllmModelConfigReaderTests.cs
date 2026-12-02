@@ -2,7 +2,8 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text;
 using System.Text.Json;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmCustomModelTestData;
 

@@ -5,8 +5,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
+using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Tests.Testing;
-using ManifestFile = Client.Services.Vllm.VllmCustomModelDefinition.ManifestFile;
+using ManifestFile = Client.Services.Vllm.CustomModels.VllmCustomModelDefinition.ManifestFile;
 
 /// <summary>Synthetic custom-model inputs the vLLM tests share: repo config files, a valid definition and the refusal assertion; every value is made up.</summary>
 internal static class VllmCustomModelTestData

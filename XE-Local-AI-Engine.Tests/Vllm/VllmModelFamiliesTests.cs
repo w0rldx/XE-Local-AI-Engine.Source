@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>Family parsers apply only with their template markers; reasoning only with the thinking switch; an unknown family is chat-only.</summary>

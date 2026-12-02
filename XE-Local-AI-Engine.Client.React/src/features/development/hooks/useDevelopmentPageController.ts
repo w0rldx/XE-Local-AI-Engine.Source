@@ -108,7 +108,7 @@ export function useDevelopmentPageController({ initialProjectId, initialTaskId }
 	const untiedEvents = useMemo(() => projectEvents.filter((entry) => !entry.taskId), [projectEvents]);
 	const latestAttempt = attempts.at(-1) ?? null;
 	const activeAttempt = attempts.find(isActiveAttempt) ?? null;
-	const [nextActionKey, nextActionDefault] = nextActionLabel(task?.status, latestAttempt?.status);
+	const nextActionText = nextActionLabel(task?.status, latestAttempt?.status);
 	// Validation has no attempt of its own: it streams under the coder attempt it judges, the task's latest coder
 	// attempt (listed oldest first), and only once that attempt succeeded.
 	const judgedCoderAttempt =
@@ -327,8 +327,7 @@ export function useDevelopmentPageController({ initialProjectId, initialTaskId }
 		untiedEvents,
 		latestAttempt,
 		activeAttempt,
-		nextActionKey,
-		nextActionDefault,
+		nextActionText,
 		live,
 		projectRepository,
 		repositoryConnectionRequired,

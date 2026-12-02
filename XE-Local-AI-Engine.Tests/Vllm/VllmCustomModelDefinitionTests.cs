@@ -1,10 +1,11 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text.Json;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmCustomModelTestData;
-using ManifestFile = Client.Services.Vllm.VllmCustomModelDefinition.ManifestFile;
+using ManifestFile = Client.Services.Vllm.CustomModels.VllmCustomModelDefinition.ManifestFile;
 
 /// <summary>A custom model's definition: derived ids, the repo grammar, the entry it serves as, and the structural versus row-level refusals.</summary>
 [Category(TestCategories.Unit)]

@@ -5,10 +5,13 @@ using System.Text;
 using System.Text.Json.Nodes;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmModelStoreHarness;
 using Data = VllmCustomModelTestData;
-using ManifestFile = Client.Services.Vllm.VllmCustomModelDefinition.ManifestFile;
+using ManifestFile = Client.Services.Vllm.CustomModels.VllmCustomModelDefinition.ManifestFile;
 using OS = TUnit.Core.Enums.OS;
 
 /// <summary>

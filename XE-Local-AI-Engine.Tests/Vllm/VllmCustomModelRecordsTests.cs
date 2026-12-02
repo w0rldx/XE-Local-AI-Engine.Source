@@ -2,6 +2,8 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text.Json.Nodes;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmModelStoreHarness;
 using Data = VllmCustomModelTestData;

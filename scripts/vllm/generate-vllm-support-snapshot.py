@@ -8,7 +8,7 @@ versions in tools/vllm/uv.lock: bumping either is red until this is re-run.
 
 Usage (with the managed runtime's interpreter, never a dev venv):
   <runtime venv>/bin/python -I scripts/vllm/generate-vllm-support-snapshot.py \
-      --out XE-Local-AI-Engine.Client.Application/Services/Vllm/VllmSupportSnapshot.json
+      --out XE-Local-AI-Engine.Client.Application/Services/Vllm/Catalog/VllmSupportSnapshot.json
 
 Flags:
   --out PATH    Where to write the snapshot (required).

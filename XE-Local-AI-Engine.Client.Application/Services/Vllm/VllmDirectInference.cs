@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.OpenAICompat;

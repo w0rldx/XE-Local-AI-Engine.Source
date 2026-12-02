@@ -12,18 +12,26 @@ import { useStreamCommitScheduler } from "@/core/streaming/useStreamCommitSchedu
 import { ModelPickerNotice } from "@/features/modelLab/components/ModelPickerNotice";
 import { comparisonSeed, runInOrder } from "@/features/modelLab/models/SamePromptRun";
 
+// One value per compared model: side a runs first, side b second.
+interface ComparisonSides<T> {
+	a: T;
+	b: T;
+}
+
+const sides = ["a", "b"] as const;
+
 interface Comparison {
-	models: [string, string];
+	models: ComparisonSides<string>;
 	seed: number;
 	// Null until that model's run starts.
-	results: [DirectInferenceResult | null, DirectInferenceResult | null];
+	results: ComparisonSides<DirectInferenceResult | null>;
 }
 
 // The latest streamed result per model since the last commit; undefined where that model streamed nothing.
-type PendingResults = [DirectInferenceResult | undefined, DirectInferenceResult | undefined];
+type PendingResults = ComparisonSides<DirectInferenceResult | undefined>;
 
 function mergePendingResults(previous: PendingResults, next: PendingResults): PendingResults {
-	return [next[0] ?? previous[0], next[1] ?? previous[1]];
+	return { a: next.a ?? previous.a, b: next.b ?? previous.b };
 }
 
 // One prompt, two installed llama.cpp models, one after the other over the chat hub. Held in this component only: nothing is saved.
@@ -41,7 +49,7 @@ export function SamePromptComparison() {
 	const resultCommits = useStreamCommitScheduler<PendingResults>(
 		(pending) =>
 			setComparison(
-				(current) => current && { ...current, results: [pending[0] ?? current.results[0], pending[1] ?? current.results[1]] },
+				(current) => current && { ...current, results: { a: pending.a ?? current.results.a, b: pending.b ?? current.results.b } },
 			),
 		mergePendingResults,
 	);
@@ -58,14 +66,14 @@ export function SamePromptComparison() {
 		};
 		// A stopped run's frame that never painted must not merge into this one.
 		resultCommits.cancel();
-		setComparison({ models: [modelA, modelB], seed, results: [null, null] });
+		setComparison({ models: { a: modelA, b: modelB }, seed, results: { a: null, b: null } });
 		await start(async (signal) => {
 			await runInOrder(
 				[
 					{ ...shared, modelId: modelA },
 					{ ...shared, modelId: modelB },
 				],
-				(index, result) => resultCommits.schedule(index === 0 ? [result, undefined] : [undefined, result]),
+				(index, result) => resultCommits.schedule(index === 0 ? { a: result, b: undefined } : { a: undefined, b: result }),
 				signal,
 			);
 			// A finished or stopped run shows its last events at once, not on the next frame.
@@ -155,27 +163,30 @@ export function SamePromptComparison() {
 						{t("pages.modelLab.compare.seed", "Seed for both runs: {{seed}}", { seed: comparison.seed })}
 					</Text>
 					<SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-						{comparison.results.map((result, index) => (
-							<Paper key={index === 0 ? "a" : "b"} withBorder={true} p="md" data-testid={`model-lab-compare-${index}`}>
-								<Stack gap="sm">
-									<Title order={5} style={{ overflowWrap: "anywhere" }}>
-										{comparison.models[index]}
-									</Title>
-									{result === null ? (
-										<Text size="sm" c="dimmed">
-											{running
-												? t("pages.modelLab.compare.waiting", "Waiting for the first run to finish.")
-												: t("pages.modelLab.compare.notRun", "Not run: stopped before this model started.")}
-										</Text>
-									) : (
-										<>
-											<DirectInferenceErrorAlert result={result} />
-											<DirectInferenceOutput result={result} />
-										</>
-									)}
-								</Stack>
-							</Paper>
-						))}
+						{sides.map((side, index) => {
+							const result = comparison.results[side];
+							return (
+								<Paper key={side} withBorder={true} p="md" data-testid={`model-lab-compare-${index}`}>
+									<Stack gap="sm">
+										<Title order={5} style={{ overflowWrap: "anywhere" }}>
+											{comparison.models[side]}
+										</Title>
+										{result === null ? (
+											<Text size="sm" c="dimmed">
+												{running
+													? t("pages.modelLab.compare.waiting", "Waiting for the first run to finish.")
+													: t("pages.modelLab.compare.notRun", "Not run: stopped before this model started.")}
+											</Text>
+										) : (
+											<>
+												<DirectInferenceErrorAlert result={result} />
+												<DirectInferenceOutput result={result} />
+											</>
+										)}
+									</Stack>
+								</Paper>
+							);
+						})}
 					</SimpleGrid>
 				</>
 			)}

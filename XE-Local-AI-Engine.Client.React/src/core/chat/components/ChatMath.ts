@@ -40,20 +40,25 @@ const PROTECTED_NODES = new Set(["code", "inlineCode", "html", "image", "definit
 
 const markdownParser = remark().use(remarkGfm);
 
+interface SourceRange {
+	start: number;
+	end: number;
+}
+
 /** Source ranges the Markdown parser reads as code, raw HTML or a URL; math is never rewritten inside them. */
-function codeRanges(markdown: string): [number, number][] {
-	const ranges: [number, number][] = [];
+function codeRanges(markdown: string): SourceRange[] {
+	const ranges: SourceRange[] = [];
 	const walk = (node: SourceNode): void => {
 		const start = node.position?.start.offset ?? 0;
 		const end = node.position?.end.offset ?? 0;
 		if (PROTECTED_NODES.has(node.type)) {
-			ranges.push([start, end]);
+			ranges.push({ start, end });
 			return;
 		}
 		if (node.type === "link") {
 			// `[label](url)` keeps math in its label; an autolink is all URL.
 			const labelEnd = node.children?.at(-1)?.position?.end.offset;
-			ranges.push([markdown[start] === "[" && labelEnd !== undefined ? labelEnd : start, end]);
+			ranges.push({ start: markdown[start] === "[" && labelEnd !== undefined ? labelEnd : start, end });
 		}
 		node.children?.forEach(walk);
 	};
@@ -63,7 +68,7 @@ function codeRanges(markdown: string): [number, number][] {
 
 /** Rewrites the delimiters local models use into the `$$` forms remark-math parses with single dollars off. */
 export function normalizeMath(markdown: string): string {
-	let ranges: [number, number][] | undefined;
+	let ranges: SourceRange[] | undefined;
 	let output = "";
 	let copied = 0;
 	MATH.lastIndex = 0;
@@ -72,10 +77,10 @@ export function normalizeMath(markdown: string): string {
 		const end = start + match[0].length;
 		// Parsed only once a candidate turns up, so a message without math costs no second parse.
 		ranges ??= codeRanges(markdown);
-		const code = ranges.find(([from, to]) => from < end && start < to);
+		const code = ranges.find((range) => range.start < end && start < range.end);
 		if (code !== undefined) {
 			// A candidate inside code resumes after it; one that only runs into code retries one character on.
-			MATH.lastIndex = start >= code[0] ? code[1] : start + 1;
+			MATH.lastIndex = start >= code.start ? code.end : start + 1;
 			continue;
 		}
 		output += markdown.slice(copied, start) + rewriteMath(match);

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { SectionCard } from "@/core/ui/components/SectionCard/SectionCard";
 import type { DevelopmentProjectDetail, DevelopmentTaskDetail } from "@/features/development/models/DevelopmentModels";
-import { canStartNextAction, statusColor } from "@/features/development/models/DevelopmentStatusModel";
+import { canStartNextAction, statusColor, type TranslationLabel } from "@/features/development/models/DevelopmentStatusModel";
 
 type Project = NonNullable<DevelopmentProjectDetail["project"]>;
 type Task = NonNullable<DevelopmentTaskDetail["task"]>;
@@ -30,7 +30,7 @@ interface DevelopmentProjectOverviewProps {
 	readonly attempt: { readonly active: boolean; readonly cancel: () => void; readonly canceling: boolean };
 	readonly nextAction: {
 		readonly error?: string;
-		readonly label: readonly [string, string];
+		readonly label: TranslationLabel;
 		readonly run: () => void;
 		readonly running: boolean;
 	};
@@ -119,7 +119,7 @@ export function DevelopmentProjectOverview({
 						loading={nextAction.running}
 						onClick={nextAction.run}
 					>
-						{t(nextAction.label[0], nextAction.label[1])}
+						{t(nextAction.label.key, nextAction.label.fallback)}
 					</Button>
 				) : null}
 				{attempt.active ? (

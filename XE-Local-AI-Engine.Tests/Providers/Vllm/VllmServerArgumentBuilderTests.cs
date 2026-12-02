@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;

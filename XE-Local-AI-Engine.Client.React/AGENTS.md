@@ -48,6 +48,11 @@ pnpm install --frozen-lockfile
   no-hub view at 5 s or slower); beside a live hub at most a floor of 60 s or slower, and app-wide only for a
   sampled value or a hub's own fallback and floor.
 - Forms are manual: Mantine + `useState` + Zod on submit. No form library.
+- A value whose positions carry different meanings gets a name: an object type or interface with named fields
+  (`{ key, fallback }`, `{ a, b }`), not a positional tuple. What stays allowed is the tuple a library or idiom
+  fixes: `[key, value]` entries fed to `new Map(...)` or `Object.fromEntries`, taking apart a returned tuple
+  (`Object.entries`, `Map` iteration), TanStack Query keys, `as const` literal lists, `it.each` test tables,
+  `useState`-style hook returns, and a fixed-length list of same-kind values (a 3D vector, IPv4 octets).
 - UnoCSS stays on `presetWind3()`, never wind4; the comment in `uno.config.ts` says why.
 - User-facing strings go through react-i18next keys. Adding a language: [`docs/translating.md`](../docs/translating.md).
 - German strings use the formal "Sie" form.

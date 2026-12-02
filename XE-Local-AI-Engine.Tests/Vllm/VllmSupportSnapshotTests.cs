@@ -2,7 +2,8 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text;
 using System.Text.RegularExpressions;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>The committed support snapshot: bound to the locked vLLM and transformers versions, and covering every name the engine emits.</summary>

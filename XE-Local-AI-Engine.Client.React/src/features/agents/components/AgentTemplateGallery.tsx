@@ -15,7 +15,7 @@ interface AgentTemplateGalleryProps {
 }
 
 // Groups the flat summary list by division, preserving first-seen division order so the gallery sections are stable.
-function groupByDivision(templates: readonly AgentTemplateSummary[]): [string, AgentTemplateSummary[]][] {
+function groupByDivision(templates: readonly AgentTemplateSummary[]): ReadonlyMap<string, AgentTemplateSummary[]> {
 	const groups = new Map<string, AgentTemplateSummary[]>();
 	for (const template of templates) {
 		const division = template.division ?? "";
@@ -26,7 +26,7 @@ function groupByDivision(templates: readonly AgentTemplateSummary[]): [string, A
 			groups.set(division, [template]);
 		}
 	}
-	return [...groups.entries()];
+	return groups;
 }
 
 // Operator-triggered starter-agent gallery. Lists the curated, vendored personas grouped by division; the operator
@@ -48,7 +48,7 @@ export function AgentTemplateGallery({ opened, onClose }: AgentTemplateGalleryPr
 	const [selected, setSelected] = useState<readonly string[]>([]);
 
 	const templates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data]);
-	const grouped = useMemo(() => groupByDivision(templates), [templates]);
+	const grouped = useMemo(() => [...groupByDivision(templates)], [templates]);
 
 	const toggle = useCallback((slug: string, checked: boolean) => {
 		setSelected((current) => (checked ? [...current, slug] : current.filter((selectedSlug) => selectedSlug !== slug)));

@@ -14,6 +14,7 @@
 - [The layering rule](#the-layering-rule)
 - [Composition root: the AddNode* modules](#composition-root-the-addnode-modules)
 - [Build & package conventions](#build--package-conventions)
+- [Feature names across layers](#feature-names-across-layers)
 - [Related pages](#related-pages)
 
 This page is the inventory and dependency map of the .NET side of XE Local AI Engine. It lists every `.csproj` registered in `XE-Local-AI-Engine.slnx`, explains each project's role, draws the project reference graph (who references whom), and states the layering rule that keeps the runtime, applications, and providers decoupled. The React client (`XE-Local-AI-Engine.Client.React`) is a separate Vite/pnpm tree wired in by Aspire and is documented on [10-react-client.md](10-react-client.md).
@@ -55,7 +56,7 @@ Every project below is grounded in its `.csproj` (`Sdk=` / `OutputType` / `Proje
 |---|---|---|
 | `XE-Local-AI-Engine.Desktop` | `Microsoft.NET.Sdk`, `Exe` | Thin Avalonia NativeWebView shell for Windows and Ubuntu. Owns window, activation and optionally engine lifetime; normal application traffic remains REST/SignalR. No engine project references; browser/headless commands bypass the window. See [Native desktop checkpoint](../audits/2026-10-02-native-desktop-1.0-delivery-record.md) (historical record). |
 | `XE-Local-AI-Engine.Client` | `Microsoft.NET.Sdk.Web` | The **Node Web Server**. Hosts the React UI (static files), exposes `/api/local/v1` + local SignalR hubs, and supervises node-owned model-runtime host child processes. The composition root — wires every provider + application service. See [01-architecture-overview.md](01-architecture-overview.md), [09-api-and-hubs.md](09-api-and-hubs.md). |
-| `XE-Local-AI-Engine.Client.Application` | `Microsoft.NET.Sdk` | The **application layer**: decisions/orchestration for chat, agents, scheduler, model fit, inference tuning, knowledge/RAG, images, uploads, benchmarking, training, and development mode. Depends on every provider + persistence + agent + contracts. `Services/Runtimes/` holds the engine provider (`EngineRuntimeModelProvider`), `InferenceRuntimeRegistry`, `StaleModelReference` and the llama.cpp runtime facets (`Runtimes/Llama/`); the vLLM facets sit in `Services/Vllm/`. See [03-local-runtime-and-providers.md](03-local-runtime-and-providers.md), [05-chat.md](05-chat.md), [06-scheduler.md](06-scheduler.md), [07-model-fit.md](07-model-fit.md). |
+| `XE-Local-AI-Engine.Client.Application` | `Microsoft.NET.Sdk` | The **application layer**: decisions/orchestration for chat, agents, scheduler, model fit, inference tuning, knowledge/RAG, images, uploads, benchmarking, training, and development mode. Depends on every provider + persistence + agent + contracts. `Services/Runtimes/` holds the engine provider (`EngineRuntimeModelProvider`), `InferenceRuntimeRegistry`, `StaleModelReference` and the llama.cpp runtime facets (`Runtimes/Llama/`); the vLLM facets sit in `Services/Vllm/`, with its catalog, model config, custom models, model store and server coordinator in the `Catalog/`, `ModelConfig/`, `CustomModels/`, `Store/` and `Serving/` subfolders. See [03-local-runtime-and-providers.md](03-local-runtime-and-providers.md), [05-chat.md](05-chat.md), [06-scheduler.md](06-scheduler.md), [07-model-fit.md](07-model-fit.md). |
 | `XE-Local-AI-Engine.Client.Persistence` | `Microsoft.NET.Sdk` | EF Core + SQLite with selected per-column AEAD encryption. Owns the DbContexts, entities, every migration under `Client.Persistence/Migrations/` (that folder is the inventory — count it there; all but `InitialNodeChatSchema` and `AddNodeMessageLifecycleColumns` are timestamped), and the 2 model snapshots (`NodeIdentityDbContextModelSnapshot`, `NodeChatDbContextModelSnapshot`). References ASP.NET Identity EF Core + `Microsoft.EntityFrameworkCore.Sqlite` (design/tools `PrivateAssets`). References `Providers.Abstractions` (its only project reference). See [08-data-and-persistence.md](08-data-and-persistence.md). |
 | `XE-Local-AI-Engine.AI.Agent` | `Microsoft.NET.Sdk`, `net10.0` | Microsoft Agent Framework (MAF) + Microsoft.Extensions.AI (MEAI) wiring: agents, tools, playbooks, invocation and sessions. AgentHome itself is an application area (`Client.Application/Services/AgentHome/`), not part of this project. See [04-agent-mode.md](04-agent-mode.md). |
 | `XE-Local-AI-Engine.AI.Contracts` | `Microsoft.NET.Sdk` | Shared, dependency-free contract types — `Enums/`, `Events/` and `Telemetry/` (the pinned telemetry source names in `TelemetrySourceNames`). Referenced by both `Client` and `Client.Application` so transport DTOs/events are defined once. Note: despite the name this is an in-tree project, **not** a git submodule (no `.gitmodules` entry matches). |
@@ -212,6 +213,27 @@ Repo-wide MSBuild config lives at the solution root:
 - **`Directory.Packages.props`** enables **Central Package Management** (`ManagePackageVersionsCentrally=true` in `Directory.Build.props`); every dependency is pinned by a `<PackageVersion>` entry there — that file is the inventory. Add new dependencies as a `<PackageVersion>` there, then a versionless `<PackageReference>` in the consuming `.csproj`.
 - **`global.json`** pins **`10.0.403`** with `rollForward: latestPatch` (no prerelease) — only the patch digit may move, so the SDK stays inside the `10.0.4xx` feature band, and CI's `actions/setup-dotnet` reads the same file and honours `rollForward`, so local and CI share one band — and sets the test runner to **Microsoft.Testing.Platform (MTP)** — test projects are `OutputType=Exe` and run via MTP, not VSTest.
 - **`cliff.toml` + `CHANGELOG.md`** (repo root) drive git-cliff changelog automation: conventional-commit history → `CHANGELOG.md` / release notes, consumed by the Velopack release flow. See [11-hosting-and-deployment.md](11-hosting-and-deployment.md).
+
+## Feature names across layers
+
+Most features use one folder name in every layer, up to each layer's casing (`ModelFit` and `features/model-fit` are
+the same name). The table lists examples where they differ. Services live under `Client.Application/Services/`, endpoints under
+`Client/Endpoints/`, and the React folders under `XE-Local-AI-Engine.Client.React/src/`.
+
+| Feature | Services | Endpoints | React |
+|---|---|---|---|
+| Chat | `Chat` | `LocalChat` | `features/chat`, `core/chat` |
+| Installed models | `Models` | `LocalModels` | `features/models` |
+| Model runtimes (llama.cpp, vLLM) | `Runtimes`, `Vllm` | `Runtimes` | `core/runtimes`, `features/models` |
+| Runtime resources and residents | `ModelFit` (residents); live memory comes from `ILiveMemorySampler` in `Providers.Abstractions` | `ModelFit` | `features/runtime-resources` |
+| Tutorial and onboarding | `Tutorial` | `TutorialState` | `features/onboarding`, `core/onboarding` |
+| Workspaces | `Workspace` | `Workspaces` | `features/node-settings` |
+| Managed Python | `ManagedPython` | `Python` | `features/node-settings` |
+| Invocations | `Invocation` | `Invocations` | `features/invocations` |
+| Agent run history | `AgentHome` | `AgentHome` | `features/agentRuns` |
+| Cloud providers | `CloudProviders` | `Cloud`, `CloudSettings` | `features/cloud-providers` |
+
+A new feature uses one name in all three layers.
 
 ## Related pages
 

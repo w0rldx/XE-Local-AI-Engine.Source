@@ -69,8 +69,7 @@ export function DevelopmentPage({ initialProjectId, initialTaskId }: Development
 		liveAttempt,
 		stopCommand,
 		stoppingExecutionId,
-		nextActionKey,
-		nextActionDefault,
+		nextActionText,
 		live,
 		projectRepository,
 		repositoryConnectionRequired,
@@ -258,7 +257,7 @@ export function DevelopmentPage({ initialProjectId, initialTaskId }: Development
 													t("pages.development.errors.start", "Could not start the next action."),
 												)
 											: undefined,
-										label: [nextActionKey, nextActionDefault],
+										label: nextActionText,
 										run: startNext,
 										running: startMutation.isPending,
 									}}

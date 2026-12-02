@@ -11,8 +11,8 @@ vi.mock("@/core/api/generated", async (importOriginal) => ({
 }));
 
 import { BenchmarkPairwiseMatrix } from "@/features/benchmarks/components/BenchmarkPairwiseMatrix";
-import { formatPairwiseScore, groupComparisonsByPair } from "@/features/benchmarks/models/BenchmarkPairwise";
 import type { BenchmarkComparison } from "@/features/benchmarks/models/BenchmarkModels";
+import { formatPairwiseScore, groupComparisonsByPair } from "@/features/benchmarks/models/BenchmarkPairwise";
 import { renderWithProviders } from "@/test/RenderWithProviders";
 
 const comparison = (overrides: Partial<BenchmarkComparison> = {}): BenchmarkComparison => ({
@@ -48,13 +48,16 @@ describe("groupComparisonsByPair", () => {
 		]);
 
 		expect(rows).toHaveLength(1);
-		expect(rows[0]?.orders.map((entry) => entry?.verdict)).toEqual(["a", "b"]);
+		expect([rows[0]?.aFirst?.verdict, rows[0]?.bFirst?.verdict]).toEqual(["a", "b"]);
 	});
 
 	it("leaves the unjudged order empty rather than collapsing the row", () => {
-		const rows = groupComparisonsByPair([comparison({ order: 0 })]);
+		const judged = comparison({ order: 0 });
+		const rows = groupComparisonsByPair([judged]);
 
-		expect(rows[0]?.orders[1]).toBeUndefined();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.aFirst).toBe(judged);
+		expect(rows[0]?.bFirst).toBeUndefined();
 	});
 
 	it("keeps two different pairs apart", () => {

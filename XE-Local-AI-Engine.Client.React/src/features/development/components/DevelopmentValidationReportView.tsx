@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { ValidationCommandCard } from "@/features/development/components/ValidationCommandCard";
 import type { DevelopmentArtifact } from "@/features/development/models/DevelopmentModels";
+import type { TranslationLabel } from "@/features/development/models/DevelopmentStatusModel";
 import {
 	type DevelopmentTestOutcome,
 	type DevelopmentValidationCommand,
@@ -18,58 +19,66 @@ import { useDevelopmentArtifactContent } from "@/features/development/queries/us
  * The stable report-level failure codes, paired with the sentence an operator can act on. The raw code is always shown
  * next to the sentence, and an unknown code falls back to the code itself rather than to silence.
  */
-const validationFailureLabels: Readonly<Record<string, readonly [string, string]>> = {
-	command_failed: ["pages.development.validation.failure.commandFailed", "A validation command exited non-zero."],
-	command_did_not_complete: [
-		"pages.development.validation.failure.commandDidNotComplete",
-		"A validation command did not run to completion.",
-	],
-	command_stopped: [
-		"pages.development.validation.failure.commandStopped",
-		"An operator stopped a validation command, so this run judged nothing.",
-	],
-	missing_command_evidence: [
-		"pages.development.validation.failure.missingCommandEvidence",
-		"The report is missing evidence for a command this profile requires.",
-	],
-	test_results_unparsed: [
-		"pages.development.validation.failure.testResultsUnparsed",
-		"The test results could not be parsed, so no test count in this run can be trusted.",
-	],
-	no_tests_executed: [
-		"pages.development.validation.failure.noTestsExecuted",
-		"The suite ran but executed no tests, so this run evidences the build and nothing about behaviour.",
-	],
-	tests_failed: ["pages.development.validation.failure.testsFailed", "At least one test failed."],
-	runner_not_installed: [
-		"pages.development.validation.failure.runnerNotInstalled",
-		"A validation command's runner could not be started on this host, so nothing the coder wrote was judged: it is not installed, or the filesystem boundary could not reach it. The detail says which; XE never installs it.",
-	],
+const validationFailureLabels: Readonly<Record<string, TranslationLabel>> = {
+	command_failed: {
+		key: "pages.development.validation.failure.commandFailed",
+		fallback: "A validation command exited non-zero.",
+	},
+	command_did_not_complete: {
+		key: "pages.development.validation.failure.commandDidNotComplete",
+		fallback: "A validation command did not run to completion.",
+	},
+	command_stopped: {
+		key: "pages.development.validation.failure.commandStopped",
+		fallback: "An operator stopped a validation command, so this run judged nothing.",
+	},
+	missing_command_evidence: {
+		key: "pages.development.validation.failure.missingCommandEvidence",
+		fallback: "The report is missing evidence for a command this profile requires.",
+	},
+	test_results_unparsed: {
+		key: "pages.development.validation.failure.testResultsUnparsed",
+		fallback: "The test results could not be parsed, so no test count in this run can be trusted.",
+	},
+	no_tests_executed: {
+		key: "pages.development.validation.failure.noTestsExecuted",
+		fallback: "The suite ran but executed no tests, so this run evidences the build and nothing about behaviour.",
+	},
+	tests_failed: { key: "pages.development.validation.failure.testsFailed", fallback: "At least one test failed." },
+	runner_not_installed: {
+		key: "pages.development.validation.failure.runnerNotInstalled",
+		fallback:
+			"A validation command's runner could not be started on this host, so nothing the coder wrote was judged: it is not installed, or the filesystem boundary could not reach it. The detail says which; XE never installs it.",
+	},
 };
 
 /** The per-outcome parse failure codes. A parse failure is a validation failure, never missing data. */
-const validationParseFailureLabels: Readonly<Record<string, readonly [string, string]>> = {
-	no_test_projects: [
-		"pages.development.validation.parseFailure.noTestProjects",
-		"This repository registers no test project, so there is nothing for validation to execute.",
-	],
-	summary_not_found: [
-		"pages.development.validation.parseFailure.summaryNotFound",
-		"No test summary was found in the command output.",
-	],
-	summary_incomplete: ["pages.development.validation.parseFailure.summaryIncomplete", "The test summary was incomplete."],
-	summary_inconsistent: [
-		"pages.development.validation.parseFailure.summaryInconsistent",
-		"The test summary counts did not add up.",
-	],
-	output_truncated: [
-		"pages.development.validation.parseFailure.outputTruncated",
-		"The command output was truncated before the test summary was written.",
-	],
-	runner_not_installed: [
-		"pages.development.validation.parseFailure.runnerNotInstalled",
-		"These tests' runner could not be started on this host: it is not installed, or the filesystem boundary could not reach it. The detail says which; XE never installs it.",
-	],
+const validationParseFailureLabels: Readonly<Record<string, TranslationLabel>> = {
+	no_test_projects: {
+		key: "pages.development.validation.parseFailure.noTestProjects",
+		fallback: "This repository registers no test project, so there is nothing for validation to execute.",
+	},
+	summary_not_found: {
+		key: "pages.development.validation.parseFailure.summaryNotFound",
+		fallback: "No test summary was found in the command output.",
+	},
+	summary_incomplete: {
+		key: "pages.development.validation.parseFailure.summaryIncomplete",
+		fallback: "The test summary was incomplete.",
+	},
+	summary_inconsistent: {
+		key: "pages.development.validation.parseFailure.summaryInconsistent",
+		fallback: "The test summary counts did not add up.",
+	},
+	output_truncated: {
+		key: "pages.development.validation.parseFailure.outputTruncated",
+		fallback: "The command output was truncated before the test summary was written.",
+	},
+	runner_not_installed: {
+		key: "pages.development.validation.parseFailure.runnerNotInstalled",
+		fallback:
+			"These tests' runner could not be started on this host: it is not installed, or the filesystem boundary could not reach it. The detail says which; XE never installs it.",
+	},
 };
 
 /** Defensive: the report body is parsed from an opaque string, so a hash field can be absent at runtime. */
@@ -100,7 +109,7 @@ function ValidationTestParseFailure({ outcome }: { readonly outcome: Development
 			data-testid={noTests ? "development-validation-no-tests" : "development-validation-test-parse-failure"}
 		>
 			<Stack gap={4}>
-				<Text size="sm">{label ? t(label[0], label[1]) : (outcome.parseFailureCode ?? "")}</Text>
+				<Text size="sm">{label ? t(label.key, label.fallback) : (outcome.parseFailureCode ?? "")}</Text>
 				<Text size="xs" c="dimmed">
 					{noTests
 						? t(
@@ -140,7 +149,7 @@ function ValidationFailureAlert({ code, detail }: { readonly code: string; reado
 			data-testid={noTests ? "development-validation-no-tests-reason" : "development-validation-failure"}
 		>
 			<Stack gap={4}>
-				<Text size="sm">{label ? t(label[0], label[1]) : code}</Text>
+				<Text size="sm">{label ? t(label.key, label.fallback) : code}</Text>
 				<Code>{code}</Code>
 				{detail ? (
 					<Text size="xs" c="dimmed">

@@ -1,5 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>Where the managed vLLM runtime stands on this node (ADR 0016 §4 states, plus <see cref="Installing" /> and <see cref="Removing" />). Reading it never provisions.</summary>

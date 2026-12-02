@@ -1,11 +1,11 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Net;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 using XE_Local_AI_Engine.Tests.Providers.HuggingFace;
 using XE_Local_AI_Engine.Tests.Testing;
 using static VllmCustomModelInspectorTestData;
-using IssueCode = Client.Services.Vllm.VllmCustomModelReport.IssueCode;
+using IssueCode = Client.Services.Vllm.CustomModels.VllmCustomModelReport.IssueCode;
 
 /// <summary>
 ///     The custom-model pre-check over the real discovery and checkpoint resolve on a scripted Hub: what a passing repo

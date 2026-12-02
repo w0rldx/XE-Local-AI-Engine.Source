@@ -2,7 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text;
 using NSubstitute;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Tests.Providers.HuggingFace;

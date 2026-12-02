@@ -1,7 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>The quantization decision table over synthetic configs: every listed row, the refused combinations, and the GPU floor per row.</summary>

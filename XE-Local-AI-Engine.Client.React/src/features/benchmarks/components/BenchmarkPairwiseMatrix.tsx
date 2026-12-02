@@ -166,12 +166,12 @@ export function BenchmarkPairwiseMatrix({ projectId }: { projectId: string }) {
 										{shortId(pair.runAId)} · {shortId(pair.runBId)}
 									</Text>
 								</Table.Td>
-								{pair.orders.map((comparison, index) => (
-									// biome-ignore lint/suspicious/noArrayIndexKey: the index IS the presentation order.
-									<Table.Td key={`${pair.key}-${index}`}>
-										<VerdictCell comparison={comparison} runAId={pair.runAId} />
-									</Table.Td>
-								))}
+								<Table.Td>
+									<VerdictCell comparison={pair.aFirst} runAId={pair.runAId} />
+								</Table.Td>
+								<Table.Td>
+									<VerdictCell comparison={pair.bFirst} runAId={pair.runAId} />
+								</Table.Td>
 							</Table.Tr>
 						))}
 					</Table.Tbody>

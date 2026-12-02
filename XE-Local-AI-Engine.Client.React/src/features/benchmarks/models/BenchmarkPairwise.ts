@@ -22,13 +22,15 @@ export function formatEstimatedDuration(seconds: number): string {
 	return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-/** One pair and both of the orders it was judged in. `orders[0]` is A-first, `orders[1]` is B-first. */
+/** One pair and both of the orders it was judged in. */
 export interface BenchmarkPairRow {
 	key: string;
 	runAId: string;
 	runBId: string;
-	/** `undefined` while that order has not been judged — an absent order is not a tie. */
-	orders: (BenchmarkComparison | undefined)[];
+	/** The A-first judging; `undefined` while that order has not been judged — an absent order is not a tie. */
+	aFirst: BenchmarkComparison | undefined;
+	/** The B-first judging, under the same rule. */
+	bFirst: BenchmarkComparison | undefined;
 }
 
 const pairKey = (comparison: BenchmarkComparison): string =>
@@ -43,8 +45,18 @@ export function groupComparisonsByPair(comparisons: readonly BenchmarkComparison
 	const rows = new Map<string, BenchmarkPairRow>();
 	for (const comparison of comparisons) {
 		const key = pairKey(comparison);
-		const row = rows.get(key) ?? { key, runAId: comparison.runAId, runBId: comparison.runBId, orders: [undefined, undefined] };
-		row.orders[comparison.order === 1 ? 1 : 0] = comparison;
+		const row = rows.get(key) ?? {
+			key,
+			runAId: comparison.runAId,
+			runBId: comparison.runBId,
+			aFirst: undefined,
+			bFirst: undefined,
+		};
+		if (comparison.order === 1) {
+			row.bFirst = comparison;
+		} else {
+			row.aFirst = comparison;
+		}
 		rows.set(key, row);
 	}
 	return [...rows.values()];

@@ -1,5 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>The managed vLLM runtime's verification facet: the per-node load test, which decides whether a model is offered.</summary>

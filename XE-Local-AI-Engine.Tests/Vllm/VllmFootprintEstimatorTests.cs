@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Vllm;
 
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>The footprint estimate: calibrated on measured text-only models and both catalog models, the KV shape rules, the auto-fit order, the hard floor and the override check.</summary>

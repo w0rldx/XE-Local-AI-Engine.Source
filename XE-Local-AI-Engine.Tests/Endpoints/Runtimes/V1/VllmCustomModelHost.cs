@@ -1,7 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Endpoints.Runtimes.V1;
 
 using System.Text;
-using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Tests.Providers.HuggingFace;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Vllm;

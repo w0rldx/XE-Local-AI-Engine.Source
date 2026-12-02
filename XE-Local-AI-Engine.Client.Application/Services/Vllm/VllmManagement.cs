@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>The managed vLLM runtime's management facet: install, remove and cancel through <see cref="VllmFacade" />, and the operator's server stop.</summary>

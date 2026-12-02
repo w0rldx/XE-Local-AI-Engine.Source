@@ -38,14 +38,14 @@ export function mapIssueOs(osDescription: string): IssueOs {
 
 /** `Edge 128` / `Chrome 129` / `Firefox 130` / `Safari 17` out of a user agent, or undefined when unrecognized. */
 export function browserFamily(userAgent: string): string | undefined {
-	const families: readonly [string, RegExp][] = [
-		["Edge", /Edg(?:e|A|iOS)?\/(\d+)/],
-		["Opera", /OPR\/(\d+)/],
-		["Firefox", /Firefox\/(\d+)/],
-		["Chrome", /Chrom(?:e|ium)\/(\d+)/],
-		["Safari", /Version\/(\d+)[^ ]* (?:Mobile\/\S+ )?Safari\//],
+	const families: readonly { name: string; pattern: RegExp }[] = [
+		{ name: "Edge", pattern: /Edg(?:e|A|iOS)?\/(\d+)/ },
+		{ name: "Opera", pattern: /OPR\/(\d+)/ },
+		{ name: "Firefox", pattern: /Firefox\/(\d+)/ },
+		{ name: "Chrome", pattern: /Chrom(?:e|ium)\/(\d+)/ },
+		{ name: "Safari", pattern: /Version\/(\d+)[^ ]* (?:Mobile\/\S+ )?Safari\// },
 	];
-	for (const [name, pattern] of families) {
+	for (const { name, pattern } of families) {
 		const major = pattern.exec(userAgent)?.[1];
 		if (major !== undefined) {
 			return `${name} ${major}`;
