@@ -40,8 +40,7 @@ public sealed class InferenceRuntimeRegistryTests
         var serving = Substitute.For<IRuntimeServing>();
         serving.RuntimeId.Returns(RuntimeIds.LlamaCpp);
 
-        var exception = AssertEx.Throws<InvalidOperationException>(
-            () => _ = new InferenceRuntimeRegistry([new FakeInferenceRuntime(RuntimeIds.LlamaCpp), serving]));
+        var exception = AssertEx.Throws<InvalidOperationException>(() => _ = new InferenceRuntimeRegistry([new FakeInferenceRuntime(RuntimeIds.LlamaCpp), serving]));
 
         AssertEx.Contains(exception.Message, nameof(IRuntimeServing));
         AssertEx.Contains(exception.Message, RuntimeIds.LlamaCpp);
@@ -53,8 +52,7 @@ public sealed class InferenceRuntimeRegistryTests
         var orphan = Substitute.For<IRuntimeServing>();
         orphan.RuntimeId.Returns(RuntimeIds.Vllm);
 
-        var exception = AssertEx.Throws<InvalidOperationException>(
-            () => _ = new InferenceRuntimeRegistry([new FakeInferenceRuntime(RuntimeIds.LlamaCpp), orphan]));
+        var exception = AssertEx.Throws<InvalidOperationException>(() => _ = new InferenceRuntimeRegistry([new FakeInferenceRuntime(RuntimeIds.LlamaCpp), orphan]));
 
         AssertEx.Contains(exception.Message, $"'{RuntimeIds.Vllm}'");
         AssertEx.Contains(exception.Message, nameof(IInferenceRuntime));

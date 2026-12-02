@@ -45,7 +45,10 @@ public sealed class ModelLaunchOptionsStore : IModelLaunchOptionsStore
                                      .FirstOrDefaultAsync(row => row.ModelName == modelName, cancellationToken);
         if (entity is null)
         {
-            entity = new ModelLaunchOptions { ModelName = modelName };
+            entity = new ModelLaunchOptions
+            {
+                ModelName = modelName
+            };
             _ = _dbContext.ModelLaunchOptions.Add(entity);
         }
 

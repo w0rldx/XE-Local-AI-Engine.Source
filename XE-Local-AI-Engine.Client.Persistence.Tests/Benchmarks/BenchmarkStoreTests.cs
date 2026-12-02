@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Persistence.Tests.Benchmarks;
 
+using System.Data;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
@@ -563,6 +564,7 @@ public sealed class BenchmarkStoreTests : IDisposable
         await context.Database.EnsureCreatedAsync();
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
         var project = await store.CreateProjectAsync(CreateProject());
+
         async Task<long> RevisionAsync()
         {
             var page = await store.ListRunsAsync(project.Id, skip: 0, take: 1);
@@ -678,16 +680,16 @@ public sealed class BenchmarkStoreTests : IDisposable
         var project = await store.CreateProjectAsync(CreateProject());
         _ = await store.StartRunAsync(CreateRun(project));
         var connection = context.Database.GetDbConnection();
-        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "precondition: no scope holds the connection");
+        AssertEx.Equal(ConnectionState.Closed, connection.State, "precondition: no scope holds the connection");
 
         _ = await store.ListRunsAsync(project.Id, skip: 0, take: 10);
-        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "a page read returns the connection it opened");
+        AssertEx.Equal(ConnectionState.Closed, connection.State, "a page read returns the connection it opened");
 
         await context.Database.OpenConnectionAsync();
         _ = await store.ListAllRunsAsync(project.Id);
-        AssertEx.Equal(System.Data.ConnectionState.Open, connection.State, "a page read leaves a caller's open connection open");
+        AssertEx.Equal(ConnectionState.Open, connection.State, "a page read leaves a caller's open connection open");
         await context.Database.CloseConnectionAsync();
-        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "the caller's one close releases it: the page read took no open it did not give back");
+        AssertEx.Equal(ConnectionState.Closed, connection.State, "the caller's one close releases it: the page read took no open it did not give back");
     }
 
     [Test]
@@ -707,7 +709,7 @@ public sealed class BenchmarkStoreTests : IDisposable
             _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => store.ListRunsAsync(project.Id, skip: 0, take: 10));
         }
 
-        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "the failed page read released its open, so the caller's transaction was the last holder");
+        AssertEx.Equal(ConnectionState.Closed, connection.State, "the failed page read released its open, so the caller's transaction was the last holder");
     }
 
     [Test]

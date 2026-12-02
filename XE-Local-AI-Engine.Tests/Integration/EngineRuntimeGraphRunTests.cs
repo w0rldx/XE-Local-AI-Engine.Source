@@ -29,10 +29,16 @@ public sealed class EngineRuntimeGraphRunTests
     [Arguments(GraphWorkflowNodeKind.Agent)]
     public async Task KeptRun_WithABarePinnedModel_EndsFailedInTheSharedWords_WhileUnattendedCloudRunsAreWithheld(GraphWorkflowNodeKind kind)
     {
-        await using var host = await EngineRuntimeTestHost.StartAsync([InstalledKey], new Dictionary<string, string?> { ["GraphWorkflows:Enabled"] = "true" });
+        await using var host = await EngineRuntimeTestHost.StartAsync([InstalledKey], new Dictionary<string, string?>
+        {
+            ["GraphWorkflows:Enabled"] = "true"
+        });
         var services = host.Factory.Services;
         _ = await services.GetRequiredService<INodeSettingsStore>()
-                          .UpdateAsync(static settings => settings with { AllowCloudModelUnattendedRuns = false }, CancellationToken.None);
+                          .UpdateAsync(static settings => settings with
+                          {
+                              AllowCloudModelUnattendedRuns = false
+                          }, CancellationToken.None);
         var runId = await StartKeptRunAsync(services, Graph(kind, InstalledModel), Graph(kind, InstalledKey), kind);
         var dispatcher = services.GetRequiredService<GraphWorkflowDispatcher>();
 
@@ -81,9 +87,24 @@ public sealed class EngineRuntimeGraphRunTests
             TriggerSource = GraphWorkflowTriggerSource.Manual,
             NodeRuns =
             [
-                new GraphWorkflowNodeRunSeed { NodeRunId = Guid.NewGuid(), NodeKey = "start", Kind = GraphWorkflowNodeKind.Start },
-                new GraphWorkflowNodeRunSeed { NodeRunId = Guid.NewGuid(), NodeKey = "analyze", Kind = kind },
-                new GraphWorkflowNodeRunSeed { NodeRunId = Guid.NewGuid(), NodeKey = "done", Kind = GraphWorkflowNodeKind.End }
+                new GraphWorkflowNodeRunSeed
+                {
+                    NodeRunId = Guid.NewGuid(),
+                    NodeKey = "start",
+                    Kind = GraphWorkflowNodeKind.Start
+                },
+                new GraphWorkflowNodeRunSeed
+                {
+                    NodeRunId = Guid.NewGuid(),
+                    NodeKey = "analyze",
+                    Kind = kind
+                },
+                new GraphWorkflowNodeRunSeed
+                {
+                    NodeRunId = Guid.NewGuid(),
+                    NodeKey = "done",
+                    Kind = GraphWorkflowNodeKind.End
+                }
             ]
         });
         return run.Id;

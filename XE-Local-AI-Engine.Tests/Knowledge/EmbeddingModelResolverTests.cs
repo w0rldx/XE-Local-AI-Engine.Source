@@ -218,7 +218,12 @@ public sealed class EmbeddingModelResolverTests
     [Test]
     public async Task ResolveAsync_WhenTheEnginesLlamaListingFails_IsAnUnreadInventory_NotAMissingPin()
     {
-        var registry = new InferenceRuntimeRegistry([new FakeInferenceRuntime(RuntimeIds.LlamaCpp) { ListingFailure = new IOException("registry unreadable") }]);
+        var registry = new InferenceRuntimeRegistry([
+            new FakeInferenceRuntime(RuntimeIds.LlamaCpp)
+            {
+                ListingFailure = new IOException("registry unreadable")
+            }
+        ]);
         var engine = new EngineRuntimeModelProvider(registry, TimeProvider.System, NullLogger<EngineRuntimeModelProvider>.Instance);
         var resolver = new EmbeddingModelResolver(Options.Create(new KnowledgeBaseOptions()),
             new FakeNodeSettingsStore(new StoredNodeSettings

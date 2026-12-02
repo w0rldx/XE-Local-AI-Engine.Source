@@ -53,9 +53,15 @@ public sealed class EngineRuntimeEndToEndTests
         var chat = host.Factory.Services.GetRequiredService<IChatClient>();
         AssertEx.True(chat is RuntimeChatClient, "The send must run through the node's own RuntimeChatClient.");
 
-        var response = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = ToolModel });
+        var response = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], new ChatOptions
+        {
+            ModelId = ToolModel
+        });
         List<ChatResponseUpdate> updates = [];
-        await foreach (var update in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = ToolModel }))
+        await foreach (var update in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], new ChatOptions
+                       {
+                           ModelId = ToolModel
+                       }))
         {
             updates.Add(update);
         }
@@ -99,7 +105,10 @@ public sealed class EngineRuntimeEndToEndTests
         var refused = false;
         try
         {
-            _ = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "rt:vllm/Qwen/Qwen3-8B" });
+            _ = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], new ChatOptions
+            {
+                ModelId = "rt:vllm/Qwen/Qwen3-8B"
+            });
         }
         catch (Exception exception) when (exception is InvalidOperationException or HttpRequestException)
         {
@@ -117,7 +126,10 @@ public sealed class EngineRuntimeEndToEndTests
         using var client = host.Factory.CreateClient();
 
         using var kindResponse = await host.SendAsync(client, HttpMethod.Put, $"/api/local/v1/models/{Uri.EscapeDataString(ToolModel)}/kind",
-            JsonContent.Create(new { kind = "embedding" }));
+            JsonContent.Create(new
+            {
+                kind = "embedding"
+            }));
         AssertEx.Equal(HttpStatusCode.OK, kindResponse.StatusCode, await kindResponse.Content.ReadAsStringAsync());
         using var listing = await host.GetJsonAsync(client, "/api/local/v1/models");
 
@@ -141,8 +153,14 @@ public sealed class EngineRuntimeEndToEndTests
                                .ResolveProvider(EngineRuntimeModelProvider.Name)
                                .ListModelsAsync(CancellationToken.None);
 
-        _ = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "one")], new ChatOptions { ModelId = ToolModel });
-        _ = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "two")], new ChatOptions { ModelId = EngineRuntimeModelProvider.LlamaCppIdPrefix + rtBasedKey });
+        _ = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "one")], new ChatOptions
+        {
+            ModelId = ToolModel
+        });
+        _ = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "two")], new ChatOptions
+        {
+            ModelId = EngineRuntimeModelProvider.LlamaCppIdPrefix + rtBasedKey
+        });
 
         AssertEx.Contains(listed.Select(static model => model.ModelName), ToolModel);
         AssertEx.Contains(listed.Select(static model => model.ModelName), EngineRuntimeModelProvider.LlamaCppIdPrefix + rtBasedKey);
@@ -160,8 +178,14 @@ public sealed class EngineRuntimeEndToEndTests
 
         using var listing = await host.GetJsonAsync(client, "/api/local/v1/models");
         using var selectRouted = await host.SendAsync(client, HttpMethod.Post, "/api/local/v1/models/select",
-            JsonContent.Create(new { modelName = EngineRuntimeModelProvider.LlamaCppIdPrefix + spacedKey }));
-        using var selectBare = await host.SendAsync(client, HttpMethod.Post, "/api/local/v1/models/select", JsonContent.Create(new { modelName = spacedKey }));
+            JsonContent.Create(new
+            {
+                modelName = EngineRuntimeModelProvider.LlamaCppIdPrefix + spacedKey
+            }));
+        using var selectBare = await host.SendAsync(client, HttpMethod.Post, "/api/local/v1/models/select", JsonContent.Create(new
+        {
+            modelName = spacedKey
+        }));
 
         AssertEx.Contains(listing.RootElement.GetProperty("items").EnumerateArray().Select(static item => item.GetProperty("modelName").GetString()),
             EngineRuntimeModelProvider.LlamaCppIdPrefix + spacedKey);
@@ -190,9 +214,15 @@ public sealed class EngineRuntimeEndToEndTests
         var chat = host.Factory.Services.GetRequiredService<IChatClient>();
         var variant = EngineRuntimeModelProvider.LlamaCppIdPrefix + ToolKey.ToUpperInvariant();
 
-        var sendRefusal = await AssertEx.ThrowsAsync<Exception>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = variant }));
+        var sendRefusal = await AssertEx.ThrowsAsync<Exception>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+        {
+            ModelId = variant
+        }));
         var bareRefusal = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = ToolKey.ToUpperInvariant() }));
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+            {
+                ModelId = ToolKey.ToUpperInvariant()
+            }));
 
         AssertEx.Contains(sendRefusal.Message, "not installed");
         AssertEx.Equal(StaleModelReference.Describe("this request", ToolKey.ToUpperInvariant(), ToolModel), bareRefusal.Message);
@@ -210,7 +240,10 @@ public sealed class EngineRuntimeEndToEndTests
         await using var host = await EngineRuntimeTestHost.StartAsync([key]);
 
         var result = await host.Factory.Services.GetRequiredService<INodeSettingsAdministrationService>()
-                               .ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch { DefaultModelName = EngineRuntimeModelProvider.LlamaCppIdPrefix + key }, CancellationToken.None);
+                               .ApplyAgenticPatchAsync(new NodeSettingsAgenticPatch
+                               {
+                                   DefaultModelName = EngineRuntimeModelProvider.LlamaCppIdPrefix + key
+                               }, CancellationToken.None);
 
         AssertEx.Equal(accepted, result.Updated, $"{keyLength}-character key: {string.Join(" | ", result.ValidationErrors.Select(static error => error.Message))}");
     }
@@ -220,12 +253,18 @@ public sealed class EngineRuntimeEndToEndTests
     {
         await using var host = await EngineRuntimeTestHost.StartAsync([ToolKey]);
         var store = host.Factory.Services.GetRequiredService<INodeSettingsStore>();
-        _ = await store.UpdateAsync(static settings => settings with { DefaultModelName = ToolKey }, CancellationToken.None);
+        _ = await store.UpdateAsync(static settings => settings with
+        {
+            DefaultModelName = ToolKey
+        }, CancellationToken.None);
         var chat = host.Factory.Services.GetRequiredService<IChatClient>();
 
         var modelLess = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
         var explicitSend = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = ToolKey }));
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+            {
+                ModelId = ToolKey
+            }));
 
         AssertEx.Equal(StaleModelReference.Describe("this request", ToolKey, ToolModel), modelLess.Message);
         AssertEx.Equal(modelLess.Message, explicitSend.Message);
@@ -249,8 +288,14 @@ public sealed class EngineRuntimeEndToEndTests
                     ApiKey = "test-api-key",
                     Models =
                     [
-                        new StoredAzureFoundryModel { DeploymentName = ToolModel },
-                        new StoredAzureFoundryModel { DeploymentName = "RT:llamacpp/" + ToolKey }
+                        new StoredAzureFoundryModel
+                        {
+                            DeploymentName = ToolModel
+                        },
+                        new StoredAzureFoundryModel
+                        {
+                            DeploymentName = "RT:llamacpp/" + ToolKey
+                        }
                     ]
                 }
             });
@@ -262,8 +307,14 @@ public sealed class EngineRuntimeEndToEndTests
         var chat = host.Factory.Services.GetRequiredService<IChatClient>();
 
         var streamed = new List<ChatResponseUpdate>();
-        var answer = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "local")], new ChatOptions { ModelId = ToolModel });
-        await foreach (var update in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "local")], new ChatOptions { ModelId = ToolModel }))
+        var answer = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "local")], new ChatOptions
+        {
+            ModelId = ToolModel
+        });
+        await foreach (var update in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "local")], new ChatOptions
+                       {
+                           ModelId = ToolModel
+                       }))
         {
             streamed.Add(update);
         }
@@ -276,7 +327,10 @@ public sealed class EngineRuntimeEndToEndTests
         AssertEx.NotEmpty(streamed);
         AssertEx.Equal(2, host.ChatRequests().Count);
         _ = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "x")], new ChatOptions { ModelId = "RT:llamacpp/" + ToolKey }));
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "x")], new ChatOptions
+            {
+                ModelId = "RT:llamacpp/" + ToolKey
+            }));
         AssertEx.Equal(2, host.ChatRequests().Count);
     }
 
@@ -300,7 +354,10 @@ public sealed class EngineRuntimeEndToEndTests
             ["Agent:LocalChat:DefaultModel"] = EngineRuntimeModelProvider.LlamaCppIdPrefix + seedKey
         });
         _ = await host.Factory.Services.GetRequiredService<INodeSettingsStore>()
-                      .UpdateAsync(static settings => settings with { DefaultModelName = seedKey }, CancellationToken.None);
+                      .UpdateAsync(static settings => settings with
+                      {
+                          DefaultModelName = seedKey
+                      }, CancellationToken.None);
         var trust = host.Factory.Services.GetRequiredService<IModelTrustResolver>();
         var logger = Substitute.For<ILogger>();
 
@@ -336,7 +393,15 @@ public sealed class EngineRuntimeEndToEndTests
                                   DisplayName = "LAN box",
                                   BaseUrl = host.Gateway.BaseAddress.AbsoluteUri,
                                   Locality = ExternalProviderLocality.Local,
-                                  Models = [new ExternalProviderModelSaveRequest { WireId = "lan-model", SupportsTools = true, ContextLength = 32768 }]
+                                  Models =
+                                  [
+                                      new ExternalProviderModelSaveRequest
+                                      {
+                                          WireId = "lan-model",
+                                          SupportsTools = true,
+                                          ContextLength = 32768
+                                      }
+                                  ]
                               }, CancellationToken.None);
         var trust = host.Factory.Services.GetRequiredService<IModelTrustResolver>();
         var logger = Substitute.For<ILogger>();
@@ -381,7 +446,10 @@ public sealed class EngineRuntimeEndToEndTests
         using var client = host.Factory.CreateClient();
 
         using var response = await host.SendAsync(client, HttpMethod.Put, $"/api/local/v1/models/{Uri.EscapeDataString(ToolModel)}/launch-args",
-            JsonContent.Create(new { rawArguments = "--top-k 17" }));
+            JsonContent.Create(new
+            {
+                rawArguments = "--top-k 17"
+            }));
 
         AssertEx.True(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed,
             $"The raw-arguments route was deleted with typed launch options, got {(int)response.StatusCode}.");
@@ -449,7 +517,10 @@ public sealed class EngineRuntimeEndToEndTests
     {
         await using var host = await EngineRuntimeTestHost.StartAsync([ToolKey, "other-model:Q8_0"]);
         _ = await host.Factory.Services.GetRequiredService<INodeSettingsStore>()
-                      .UpdateAsync(static settings => settings with { DefaultModelName = ToolModel }, CancellationToken.None);
+                      .UpdateAsync(static settings => settings with
+                      {
+                          DefaultModelName = ToolModel
+                      }, CancellationToken.None);
         var tools = ActivatorUtilities.CreateInstance<NodeAgentMcpTools>(host.Factory.Services);
 
         var models = await tools.ListModelsAsync(CancellationToken.None);
@@ -470,7 +541,10 @@ public sealed class EngineRuntimeEndToEndTests
         var store = host.Factory.Services.GetRequiredService<INodeSettingsStore>();
         if (seed)
         {
-            _ = await store.UpdateAsync(static settings => settings with { DefaultModelName = retired }, CancellationToken.None);
+            _ = await store.UpdateAsync(static settings => settings with
+            {
+                DefaultModelName = retired
+            }, CancellationToken.None);
         }
 
         using (var scope = host.Factory.Services.CreateScope())
@@ -483,7 +557,10 @@ public sealed class EngineRuntimeEndToEndTests
         var expected = StaleModelReference.Describe("this request", retired, VllmModel);
         var modelLess = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
         var explicitSend = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = retired }));
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+            {
+                ModelId = retired
+            }));
         using var client = host.Factory.CreateClient();
         using var settings = await host.GetJsonAsync(client, "/api/local/v1/node-settings");
         var flag = settings.RootElement.GetProperty("staleModelSettings").EnumerateArray()
@@ -505,7 +582,7 @@ public sealed class EngineRuntimeEndToEndTests
         static services =>
         {
             foreach (var facet in services.Where(static descriptor => descriptor.ServiceType == typeof(IRuntimeFacet)
-                                                                       && descriptor.ImplementationType?.Namespace == typeof(VllmServing).Namespace)
+                                                                      && descriptor.ImplementationType?.Namespace == typeof(VllmServing).Namespace)
                                           .ToArray())
             {
                 _ = services.Remove(facet);

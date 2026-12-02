@@ -23,8 +23,7 @@ public sealed class InferenceRuntimeRegistry
             var runtimeId = facet.RuntimeId;
             if (!RuntimeModelId.IsValidRuntimeId(runtimeId))
             {
-                throw new InvalidOperationException(
-                    $"Facet {facet.GetType().Name} names runtime id '{runtimeId}', which does not match {RuntimeModelId.RuntimeIdPattern}.");
+                throw new InvalidOperationException($"Facet {facet.GetType().Name} names runtime id '{runtimeId}', which does not match {RuntimeModelId.RuntimeIdPattern}.");
             }
 
             if (!facetsByRuntime.TryGetValue(runtimeId, out var runtimeFacets))
@@ -37,8 +36,7 @@ public sealed class InferenceRuntimeRegistry
             {
                 if (runtimeFacets.TryGetValue(facetType, out var registered))
                 {
-                    throw new InvalidOperationException(
-                        $"Runtime '{runtimeId}' registers two {facetType.Name} facets: {registered.GetType().Name} and {facet.GetType().Name}.");
+                    throw new InvalidOperationException($"Runtime '{runtimeId}' registers two {facetType.Name} facets: {registered.GetType().Name} and {facet.GetType().Name}.");
                 }
 
                 runtimeFacets.Add(facetType, facet);
@@ -57,8 +55,7 @@ public sealed class InferenceRuntimeRegistry
             var descriptor = ((IInferenceRuntime)runtime).Descriptor;
             if (!string.Equals(descriptor.RuntimeId, runtimeId, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException(
-                    $"Runtime '{runtimeId}' carries a descriptor for runtime '{descriptor.RuntimeId}'.");
+                throw new InvalidOperationException($"Runtime '{runtimeId}' carries a descriptor for runtime '{descriptor.RuntimeId}'.");
             }
 
             _handles.Add(runtimeId, new RuntimeHandle(descriptor, runtimeFacets));

@@ -747,7 +747,10 @@ public sealed class ActiveCloudChatClientFactoryTests
         harness.CodexTokenStore.LoadAsync(Arg.Any<CancellationToken>()).Returns((CodexTokens?)null);
         harness.CredentialStore.LoadConfigAsync(Arg.Any<CancellationToken>()).Returns(config);
         // The retired slug is reserved in any scheme case, so a case-variant default selects nothing either.
-        harness.NodeSettingsStore.LoadAsync(Arg.Any<CancellationToken>()).Returns(new StoredNodeSettings { DefaultModelName = "EXT:xe-vllm/model" });
+        harness.NodeSettingsStore.LoadAsync(Arg.Any<CancellationToken>()).Returns(new StoredNodeSettings
+        {
+            DefaultModelName = "EXT:xe-vllm/model"
+        });
         using var factory = harness.Factory;
         var trust = new ModelTrustResolver(new FakeExternalProviderRegistry(),
             Substitute.For<IExternalProviderRegistryCache>(),
@@ -759,7 +762,15 @@ public sealed class ActiveCloudChatClientFactoryTests
         var listed = LocalModelsMapper.ToAzureFoundryCloudModelResponses(config.AzureFoundry, selectedModelName: null);
 
         AssertEx.Equal("gpt-4o", string.Join(",", listed.Select(static model => model.ModelName)));
-        foreach (var name in new[] { "rt:llamacpp/x", "RT:llamacpp/x", "ext:xe-vllm/model", "EXT:xe-vllm/model", "EXT:XE-VLLM/MODEL", "EXT:xe-vllm/other" })
+        foreach (var name in new[]
+                 {
+                     "rt:llamacpp/x",
+                     "RT:llamacpp/x",
+                     "ext:xe-vllm/model",
+                     "EXT:xe-vllm/model",
+                     "EXT:XE-VLLM/MODEL",
+                     "EXT:xe-vllm/other"
+                 })
         {
             AssertEx.Null(await resolver.ResolveContextWindowAsync(name), $"Details must not read a deployment window for '{name}'.");
             AssertEx.False(await resolver.IsAzureFoundryDeploymentAsync(name), name);

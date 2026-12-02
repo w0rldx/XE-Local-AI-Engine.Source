@@ -56,7 +56,7 @@ public sealed class LlamaAdapterVerifyTests
             RegistryRevision = null
         }, CancellationToken.None);
         var options = Infra.Options(directory);
-        using var handler = new Infra.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Listing installed models must not download."));
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Listing installed models must not download."));
         using var http = new HttpClient(handler);
         var store = Infra.Store(Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options), Infra.DiscoveryWith(), registry, options);
         rig.ModelStore.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(call => store.ListInstalledModelsAsync(call.Arg<CancellationToken>()));

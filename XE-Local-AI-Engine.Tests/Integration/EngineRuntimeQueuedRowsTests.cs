@@ -61,7 +61,10 @@ public sealed class EngineRuntimeQueuedRowsTests
         if (!pinnedOnTheAgent)
         {
             _ = await host.Factory.Services.GetRequiredService<INodeSettingsStore>()
-                          .UpdateAsync(static settings => settings with { DefaultModelName = InstalledKey }, CancellationToken.None);
+                          .UpdateAsync(static settings => settings with
+                          {
+                              DefaultModelName = InstalledKey
+                          }, CancellationToken.None);
         }
 
         var handler = ActivatorUtilities.CreateInstance<RunSavedAgentHandler>(host.Factory.Services);

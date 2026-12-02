@@ -18,11 +18,11 @@ public sealed class SupervisorServingLaunchProbeTests
 
     // Stamped with a per-model -t as the resolver stamps it: only the serving launch policy emits it, so a policy-free replay probe differs.
     private static readonly ResolvedLaunchArguments FrozenReplay = ResolvedLaunchArguments.Replay(ctxSize: 8192,
-            nGpuLayers: 32,
-            kvTypeK: LlamaServerKvCacheTypes.Q8_0,
-            kvTypeV: LlamaServerKvCacheTypes.Q8_0,
-            flashAttn: true)
-        .WithCpuThreads(2, null);
+                                                                                              nGpuLayers: 32,
+                                                                                              kvTypeK: LlamaServerKvCacheTypes.Q8_0,
+                                                                                              kvTypeV: LlamaServerKvCacheTypes.Q8_0,
+                                                                                              flashAttn: true)
+                                                                                          .WithCpuThreads(2, null);
 
     [Test]
     public async Task AFrozenGpuProfile_TheVerificationEnsureAndAdmittedSpawnsProjectIdentically_AnExploreProbeDoesNot()
@@ -214,11 +214,11 @@ public sealed class SupervisorServingLaunchProbeTests
     {
         // Profile A was under pressure at admission; before the spawn it was replaced by B (another window and placement, the same threads).
         var replacement = ResolvedLaunchArguments.Replay(ctxSize: 16384,
-                nGpuLayers: 20,
-                kvTypeK: LlamaServerKvCacheTypes.Q8_0,
-                kvTypeV: LlamaServerKvCacheTypes.Q8_0,
-                flashAttn: true)
-            .WithCpuThreads(2, null);
+                                                     nGpuLayers: 20,
+                                                     kvTypeK: LlamaServerKvCacheTypes.Q8_0,
+                                                     kvTypeV: LlamaServerKvCacheTypes.Q8_0,
+                                                     flashAttn: true)
+                                                 .WithCpuThreads(2, null);
         var launcher = new FakeProcessLauncher();
         var registry = new ProcessLaunchAdmissionRegistry();
         var resolver = new SwitchableResolver(replacement);
@@ -274,11 +274,11 @@ public sealed class SupervisorServingLaunchProbeTests
         var resolver = new SwitchableResolver(pressureExplore)
         {
             PressureFree = ResolvedLaunchArguments.Replay(ctxSize: 16384,
-                    nGpuLayers: 20,
-                    kvTypeK: LlamaServerKvCacheTypes.Q8_0,
-                    kvTypeV: LlamaServerKvCacheTypes.Q8_0,
-                    flashAttn: true)
-                .WithCpuThreads(2, null)
+                                                      nGpuLayers: 20,
+                                                      kvTypeK: LlamaServerKvCacheTypes.Q8_0,
+                                                      kvTypeV: LlamaServerKvCacheTypes.Q8_0,
+                                                      flashAttn: true)
+                                                  .WithCpuThreads(2, null)
         };
         AssertEx.True(registry.TryAcquire(Admission(GpuVariant.Cuda, pressureExplore, pressureFree: FrozenReplay), out var ticket));
         LlamaRuntimeException refusal;
@@ -477,9 +477,11 @@ public sealed class SupervisorServingLaunchProbeTests
         public Task<bool> WaitForReadyAsync(Uri baseAddress, TimeSpan readinessTimeout, CancellationToken ct) =>
             Task.FromResult(Interlocked.Increment(ref _attempts) > 1);
 
-        public Task<bool> CheckResponsiveAsync(Uri baseAddress, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> CheckResponsiveAsync(Uri baseAddress, CancellationToken ct) =>
+            Task.FromResult(true);
 
-        public Task<int?> ReadEffectiveContextTokensOrNullAsync(Uri baseAddress, CancellationToken ct) => Task.FromResult<int?>(null);
+        public Task<int?> ReadEffectiveContextTokensOrNullAsync(Uri baseAddress, CancellationToken ct) =>
+            Task.FromResult<int?>(null);
     }
 
     /// <summary>Allocates a fixed window and allows exactly one down-tier after an out-of-memory failure.</summary>

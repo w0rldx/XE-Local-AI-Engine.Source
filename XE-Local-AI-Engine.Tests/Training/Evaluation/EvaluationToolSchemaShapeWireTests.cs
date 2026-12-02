@@ -220,7 +220,7 @@ public sealed class EvaluationToolSchemaShapeWireTests
     {
         using var document = JsonDocument.Parse(wire);
         return document.RootElement.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-               && !string.Equals(type.GetString(), "object", StringComparison.Ordinal);
+                                                                         && !string.Equals(type.GetString(), "object", StringComparison.Ordinal);
     }
 
     private static async Task<string> SendAsync(string schema)
@@ -250,9 +250,11 @@ public sealed class EvaluationToolSchemaShapeWireTests
     }
 
     /// <summary>A schema object whose <c>x-deep</c> member nests <paramref name="arrays" /> empty arrays.</summary>
-    private static string Deep(int arrays) => """{"type":"object","x-deep":""" + Arrays(arrays) + "}";
+    private static string Deep(int arrays) =>
+        """{"type":"object","x-deep":""" + Arrays(arrays) + "}";
 
-    private static string Arrays(int count) => new string('[', count) + new string(']', count);
+    private static string Arrays(int count) =>
+        new string('[', count) + new string(']', count);
 
     /// <summary>A pin whose I and S stand for a dotless i and a long s: raw in the schema, JSON-escaped on the wire.</summary>
     private static Shape LookAlike(string schema, string wire) =>

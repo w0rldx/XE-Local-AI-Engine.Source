@@ -66,7 +66,11 @@ public sealed class VllmLaunchOptions : IRuntimeLaunchOptions
             },
             [Capabilities] = new()
             {
-                Choices = [.. Enum.GetValues<VllmModelCapabilities>().Where(capability => capability != VllmModelCapabilities.None && entry.Capabilities.HasFlag(capability)).Select(static capability => capability.ToString())]
+                Choices =
+                [
+                    .. Enum.GetValues<VllmModelCapabilities>().Where(capability => capability != VllmModelCapabilities.None && entry.Capabilities.HasFlag(capability))
+                           .Select(static capability => capability.ToString())
+                ]
             }
         };
         if (row.Custom is not { GpuMemoryExplicit: false })

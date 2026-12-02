@@ -3,7 +3,6 @@ namespace XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -181,7 +180,8 @@ public sealed class LlamaCppLoadTest : IDisposable
         }
     }
 
-    private static bool IsSha256Hex(string? digest) => digest is { Length: 64 } && digest.All(char.IsAsciiHexDigit);
+    private static bool IsSha256Hex(string? digest) =>
+        digest is { Length: 64 } && digest.All(char.IsAsciiHexDigit);
 
     /// <summary>Names a listing's one executable selection per variant.</summary>
     private readonly record struct SelectedExecutableRead(GpuVariant Variant);
@@ -309,7 +309,8 @@ public sealed class LlamaCppLoadTest : IDisposable
     ///     Never spawns. By default it reads only the runtime already installed and never acquires or repairs one; the Verify
     ///     action's own capture fetches it the way serving does.
     /// </remarks>
-    public Task<LlamaLaunchSnapshot> CaptureAsync(string artifactKey, ModelRole role, CancellationToken ct) => CaptureCoreAsync(artifactKey, role, acquireRuntime: false, ct);
+    public Task<LlamaLaunchSnapshot> CaptureAsync(string artifactKey, ModelRole role, CancellationToken ct) =>
+        CaptureCoreAsync(artifactKey, role, acquireRuntime: false, ct);
 
     private async Task<LlamaLaunchSnapshot> CaptureCoreAsync(string artifactKey, ModelRole role, bool acquireRuntime, CancellationToken ct)
     {
@@ -398,6 +399,7 @@ public sealed class LlamaCppLoadTest : IDisposable
         {
             return Refused(RuntimeActionOutcome.Busy, "A verification of this model is already running.");
         }
+
         _ = Task.Run(async () =>
         {
             try
@@ -574,8 +576,8 @@ public sealed class LlamaCppLoadTest : IDisposable
         }
 
         return LlamaServerLaunchProjection.FromArgumentsOrNull(served.SuccessfulLaunchArguments) is { } projection && Matches(projection, start)
-                                                                                                    && SameText(LaunchedProjector(served.SuccessfulLaunchArguments),
-                                                                                                        start.ProjectorFilePath)
+                                                                                                                   && SameText(LaunchedProjector(served.SuccessfulLaunchArguments),
+                                                                                                                       start.ProjectorFilePath)
             ? null
             : LaunchChanged;
     }
@@ -688,7 +690,7 @@ public sealed class LlamaCppLoadTest : IDisposable
             };
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidDataException
-                                              || (exception is TaskCanceledException && !ct.IsCancellationRequested))
+                                          || (exception is TaskCanceledException && !ct.IsCancellationRequested))
         {
             // Own wording: a transport error's text can carry a path or a port.
             return exception is HttpRequestException { StatusCode: { } status }

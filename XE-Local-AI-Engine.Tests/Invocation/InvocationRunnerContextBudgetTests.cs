@@ -559,7 +559,7 @@ public sealed class InvocationRunnerContextBudgetTests
                 DefaultContextTokens = 131072,
                 ReservedOutputTokenFloor = 0
             });
-        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid().WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 1
                                            })
@@ -581,7 +581,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: null));
-        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid().WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })
@@ -613,7 +613,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: 4096));
-        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid().WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })
@@ -640,7 +640,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: 16384));
-        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid().WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })
@@ -674,7 +674,7 @@ public sealed class InvocationRunnerContextBudgetTests
         var runner = CreateRunner(CreateGenerationSpyFactory(() => generationCalls++),
             eventDispatcher: dispatcher,
             providerResolver: CreateLlamaCppResolver(effectiveContextTokens: null, warmFailure));
-        var package = RuntimePackageBuilder.Valid()                                           .WithSamplingOptions(new SamplingOptions
+        var package = RuntimePackageBuilder.Valid().WithSamplingOptions(new SamplingOptions
                                            {
                                                NumCtx = 8192
                                            })

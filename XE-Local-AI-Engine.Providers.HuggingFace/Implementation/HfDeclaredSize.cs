@@ -61,7 +61,8 @@ internal static class HfDeclaredSize
     public const long NoAnnouncedTotal = -1;
 
     /// <summary>The total a single-stream record keeps: <paramref name="requiredBytes" /> (<see cref="Required" />), or <see cref="NoAnnouncedTotal" />.</summary>
-    public static long RecordedTotal(long requiredBytes) => requiredBytes > 0 ? requiredBytes : NoAnnouncedTotal;
+    public static long RecordedTotal(long requiredBytes) =>
+        requiredBytes > 0 ? requiredBytes : NoAnnouncedTotal;
 
     /// <summary>
     ///     Whether a partial of <paramref name="partBytes" /> whose record names <paramref name="recordedTotalBytes" /> may be resumed toward

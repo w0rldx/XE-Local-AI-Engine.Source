@@ -84,7 +84,7 @@ public sealed class BenchmarkCapacityAdmissionTests
             CancellationToken.None);
 
         await capacity.Received(1).DecideAsync(Arg.Is<CapacityRequest>(request => request.ModelName == "rt:llamacpp/org/model-GGUF:Q4_K_M"
-                                                                                 && request.RequiredContextTokens == 4096), Arg.Any<CancellationToken>());
+                                                                                  && request.RequiredContextTokens == 4096), Arg.Any<CancellationToken>());
     }
 
     [Test]

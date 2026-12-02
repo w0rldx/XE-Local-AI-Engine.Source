@@ -203,7 +203,8 @@ public sealed class DevelopmentManagementServiceTests
         var failure = await AssertEx.ThrowsAsync<DevelopmentInvalidTransitionException>(() =>
             service.StartNextActionAsync(projectId, taskId, Guid.NewGuid()));
 
-        AssertEx.Equal($"'{coderModelId}' is not a model id this node can route. A Development project's coder model cannot be changed: recreate the project with an rt: coder model, then start a new attempt.",
+        AssertEx.Equal(
+            $"'{coderModelId}' is not a model id this node can route. A Development project's coder model cannot be changed: recreate the project with an rt: coder model, then start a new attempt.",
             failure.Message);
         _ = await coordinator.DidNotReceiveWithAnyArgs().StartAttemptAsync(default!, default);
     }

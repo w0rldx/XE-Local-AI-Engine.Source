@@ -453,7 +453,11 @@ public sealed class OpenApiDocumentTests
 
         AssertRequired(schemas, "V1AddRuntimeModelRequest", ["runtimeId"], ["catalogModelId", "repo", "revision"]);
         AssertRequired(schemas, "V1InspectRuntimeArtifactRequest", ["runtimeId", "repo"], []);
-        foreach (var verb in new[] { "get", "delete" })
+        foreach (var verb in new[]
+                 {
+                     "get",
+                     "delete"
+                 })
         {
             var modelId = Parameter(paths, "/api/local/v1/runtimes/models/options", verb, "modelId");
             AssertEx.Equal("query", modelId.GetProperty("in").GetString());

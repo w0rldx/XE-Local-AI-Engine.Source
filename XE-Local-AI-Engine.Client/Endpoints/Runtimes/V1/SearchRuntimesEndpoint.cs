@@ -70,7 +70,7 @@ public sealed class SearchRuntimesEndpoint : Endpoint<RuntimeSearchRequest, Runt
                 hits = [.. (await runtime.Get<IRuntimeArtifacts>().SearchAsync(query, ct)).Hits.Select(static hit => hit.ToResponse())];
             }
             catch (Exception exception) when (exception is HttpRequestException or HuggingFaceDownloadException or TimeoutException
-                                                  || (exception is OperationCanceledException && !ct.IsCancellationRequested))
+                                              || (exception is OperationCanceledException && !ct.IsCancellationRequested))
             {
                 _logger.LogWarning(exception, "The {RuntimeId} search could not reach Hugging Face.", runtime.RuntimeId);
                 searchError = SearchUnreachable;
@@ -150,6 +150,14 @@ public sealed class SearchRuntimesEndpoint : Endpoint<RuntimeSearchRequest, Runt
 
     private static bool Matches(RuntimeCatalogModelResponse card, string query) =>
         query.Length == 0
-        || new[] { card.CatalogModelId, card.DisplayName, card.Publisher, card.Gguf?.Repo, card.Vllm?.Repo, card.Vllm?.DisplayName }
+        || new[]
+            {
+                card.CatalogModelId,
+                card.DisplayName,
+                card.Publisher,
+                card.Gguf?.Repo,
+                card.Vllm?.Repo,
+                card.Vllm?.DisplayName
+            }
             .Any(text => text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
 }

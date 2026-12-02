@@ -33,7 +33,11 @@ public sealed class LlamaServerThreadResolutionTests
     [Test]
     public void Resolve_CpuPolicyOff_EmitsASetValue_AndNothingForAnUnsetOne()
     {
-        var options = new LlamaServerLaunchPolicyOptions { EnableCpuThreadPolicy = false, CpuThreadCount = 6 };
+        var options = new LlamaServerLaunchPolicyOptions
+        {
+            EnableCpuThreadPolicy = false,
+            CpuThreadCount = 6
+        };
 
         var resolved = LlamaServerThreadResolution.Resolve(GpuVariant.Cpu, options, threads: null, threadsBatch: 3);
 

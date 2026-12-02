@@ -372,8 +372,7 @@ public sealed class LocalDefaultChatModelResolverTests
         // The engine lists the same GGUFs by routing id: the stale suggestion is read from that listing.
         var engine = Substitute.For<ILocalModelProvider>();
         engine.ListModelsAsync(Arg.Any<CancellationToken>())
-              .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
-              [
+              .Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
                   .. installed.Select(static model => model with
                   {
                       ModelName = Rt(model.ModelName),

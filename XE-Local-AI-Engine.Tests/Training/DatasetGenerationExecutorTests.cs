@@ -398,7 +398,8 @@ public sealed class DatasetGenerationExecutorTests
         var events = Events();
         events.EventPublished += (_, args) => order.Add($"publish {args.Event.Payload.State}");
         var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
-            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
+            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(),
+            NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -416,7 +417,8 @@ public sealed class DatasetGenerationExecutorTests
         var published = new List<DatasetGenerationEvent>();
         events.EventPublished += (_, args) => published.Add(args.Event);
         var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
-            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
+            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(),
+            NullLogger<DatasetGenerationExecutor>.Instance);
 
         _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteAsync(Work(dataset), CancellationToken.None));
 

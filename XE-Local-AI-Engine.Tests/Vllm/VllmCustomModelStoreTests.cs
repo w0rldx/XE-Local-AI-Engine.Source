@@ -278,7 +278,10 @@ public sealed class VllmCustomModelStoreTests
         await using var harness = await CreateAsync();
         var definition = await AddToEndAsync(harness);
         await VerifyAsync(harness.Store, definition.Id);
-        bool Offered() => harness.Store.ListOffered().Any(model => model.WireId == definition.Id);
+
+        bool Offered() =>
+            harness.Store.ListOffered().Any(model => model.WireId == definition.Id);
+
         AssertEx.True(Offered(), "The verified model is offered first.");
 
         var toB = await harness.Store.UpdateCustomOverridesAsync(definition.Id, Overrides(definition, maxModelLen: 8192), CancellationToken.None);

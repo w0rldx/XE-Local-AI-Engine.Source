@@ -105,7 +105,11 @@ public sealed class VllmArtifactsTests
         var searchedAgain = await rig.Artifacts.AddAsync(Searched(inspection), CancellationToken.None);
         var curatedAgain = await rig.Artifacts.AddAsync(curated, CancellationToken.None);
 
-        foreach (var again in new[] { searchedAgain, curatedAgain })
+        foreach (var again in new[]
+                 {
+                     searchedAgain,
+                     curatedAgain
+                 })
         {
             AssertEx.NotEqual(RuntimeActionOutcome.Started, again.Outcome);
             AssertEx.Null(again.RoutingModelId);

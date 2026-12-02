@@ -141,8 +141,7 @@ public sealed class GraphWorkflowResponseSchemaWarningTests
     {
         var providers = Substitute.For<ILocalModelProviderResolver>();
         var engine = Substitute.For<ILocalModelProvider>();
-        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
-        [
+        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             new LocalModelDescriptor
             {
                 ModelName = RuntimeModelId.Format(RuntimeIds.LlamaCpp, LocalKey),

@@ -464,13 +464,16 @@ public sealed class GgufDownloadTransactionTests
         using var registry = Infra.Registry(options);
         // The Hub answers a pinned lookup at that commit and an unpinned one at the advanced default branch.
         var weight = Infra.RepoFile(Infra.FileName, Infra.Quant, WeightBytes.Length, Sha(WeightBytes));
-        static GgufProjectorFile ProjectorAt(string revision) => new()
-        {
-            FileName = "mmproj-model-f16.gguf",
-            SizeBytes = ProjectorBytes.Length,
-            Sha256 = Sha(ProjectorBytes),
-            Revision = revision
-        };
+
+        static GgufProjectorFile ProjectorAt(string revision) =>
+            new()
+            {
+                FileName = "mmproj-model-f16.gguf",
+                SizeBytes = ProjectorBytes.Length,
+                Sha256 = Sha(ProjectorBytes),
+                Revision = revision
+            };
+
         var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
         discovery.ListRepoFilesAsync(Infra.RepoId, Arg.Any<CancellationToken>()).Returns(Task.FromResult(Detail(Infra.RepoId, AtRevision(weight, advanced))));
         discovery.ListRepoFilesAsync(Infra.RepoId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -554,7 +557,10 @@ public sealed class GgufDownloadTransactionTests
         var approved = ApprovedRequest(projector: null);
 
         _ = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => transaction.ResolveAsync(approved, CancellationToken.None));
-        var legacy = await transaction.ResolveAsync(approved with { ApprovedWeight = null }, CancellationToken.None);
+        var legacy = await transaction.ResolveAsync(approved with
+        {
+            ApprovedWeight = null
+        }, CancellationToken.None);
 
         AssertEx.Equal(Infra.Revision, legacy.ResolvedRevision);
         AssertEx.Equal(expected: 0, handler.CallCount);
@@ -572,13 +578,16 @@ public sealed class GgufDownloadTransactionTests
         using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No bytes may be requested."));
         using var http = new HttpClient(handler);
         using var registry = Infra.Registry(options);
-        static GgufProjectorFile Projector(string name, byte[] bytes) => new()
-        {
-            FileName = name,
-            SizeBytes = ProjectorBytes.Length,
-            Sha256 = Sha(bytes),
-            Revision = Infra.Revision
-        };
+
+        static GgufProjectorFile Projector(string name, byte[] bytes) =>
+            new()
+            {
+                FileName = name,
+                SizeBytes = ProjectorBytes.Length,
+                Sha256 = Sha(bytes),
+                Revision = Infra.Revision
+            };
+
         var approvedProjector = Projector("mmproj-a-f16.gguf", ProjectorBytes);
         var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
         discovery.ListRepoFilesAsync(Infra.RepoId, Infra.Revision, Arg.Any<CancellationToken>()).Returns(Task.FromResult(new GgufRepoDetail
@@ -645,45 +654,48 @@ public sealed class GgufDownloadTransactionTests
         AssertEx.Equal("mmproj-model-f16.gguf", source.Projector!.SourceDisplayName);
     }
 
-    private static GgufModelRequest ApprovedRequest(GgufApprovedMember? projector) => new()
-    {
-        RepoId = Infra.RepoId,
-        FileName = Infra.FileName,
-        Revision = Infra.Revision,
-        IncludeProjector = projector is not null,
-        ApprovedWeight = new GgufApprovedMember
+    private static GgufModelRequest ApprovedRequest(GgufApprovedMember? projector) =>
+        new()
         {
-            Path = Infra.FileName,
-            SizeBytes = WeightBytes.Length,
-            Sha256 = Sha(WeightBytes)
-        },
-        ApprovedProjector = projector
-    };
+            RepoId = Infra.RepoId,
+            FileName = Infra.FileName,
+            Revision = Infra.Revision,
+            IncludeProjector = projector is not null,
+            ApprovedWeight = new GgufApprovedMember
+            {
+                Path = Infra.FileName,
+                SizeBytes = WeightBytes.Length,
+                Sha256 = Sha(WeightBytes)
+            },
+            ApprovedProjector = projector
+        };
 
-    private static GgufRepoDetail Detail(string repoId, params GgufRepoFile[] files) => new()
-    {
-        RepoId = repoId,
-        IsGated = false,
-        License = "apache-2.0",
-        Files = files
-    };
+    private static GgufRepoDetail Detail(string repoId, params GgufRepoFile[] files) =>
+        new()
+        {
+            RepoId = repoId,
+            IsGated = false,
+            License = "apache-2.0",
+            Files = files
+        };
 
-    private static GgufRepoFile AtRevision(GgufRepoFile file, string revision) => new()
-    {
-        FileName = file.FileName,
-        Quant = file.Quant,
-        SizeBytes = file.SizeBytes,
-        Sha256 = file.Sha256,
-        Revision = revision,
-        Architecture = null,
-        QuantType = null,
-        ParamCount = null,
-        BlockCount = null,
-        AttentionHeadCount = null,
-        AttentionHeadCountKV = null,
-        EmbeddingLength = null,
-        ContextLength = null
-    };
+    private static GgufRepoFile AtRevision(GgufRepoFile file, string revision) =>
+        new()
+        {
+            FileName = file.FileName,
+            Quant = file.Quant,
+            SizeBytes = file.SizeBytes,
+            Sha256 = file.Sha256,
+            Revision = revision,
+            Architecture = null,
+            QuantType = null,
+            ParamCount = null,
+            BlockCount = null,
+            AttentionHeadCount = null,
+            AttentionHeadCountKV = null,
+            EmbeddingLength = null,
+            ContextLength = null
+        };
 
     private static HuggingFaceGgufDownloadTransaction Transaction(HttpClient http,
         IHuggingFaceGgufDiscovery discovery,

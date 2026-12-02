@@ -82,7 +82,8 @@ public sealed partial class LlamaCppBinaryManager
 
     // The path the override serves, or null for a relative one: there is no base dir to resolve it against, and a relative override
     // is almost certainly a misconfiguration. (The `..` "traversal" framing does not apply: there is no contained base.)
-    private static string? OverrideFullPathOrNull(string serverPath) => Path.IsPathFullyQualified(serverPath) ? Path.GetFullPath(serverPath) : null;
+    private static string? OverrideFullPathOrNull(string serverPath) =>
+        Path.IsPathFullyQualified(serverPath) ? Path.GetFullPath(serverPath) : null;
 
     /// <summary>
     ///     Unix-only hardening for the override binary and its parent directory: both must be operator-owned (the

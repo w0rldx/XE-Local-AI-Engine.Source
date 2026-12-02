@@ -710,7 +710,9 @@ internal static partial class NodeChatStreamServiceTestSupport
     internal static IModelCapabilityResolver CreateModelCapabilityResolver(IGgufModelCapabilityResolver? gguf = null,
         FakeModelTrustResolver? trustResolver = null)
     {
-        return new ModelCapabilityResolver(FakeInferenceRuntime.Registry(FakeInferenceRuntime.LlamaFromGguf(gguf ?? CreateGgufModelCapabilityResolver(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false)))),
+        return new ModelCapabilityResolver(
+            FakeInferenceRuntime.Registry(
+                FakeInferenceRuntime.LlamaFromGguf(gguf ?? CreateGgufModelCapabilityResolver(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: false)))),
             trustResolver ?? new FakeModelTrustResolver());
     }
 

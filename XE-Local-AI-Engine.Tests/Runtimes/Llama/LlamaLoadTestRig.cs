@@ -10,7 +10,6 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Inference.Implementation;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
@@ -76,7 +75,10 @@ internal sealed class LlamaLoadTestRig : IDisposable
         Launcher = new FakeProcessLauncher();
         Supervisor = SupervisorFactory.Create(Launcher,
             healthProbe: healthProbe ?? new FakeHealthProbe(),
-            modelStore: new FakeModelStore(ModelPath) { ProjectorPath = withProjector ? ProjectorPath : null },
+            modelStore: new FakeModelStore(ModelPath)
+            {
+                ProjectorPath = withProjector ? ProjectorPath : null
+            },
             variantSelector: new FakeVariantSelector(variant),
             profileResolver: Resolver,
             launchPolicy: new LlamaServerLaunchPolicy(policyOptions ?? new LlamaServerLaunchPolicyOptions(), FallbackStore),
@@ -232,7 +234,8 @@ internal sealed class LlamaLoadTestRig : IDisposable
         return Verified(new LlamaCppVerification(() => loadTest, Store));
     }
 
-    public async Task<bool> IsVerifiedAsync() => await Verified(Facet);
+    public async Task<bool> IsVerifiedAsync() =>
+        await Verified(Facet);
 
     public void Dispose()
     {
@@ -246,7 +249,8 @@ internal sealed class LlamaLoadTestRig : IDisposable
         _directory.Dispose();
     }
 
-    private static async Task<bool> Verified(LlamaCppVerification facet) => (await facet.GetAsync(Model, CancellationToken.None)).Verified;
+    private static async Task<bool> Verified(LlamaCppVerification facet) =>
+        (await facet.GetAsync(Model, CancellationToken.None)).Verified;
 
     private LlamaCppLoadTest BuildLoadTest(LlamaServerLaunchPolicyOptions policyOptions,
         LlamaServerSupervisorOptions? supervisorOptions = null,

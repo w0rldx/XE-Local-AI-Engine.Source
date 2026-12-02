@@ -33,7 +33,9 @@ public sealed class LlamaCppLaunchOptions : IRuntimeLaunchOptions
     private readonly IMachineKeyProvider _machineKeyProvider;
     private readonly IGgufModelRegistry _registry;
     private readonly IServiceScopeFactory _scopeFactory;
+
     private readonly ConcurrentDictionary<string, byte> _warnedValues = new(StringComparer.Ordinal);
+
     // Static: one facet per host, and a gate held only around one row write needs no disposal.
     private static readonly SemaphoreSlim Writes = new(1, 1);
 
@@ -102,18 +104,34 @@ public sealed class LlamaCppLaunchOptions : IRuntimeLaunchOptions
     public async Task<LaunchOptionValues> GetAsync(string artifactKey, CancellationToken ct)
     {
         var threads = await GetEffectiveThreadsAsync(artifactKey, ct);
-        List<LaunchOptionMessage> notices = [new() { Message = ReplacedNotice }];
+        List<LaunchOptionMessage> notices =
+        [
+            new()
+            {
+                Message = ReplacedNotice
+            }
+        ];
         if (await HasFrozenGpuProfileAsync(artifactKey, ct))
         {
-            notices.Add(new LaunchOptionMessage { Key = LlamaLaunchOptionSchema.Threads, Message = FrozenProfileNotice });
+            notices.Add(new LaunchOptionMessage
+            {
+                Key = LlamaLaunchOptionSchema.Threads,
+                Message = FrozenProfileNotice
+            });
         }
 
         return new LaunchOptionValues
         {
             Values = new Dictionary<string, LaunchOptionValue>(StringComparer.Ordinal)
             {
-                [LlamaLaunchOptionSchema.Threads] = new() { WholeNumber = threads.Threads },
-                [LlamaLaunchOptionSchema.ThreadsBatch] = new() { WholeNumber = threads.ThreadsBatch }
+                [LlamaLaunchOptionSchema.Threads] = new()
+                {
+                    WholeNumber = threads.Threads
+                },
+                [LlamaLaunchOptionSchema.ThreadsBatch] = new()
+                {
+                    WholeNumber = threads.ThreadsBatch
+                }
             },
             Notices = notices
         };
@@ -141,7 +159,11 @@ public sealed class LlamaCppLaunchOptions : IRuntimeLaunchOptions
                     threadsBatch = ValidateThreadCount(key, value, errors);
                     break;
                 default:
-                    errors.Add(new LaunchOptionMessage { Key = key, Message = "This runtime has no such launch option." });
+                    errors.Add(new LaunchOptionMessage
+                    {
+                        Key = key,
+                        Message = "This runtime has no such launch option."
+                    });
                     break;
             }
         }
@@ -209,7 +231,11 @@ public sealed class LlamaCppLaunchOptions : IRuntimeLaunchOptions
 
         if (value.DecimalNumber is not null || value.Choice is not null || value.Choices is not null || value.Boolean is not null)
         {
-            errors.Add(new LaunchOptionMessage { Key = key, Message = "Thread counts are whole numbers." });
+            errors.Add(new LaunchOptionMessage
+            {
+                Key = key,
+                Message = "Thread counts are whole numbers."
+            });
             return null;
         }
 

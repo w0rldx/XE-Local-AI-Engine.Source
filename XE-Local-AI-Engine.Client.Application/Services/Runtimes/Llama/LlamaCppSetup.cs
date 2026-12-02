@@ -33,7 +33,7 @@ public sealed class LlamaCppSetup : IRuntimeSetup
         var status = await administration.GetStatusAsync(refresh: false, ct);
         var acquisition = administration.GetAcquisitionStatus();
         var acquiring = acquisition.Phase is nameof(RuntimeAcquisitionPhase.DetectingGpu) or nameof(RuntimeAcquisitionPhase.Downloading)
-                            or nameof(RuntimeAcquisitionPhase.Verifying) or nameof(RuntimeAcquisitionPhase.Extracting);
+            or nameof(RuntimeAcquisitionPhase.Verifying) or nameof(RuntimeAcquisitionPhase.Extracting);
         var state = ResolveState(status, acquiring, acquisition.Phase);
 
         return new RuntimeSetupStatus

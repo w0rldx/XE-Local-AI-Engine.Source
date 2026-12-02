@@ -411,7 +411,10 @@ internal sealed partial class HfDownloadClient
             return null;
         }
 
-        probe = probe with { Revision = ServedCommit(pin, probe.Revision) };
+        probe = probe with
+        {
+            Revision = ServedCommit(pin, probe.Revision)
+        };
 
         // Pin only to something that looks like a commit id: an unexpected header value must degrade to the caller's
         // ref (and the per-chunk commit check below) rather than turn a working download into a 404 on a bogus ref.

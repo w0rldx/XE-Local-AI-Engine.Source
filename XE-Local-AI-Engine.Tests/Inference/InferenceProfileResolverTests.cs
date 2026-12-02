@@ -246,7 +246,10 @@ public sealed class InferenceProfileResolverTests
         var result = await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, CancellationToken.None);
 
         AssertEx.False(result.ExploreMode);
-        AssertEx.Equal(new ModelThreadValues { Threads = 2 }, validatedWith);
+        AssertEx.Equal(new ModelThreadValues
+        {
+            Threads = 2
+        }, validatedWith);
         AssertEx.Equal(2, result.CpuThreadsOverride);
         AssertEx.Null(result.CpuThreadsBatchOverride);
         await options.Received(1).GetAsync(Model, Arg.Any<CancellationToken>());

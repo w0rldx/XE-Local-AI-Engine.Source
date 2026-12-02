@@ -44,7 +44,10 @@ public sealed class LlamaCppArtifactsTests
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: 10 * Gib), Substitute.For<IGgufDownloadCoordinator>(),
             Substitute.For<IGgufModelStore>());
 
-        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
 
         AssertEx.Equal(Revision, inspection.Revision);
         AssertEx.True(inspection.HasProjector);
@@ -63,7 +66,10 @@ public sealed class LlamaCppArtifactsTests
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: 10 * Gib), Substitute.For<IGgufDownloadCoordinator>(),
             Substitute.For<IGgufModelStore>());
 
-        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
 
         AssertEx.Equal("Q5_K_M:True:SweetSpot:False:False|Q2_K:False:Minimal:False:False|UD-Q4_K_XL:False:Balanced:True:False|MTP-Q8_0:False::False:True",
             string.Join('|', inspection.Variants.Select(static variant =>
@@ -192,8 +198,7 @@ public sealed class LlamaCppArtifactsTests
     {
         var downloads = Coordinator();
         var store = Substitute.For<IGgufModelStore>();
-        store.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
-        [
+        store.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             Installed("other/Model-GGUF:Q4_K_M", isAvailable: true),
             Installed("gone/Model-GGUF:Q4_K_M", isAvailable: false)
         ]));
@@ -332,9 +337,15 @@ public sealed class LlamaCppArtifactsTests
     {
         var split = RepoFile("Q8_0", 9 * Gib, "model-Q8_0-00001-of-00002.gguf", isSplit: true);
         var mixed = await new LlamaCppArtifacts(Discovery(split, RepoFile("Q4_K_M", 4 * Gib)), () => Recommender(freeVramBytes: 10 * Gib),
-            Substitute.For<IGgufDownloadCoordinator>(), Substitute.For<IGgufModelStore>()).InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+            Substitute.For<IGgufDownloadCoordinator>(), Substitute.For<IGgufModelStore>()).InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
         var splitOnly = await new LlamaCppArtifacts(Discovery(split), () => Recommender(freeVramBytes: 10 * Gib), Substitute.For<IGgufDownloadCoordinator>(),
-            Substitute.For<IGgufModelStore>()).InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+            Substitute.For<IGgufModelStore>()).InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
 
         AssertEx.Equal("model-Q4_K_M.gguf:True", string.Join('|', mixed.Variants.Select(static variant => $"{variant.Id}:{variant.Recommended}")));
         AssertEx.Equal(expected: 0, mixed.Refusals.Count);
@@ -346,8 +357,7 @@ public sealed class LlamaCppArtifactsTests
     public async Task SearchAsync_ASplitOnlyRepository_IsNotServable()
     {
         var discovery = Substitute.For<IHuggingFaceGgufDiscovery>();
-        discovery.SearchAsync(Arg.Any<GgufSearchQuery>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<GgufRepoSummary>>(
-        [
+        discovery.SearchAsync(Arg.Any<GgufSearchQuery>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<GgufRepoSummary>>([
             new GgufRepoSummary
             {
                 RepoId = Repo,
@@ -385,7 +395,10 @@ public sealed class LlamaCppArtifactsTests
         }));
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: null), Coordinator(), Substitute.For<IGgufModelStore>());
 
-        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
 
         AssertEx.Equal(moved, inspection.Repo);
         AssertEx.False(inspection.IsTrustedPublisher);
@@ -401,8 +414,7 @@ public sealed class LlamaCppArtifactsTests
         const string other = "model-Q8_0-XL.gguf";
         GgufRepoFile[] files = [RepoFile("Q8_0", 2 * Gib, sha256: new string('a', 64)), RepoFile("Q8_0", 2 * Gib, other, new string('c', 64))];
         var store = Substitute.For<IGgufModelStore>();
-        store.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
-        [
+        store.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             new LocalModelDescriptor
             {
                 ModelName = Key,
@@ -472,17 +484,21 @@ public sealed class LlamaCppArtifactsTests
         var discovery = Discovery(RepoFile("Q8_0", 2 * Gib));
         discovery.FindProjectorAsync(Repo, Revision, Arg.Any<CancellationToken>()).Returns(Task.FromResult<GgufProjectorFile?>(Projector()));
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: null), downloads, Substitute.For<IGgufModelStore>());
-        var digest = AssertEx.NotNull((await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None)).ManifestDigest);
-
-        static RuntimeAddRequest Request(string? manifestDigest, long? bytes) => new()
+        var digest = AssertEx.NotNull((await artifacts.InspectAsync(new RuntimeInspectRequest
         {
-            Repo = Repo,
-            Revision = Revision,
-            VariantId = File,
-            ManifestDigest = manifestDigest,
-            ConfirmedDownloadBytes = bytes,
-            Role = RuntimeArtifactRole.Chat
-        };
+            Repo = Repo
+        }, CancellationToken.None)).ManifestDigest);
+
+        static RuntimeAddRequest Request(string? manifestDigest, long? bytes) =>
+            new()
+            {
+                Repo = Repo,
+                Revision = Revision,
+                VariantId = File,
+                ManifestDigest = manifestDigest,
+                ConfirmedDownloadBytes = bytes,
+                Role = RuntimeArtifactRole.Chat
+            };
 
         RuntimeAddResult[] refused =
         [
@@ -512,7 +528,10 @@ public sealed class LlamaCppArtifactsTests
         var discovery = Discovery(RepoFile("Q8_0", 2 * Gib), RepoFile("MTP-Q8_0", Gib / 2));
         discovery.FindProjectorAsync(Repo, Revision, Arg.Any<CancellationToken>()).Returns(Task.FromResult<GgufProjectorFile?>(Projector()));
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: null), downloads, Substitute.For<IGgufModelStore>());
-        var digest = (await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None)).ManifestDigest;
+        var digest = (await artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None)).ManifestDigest;
 
         var result = await artifacts.AddAsync(Add(RuntimeArtifactRole.Chat, file: drafter, confirmedBytes: Gib / 2, digest: digest), CancellationToken.None);
 
@@ -532,7 +551,10 @@ public sealed class LlamaCppArtifactsTests
         discovery.ListRepoFilesAsync(Repo, Revision, Arg.Any<CancellationToken>()).Returns(detail);
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: null), downloads, Substitute.For<IGgufModelStore>());
 
-        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
         var byOldName = await artifacts.AddAsync(Add(RuntimeArtifactRole.Chat, repo: Repo, digest: inspection.ManifestDigest), CancellationToken.None);
         var unconfirmed = await artifacts.AddAsync(Add(RuntimeArtifactRole.Chat, repo: moved, digest: inspection.ManifestDigest), CancellationToken.None);
 
@@ -561,7 +583,10 @@ public sealed class LlamaCppArtifactsTests
         discovery.ListRepoFilesAsync(Repo, Revision, Arg.Any<CancellationToken>()).Returns(detail);
         var artifacts = new LlamaCppArtifacts(discovery, () => Recommender(freeVramBytes: null), downloads, Substitute.For<IGgufModelStore>());
 
-        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest { Repo = Repo }, CancellationToken.None);
+        var inspection = await artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = Repo
+        }, CancellationToken.None);
         var add = await artifacts.AddAsync(Add(RuntimeArtifactRole.Chat), CancellationToken.None);
 
         AssertEx.Equal("not-canonical", string.Join('|', inspection.Refusals.Select(static issue => issue.Code)));
@@ -645,7 +670,8 @@ public sealed class LlamaCppArtifactsTests
         };
     }
 
-    private static IHuggingFaceGgufDiscovery Discovery(params GgufRepoFile[] files) => DiscoveryFor(Repo, files);
+    private static IHuggingFaceGgufDiscovery Discovery(params GgufRepoFile[] files) =>
+        DiscoveryFor(Repo, files);
 
     private static IHuggingFaceGgufDiscovery DiscoveryFor(string repo, params GgufRepoFile[] files)
     {
@@ -663,13 +689,14 @@ public sealed class LlamaCppArtifactsTests
         return discovery;
     }
 
-    private static GgufProjectorFile Projector() => new()
-    {
-        FileName = "mmproj-F16.gguf",
-        SizeBytes = Gib,
-        Sha256 = new string('b', 64),
-        Revision = Revision
-    };
+    private static GgufProjectorFile Projector() =>
+        new()
+        {
+            FileName = "mmproj-F16.gguf",
+            SizeBytes = Gib,
+            Sha256 = new string('b', 64),
+            Revision = Revision
+        };
 
     private static GgufVariantRecommender Recommender(long? freeVramBytes)
     {

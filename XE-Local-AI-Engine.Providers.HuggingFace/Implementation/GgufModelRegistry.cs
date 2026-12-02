@@ -633,7 +633,8 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
                                                               StringComparison.OrdinalIgnoreCase));
                 if (nameCollision is not null)
                 {
-                    _logger.LogWarning("Skipping acquired GGUF {FileName} ({ModelName}): its model name equals the recorded {KeptModelName} on {KeptFileName} ignoring case. The recorded one is kept; this file stays on disk, unrecorded.",
+                    _logger.LogWarning(
+                        "Skipping acquired GGUF {FileName} ({ModelName}): its model name equals the recorded {KeptModelName} on {KeptFileName} ignoring case. The recorded one is kept; this file stays on disk, unrecorded.",
                         Path.GetFileName(path),
                         recovered.ModelName,
                         nameCollision.ModelName,
@@ -832,7 +833,8 @@ internal sealed class GgufModelRegistry : IGgufModelRegistry, IDisposable
                 continue;
             }
 
-            _logger.LogWarning("Ignoring GGUF {FileName} ({ModelName}): its model name equals {KeptModelName} on {KeptFileName} ignoring case. The kept file is the ordinal-first name; this file stays on disk, unrecorded.",
+            _logger.LogWarning(
+                "Ignoring GGUF {FileName} ({ModelName}): its model name equals {KeptModelName} on {KeptFileName} ignoring case. The kept file is the ordinal-first name; this file stays on disk, unrecorded.",
                 Path.GetFileName(entry.LocalPath),
                 entry.ModelName,
                 keeper.ModelName,

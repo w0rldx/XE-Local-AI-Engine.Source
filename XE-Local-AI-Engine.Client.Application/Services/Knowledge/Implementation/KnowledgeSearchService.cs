@@ -720,7 +720,8 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
 
     // The query vector (empty on the degrade path), the resolved model and identity scoping the stored vectors it may meet,
     // and whether the degrade came from a pinned embedder that is not installed (EmbedderChanged) or whose id is stale (EmbedderStale).
-    private sealed record QueryEmbedding(ReadOnlyMemory<float> Vector,
+    private sealed record QueryEmbedding(
+        ReadOnlyMemory<float> Vector,
         string ResolvedModel,
         string VectorIdentity,
         bool PinnedModelMissing = false,

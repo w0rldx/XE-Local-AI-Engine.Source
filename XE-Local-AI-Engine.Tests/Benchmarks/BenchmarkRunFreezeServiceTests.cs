@@ -63,7 +63,14 @@ public sealed class BenchmarkRunFreezeServiceTests
         var otherSchema = new FreezeHarness(allowedTools: [Tool("read_file", "{\"type\":\"string\"}"), Tool("list_files", "{}")]);
         var noTools = new FreezeHarness();
 
-        foreach (var harness in new[] { first, second, otherTool, otherSchema, noTools })
+        foreach (var harness in new[]
+                 {
+                     first,
+                     second,
+                     otherTool,
+                     otherSchema,
+                     noTools
+                 })
         {
             _ = await harness.StartAsync(repeatCount: 2, warmup: false);
         }

@@ -252,7 +252,8 @@ internal static class EvaluationScorer
     }
 
     /// <summary>Non-whitespace text left once the leading reasoning is removed.</summary>
-    internal static bool HasAnswer(string? text) => !string.IsNullOrWhiteSpace(AfterReasoning(text));
+    internal static bool HasAnswer(string? text) =>
+        !string.IsNullOrWhiteSpace(AfterReasoning(text));
 
     /// <summary>The text after the leading reasoning, start-trimmed; null when a reasoning block never closed.</summary>
     /// <remarks>

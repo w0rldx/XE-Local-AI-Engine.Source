@@ -61,7 +61,10 @@ public sealed class StaleModelSettingsEndpointTests
         // Plan §3: allow-list entries stay inert and are never flagged, because an entry may name a cloud model.
         await using var factory = CreateFactory();
         string[] allowList = [InstalledModel, InstalledKey, "ext:xe-vllm/gone-model"];
-        await StoreAsync(factory, settings => settings with { ToolCapableModels = allowList });
+        await StoreAsync(factory, settings => settings with
+        {
+            ToolCapableModels = allowList
+        });
         using var client = factory.CreateClient();
 
         using var response = await SendAsync(factory, client, HttpMethod.Get);
@@ -109,7 +112,10 @@ public sealed class StaleModelSettingsEndpointTests
         using var client = factory.CreateClient();
 
         using var response = await SendAsync(factory, client, HttpMethod.Put,
-            NodeSettingsRequestContent.Create(new SaveNodeSettingsRequest { EnableTools = false }));
+            NodeSettingsRequestContent.Create(new SaveNodeSettingsRequest
+            {
+                EnableTools = false
+            }));
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         var stored = await LoadAsync(factory);
@@ -160,7 +166,10 @@ public sealed class StaleModelSettingsEndpointTests
 
     private static async Task<HttpResponseMessage> SendAsync(TestServerWebAppFactory factory, HttpClient client, HttpMethod method, HttpContent? content = null)
     {
-        using var request = new HttpRequestMessage(method, SettingsUri) { Content = content };
+        using var request = new HttpRequestMessage(method, SettingsUri)
+        {
+            Content = content
+        };
         factory.AddNodeBearerToken(request);
         request.Headers.Add("Origin", "http://localhost");
         return await client.SendAsync(request);

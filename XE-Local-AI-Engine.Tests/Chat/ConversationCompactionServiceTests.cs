@@ -922,7 +922,8 @@ public sealed class ConversationCompactionServiceTests
         var providerResolver = Substitute.For<ILocalModelProviderResolver>();
         providerResolver.ResolveProviderForModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(provider);
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
-        return new LocalRuntimeWarmer(providerResolver, FakeInferenceRuntime.Registry(), cloudFactory, new FakeModelTrustResolver(), Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System,
+        return new LocalRuntimeWarmer(providerResolver, FakeInferenceRuntime.Registry(), cloudFactory, new FakeModelTrustResolver(), Substitute.For<ICloudModelResolver>(),
+            NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System,
             new GpuWorkGate(), NoOpGpuIdleHolderPreemption.Instance);
     }
 

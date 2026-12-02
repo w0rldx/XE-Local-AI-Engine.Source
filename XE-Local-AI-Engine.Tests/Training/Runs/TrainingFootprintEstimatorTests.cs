@@ -65,7 +65,14 @@ public sealed class TrainingFootprintEstimatorTests
         // One byte per parameter is the largest count any whole-byte storage can give the same bytes, so the footprint
         // can only be over-estimated and the run refused rather than admitted. (Packed 4-bit weights are not bounded.)
         AssertEx.Equal(expected: 2_000_000_000L, undeclared);
-        foreach (var declared in new[] { "int8", "float8_e4m3fn", "bfloat16", "float16", "float32" })
+        foreach (var declared in new[]
+                 {
+                     "int8",
+                     "float8_e4m3fn",
+                     "bfloat16",
+                     "float16",
+                     "float32"
+                 })
         {
             var count = TrainingFootprintEstimator.EstimateParameterCount(files, Llama8B with
             {
@@ -75,8 +82,14 @@ public sealed class TrainingFootprintEstimatorTests
         }
 
         AssertEx.Equal(expected: 1_000_000_000L, TrainingFootprintEstimator.EstimateParameterCount(files, Llama8B), "bf16 stays two bytes.");
-        AssertEx.Equal(expected: 500_000_000L, TrainingFootprintEstimator.EstimateParameterCount(files, Llama8B with { TorchDtype = "float32" }));
-        AssertEx.Equal(expected: 2_000_000_000L, TrainingFootprintEstimator.EstimateParameterCount(files, Llama8B with { TorchDtype = "int8" }));
+        AssertEx.Equal(expected: 500_000_000L, TrainingFootprintEstimator.EstimateParameterCount(files, Llama8B with
+        {
+            TorchDtype = "float32"
+        }));
+        AssertEx.Equal(expected: 2_000_000_000L, TrainingFootprintEstimator.EstimateParameterCount(files, Llama8B with
+        {
+            TorchDtype = "int8"
+        }));
     }
 
     [Test]

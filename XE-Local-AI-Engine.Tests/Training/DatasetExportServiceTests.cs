@@ -72,8 +72,8 @@ public sealed class DatasetExportServiceTests
         var canonical = await export.ExportAsync(DatasetId, DatasetExportFormat.Jsonl);
 
         using var hermesLine = JsonDocument.Parse(hermes.Split('\n', StringSplitOptions.RemoveEmptyEntries).Single());
-        AssertEx.Succeeded(DatasetExportService.TryReadHermesToolCall(
-                hermesLine.RootElement.GetProperty("conversations")[2].GetProperty("value").GetString()!, out var toolName, out var hermesArguments),
+        AssertEx.Succeeded(
+            DatasetExportService.TryReadHermesToolCall(hermesLine.RootElement.GetProperty("conversations")[2].GetProperty("value").GetString()!, out var toolName, out var hermesArguments),
             "The Hermes tool_call block must be parseable.");
         AssertEx.Equal("read_file", toolName);
         AssertEx.Equal("{}", hermesArguments);

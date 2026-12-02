@@ -261,8 +261,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         // A previous attempt scored the first of two hold-out samples; absent scorerVersion is a verdict from before it
         // was recorded (1).
         var versionField = storedVersion is { } version ? $",\"scorerVersion\":{version}" : string.Empty;
-        var results = Encoding.UTF8.GetBytes(
-            $$"""{"schemaVersion":1,"entries":[{"sampleId":"{{SampleId}}","kind":"tool-call","passed":true,"scoredBy":"deterministic"{{versionField}}}]}""");
+        var results = Encoding.UTF8.GetBytes($$"""{"schemaVersion":1,"entries":[{"sampleId":"{{SampleId}}","kind":"tool-call","passed":true,"scoredBy":"deterministic"{{versionField}}}]}""");
         var datasets = Substitute.For<ITrainingDatasetStore>();
         _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool")));
         var evaluation = Evaluation([SampleId, SecondSampleId]) with
@@ -514,12 +513,12 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         using var handler = new ToolCallCompletion("pinned_tool", sent);
         using var http = new HttpClient(handler, disposeHandler: false);
         using var client = new OpenAIClient(new ApiKeyCredential("ignored"), new OpenAIClientOptions
-                           {
-                               Endpoint = new Uri("http://127.0.0.1:1/v1"),
-                               Transport = new HttpClientPipelineTransport(http),
-                               RetryPolicy = new ClientRetryPolicy(maxRetries: 0)
-                           }).GetChatClient("test-model")
-                             .AsIChatClient();
+            {
+                Endpoint = new Uri("http://127.0.0.1:1/v1"),
+                Transport = new HttpClientPipelineTransport(http),
+                RetryPolicy = new ClientRetryPolicy(maxRetries: 0)
+            }).GetChatClient("test-model")
+              .AsIChatClient();
         var factory = Substitute.For<IInferenceChatClientFactory>();
         _ = factory.CreateChatClient(Arg.Any<Uri>(), Arg.Any<string>()).Returns(client);
         var executor = await CreateExecutorAsync(store, datasets, client, evaluation, chatClientFactory: factory, sampleArguments: expected);
@@ -1116,9 +1115,10 @@ public sealed class EvaluationRunExecutorTests : IDisposable
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var body = """{"id":"c","object":"chat.completion","created":0,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"t","type":"function","function":{"name":"""
-                       + JsonSerializer.Serialize(_toolName) + ",\"arguments\":" + JsonSerializer.Serialize(_arguments)
-                       + """}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
+            var body =
+                """{"id":"c","object":"chat.completion","created":0,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"t","type":"function","function":{"name":"""
+                + JsonSerializer.Serialize(_toolName) + ",\"arguments\":" + JsonSerializer.Serialize(_arguments)
+                + """}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")

@@ -2,7 +2,6 @@ namespace XE_Local_AI_Engine.Tests.Runtimes.Llama;
 
 using System.Runtime.Versioning;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 using OS = TUnit.Core.Enums.OS;
@@ -57,7 +56,8 @@ public sealed class LlamaVerificationStoreTests
         AssertEx.NotNull((await store.GetAsync("org/B-GGUF:Q4_K_M", CancellationToken.None))?.Key);
     }
 
-    private static Task<bool> Owned(CancellationToken ct) => Task.FromResult(true);
+    private static Task<bool> Owned(CancellationToken ct) =>
+        Task.FromResult(true);
 
     private static LlamaVerificationStore.Entry Pass(string artifactKey) =>
         new()

@@ -140,7 +140,7 @@ public sealed class VllmDirectInferenceWireTests
             "no client-supplied template, tool or other field reaches the body");
         AssertEx.Equal(EntryId, body.RootElement.GetProperty("model").GetString());
         AssertEx.Equal("system:be brief|user:hi", string.Join('|', body.RootElement.GetProperty("messages").EnumerateArray()
-                                                                     .Select(static message => $"{message.GetProperty("role").GetString()}:{message.GetProperty("content").GetString()}")));
+                                                                       .Select(static message => $"{message.GetProperty("role").GetString()}:{message.GetProperty("content").GetString()}")));
         AssertEx.True(body.RootElement.GetProperty("add_generation_prompt").GetBoolean());
         AssertEx.True(body.RootElement.GetProperty("return_token_strs").GetBoolean());
         AssertEx.False(body.RootElement.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());

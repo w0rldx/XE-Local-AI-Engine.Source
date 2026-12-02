@@ -34,6 +34,9 @@ public sealed class GetNodeSettingsEndpoint : EndpointWithoutRequest<NodeSetting
     {
         var settings = await _administrationService.GetTrustedSettingsAsync(ct);
         var stale = await _administrationService.FindStaleModelSettingsAsync(settings, ct);
-        await Send.OkAsync(settings.ToResponse(_runtimeSettings.ResolveEffectiveValues(settings), _pendingRestart) with { StaleModelSettings = [.. stale.Select(static setting => setting.ToDto())] }, ct);
+        await Send.OkAsync(settings.ToResponse(_runtimeSettings.ResolveEffectiveValues(settings), _pendingRestart) with
+        {
+            StaleModelSettings = [.. stale.Select(static setting => setting.ToDto())]
+        }, ct);
     }
 }

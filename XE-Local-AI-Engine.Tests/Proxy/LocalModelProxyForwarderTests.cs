@@ -542,7 +542,8 @@ public sealed class LocalModelProxyForwarderTests
                       BaseAddress = ChildEndpoint,
                       ParallelSlots = LlamaServerChatSlots.Count
                   });
-        var context = BuildContext("{\"model\":\"rt:llamacpp/test-model\",\"system\":\"T\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":\"S1\"}],\"id_slot\":1}", out _);
+        var context = BuildContext(
+            "{\"model\":\"rt:llamacpp/test-model\",\"system\":\"T\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"system\",\"content\":\"S1\"}],\"id_slot\":1}", out _);
 
         await ForwardRouteAsync(forwarder, "messages", context);
 

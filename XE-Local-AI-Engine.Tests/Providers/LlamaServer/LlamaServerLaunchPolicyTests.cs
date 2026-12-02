@@ -291,8 +291,11 @@ public sealed class LlamaServerLaunchPolicyTests
             "A recorded fallback verdict for the backend and type turns quantization off.");
         AssertEx.Equal(LlamaServerKvCacheTypes.Q8_0, await policy.ResolveExploreKvCacheTypeAsync(GpuVariant.Vulkan, CancellationToken.None),
             "The verdict is scoped to the backend that recorded it.");
-        AssertEx.Null(await NewPolicy(new LlamaServerLaunchPolicyOptions { EnableGpuKvCacheQuantization = false })
-                          .ResolveExploreKvCacheTypeAsync(GpuVariant.Cuda, CancellationToken.None),
+        AssertEx.Null(await NewPolicy(new LlamaServerLaunchPolicyOptions
+                {
+                    EnableGpuKvCacheQuantization = false
+                })
+                .ResolveExploreKvCacheTypeAsync(GpuVariant.Cuda, CancellationToken.None),
             "Quantization off quantizes nothing.");
     }
 
@@ -301,7 +304,11 @@ public sealed class LlamaServerLaunchPolicyTests
     [Arguments(GpuVariant.Cuda)]
     public async Task Resolve_PerModelThreads_ReachThePlanOnEveryBuild_ExploreAndReplay(GpuVariant variant)
     {
-        var policy = NewPolicy(new LlamaServerLaunchPolicyOptions { CpuThreadCount = 6, CpuThreadsBatchCount = 8 });
+        var policy = NewPolicy(new LlamaServerLaunchPolicyOptions
+        {
+            CpuThreadCount = 6,
+            CpuThreadsBatchCount = 8
+        });
 
         var explore = await policy.ResolveAsync(ModelRole.Chat,
             variant,
@@ -325,7 +332,11 @@ public sealed class LlamaServerLaunchPolicyTests
     [Test]
     public void ResolveCpuReplayPlan_PrefersThePerModelValue()
     {
-        var policy = NewPolicy(new LlamaServerLaunchPolicyOptions { CpuThreadCount = 6, CpuThreadsBatchCount = 8 });
+        var policy = NewPolicy(new LlamaServerLaunchPolicyOptions
+        {
+            CpuThreadCount = 6,
+            CpuThreadsBatchCount = 8
+        });
 
         var stamped = policy.ResolveCpuReplayPlan(ResolvedLaunchArguments.Replay(ctxSize: 4096).WithCpuThreads(2, 3));
         var unstamped = policy.ResolveCpuReplayPlan(ResolvedLaunchArguments.Replay(ctxSize: 4096));

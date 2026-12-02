@@ -24,7 +24,10 @@ public sealed class LlamaCppFitTests
     {
         var fit = Fit(Facts(), CpuProfile(availableRamGib * Gib));
 
-        var estimate = await fit.EstimateAsync(new RuntimeFitRequest { ArtifactKey = Key }, CancellationToken.None);
+        var estimate = await fit.EstimateAsync(new RuntimeFitRequest
+        {
+            ArtifactKey = Key
+        }, CancellationToken.None);
 
         AssertEx.Equal(expected, estimate.Verdict);
         AssertEx.Equal(8192, estimate.ContextTokens);
@@ -38,8 +41,16 @@ public sealed class LlamaCppFitTests
     {
         var fit = Fit(Facts(), CpuProfile(16 * Gib));
 
-        var small = await fit.EstimateAsync(new RuntimeFitRequest { ArtifactKey = Key, ContextTokens = 4096 }, CancellationToken.None);
-        var large = await fit.EstimateAsync(new RuntimeFitRequest { ArtifactKey = Key, ContextTokens = 32768 }, CancellationToken.None);
+        var small = await fit.EstimateAsync(new RuntimeFitRequest
+        {
+            ArtifactKey = Key,
+            ContextTokens = 4096
+        }, CancellationToken.None);
+        var large = await fit.EstimateAsync(new RuntimeFitRequest
+        {
+            ArtifactKey = Key,
+            ContextTokens = 32768
+        }, CancellationToken.None);
 
         AssertEx.Equal(32768, large.ContextTokens);
         AssertEx.True(large.EstimatedBytes > small.EstimatedBytes, $"{large.EstimatedBytes} must exceed {small.EstimatedBytes}.");
@@ -48,8 +59,14 @@ public sealed class LlamaCppFitTests
     [Test]
     public async Task EstimateAsync_WithoutACachedProfileOrForAMissingModel_IsUnknown()
     {
-        var unmeasured = await Fit(Facts(), profile: null).EstimateAsync(new RuntimeFitRequest { ArtifactKey = Key }, CancellationToken.None);
-        var missing = await Fit(facts: null, CpuProfile(16 * Gib)).EstimateAsync(new RuntimeFitRequest { ArtifactKey = Key }, CancellationToken.None);
+        var unmeasured = await Fit(Facts(), profile: null).EstimateAsync(new RuntimeFitRequest
+        {
+            ArtifactKey = Key
+        }, CancellationToken.None);
+        var missing = await Fit(facts: null, CpuProfile(16 * Gib)).EstimateAsync(new RuntimeFitRequest
+        {
+            ArtifactKey = Key
+        }, CancellationToken.None);
 
         AssertEx.Equal(RuntimeFitVerdict.Unknown, unmeasured.Verdict);
         AssertEx.NotNull(unmeasured.Reason);

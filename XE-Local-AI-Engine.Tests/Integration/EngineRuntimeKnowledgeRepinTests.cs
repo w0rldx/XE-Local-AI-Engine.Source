@@ -64,11 +64,17 @@ public sealed class EngineRuntimeKnowledgeRepinTests
 
         // Kept data: the pin as a node stored it before routing ids. It routes nothing, and is not replaced on its own.
         var settings = host.Factory.Services.GetRequiredService<INodeSettingsStore>();
-        _ = await settings.UpdateAsync(static stored => stored with { KnowledgeEmbeddingModelName = EmbedKey }, CancellationToken.None);
+        _ = await settings.UpdateAsync(static stored => stored with
+        {
+            KnowledgeEmbeddingModelName = EmbedKey
+        }, CancellationToken.None);
         var embeddingsBeforeRepin = EmbeddingRequests(host);
 
         using (var save = await host.SendAsync(client, HttpMethod.Put, "/api/local/v1/node-settings",
-                   NodeSettingsRequestContent.Create(new SaveNodeSettingsRequest { KnowledgeEmbeddingModelName = EmbedModel })))
+                   NodeSettingsRequestContent.Create(new SaveNodeSettingsRequest
+                   {
+                       KnowledgeEmbeddingModelName = EmbedModel
+                   })))
         {
             AssertEx.Equal(HttpStatusCode.OK, save.StatusCode, await save.Content.ReadAsStringAsync());
         }
@@ -83,7 +89,11 @@ public sealed class EngineRuntimeKnowledgeRepinTests
         AssertEx.Equal(embeddingsBeforeRepin, EmbeddingRequests(host), "A re-pin of the same model re-embeds no document.");
 
         // The kept vectors answer a search under the new pin: one query embedding, the document's own chunk back.
-        using var search = await host.SendAsync(client, HttpMethod.Post, SearchRoute, JsonContent.Create(new { query = "routing ids keep their vectors", limit = 5 }));
+        using var search = await host.SendAsync(client, HttpMethod.Post, SearchRoute, JsonContent.Create(new
+        {
+            query = "routing ids keep their vectors",
+            limit = 5
+        }));
         var body = await search.Content.ReadAsStringAsync();
         AssertEx.Equal(HttpStatusCode.OK, search.StatusCode, body);
         using var hits = JsonDocument.Parse(body);
@@ -98,8 +108,7 @@ public sealed class EngineRuntimeKnowledgeRepinTests
         using var form = new MultipartFormDataContent
         {
             {
-                new ByteArrayContent(Encoding.UTF8.GetBytes("# Routing ids\n\nKept vectors keep their identity when the same model is re-pinned by its routing id.\n")),
-                "file", "routing-ids.md"
+                new ByteArrayContent(Encoding.UTF8.GetBytes("# Routing ids\n\nKept vectors keep their identity when the same model is re-pinned by its routing id.\n")), "file", "routing-ids.md"
             }
         };
 #pragma warning restore CA2000

@@ -180,7 +180,8 @@ public sealed class ComparisonReportService
         // Order-insensitive: scoring walks the frozen order, but two freezes of one set are still the same hold-out.
         if (!left.HoldoutSampleIds.ToHashSet().SetEquals(right.HoldoutSampleIds))
         {
-            throw new EvaluationRejectedException("The two evaluations scored different hold-out samples, so their tool-call match rates are not comparable. Both sides must come from the same freeze.");
+            throw new EvaluationRejectedException(
+                "The two evaluations scored different hold-out samples, so their tool-call match rates are not comparable. Both sides must come from the same freeze.");
         }
 
         if (!EvaluationScorer.SameScorerVersion(baseEvaluation, tunedEvaluation))

@@ -113,8 +113,7 @@ internal sealed class VllmPreparedStart : IDisposable
     private static ResourceFootprint Reservation(VllmServerStartRequest request, VllmCatalogEntry entry)
     {
         var utilization = VllmGpuMemoryUtilization.ComputeOrNull(request.GpuMemoryGiB, request.GpuMemoryTotalMiB)
-                          ?? throw VllmServerCoordinator.Refusal(
-                              $"{entry.DisplayName} needs more than {VllmGpuMemoryUtilization.Maximum:P0} of this GPU's memory, so it cannot be served here.");
+                          ?? throw VllmServerCoordinator.Refusal($"{entry.DisplayName} needs more than {VllmGpuMemoryUtilization.Maximum:P0} of this GPU's memory, so it cannot be served here.");
         return new ResourceFootprint((long)Math.Ceiling(utilization * request.GpuMemoryTotalMiB * Mib) + CudaContextBytes,
             (long)Math.Ceiling(entry.HostRamGiB * Gib));
     }

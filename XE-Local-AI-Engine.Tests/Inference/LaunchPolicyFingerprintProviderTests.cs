@@ -725,7 +725,10 @@ public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
             var reprofiled = Profile(input, await withValue.CaptureAsync(input, CancellationToken.None));
             AssertEx.True(await withValue.MatchesAsync(reprofiled, path, CancellationToken.None),
                 "A profile captured under the value replays with it.");
-            AssertEx.True(await withoutValue.MatchesAsync(reprofiled, path, new ModelThreadValues { Threads = 1 }, installedBinaryOnly: false, CancellationToken.None),
+            AssertEx.True(await withoutValue.MatchesAsync(reprofiled, path, new ModelThreadValues
+                {
+                    Threads = 1
+                }, installedBinaryOnly: false, CancellationToken.None),
                 "A supplied pair is hashed instead of a fresh option read.");
         }
         finally
@@ -749,7 +752,13 @@ public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
             var read = await provider.CaptureAsync(input, CancellationToken.None);
             await store.Received(1).GetAsync(input.ModelName, Arg.Any<CancellationToken>());
             store.ClearReceivedCalls();
-            var supplied = await provider.CaptureAsync(input with { ModelThreads = new ModelThreadValues { Threads = 1 } }, CancellationToken.None);
+            var supplied = await provider.CaptureAsync(input with
+            {
+                ModelThreads = new ModelThreadValues
+                {
+                    Threads = 1
+                }
+            }, CancellationToken.None);
 
             await store.DidNotReceiveWithAnyArgs().GetAsync(default!, default);
             AssertEx.Equal(read, supplied);
@@ -796,7 +805,10 @@ public sealed class LaunchPolicyFingerprintProviderTests : IDisposable
             var input = Input(path) with
             {
                 Backend = "cpu",
-                ModelThreads = new ModelThreadValues { Threads = 1 }
+                ModelThreads = new ModelThreadValues
+                {
+                    Threads = 1
+                }
             };
 
             var baseline = await CpuCaptureAsync(binaryPath, input, cpuThreadCount: 4, cpuThreadsBatchCount: 4);

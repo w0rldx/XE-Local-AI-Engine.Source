@@ -37,7 +37,11 @@ public sealed class LocalModelDeletionCoordinatorRecoveryTests
         AssertEx.True(File.Exists(journal), "the failed cleanup leaves the committed journal for startup recovery.");
         const string reimported = "Local/Coordinator:Q4_K_M";
         await File.WriteAllBytesAsync(context.WeightPath, [1, 3, 3, 7]);
-        await context.Registry.UpsertAsync(entry with { ModelName = reimported, RegistryRevision = null }, CancellationToken.None);
+        await context.Registry.UpsertAsync(entry with
+        {
+            ModelName = reimported,
+            RegistryRevision = null
+        }, CancellationToken.None);
         AssertEx.Empty((await context.LaunchOptions.SetAsync(reimported, LocalModelDeletionTestFixture.Threads(4), CancellationToken.None)).Errors);
 
         await ((ILocalModelDeletionJournalReconciler)context.Coordinator).ReconcileAsync(CancellationToken.None);

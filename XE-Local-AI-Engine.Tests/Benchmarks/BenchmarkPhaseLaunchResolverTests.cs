@@ -56,7 +56,11 @@ public sealed class BenchmarkPhaseLaunchResolverTests
                 .Returns(resolved ?? ResolvedLaunchArguments.Replay(ctxSize: 8192));
         var variants = Substitute.For<IGpuVariantSelector>();
         variants.SelectVariantAsync(Arg.Any<CancellationToken>()).Returns(GpuVariant.Cpu);
-        var options = new LlamaServerLaunchPolicyOptions { CpuThreadCount = 6, CpuThreadsBatchCount = 8 };
+        var options = new LlamaServerLaunchPolicyOptions
+        {
+            CpuThreadCount = 6,
+            CpuThreadsBatchCount = 8
+        };
         return new BenchmarkPhaseLaunchResolver(profiles,
             variants,
             Substitute.For<ILlamaServerLaunchCapabilityInspector>(),

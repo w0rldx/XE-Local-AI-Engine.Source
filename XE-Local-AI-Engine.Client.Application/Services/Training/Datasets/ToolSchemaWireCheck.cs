@@ -20,7 +20,7 @@ public static class ToolSchemaWireCheck
     internal const string NullRootProblem = "its root is null, which no chat template renders as a tool's parameters.";
 
     /// <summary>The adapter also throws on an escaped lone surrogate in any string or name of a schema, nested ones too.</summary>
-    internal const string UnreadableTextProblem ="a string or name in it is not valid text (a lone surrogate escape).";
+    internal const string UnreadableTextProblem = "a string or name in it is not valid text (a lone surrogate escape).";
 
     /// <summary>Stricter than the adapter, which sends any root type: arguments are always an object, so no call could satisfy another.</summary>
     internal const string NonObjectRootTypeProblem = "its root 'type' is not \"object\", and tool arguments are always a JSON object.";
@@ -94,15 +94,17 @@ public static class ToolSchemaWireCheck
             foreach (var member in root.EnumerateObject())
             {
                 var value = member.Value;
-                var problem = value.ValueKind == JsonValueKind.Null ? null : member.Name switch
-                {
-                    _ when Is(member.Name, "type") && value.ValueKind != JsonValueKind.String => "'type' is not a string.",
-                    _ when Is(member.Name, "properties") && value.ValueKind != JsonValueKind.Object => "'properties' is not an object.",
-                    _ when Is(member.Name, "required") && (value.ValueKind != JsonValueKind.Array
-                                                           || value.EnumerateArray().Any(static item => item.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)))
-                        => "'required' is not an array of strings.",
-                    _ => null
-                };
+                var problem = value.ValueKind == JsonValueKind.Null
+                    ? null
+                    : member.Name switch
+                    {
+                        _ when Is(member.Name, "type") && value.ValueKind != JsonValueKind.String => "'type' is not a string.",
+                        _ when Is(member.Name, "properties") && value.ValueKind != JsonValueKind.Object => "'properties' is not an object.",
+                        _ when Is(member.Name, "required") && (value.ValueKind != JsonValueKind.Array
+                                                               || value.EnumerateArray().Any(static item => item.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)))
+                            => "'required' is not an array of strings.",
+                        _ => null
+                    };
                 if (problem is not null)
                 {
                     return problem;
@@ -236,5 +238,6 @@ public static class ToolSchemaWireCheck
             _ => false
         };
 
-    private static bool Is(string name, string keyword) => string.Equals(name, keyword, StringComparison.OrdinalIgnoreCase);
+    private static bool Is(string name, string keyword) =>
+        string.Equals(name, keyword, StringComparison.OrdinalIgnoreCase);
 }

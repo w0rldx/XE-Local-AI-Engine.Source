@@ -20,9 +20,16 @@ public sealed class RoutingIdChatClientTests
              .Returns(call =>
              {
                  seen = call.Arg<ChatOptions?>();
-                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "hi")) { ModelId = WireId };
+                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "hi"))
+                 {
+                     ModelId = WireId
+                 };
              });
-        var callerOptions = new ChatOptions { ModelId = RoutingId, Temperature = 0.25f };
+        var callerOptions = new ChatOptions
+        {
+            ModelId = RoutingId,
+            Temperature = 0.25f
+        };
         using var client = new RoutingIdChatClient(inner, RoutingId, WireId);
 
         var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], callerOptions);
@@ -63,11 +70,29 @@ public sealed class RoutingIdChatClientTests
              .Returns(call =>
              {
                  seen = call.Arg<ChatOptions?>();
-                 return Updates(new ChatResponseUpdate(ChatRole.Assistant, "a") { ModelId = WireId },
-                     new ChatResponseUpdate(ChatRole.Assistant, "b") { ModelId = WireId },
-                     new ChatResponseUpdate { Contents = [new UsageContent(new UsageDetails { TotalTokenCount = 3 })] });
+                 return Updates(new ChatResponseUpdate(ChatRole.Assistant, "a")
+                     {
+                         ModelId = WireId
+                     },
+                     new ChatResponseUpdate(ChatRole.Assistant, "b")
+                     {
+                         ModelId = WireId
+                     },
+                     new ChatResponseUpdate
+                     {
+                         Contents =
+                         [
+                             new UsageContent(new UsageDetails
+                             {
+                                 TotalTokenCount = 3
+                             })
+                         ]
+                     });
              });
-        var callerOptions = new ChatOptions { ModelId = RoutingId };
+        var callerOptions = new ChatOptions
+        {
+            ModelId = RoutingId
+        };
         using var client = new RoutingIdChatClient(inner, RoutingId, WireId);
 
         var updates = new List<ChatResponseUpdate>();

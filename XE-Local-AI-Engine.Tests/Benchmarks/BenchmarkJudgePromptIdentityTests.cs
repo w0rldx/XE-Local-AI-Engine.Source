@@ -18,15 +18,60 @@ public sealed class BenchmarkJudgePromptIdentityTests
     /// <summary>Text id to its shipped version-to-hash pairs, oldest first. Append; never edit or delete a pair.</summary>
     private static readonly Dictionary<string, Dictionary<int, string>> KnownPairs = new(StringComparer.Ordinal)
     {
-        ["judge.prompt.complete"] = new() { { 3, "6ae3c3e58ef78bbd46afccc57ef8aec116f9735f316f54563a88d364f7acc2a9" } },
-        ["judge.prompt.truncated"] = new() { { 3, "3feabdafc7d33db0393d78c66cf851e186a5926bd3730466d31a5bd52bc31d1d" } },
-        ["judge.prompt.incomplete"] = new() { { 3, "316393f091d75900deff9e673ebcf54ca443464547c24a7f08848246100219e8" } },
-        ["judge.schema.json"] = new() { { 2, "cf0b7c7660d6d3a6bcdf27f18b5788bb2084ddeb21b2c6611426eb07ae04517f" } },
-        ["judge.schema.responseFormat"] = new() { { 2, "53809d14de7cd04bc04bfaad30a0f5779a40d12c42c7c690c7bc361073c4eb11" } },
-        ["pairwise.prompt.complete"] = new() { { 1, "9d47993ef460cecc874a09788f456e9ee841db7d82c41488f4dc1966a3e43d3c" } },
-        ["pairwise.prompt.truncated"] = new() { { 1, "7684a6c6e437ac1f67c0538d970e9f8c193963d1a149ecdeff33adaae97dc86e" } },
-        ["pairwise.schema.json"] = new() { { 1, "83c08006595aee1c07d517b8535570d3ae859ea895db51e7e9b80b993ae89d9d" } },
-        ["pairwise.schema.responseFormat"] = new() { { 1, "04b269206b546f5f4e7a729b0d60482aae9e3499e2f5bb5dd9a46c1484a0ad5f" } }
+        ["judge.prompt.complete"] = new()
+        {
+            {
+                3, "6ae3c3e58ef78bbd46afccc57ef8aec116f9735f316f54563a88d364f7acc2a9"
+            }
+        },
+        ["judge.prompt.truncated"] = new()
+        {
+            {
+                3, "3feabdafc7d33db0393d78c66cf851e186a5926bd3730466d31a5bd52bc31d1d"
+            }
+        },
+        ["judge.prompt.incomplete"] = new()
+        {
+            {
+                3, "316393f091d75900deff9e673ebcf54ca443464547c24a7f08848246100219e8"
+            }
+        },
+        ["judge.schema.json"] = new()
+        {
+            {
+                2, "cf0b7c7660d6d3a6bcdf27f18b5788bb2084ddeb21b2c6611426eb07ae04517f"
+            }
+        },
+        ["judge.schema.responseFormat"] = new()
+        {
+            {
+                2, "53809d14de7cd04bc04bfaad30a0f5779a40d12c42c7c690c7bc361073c4eb11"
+            }
+        },
+        ["pairwise.prompt.complete"] = new()
+        {
+            {
+                1, "9d47993ef460cecc874a09788f456e9ee841db7d82c41488f4dc1966a3e43d3c"
+            }
+        },
+        ["pairwise.prompt.truncated"] = new()
+        {
+            {
+                1, "7684a6c6e437ac1f67c0538d970e9f8c193963d1a149ecdeff33adaae97dc86e"
+            }
+        },
+        ["pairwise.schema.json"] = new()
+        {
+            {
+                1, "83c08006595aee1c07d517b8535570d3ae859ea895db51e7e9b80b993ae89d9d"
+            }
+        },
+        ["pairwise.schema.responseFormat"] = new()
+        {
+            {
+                1, "04b269206b546f5f4e7a729b0d60482aae9e3499e2f5bb5dd9a46c1484a0ad5f"
+            }
+        }
     };
 
     [Test]

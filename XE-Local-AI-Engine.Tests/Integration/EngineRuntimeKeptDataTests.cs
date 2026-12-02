@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Integration;
 
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,7 +16,6 @@ using XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.NodeSettings.Implementation;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -51,7 +51,10 @@ public sealed class EngineRuntimeKeptDataTests
         var root = EngineRuntimeTestHost.CreateDataRoot();
         try
         {
-            await SeedAsync(root, settings => settings with { DefaultModelName = storedDefault });
+            await SeedAsync(root, settings => settings with
+            {
+                DefaultModelName = storedDefault
+            });
             var configuration = new Dictionary<string, string?>(StringComparer.Ordinal);
             if (retainBareConfiguredDefault)
             {
@@ -75,7 +78,11 @@ public sealed class EngineRuntimeKeptDataTests
         var root = EngineRuntimeTestHost.CreateDataRoot();
         try
         {
-            await SeedAsync(root, static settings => settings with { DefaultModelName = deletedDefault, PlaybookAnalysisModelName = InstalledKey });
+            await SeedAsync(root, static settings => settings with
+            {
+                DefaultModelName = deletedDefault,
+                PlaybookAnalysisModelName = InstalledKey
+            });
             for (var start = 1; start <= 2; start++)
             {
                 await using var host = await EngineRuntimeTestHost.StartAsync([InstalledKey], dataRoot: root);
@@ -195,7 +202,10 @@ public sealed class EngineRuntimeKeptDataTests
 
         var modelLess = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
         var explicitSend = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = storedDefault }));
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+            {
+                ModelId = storedDefault
+            }));
 
         AssertEx.Equal(expected, modelLess.Message);
         AssertEx.Equal(expected, explicitSend.Message);
@@ -213,13 +223,16 @@ public sealed class EngineRuntimeKeptDataTests
     private static async Task SeedAsync(string root, Func<StoredNodeSettings, StoredNodeSettings> change)
     {
         using var store = new NodeSettingsStore(new FakeNodeDataDirectory(EngineRuntimeTestHost.NodeDataPath(root)), NullLogger<NodeSettingsStore>.Instance);
-        _ = await store.UpdateAsync(settings => change(settings with { ExternalAccessProfile = StoredNodeSettings.ExternalAccessProfileRecommended }),
+        _ = await store.UpdateAsync(settings => change(settings with
+            {
+                ExternalAccessProfile = StoredNodeSettings.ExternalAccessProfileRecommended
+            }),
             CancellationToken.None);
     }
 
     private static void DeleteRoot(string root)
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        SqliteConnection.ClearAllPools();
         Directory.Delete(root, recursive: true);
     }
 }

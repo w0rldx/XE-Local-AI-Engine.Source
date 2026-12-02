@@ -32,7 +32,8 @@ public static class LlamaCppLaunchOptionsTesting
     }
 
     /// <summary>A facet whose every model has no stored options.</summary>
-    public static LlamaCppLaunchOptions WithoutValues() => Create(StoreWith(threads: null, threadsBatch: null));
+    public static LlamaCppLaunchOptions WithoutValues() =>
+        Create(StoreWith(threads: null, threadsBatch: null));
 
     /// <summary>A store answering the same row for every model; both values <see langword="null" /> means no row.</summary>
     public static IModelLaunchOptionsStore StoreWith(int? threads, int? threadsBatch)

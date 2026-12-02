@@ -315,7 +315,10 @@ public sealed class LlamaCppLoadTestTests
         {
             // Deleted and installed again under the same name, from identical bytes: only the installation differs.
             rig.Registry.FindAsync(Model, Arg.Any<CancellationToken>())
-               .Returns(Task.FromResult<GgufModelRegistryEntry?>(installed with { DownloadedAtUtc = installed.DownloadedAtUtc.AddDays(1) }));
+               .Returns(Task.FromResult<GgufModelRegistryEntry?>(installed with
+               {
+                   DownloadedAtUtc = installed.DownloadedAtUtc.AddDays(1)
+               }));
             return LlamaLoadTestRig.StubChatHandler.Answer("""{"choices":[{"message":{"content":"ready"}}]}""");
         };
 
@@ -337,7 +340,11 @@ public sealed class LlamaCppLoadTestTests
         rig.Registry.FindAsync(Model, Arg.Any<CancellationToken>())
            .Returns(_ => Task.FromResult<GgufModelRegistryEntry?>(Interlocked.Increment(ref lookups) == 1
                ? accepted
-               : accepted with { DownloadedAtUtc = accepted.DownloadedAtUtc.AddDays(1), Role = GgufRole.Embedding }));
+               : accepted with
+               {
+                   DownloadedAtUtc = accepted.DownloadedAtUtc.AddDays(1),
+                   Role = GgufRole.Embedding
+               }));
 
         AssertEx.Equal(RuntimeActionOutcome.Started, (await rig.LoadTest.StartAsync(Model, CancellationToken.None)).Outcome);
         await AssertEx.EventuallyAsync(() => rig.LoadTest.Verifying.Count == 0, TimeSpan.FromSeconds(30), "the worker did not finish.");
@@ -382,7 +389,10 @@ public sealed class LlamaCppLoadTestTests
     public async Task AChatModelWhoseCapabilitiesWereNotRead_IsNotVerified()
     {
         using var rig = new LlamaLoadTestRig();
-        rig.Installed = rig.Installed with { Capabilities = [] };
+        rig.Installed = rig.Installed with
+        {
+            Capabilities = []
+        };
 
         var result = await rig.LoadTest.RunAsync(Model, ModelRole.Chat, CancellationToken.None);
 
@@ -453,8 +463,7 @@ public sealed class LlamaCppLoadTestTests
         {
             if (request["tools"] is not null)
             {
-                return LlamaLoadTestRig.StubChatHandler.Answer(
-                    """{"choices":[{"message":{"tool_calls":[{"function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}}]}""");
+                return LlamaLoadTestRig.StubChatHandler.Answer("""{"choices":[{"message":{"tool_calls":[{"function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}}]}""");
             }
 
             var thinking = request["chat_template_kwargs"]?["enable_thinking"]?.GetValue<bool>() == true && (int)request["max_tokens"]! == 512;
@@ -560,7 +569,10 @@ public sealed class LlamaCppLoadTestTests
     {
         using var rig = new LlamaLoadTestRig();
         var entry = AssertEx.NotNull(await rig.Registry.FindAsync(Model, CancellationToken.None));
-        rig.Registry.FindAsync(Model, Arg.Any<CancellationToken>()).Returns(Task.FromResult<GgufModelRegistryEntry?>(entry with { LocalPath = "malformed\0path" }));
+        rig.Registry.FindAsync(Model, Arg.Any<CancellationToken>()).Returns(Task.FromResult<GgufModelRegistryEntry?>(entry with
+        {
+            LocalPath = "malformed\0path"
+        }));
 
         _ = await AssertEx.ThrowsAsync<ArgumentException>(() => rig.LoadTest.StartAsync(Model, CancellationToken.None));
 
@@ -610,7 +622,7 @@ public sealed class LlamaCppLoadTestTests
     [Test]
     public async Task OptionReadsChangingAroundTheProbe_LaunchTheSnapshotsValue_AndEachCaptureReadsOnce()
     {
-        var options = Substitute.For<XE_Local_AI_Engine.Client.Persistence.Stores.IModelLaunchOptionsStore>();
+        var options = Substitute.For<IModelLaunchOptionsStore>();
         options.GetAsync(Model, Arg.Any<CancellationToken>())
                .Returns(Record(2), Record(3), Record(2));
         var launchOptions = LlamaCppLaunchOptionsTesting.Create(options);
@@ -805,8 +817,8 @@ public sealed class LlamaCppLoadTestTests
         AssertEx.True(await rig.IsVerifiedAsync(), "the badge must read verified right after a pass.");
     }
 
-    private static Task<XE_Local_AI_Engine.Client.Persistence.Stores.ModelLaunchOptionsRecord?> Record(int threads) =>
-        Task.FromResult<XE_Local_AI_Engine.Client.Persistence.Stores.ModelLaunchOptionsRecord?>(new()
+    private static Task<ModelLaunchOptionsRecord?> Record(int threads) =>
+        Task.FromResult<ModelLaunchOptionsRecord?>(new()
         {
             ModelName = Model,
             Threads = threads,
@@ -867,9 +879,11 @@ public sealed class LlamaCppLoadTestTests
                 IsPinnedFallback = true
             });
 
-        public async Task<LlamaBinary?> FindInstalledBinaryAsync(GpuVariant variant, CancellationToken ct) => await EnsureBinaryAsync(variant, ct);
+        public async Task<LlamaBinary?> FindInstalledBinaryAsync(GpuVariant variant, CancellationToken ct) =>
+            await EnsureBinaryAsync(variant, ct);
 
-        public Task<string?> FindSelectedServerPathAsync(GpuVariant variant, CancellationToken ct) => Task.FromResult<string?>(Path);
+        public Task<string?> FindSelectedServerPathAsync(GpuVariant variant, CancellationToken ct) =>
+            Task.FromResult<string?>(Path);
 
         public Task<LlamaBinary> InstallTagAsync(string tag, string assetName, string digestSha256, long expectedSize, GpuVariant variant, CancellationToken ct) =>
             throw new NotSupportedException();
@@ -877,7 +891,8 @@ public sealed class LlamaCppLoadTestTests
         public Task<InstalledRuntimeState> AdoptCudaSourceBuildAsync(string buildBinDir, string tag, CancellationToken ct) =>
             throw new NotSupportedException();
 
-        public Task RemoveSourceBuildAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task RemoveSourceBuildAsync(CancellationToken ct) =>
+            Task.CompletedTask;
     }
 
     /// <summary>Not ready for the attempts <see cref="FailNextAttempts" /> names, ready otherwise.</summary>
@@ -888,7 +903,8 @@ public sealed class LlamaCppLoadTestTests
         /// <summary>Runs on each attempt this probe fails.</summary>
         public Action? OnFailedAttempt { get; init; }
 
-        public void FailNextAttempts(int count) => Volatile.Write(ref _failNext, count);
+        public void FailNextAttempts(int count) =>
+            Volatile.Write(ref _failNext, count);
 
         public Task<bool> WaitForReadyAsync(Uri baseAddress, TimeSpan readinessTimeout, CancellationToken ct)
         {
@@ -901,9 +917,11 @@ public sealed class LlamaCppLoadTestTests
             return Task.FromResult(ready);
         }
 
-        public Task<bool> CheckResponsiveAsync(Uri baseAddress, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> CheckResponsiveAsync(Uri baseAddress, CancellationToken ct) =>
+            Task.FromResult(true);
 
-        public Task<int?> ReadEffectiveContextTokensOrNullAsync(Uri baseAddress, CancellationToken ct) => Task.FromResult<int?>(null);
+        public Task<int?> ReadEffectiveContextTokensOrNullAsync(Uri baseAddress, CancellationToken ct) =>
+            Task.FromResult<int?>(null);
     }
 
     /// <summary>Not ready on the first attempt, ready afterwards: the first candidate fails and a fallback reaches readiness.</summary>
@@ -914,9 +932,11 @@ public sealed class LlamaCppLoadTestTests
         public Task<bool> WaitForReadyAsync(Uri baseAddress, TimeSpan readinessTimeout, CancellationToken ct) =>
             Task.FromResult(Interlocked.Increment(ref _attempts) > 1);
 
-        public Task<bool> CheckResponsiveAsync(Uri baseAddress, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> CheckResponsiveAsync(Uri baseAddress, CancellationToken ct) =>
+            Task.FromResult(true);
 
-        public Task<int?> ReadEffectiveContextTokensOrNullAsync(Uri baseAddress, CancellationToken ct) => Task.FromResult<int?>(null);
+        public Task<int?> ReadEffectiveContextTokensOrNullAsync(Uri baseAddress, CancellationToken ct) =>
+            Task.FromResult<int?>(null);
     }
 
     /// <summary>Allocates a fixed window and allows exactly one down-tier after an out-of-memory failure.</summary>
@@ -981,6 +1001,7 @@ public sealed class LlamaCppLoadTestTests
         public Task<bool> IsOptimizedConfigDisabledAsync(GpuVariant variant, string kvCacheType, CancellationToken ct) =>
             Task.FromResult(Interlocked.Increment(ref _reads) > 1);
 
-        public Task DisableOptimizedConfigAsync(GpuVariant variant, string kvCacheType, CancellationToken ct) => Task.CompletedTask;
+        public Task DisableOptimizedConfigAsync(GpuVariant variant, string kvCacheType, CancellationToken ct) =>
+            Task.CompletedTask;
     }
 }

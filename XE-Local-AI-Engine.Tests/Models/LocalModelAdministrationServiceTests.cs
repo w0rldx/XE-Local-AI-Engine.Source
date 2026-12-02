@@ -97,7 +97,7 @@ public sealed class LocalModelAdministrationServiceTests
         harness.GgufStore.ListInstalledModelsAsync(Arg.Any<CancellationToken>())
                .Returns([Installed("org/Laya-GGUF:Q8_0", decisionType: "classify")]);
 
-        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/org/Laya-GGUF:Q8_0",LocalModelSelectionPolicy.ConfiguredModel);
+        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/org/Laya-GGUF:Q8_0", LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.False(result.Succeeded);
         AssertEx.Equal(LocalModelAdministrationFailureCodes.ModelKindNotChat, result.FailureCode);
@@ -115,7 +115,7 @@ public sealed class LocalModelAdministrationServiceTests
                    OverrideKind = ModelKind.Embedding
                });
 
-        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/plain-model",LocalModelSelectionPolicy.ConfiguredModel);
+        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/plain-model", LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.False(result.Succeeded);
         AssertEx.Equal(LocalModelAdministrationFailureCodes.ModelKindNotChat, result.FailureCode);
@@ -136,7 +136,7 @@ public sealed class LocalModelAdministrationServiceTests
         harness.Classifications.GetByNameAsync("plain-model", Arg.Any<CancellationToken>())
                .Returns(Classification("plain-model", detectedKind));
 
-        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/plain-model",LocalModelSelectionPolicy.ConfiguredModel);
+        var result = await harness.Service.SelectDefaultAsync("rt:llamacpp/plain-model", LocalModelSelectionPolicy.ConfiguredModel);
 
         AssertEx.True(result.Succeeded);
         AssertEx.Equal("rt:llamacpp/plain-model", settings.Current.DefaultModelName);

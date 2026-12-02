@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Endpoints.Runtimes.V1;
 
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,7 +38,7 @@ internal static class RuntimeApiHost
     }
 
     /// <summary>Sends, asserts the status, and parses the body.</summary>
-    public static async Task<JsonDocument> SendForJsonAsync(TestServerWebAppFactory factory, HttpMethod method, string route, object? body, System.Net.HttpStatusCode expected)
+    public static async Task<JsonDocument> SendForJsonAsync(TestServerWebAppFactory factory, HttpMethod method, string route, object? body, HttpStatusCode expected)
     {
         using var response = await SendAsync(factory, method, route, body);
         var text = await response.Content.ReadAsStringAsync();

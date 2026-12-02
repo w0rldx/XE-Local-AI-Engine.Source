@@ -76,7 +76,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
         // The wire shape train.py reads: exactly name, description, parameterSchema; nothing the trainer has no use for.
         // train.py reads by key, so member order is not part of the contract.
         AssertEx.True(written[0].EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
-                .SequenceEqual(["description", "name", "parameterSchema"]),
+                                .SequenceEqual(["description", "name", "parameterSchema"]),
             "A tool carries exactly name, description and parameterSchema.");
         AssertEx.Equal("weather", written[0].GetProperty("name").GetString()!);
         AssertEx.Equal("Forecast", written[0].GetProperty("description").GetString()!);

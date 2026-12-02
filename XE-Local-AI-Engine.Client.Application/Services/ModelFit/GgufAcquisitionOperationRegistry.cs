@@ -65,7 +65,9 @@ public sealed class GgufAcquisitionOperationRegistry : IGgufAcquisitionOperation
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _cancellations = new();
     private readonly ConcurrentDictionary<Guid, GgufAcquisitionStatus> _statuses = new();
     private readonly int _maxTerminalCount;
+
     private readonly Lock _pruneGate = new();
+
     // Orders every registration, so the newest operation StartAfter checks cannot change before it registers.
     private readonly Lock _registrationGate = new();
     private readonly TimeSpan _terminalMaxAge;

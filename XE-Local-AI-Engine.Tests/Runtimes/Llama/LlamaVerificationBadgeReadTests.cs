@@ -70,7 +70,10 @@ public sealed class LlamaVerificationBadgeReadTests
     [Test]
     public async Task Verify_OnANodeWithoutTheRuntime_FetchesItAsServingDoes_WhileTheBadgeReadNeverDoes()
     {
-        var binaries = new RemovableBinaryManager { Installed = false };
+        var binaries = new RemovableBinaryManager
+        {
+            Installed = false
+        };
         using var rig = new LlamaLoadTestRig(binaryManager: binaries);
         binaries.Path = rig.BinaryPath;
 
@@ -117,7 +120,10 @@ public sealed class LlamaVerificationBadgeReadTests
                 inputs.Threads = 3;
                 break;
             case LaunchInput.Profile:
-                inputs.Profile = inputs.Profile with { UpdatedAtUtc = 2 };
+                inputs.Profile = inputs.Profile with
+                {
+                    UpdatedAtUtc = 2
+                };
                 break;
             case LaunchInput.Executable:
                 await File.WriteAllTextAsync(rig.BinaryPath, "binary-revision-two");
@@ -137,7 +143,10 @@ public sealed class LlamaVerificationBadgeReadTests
                 break;
             case LaunchInput.InstalledRuntimeRecord:
                 // A newer tag in its own directory: the old executable and its libraries stay untouched, only the record moved.
-                rig.InstalledRuntime = rig.InstalledRuntime with { Tag = "b9700" };
+                rig.InstalledRuntime = rig.InstalledRuntime with
+                {
+                    Tag = "b9700"
+                };
                 break;
             case LaunchInput.VariantPinSet:
                 // An operator selects the CPU build live; the selector serves it from the in-memory signal at the next launch.
@@ -200,9 +209,19 @@ public sealed class LlamaVerificationBadgeReadTests
         var verified = changed switch
         {
             // --cache-ram 0 switches the host prompt cache off for every chat spawn.
-            NodeSetting.ChatCacheRamBudget => await rig.IsVerifiedUnderAsync(supervisorOptions: new LlamaServerSupervisorOptions { ChatCacheRamMiB = 0 }),
-            NodeSetting.ContextSafetyMargin => await rig.IsVerifiedUnderAsync(new LlamaServerLaunchPolicyOptions { ContextSafetyMarginTokens = 512 }),
-            _ => await rig.IsVerifiedUnderAsync(overrideOptions: new LlamaServerRuntimeOverrideOptions { ServerPath = rig.BinaryPath, Variant = GpuVariant.Cpu })
+            NodeSetting.ChatCacheRamBudget => await rig.IsVerifiedUnderAsync(supervisorOptions: new LlamaServerSupervisorOptions
+            {
+                ChatCacheRamMiB = 0
+            }),
+            NodeSetting.ContextSafetyMargin => await rig.IsVerifiedUnderAsync(new LlamaServerLaunchPolicyOptions
+            {
+                ContextSafetyMarginTokens = 512
+            }),
+            _ => await rig.IsVerifiedUnderAsync(overrideOptions: new LlamaServerRuntimeOverrideOptions
+            {
+                ServerPath = rig.BinaryPath,
+                Variant = GpuVariant.Cpu
+            })
         };
 
         AssertEx.False(verified, $"a {changed} change is another launch.");
@@ -283,7 +302,11 @@ public sealed class LlamaVerificationBadgeReadTests
         using var directory = new TempDirectory("llama-missing-member");
         var absent = directory.FilePath("absent.gguf");
         using var rig = new LlamaLoadTestRig(supervisorOptions: missing == MissingMember.ExternalDraft
-            ? new LlamaServerSupervisorOptions { SpeculativeMode = "draft-simple", SpeculativeDraftModelPath = absent }
+            ? new LlamaServerSupervisorOptions
+            {
+                SpeculativeMode = "draft-simple",
+                SpeculativeDraftModelPath = absent
+            }
             : null);
         if (missing == MissingMember.AdapterBase)
         {
@@ -368,7 +391,10 @@ public sealed class LlamaVerificationBadgeReadTests
         var pass = AssertEx.NotNull(await rig.Store.GetAsync(Model, CancellationToken.None));
         AssertEx.True(await rig.IsVerifiedAsync(), "control: the pass of the selected executable reads verified.");
 
-        _ = await rig.Store.RecordPassAsync(pass with { ExecutablePath = rig.BinaryPath }, CancellationToken.None);
+        _ = await rig.Store.RecordPassAsync(pass with
+        {
+            ExecutablePath = rig.BinaryPath
+        }, CancellationToken.None);
 
         AssertEx.False(await rig.IsVerifiedAsync(), "the pass's executable is not the one serving selects.");
     }
@@ -420,13 +446,34 @@ public sealed class LlamaVerificationBadgeReadTests
 
         _ = await rig.Store.RecordPassAsync(malformation switch
             {
-                Malformation.BlankKey => pass with { Key = " " },
-                Malformation.SplicedKey => pass with { Key = new string('0', 64) },
-                Malformation.NoVerifiedTime => pass with { VerifiedAtUtc = null },
-                Malformation.NoExecutableDigest => pass with { ExecutableSha256 = null },
-                Malformation.MalformedExecutableDigest => pass with { ExecutableSha256 = "not-a-digest" },
-                Malformation.MalformedProjectionIdentity => pass with { LaunchProjectionIdentity = "x" },
-                _ => pass with { LaunchProjectionIdentity = null }
+                Malformation.BlankKey => pass with
+                {
+                    Key = " "
+                },
+                Malformation.SplicedKey => pass with
+                {
+                    Key = new string('0', 64)
+                },
+                Malformation.NoVerifiedTime => pass with
+                {
+                    VerifiedAtUtc = null
+                },
+                Malformation.NoExecutableDigest => pass with
+                {
+                    ExecutableSha256 = null
+                },
+                Malformation.MalformedExecutableDigest => pass with
+                {
+                    ExecutableSha256 = "not-a-digest"
+                },
+                Malformation.MalformedProjectionIdentity => pass with
+                {
+                    LaunchProjectionIdentity = "x"
+                },
+                _ => pass with
+                {
+                    LaunchProjectionIdentity = null
+                }
             },
             CancellationToken.None);
 
@@ -456,7 +503,10 @@ public sealed class LlamaVerificationBadgeReadTests
                 SizeBytes = new FileInfo(path).Length,
                 RegistryRevision = null
             }, CancellationToken.None);
-            _ = await rig.Store.RecordPassAsync(pass with { ArtifactKey = other }, CancellationToken.None);
+            _ = await rig.Store.RecordPassAsync(pass with
+            {
+                ArtifactKey = other
+            }, CancellationToken.None);
         }
 
         var manifestReads = registry.ManifestReadCount;
@@ -573,7 +623,13 @@ public sealed class LlamaVerificationBadgeReadTests
             var options = Substitute.For<IModelLaunchOptionsStore>();
             options.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                    .Returns(_ => Task.FromResult<ModelLaunchOptionsRecord?>(Threads is { } threads
-                       ? new ModelLaunchOptionsRecord { ModelName = Model, Threads = threads, ThreadsBatch = null, UpdatedAtUtc = 1 }
+                       ? new ModelLaunchOptionsRecord
+                       {
+                           ModelName = Model,
+                           Threads = threads,
+                           ThreadsBatch = null,
+                           UpdatedAtUtc = 1
+                       }
                        : null));
             var profiles = Substitute.For<IInferenceProfileStore>();
             profiles.GetByKeyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -691,7 +747,8 @@ public sealed class LlamaVerificationBadgeReadTests
         public Task<InstalledRuntimeState> AdoptCudaSourceBuildAsync(string buildBinDir, string tag, CancellationToken ct) =>
             throw new NotSupportedException();
 
-        public Task RemoveSourceBuildAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task RemoveSourceBuildAsync(CancellationToken ct) =>
+            Task.CompletedTask;
 
         private LlamaBinary Binary(GpuVariant variant) =>
             new()

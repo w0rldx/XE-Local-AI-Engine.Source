@@ -23,8 +23,7 @@ public sealed class StaleModelReferenceTests
     [Test]
     public void Describe_WithASuggestion_AppendsTheInstalledRoutingId()
     {
-        AssertEx.Equal(
-            "'qwen:Q4_K_M' is not a model id this node can route. Re-select the model for the node default. Installed as rt:llamacpp/qwen:Q4_K_M.",
+        AssertEx.Equal("'qwen:Q4_K_M' is not a model id this node can route. Re-select the model for the node default. Installed as rt:llamacpp/qwen:Q4_K_M.",
             StaleModelReference.Describe("the node default", "qwen:Q4_K_M", "rt:llamacpp/qwen:Q4_K_M"));
     }
 
@@ -157,8 +156,7 @@ public sealed class StaleModelReferenceTests
     public async Task FindSuggestion_ForTheRetiredSlug_NamesTheVllmModel_AndForABareKey_TheGgufIgnoringCase()
     {
         var engine = Substitute.For<ILocalModelProvider>();
-        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
-        [
+        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             Listed(RuntimeIds.LlamaCpp, "qwen:Q4_K_M"),
             // The same text as a vLLM key: the retired slug must name the vLLM model, never this GGUF.
             Listed(RuntimeIds.LlamaCpp, "qwen3.5-9b-nvfp4"),

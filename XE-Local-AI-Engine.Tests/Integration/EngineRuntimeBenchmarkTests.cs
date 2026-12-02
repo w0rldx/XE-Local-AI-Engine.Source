@@ -22,7 +22,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Benchmarks.BenchmarkJudgeTestSupport;
+using static Benchmarks.BenchmarkJudgeTestSupport;
 
 /// <summary>
 ///     Kept benchmark work stores artifact keys (PLAN 5 A3a item 9) and still runs through the profiling endpoint its exclusive
@@ -61,7 +61,11 @@ public sealed class EngineRuntimeBenchmarkTests
         var runStore = Substitute.For<IBenchmarkRunStore>();
         BenchmarkPrimarySuccessCommand? succeeded = null;
         _ = runStore.MarkPrimarySucceededAsync(Arg.Do<BenchmarkPrimarySuccessCommand>(command => succeeded = command), Arg.Any<CancellationToken>())
-                    .Returns(run with { PrimaryStatus = BenchmarkPrimaryStatus.Succeeded, Version = 3 });
+                    .Returns(run with
+                    {
+                        PrimaryStatus = BenchmarkPrimaryStatus.Succeeded,
+                        Version = 3
+                    });
         await using var lease = new FakeLease(installed);
         var services = host.Factory.Services;
         var executor = new BenchmarkRunExecutor(runStore,
@@ -80,7 +84,11 @@ public sealed class EngineRuntimeBenchmarkTests
             new StubEnvironmentFacts(),
             Substitute.For<IBenchmarkJudgeRuntimeResolver>(),
             Substitute.For<IBenchmarkPairwisePlanner>(),
-            new BenchmarkAdmissionRetry { MaxRetries = 0, Interval = TimeSpan.Zero },
+            new BenchmarkAdmissionRetry
+            {
+                MaxRetries = 0,
+                Interval = TimeSpan.Zero
+            },
             NullLogger<BenchmarkRunExecutor>.Instance);
 
         await executor.ExecuteAsync(new BenchmarkClaimedWork
@@ -118,7 +126,10 @@ public sealed class EngineRuntimeBenchmarkTests
         _ = judgeStore.GetJudgePolicyRevisionAsync(revision.Id, Arg.Any<CancellationToken>()).Returns(revision);
         BenchmarkJudgeSuccessCommand? succeeded = null;
         _ = judgeStore.MarkJudgeSucceededAsync(Arg.Do<BenchmarkJudgeSuccessCommand>(command => succeeded = command), Arg.Any<CancellationToken>())
-                      .Returns(run with { Version = 5 });
+                      .Returns(run with
+                      {
+                          Version = 5
+                      });
         await using var lease = new FakeLease(installed);
         var services = host.Factory.Services;
         var executor = new BenchmarkJudgeExecutor(judgeStore,
@@ -136,7 +147,11 @@ public sealed class EngineRuntimeBenchmarkTests
             new BenchmarkEventBuffer(Options.Create(new BenchmarkEventBufferOptions())),
             new BenchmarkCancellationRegistry(),
             new StubEnvironmentFacts(),
-            new BenchmarkAdmissionRetry { MaxRetries = 0, Interval = TimeSpan.Zero },
+            new BenchmarkAdmissionRetry
+            {
+                MaxRetries = 0,
+                Interval = TimeSpan.Zero
+            },
             Substitute.For<IBenchmarkPythonTestsVerifier>(),
             services.GetRequiredService<BenchmarkRunArtifactBlobStore>(),
             NullLogger<BenchmarkJudgeExecutor>.Instance);
@@ -261,7 +276,10 @@ public sealed class EngineRuntimeBenchmarkTests
                           Role = call.ArgAt<ModelRole>(1),
                           BaseAddress = servingEndpoint.Value ?? throw new InvalidOperationException("The host has not started.")
                       });
-        _ = supervisor.GetRuntimeInfo(artifactKey, ModelRole.Chat).Returns(new LlamaServerRuntimeInfo { EffectiveContextTokens = 8192 });
+        _ = supervisor.GetRuntimeInfo(artifactKey, ModelRole.Chat).Returns(new LlamaServerRuntimeInfo
+        {
+            EffectiveContextTokens = 8192
+        });
         _ = supervisor.RunExclusiveBenchmarkAsync(Arg.Any<string>(),
                           Arg.Any<ModelRole>(),
                           Arg.Any<ResolvedLaunchArguments>(),

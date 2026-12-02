@@ -496,7 +496,8 @@ public sealed class LaunchPolicyFingerprintProvider : ILaunchPolicyFingerprintPr
         };
     }
 
-    private static string FormatThreadCount(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "-";
+    private static string FormatThreadCount(int? value) =>
+        value?.ToString(CultureInfo.InvariantCulture) ?? "-";
 
     // With a per-model value set, only what the launch emits is identity, so a node count that value shadows changes nothing.
     private object? ResolveCpuThreadPolicyIdentity(GpuVariant variant, ModelThreadValues modelThreads)

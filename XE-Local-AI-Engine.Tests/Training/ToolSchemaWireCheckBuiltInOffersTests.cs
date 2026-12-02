@@ -41,9 +41,9 @@ public sealed class ToolSchemaWireCheckBuiltInOffersTests
 
         // run_python exists only on the pinned platforms; everywhere else it is never offered.
         var missed = (await offers.GetKnownToolNamesAsync())
-                           .Where(name => tools.All(tool => tool.Name != name))
-                           .Where(static name => ManagedPythonPins.IsCurrentPlatformSupported || name != "run_python")
-                           .ToList();
+                     .Where(name => tools.All(tool => tool.Name != name))
+                     .Where(static name => ManagedPythonPins.IsCurrentPlatformSupported || name != "run_python")
+                     .ToList();
         AssertEx.Empty(missed, $"the sweep misses built-in tools: {string.Join(", ", missed)}");
         var refusals = tools.Select(static tool => ToolSchemaWireCheck.RefusalOrNull(tool.Name, tool.ParameterSchema)).OfType<string>().ToList();
         AssertEx.Empty(refusals, string.Join('\n', refusals));

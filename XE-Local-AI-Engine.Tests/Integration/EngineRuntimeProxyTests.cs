@@ -90,7 +90,10 @@ public sealed class EngineRuntimeProxyTests
 
     private static async Task<HttpResponseMessage> SendProxyAsync(HttpClient client, string key, HttpMethod method, string uri, HttpContent? content = null)
     {
-        using var request = new HttpRequestMessage(method, uri) { Content = content };
+        using var request = new HttpRequestMessage(method, uri)
+        {
+            Content = content
+        };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         return await client.SendAsync(request);
     }
@@ -101,7 +104,14 @@ public sealed class EngineRuntimeProxyTests
         {
             model,
             stream,
-            messages = new[] { new { role = "user", content = "hello" } }
+            messages = new[]
+            {
+                new
+                {
+                    role = "user",
+                    content = "hello"
+                }
+            }
         });
     }
 }

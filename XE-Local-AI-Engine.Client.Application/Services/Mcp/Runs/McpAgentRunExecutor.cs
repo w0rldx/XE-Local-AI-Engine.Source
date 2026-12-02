@@ -50,7 +50,11 @@ internal sealed class McpAgentRunExecutor : IMcpAgentRunExecutor
         }
 
         // The accepted ids are checked, not the agent's current model: a request rebuilt from the agent would hide a stale accepted id.
-        if (new[] { run.ModelId, run.ModelOverrideId }.FirstOrDefault(id => StaleModelReference.IsStale(id, _trust)) is { } stale)
+        if (new[]
+            {
+                run.ModelId,
+                run.ModelOverrideId
+            }.FirstOrDefault(id => StaleModelReference.IsStale(id, _trust)) is { } stale)
         {
             return SpawnOutcome.Failed(McpExecutionFailureCodes.ModelNotAvailable,
                 await StaleModelReference.DescribeAsync("this queued MCP run", stale, _providers.DefaultProvider, cancellationToken));

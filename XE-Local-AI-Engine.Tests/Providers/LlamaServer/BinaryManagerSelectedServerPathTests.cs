@@ -84,7 +84,10 @@ public sealed class BinaryManagerSelectedServerPathTests
         await store.WriteAsync(branch switch
             {
                 PrebuiltBranch.RecordedTagFirst => Installed(LlamaCppReleasePins.PinnedTag),
-                PrebuiltBranch.OperatorRecordBelowTheFloor => Installed(OlderTag) with { OperatorSelected = true },
+                PrebuiltBranch.OperatorRecordBelowTheFloor => Installed(OlderTag) with
+                {
+                    OperatorSelected = true
+                },
                 _ => Installed(OlderTag)
             },
             CancellationToken.None);
@@ -184,7 +187,8 @@ public sealed class BinaryManagerSelectedServerPathTests
         AssertEx.Equal(served, await manager.FindSelectedServerPathAsync(GpuVariant.Cuda, CancellationToken.None));
     }
 
-    private static InstalledRuntimeState Installed(string tag) => new(tag, "asset.zip", new string('a', 64), GpuVariant.Cpu, DateTimeOffset.UnixEpoch);
+    private static InstalledRuntimeState Installed(string tag) =>
+        new(tag, "asset.zip", new string('a', 64), GpuVariant.Cpu, DateTimeOffset.UnixEpoch);
 
     // The preferred-layout CPU server of the tag, as a serve returns its path.
     private static async Task<string> WriteServerAsync(string cacheRoot, string tag)
@@ -237,6 +241,7 @@ public sealed class BinaryManagerSelectedServerPathTests
 
     private sealed class RefusingPolicy : ILlamaCppImplicitAcquisitionPolicy
     {
-        public Task<string?> GetRefusalAsync(CancellationToken ct) => Task.FromResult<string?>("The Offline profile downloads nothing.");
+        public Task<string?> GetRefusalAsync(CancellationToken ct) =>
+            Task.FromResult<string?>("The Offline profile downloads nothing.");
     }
 }

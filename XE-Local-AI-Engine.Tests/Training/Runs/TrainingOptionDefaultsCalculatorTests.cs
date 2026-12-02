@@ -58,7 +58,11 @@ public sealed class TrainingOptionDefaultsCalculatorTests : IDisposable
         // 28 GB of shards: 28B parameters undeclared (past the 27B line), 14B declared bf16.
         var calculator = Calculator(await SeedCheckpointAsync("{" + Shape + dtype + "}", weightBytes: 28_000_000_000), out _, vramBytes: 80 * OneGigabyte);
 
-        var resolved = await calculator.ResolveAsync(_artifactId, new TrainingRunOptionsV1 { MaxSeqLength = 512, PerDeviceTrainBatchSize = 1 });
+        var resolved = await calculator.ResolveAsync(_artifactId, new TrainingRunOptionsV1
+        {
+            MaxSeqLength = 512,
+            PerDeviceTrainBatchSize = 1
+        });
 
         AssertEx.Equal(expectedExperimental, resolved.Estimate.Experimental);
     }
@@ -67,10 +71,14 @@ public sealed class TrainingOptionDefaultsCalculatorTests : IDisposable
     public async Task Reservation_ForAnUndeclaredCheckpoint_ReservesTheOneByteEstimate()
     {
         var undeclared = Calculator(await SeedCheckpointAsync("{" + Shape + "}", weightBytes: 4_000_000_000), out var audit);
-        var options = new TrainingRunOptionsV1 { MaxSeqLength = 1024, PerDeviceTrainBatchSize = 1 };
+        var options = new TrainingRunOptionsV1
+        {
+            MaxSeqLength = 1024,
+            PerDeviceTrainBatchSize = 1
+        };
         var estimate = await undeclared.EstimateAsync(_artifactId, options);
         var declared = await Calculator(await SeedCheckpointAsync("{" + Shape + ",\"dtype\":\"bfloat16\"}", weightBytes: 4_000_000_000), out _)
-                             .EstimateAsync(_artifactId, options);
+            .EstimateAsync(_artifactId, options);
         using var ledger = new PendingFootprintLedger();
 
         using var reservation = await new TrainingCapacityGate(ledger, audit).ReserveAsync(estimate);

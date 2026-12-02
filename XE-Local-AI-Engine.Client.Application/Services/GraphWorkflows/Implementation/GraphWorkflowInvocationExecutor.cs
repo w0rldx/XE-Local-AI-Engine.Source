@@ -636,7 +636,8 @@ internal sealed class GraphWorkflowInvocationExecutor : IGraphWorkflowNodeExecut
                 }
 
                 var classification = await services.GetRequiredService<IModelClassificationStore>().GetByNameAsync(callKey, cancellationToken);
-                if (!LocalGgufModelKindClassifier.IsChatModel(callKey, classification, await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(services.GetRequiredService<IGgufModelStore>(), callKey, cancellationToken)))
+                if (!LocalGgufModelKindClassifier.IsChatModel(callKey, classification,
+                        await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(services.GetRequiredService<IGgufModelStore>(), callKey, cancellationToken)))
                 {
                     return Invalid($"Graph workflow {callName} nodes require a model classified for chat.");
                 }

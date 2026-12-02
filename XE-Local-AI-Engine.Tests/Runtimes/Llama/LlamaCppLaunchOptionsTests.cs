@@ -75,7 +75,10 @@ public sealed class LlamaCppLaunchOptionsTests
 
         var tooMany = await options.SetAsync(Model, Values("threads", Whole(Environment.ProcessorCount + 1)), CancellationToken.None);
         var zero = await options.SetAsync(Model, Values("threads-batch", Whole(0)), CancellationToken.None);
-        var text = await options.SetAsync(Model, Values("threads", new LaunchOptionValue { Choice = "--host 0.0.0.0" }), CancellationToken.None);
+        var text = await options.SetAsync(Model, Values("threads", new LaunchOptionValue
+        {
+            Choice = "--host 0.0.0.0"
+        }), CancellationToken.None);
 
         AssertEx.Equal("threads", ErrorKeys(tooMany));
         AssertEx.Equal("threads-batch", ErrorKeys(zero));
@@ -93,7 +96,10 @@ public sealed class LlamaCppLaunchOptionsTests
         var first = await options.GetEffectiveThreadsAsync(Model, CancellationToken.None);
         var second = await options.GetEffectiveThreadsAsync(Model, CancellationToken.None);
 
-        AssertEx.Equal(new ModelThreadValues { ThreadsBatch = 1 }, first);
+        AssertEx.Equal(new ModelThreadValues
+        {
+            ThreadsBatch = 1
+        }, first);
         AssertEx.Equal(first, second);
         AssertEx.Equal(1, logger.Warnings);
     }
@@ -168,58 +174,73 @@ public sealed class LlamaCppLaunchOptionsTests
         await store.Received(1).DeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
-    private static GgufModelRegistryEntry Entry(string modelName) => new()
-    {
-        ModelName = modelName,
-        RepoId = "org/Model-GGUF",
-        FileName = "model.gguf",
-        Quant = "Q4_K_M",
-        LocalPath = "model.gguf",
-        SizeBytes = 1,
-        SourceRevision = "revision",
-        DownloadedAtUtc = DateTimeOffset.UnixEpoch
-    };
+    private static GgufModelRegistryEntry Entry(string modelName) =>
+        new()
+        {
+            ModelName = modelName,
+            RepoId = "org/Model-GGUF",
+            FileName = "model.gguf",
+            Quant = "Q4_K_M",
+            LocalPath = "model.gguf",
+            SizeBytes = 1,
+            SourceRevision = "revision",
+            DownloadedAtUtc = DateTimeOffset.UnixEpoch
+        };
 
-    private static LaunchOptionValue Whole(long value) => new() { WholeNumber = value };
+    private static LaunchOptionValue Whole(long value) =>
+        new()
+        {
+            WholeNumber = value
+        };
 
-    private static string ErrorKeys(LaunchOptionValidation validation) => string.Join(',', validation.Errors.Select(static error => error.Key));
+    private static string ErrorKeys(LaunchOptionValidation validation) =>
+        string.Join(',', validation.Errors.Select(static error => error.Key));
 
     private static LaunchOptionValues Values(string key, LaunchOptionValue value) =>
-        new() { Values = new Dictionary<string, LaunchOptionValue>(StringComparer.Ordinal) { [key] = value } };
+        new()
+        {
+            Values = new Dictionary<string, LaunchOptionValue>(StringComparer.Ordinal)
+            {
+                [key] = value
+            }
+        };
 
-    private static InferenceProfileRecord Profile(InferenceProfileStatus status, string backend) => new()
-    {
-        Id = Guid.NewGuid(),
-        MachineKey = LlamaCppLaunchOptionsTesting.MachineKey,
-        ModelName = Model,
-        Role = 0,
-        Backend = backend,
-        LlamacppBuild = "b9692",
-        Quant = "Q4_K_M",
-        CtxSize = 4096,
-        NGpuLayers = null,
-        TensorSplit = null,
-        OverrideTensor = null,
-        KvTypeK = null,
-        KvTypeV = null,
-        FlashAttn = false,
-        NParams = 1,
-        IsMoe = false,
-        ExpertCount = null,
-        Status = status,
-        BenchmarkSnapshotId = Guid.NewGuid(),
-        CreatedAtUtc = 0,
-        UpdatedAtUtc = 0
-    };
+    private static InferenceProfileRecord Profile(InferenceProfileStatus status, string backend) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            MachineKey = LlamaCppLaunchOptionsTesting.MachineKey,
+            ModelName = Model,
+            Role = 0,
+            Backend = backend,
+            LlamacppBuild = "b9692",
+            Quant = "Q4_K_M",
+            CtxSize = 4096,
+            NGpuLayers = null,
+            TensorSplit = null,
+            OverrideTensor = null,
+            KvTypeK = null,
+            KvTypeV = null,
+            FlashAttn = false,
+            NParams = 1,
+            IsMoe = false,
+            ExpertCount = null,
+            Status = status,
+            BenchmarkSnapshotId = Guid.NewGuid(),
+            CreatedAtUtc = 0,
+            UpdatedAtUtc = 0
+        };
 
     private sealed class RecordingLogger : ILogger<LlamaCppLaunchOptions>
     {
         public int Warnings { get; private set; }
 
         public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
+            where TState : notnull =>
+            null;
 
-        public bool IsEnabled(LogLevel logLevel) => true;
+        public bool IsEnabled(LogLevel logLevel) =>
+            true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {

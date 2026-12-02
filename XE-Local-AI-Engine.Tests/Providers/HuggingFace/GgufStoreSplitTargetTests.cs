@@ -61,7 +61,7 @@ public sealed class GgufStoreSplitTargetTests
         private readonly TempDirectory _models = new("xe-hf-test");
         private readonly HttpClient _hubHttp;
         private readonly HttpClient _downloadHttp;
-        private readonly Infra.ScriptedHandler _handler;
+        private readonly GgufStoreTestInfrastructure.ScriptedHandler _handler;
         private readonly GgufModelRegistry _registry;
         private readonly List<string> _requestedUris = [];
 
@@ -70,7 +70,7 @@ public sealed class GgufStoreSplitTargetTests
             var listing = $$"""
                             { "id": "{{Infra.RepoId}}", "sha": "{{Commit}}", "gated": false, "siblings": [ {{Sibling(FirstSplit)}}, {{Sibling(SecondSplit)}} ] }
                             """;
-            _handler = new Infra.ScriptedHandler((request, _) =>
+            _handler = new GgufStoreTestInfrastructure.ScriptedHandler((request, _) =>
             {
                 var uri = request.RequestUri!.AbsoluteUri;
                 _requestedUris.Add(uri);

@@ -4,7 +4,6 @@ using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
 using XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
 using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
-
 using static VllmActionRefusal;
 
 // Operator-added models: the add under the candidate's own path lock, and the edit of their launch settings.

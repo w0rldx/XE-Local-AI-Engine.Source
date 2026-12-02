@@ -198,7 +198,7 @@ public sealed class RuntimeEndpointsTests
         AssertEx.Equal(entry.Repo, vllm.GetProperty("repo").GetString());
         AssertEx.Equal(entry.MinComputeCapability.ToString(2), vllm.GetProperty("minComputeCapability").GetString());
         AssertEx.Equal(1, document.RootElement.GetProperty("catalog").EnumerateArray().Count(other => other.GetProperty("vllm").ValueKind == JsonValueKind.Object
-                                                                                                         && other.GetProperty("vllm").GetProperty("artifactKey").GetString() == entry.Id),
+                                                                                                      && other.GetProperty("vllm").GetProperty("artifactKey").GetString() == entry.Id),
             "The vLLM row is also a card of its own.");
     }
 
@@ -321,12 +321,12 @@ public sealed class RuntimeEndpointsTests
         AssertEx.Equal("rt:fake/org/repo:Q4_K_M", document.RootElement.GetProperty("routingModelId").GetString());
         AssertEx.Equal("Below the estimate.", document.RootElement.GetProperty("message").GetString());
         await runtime.Artifacts.Received(1).AddAsync(Arg.Is<RuntimeAddRequest>(request => request.Repo == "org/repo"
-                                                                                           && request.CatalogModelId == null
-                                                                                           && request.Revision == new string('a', 40)
-                                                                                           && request.VariantId == "repo-Q4_K_M.gguf"
-                                                                                           && !request.IncludeProjector
-                                                                                           && request.ConfirmedDownloadBytes == 42
-                                                                                           && request.Role == RuntimeArtifactRole.Embedding),
+                                                                                          && request.CatalogModelId == null
+                                                                                          && request.Revision == new string('a', 40)
+                                                                                          && request.VariantId == "repo-Q4_K_M.gguf"
+                                                                                          && !request.IncludeProjector
+                                                                                          && request.ConfirmedDownloadBytes == 42
+                                                                                          && request.Role == RuntimeArtifactRole.Embedding),
             Arg.Any<CancellationToken>());
     }
 
@@ -552,16 +552,18 @@ public sealed class RuntimeEndpointsTests
         string[] keys = ["org/first-GGUF:Q4_K_M", "org/second-GGUF:Q4_K_M", "org/third-GGUF:Q4_K_M"];
         var store = Substitute.For<IGgufModelStore>();
         store.ListInstalledModelsAsync(Arg.Any<CancellationToken>())
-             .Returns(_ => Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([.. keys.Select(static key => new LocalModelDescriptor
-             {
-                 ModelName = key,
-                 ProviderName = RuntimeIds.LlamaCpp,
-                 IsAvailable = true,
-                 SizeBytes = null,
-                 ModifiedAt = null,
-                 MaxContextTokens = null,
-                 IsReasoningCapable = true
-             })]));
+             .Returns(_ => Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
+                 .. keys.Select(static key => new LocalModelDescriptor
+                 {
+                     ModelName = key,
+                     ProviderName = RuntimeIds.LlamaCpp,
+                     IsAvailable = true,
+                     SizeBytes = null,
+                     ModifiedAt = null,
+                     MaxContextTokens = null,
+                     IsReasoningCapable = true
+                 })
+             ]));
         var runtime = new FakeRuntimeFacets(RuntimeIds.LlamaCpp)
         {
             DirectInference = new LlamaCppDirectInference(new GgufModelCapabilityResolver(store),
@@ -623,14 +625,27 @@ public sealed class RuntimeEndpointsTests
         runtime.Options.SetAsync("org/repo:Q4_K_M", Arg.Is<LaunchOptionValues>(values => values.Values["threads"].WholeNumber == 99), Arg.Any<CancellationToken>())
                .Returns(new LaunchOptionValidation
                {
-                   Errors = [new LaunchOptionMessage { Key = "threads", Message = "At most 8." }],
+                   Errors =
+                   [
+                       new LaunchOptionMessage
+                       {
+                           Key = "threads",
+                           Message = "At most 8."
+                       }
+                   ],
                    Warnings = []
                });
         runtime.Options.SetAsync("org/repo:Q4_K_M", Arg.Is<LaunchOptionValues>(values => values.Values["threads"].WholeNumber == 2), Arg.Any<CancellationToken>())
                .Returns(new LaunchOptionValidation
                {
                    Errors = [],
-                   Warnings = [new LaunchOptionMessage { Message = "The model is no longer verified." }]
+                   Warnings =
+                   [
+                       new LaunchOptionMessage
+                       {
+                           Message = "The model is no longer verified."
+                       }
+                   ]
                });
         await using var factory = RuntimeApiHost.Factory(runtime);
 

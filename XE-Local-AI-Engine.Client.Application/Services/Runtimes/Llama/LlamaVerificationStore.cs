@@ -39,7 +39,8 @@ public sealed class LlamaVerificationStore : IDisposable
     /// <summary>How many times the document was read; a test seam for read-cost checks.</summary>
     internal int DocumentReadCount => Volatile.Read(ref _documentReads);
 
-    public void Dispose() => _gate.Dispose();
+    public void Dispose() =>
+        _gate.Dispose();
 
     /// <summary>The model's stored verification; inside a <see cref="GgufInstalledListingScope" /> every row comes from one read of the document.</summary>
     public async Task<Entry?> GetAsync(string artifactKey, CancellationToken ct)
@@ -62,7 +63,8 @@ public sealed class LlamaVerificationStore : IDisposable
     }
 
     /// <summary>Stores a pass, replacing whatever the key held.</summary>
-    public Task<bool> RecordPassAsync(Entry pass, CancellationToken ct) => RecordPassAsync(pass, static _ => Task.FromResult(true), ct);
+    public Task<bool> RecordPassAsync(Entry pass, CancellationToken ct) =>
+        RecordPassAsync(pass, static _ => Task.FromResult(true), ct);
 
     /// <summary>Stores a pass while <paramref name="owned" /> holds, checked under the write gate a delete's <see cref="RemoveAsync" /> takes.</summary>
     /// <returns>Whether the pass was stored: false when the owner check dropped it.</returns>

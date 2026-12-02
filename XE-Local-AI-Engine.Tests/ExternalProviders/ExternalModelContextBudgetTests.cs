@@ -115,7 +115,8 @@ public sealed class ExternalModelContextBudgetTests
     {
         var cloudFactory = Substitute.For<IActiveCloudChatClientFactory>();
         _ = cloudFactory.IsCloudProviderSelected(Arg.Any<string?>()).Returns(false);
-        return new LocalRuntimeWarmer(resolver, FakeInferenceRuntime.Registry(), cloudFactory, trust, Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance, TimeProvider.System, new GpuWorkGate(),
+        return new LocalRuntimeWarmer(resolver, FakeInferenceRuntime.Registry(), cloudFactory, trust, Substitute.For<ICloudModelResolver>(), NullLogger<LocalRuntimeWarmer>.Instance,
+            TimeProvider.System, new GpuWorkGate(),
             NoOpGpuIdleHolderPreemption.Instance);
     }
 

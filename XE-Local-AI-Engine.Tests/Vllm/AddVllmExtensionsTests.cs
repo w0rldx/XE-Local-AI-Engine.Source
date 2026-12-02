@@ -30,8 +30,8 @@ public sealed class AddVllmExtensionsTests
 
         // Its start reconciles the records and syncs the rt:vllm/ allow-list entries once.
         AssertEx.Equal(1, builder.Services.Count(static descriptor => descriptor.ServiceType == typeof(IHostedService)
-                                                                       && descriptor.ImplementationFactory is not null
-                                                                       && IsModelStoreFactory(descriptor)));
+                                                                      && descriptor.ImplementationFactory is not null
+                                                                      && IsModelStoreFactory(descriptor)));
         AssertEx.False(builder.Services.Any(static descriptor => descriptor.ServiceType.Namespace == typeof(ExternalProviderRegistry).Namespace),
             "The vLLM module registers nothing of the external providers.");
     }
@@ -90,8 +90,18 @@ public sealed class AddVllmExtensionsTests
         var facets = builder.Services.Where(static descriptor => descriptor.ServiceType == typeof(IRuntimeFacet)).ToList();
 
         AssertEx.True(facets.All(static descriptor => descriptor.Lifetime == ServiceLifetime.Singleton));
-        AssertEx.Equal(
-            string.Join(',', new[] { typeof(VllmRuntime), typeof(VllmServing), typeof(VllmSetup), typeof(VllmManagement), typeof(VllmArtifacts), typeof(VllmFit), typeof(VllmVerification), typeof(VllmLaunchOptions), typeof(VllmDirectInference) }.Select(static type => type.Name)),
+        AssertEx.Equal(string.Join(',', new[]
+            {
+                typeof(VllmRuntime),
+                typeof(VllmServing),
+                typeof(VllmSetup),
+                typeof(VllmManagement),
+                typeof(VllmArtifacts),
+                typeof(VllmFit),
+                typeof(VllmVerification),
+                typeof(VllmLaunchOptions),
+                typeof(VllmDirectInference)
+            }.Select(static type => type.Name)),
             string.Join(',', facets.Select(static descriptor => descriptor.ImplementationType!.Name)));
     }
 

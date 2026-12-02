@@ -100,7 +100,12 @@ internal sealed class VllmFacetRig : IAsyncDisposable
             RepoId = CustomRepo,
             CanonicalId = CustomRepo
         };
-        foreach (var name in new[] { "config.json", "tokenizer_config.json", "tokenizer.json" })
+        foreach (var name in new[]
+                 {
+                     "config.json",
+                     "tokenizer_config.json",
+                     "tokenizer.json"
+                 })
         {
             hub.Files[name] = models.Payloads[name];
         }

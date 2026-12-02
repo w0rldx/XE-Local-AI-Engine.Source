@@ -448,13 +448,13 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
     {
         ArgumentNullException.ThrowIfNull(tools);
         return BenchmarkCanonicalJson.HashOf(tools.Select(static tool => new
-                                                   {
-                                                       tool.Name,
-                                                       ParameterSchema = CanonicalSchema(tool.ParameterSchema)
-                                                   })
-                                                   .OrderBy(static tool => tool.Name, StringComparer.Ordinal)
-                                                   .ThenBy(static tool => tool.ParameterSchema, StringComparer.Ordinal)
-                                                   .ToArray());
+                                                  {
+                                                      tool.Name,
+                                                      ParameterSchema = CanonicalSchema(tool.ParameterSchema)
+                                                  })
+                                                  .OrderBy(static tool => tool.Name, StringComparer.Ordinal)
+                                                  .ThenBy(static tool => tool.ParameterSchema, StringComparer.Ordinal)
+                                                  .ToArray());
     }
 
     private static string? CanonicalSchema(string? schema)

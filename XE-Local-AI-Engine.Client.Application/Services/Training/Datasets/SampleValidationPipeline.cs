@@ -42,7 +42,7 @@ public sealed class SampleValidationPipeline : ISampleValidationPipeline
         PropertyNameCaseInsensitive = false
     };
 
-    private static readonly JsonElement AnswerSchema =JsonDocument.Parse("""{"type":"object","properties":{"assistantText":{"type":"string"}},"required":["assistantText"]}""").RootElement.Clone();
+    private static readonly JsonElement AnswerSchema = JsonDocument.Parse("""{"type":"object","properties":{"assistantText":{"type":"string"}},"required":["assistantText"]}""").RootElement.Clone();
 
     private readonly IHeadlessToolExecutor _executor;
     private readonly IStructuredAgentRunner _runner;
@@ -233,7 +233,8 @@ public sealed class SampleValidationPipeline : ISampleValidationPipeline
     internal static string NormalizeUserMessage(string? userMessage) =>
         string.Join(' ', (userMessage ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
 
-    private static string DedupKey(TrainingSampleLabel label, string userMessage) => label.ToString() + "|" + NormalizeUserMessage(userMessage);
+    private static string DedupKey(TrainingSampleLabel label, string userMessage) =>
+        label.ToString() + "|" + NormalizeUserMessage(userMessage);
 
     /// <summary>A tool result as the answer turn and the critic read it: fenced as data, keyed so a seeded turn is reproducible.</summary>
     private static string FenceResult(TrainingSamplePartV1 call, SampleValidationContext context) =>
@@ -427,10 +428,12 @@ public sealed class SampleValidationPipeline : ISampleValidationPipeline
                 ModelName = context.Definition.CriticModelName,
                 SystemInstructions = CriticPrompt,
                 // What is stored, never the record: a tool sample's first answer was discarded, and the result is fenced as data.
-                UserPrompt = JsonSerializer.Serialize(parts.Select(part => part.Result is null ? part : part with
-                    {
-                        Result = FenceResult(part, context)
-                    }),
+                UserPrompt = JsonSerializer.Serialize(parts.Select(part => part.Result is null
+                        ? part
+                        : part with
+                        {
+                            Result = FenceResult(part, context)
+                        }),
                     TrainingJson.Options),
                 OutputMode = TeacherOutputMode.ValidateAfter,
                 ResponseSchema = CriticSchema,

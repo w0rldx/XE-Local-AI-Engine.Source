@@ -46,6 +46,7 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
 
     internal const string UnreadableResultsReason =
         "This evaluation's stored results could not be read back in full, so it cannot be resumed. Re-run the evaluation.";
+
     private readonly ITransientLlamaServerEvaluationHarness _evaluationHarness;
     private readonly IInferenceChatClientFactory _chatClientFactory;
     private readonly ITrainingEvaluationInstalledModelLeaseProvider _installedModels;

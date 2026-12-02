@@ -387,8 +387,7 @@ public sealed class SampleValidationPipelineTests
                         Reason = "test"
                     });
 
-        var outcome = await pipeline.ValidateAsync(
-            $$"""{"userMessage":"read the readme","assistantText":"FIRST-TURN-GUESS","toolName":"read_file","toolArgumentsJson":"{{arguments}}"}""",
+        var outcome = await pipeline.ValidateAsync($$"""{"userMessage":"read the readme","assistantText":"FIRST-TURN-GUESS","toolName":"read_file","toolArgumentsJson":"{{arguments}}"}""",
             Context(Enum.Parse<TrainingSampleLabel>(requestedLabel), new HashSet<string>(StringComparer.Ordinal)));
 
         AssertEx.True(outcome.Accepted, outcome.RejectionReason ?? "accepted");
@@ -463,8 +462,7 @@ public sealed class SampleValidationPipelineTests
     {
         var pipeline = Create(out _);
 
-        var outcome = await pipeline.ValidateAsync(
-            """{"userMessage":"read the readme","assistantText":"done","toolName":"read_file","toolArgumentsJson":"{}"}""",
+        var outcome = await pipeline.ValidateAsync("""{"userMessage":"read the readme","assistantText":"done","toolName":"read_file","toolArgumentsJson":"{}"}""",
             Context(TrainingSampleLabel.Good, new HashSet<string>(StringComparer.Ordinal), toolSchema: schema));
 
         AssertEx.Equal(TrainingSampleLabel.Bad, outcome.Label, "the wire requires 'path', so an empty argument object is no valid call");
@@ -647,7 +645,8 @@ public sealed class SampleValidationPipelineTests
             toolArgumentsJson = ""
         });
 
-    private static ISampleValidationPipeline Create(out IHeadlessToolExecutor executor) => Create(out executor, out _);
+    private static ISampleValidationPipeline Create(out IHeadlessToolExecutor executor) =>
+        Create(out executor, out _);
 
     private static ISampleValidationPipeline Create(out IHeadlessToolExecutor executor, out IStructuredAgentRunner runner)
     {

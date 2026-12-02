@@ -7,7 +7,6 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
@@ -22,7 +21,10 @@ internal static class LocalModelDeletionTestFixture
         {
             Values = new Dictionary<string, LaunchOptionValue>(StringComparer.Ordinal)
             {
-                [LlamaLaunchOptionSchema.Threads] = new() { WholeNumber = threads }
+                [LlamaLaunchOptionSchema.Threads] = new()
+                {
+                    WholeNumber = threads
+                }
             }
         };
 

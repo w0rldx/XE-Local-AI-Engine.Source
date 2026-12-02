@@ -373,16 +373,18 @@ public sealed class GgufDiscoveryTests
     [Test]
     public async Task GgufDiscovery_PinnedListing_ReadsTheOwnerPastTheCache()
     {
-        static string Owner(string id) => $$"""
-                                             {
-                                               "id": "{{id}}",
-                                               "sha": "{{Commit}}",
-                                               "siblings": [
-                                                 { "rfilename": "model-Q4_K_M.gguf", "size": 2048, "lfs": { "sha256": "aaaa", "size": 2048 } },
-                                                 { "rfilename": "mmproj-F16.gguf", "size": 512, "lfs": { "sha256": "bbbb", "size": 512 } }
-                                               ]
-                                             }
-                                             """;
+        static string Owner(string id) =>
+            $$"""
+              {
+                "id": "{{id}}",
+                "sha": "{{Commit}}",
+                "siblings": [
+                  { "rfilename": "model-Q4_K_M.gguf", "size": 2048, "lfs": { "sha256": "aaaa", "size": 2048 } },
+                  { "rfilename": "mmproj-F16.gguf", "size": 512, "lfs": { "sha256": "bbbb", "size": 512 } }
+                ]
+              }
+              """;
+
         using var harness = BuildHarness(repoDetail: Owner(RepoId));
         _ = await harness.Discovery.FindProjectorAsync(RepoId, Commit, CancellationToken.None);
         harness.Handler.RepoDetail = Owner("someone/Llama-3.2-3B-Instruct-GGUF");
@@ -399,7 +401,11 @@ public sealed class GgufDiscoveryTests
         const string a = """{ "rfilename": "mmproj-a-F16.gguf", "size": 512, "lfs": { "sha256": "aaaa", "size": 512 } }""";
         const string b = """{ "rfilename": "mmproj-b-F16.gguf", "size": 512, "lfs": { "sha256": "bbbb", "size": 512 } }""";
         var picks = new List<string?>();
-        foreach (var siblings in new[] { $"{a}, {b}", $"{b}, {a}" })
+        foreach (var siblings in new[]
+                 {
+                     $"{a}, {b}",
+                     $"{b}, {a}"
+                 })
         {
             using var harness = BuildHarness(repoDetail: $$"""{ "id": "{{RepoId}}", "sha": "{{Commit}}", "siblings": [ {{siblings}} ] }""");
             picks.Add((await harness.Discovery.FindProjectorAsync(RepoId, Commit, CancellationToken.None))?.FileName);

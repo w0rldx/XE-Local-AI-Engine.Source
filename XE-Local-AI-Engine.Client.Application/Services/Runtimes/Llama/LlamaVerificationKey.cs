@@ -44,5 +44,6 @@ public static class LlamaVerificationKey
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(members))));
     }
 
-    private static string? Number(int? value) => value?.ToString(CultureInfo.InvariantCulture);
+    private static string? Number(int? value) =>
+        value?.ToString(CultureInfo.InvariantCulture);
 }

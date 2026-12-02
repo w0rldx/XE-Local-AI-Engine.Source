@@ -14,7 +14,7 @@ if (builder.Environment.IsDevelopment())
 }
 
 var app = builder.AddDotnetProject("app", "../XE-Local-AI-Engine.Client/XE-Local-AI-Engine.Client.csproj",
-                                   static options => options.LaunchProfileName = "https")
+                     static options => options.LaunchProfileName = "https")
                  .WithExternalHttpEndpoints()
                  .WithUrlForEndpoint("https", url => url.DisplayText = "XE Local AI Engine (https)")
                  .WithUrlForEndpoint("http", url => url.DisplayText = "XE Local AI Engine (http)")

@@ -37,8 +37,7 @@ public sealed class McpExecutionBindingResolverTests
         const string bareKey = "unsloth/Ornith-1.0-9B-GGUF:Q4_K_M";
         var harness = new Harness();
         var engine = Substitute.For<ILocalModelProvider>();
-        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(
-        [
+        engine.ListModelsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<LocalModelDescriptor>>([
             new LocalModelDescriptor
             {
                 ModelName = Model,
@@ -56,8 +55,14 @@ public sealed class McpExecutionBindingResolverTests
         harness.Register(definition);
 
         var result = await harness.Resolver.ResolveAsync(pinnedOnAnAgent
-                ? new McpExecutionBindingRequest { AgentKey = definition.Id.ToString() }
-                : new McpExecutionBindingRequest { ModelId = bareKey },
+                ? new McpExecutionBindingRequest
+                {
+                    AgentKey = definition.Id.ToString()
+                }
+                : new McpExecutionBindingRequest
+                {
+                    ModelId = bareKey
+                },
             CancellationToken.None);
 
         AssertEx.Null(result.Binding);
@@ -71,7 +76,10 @@ public sealed class McpExecutionBindingResolverTests
     {
         var harness = new Harness();
 
-        var result = await harness.Resolver.ResolveAsync(new McpExecutionBindingRequest { ModelId = "gpt-5.6-sol" }, CancellationToken.None);
+        var result = await harness.Resolver.ResolveAsync(new McpExecutionBindingRequest
+        {
+            ModelId = "gpt-5.6-sol"
+        }, CancellationToken.None);
 
         AssertEx.Equal(McpExecutionFailureCodes.ModelNotAvailable, result.FailureCode);
         AssertEx.Equal("Cannot run: the requested local model is not available.", result.DisplayMessage);

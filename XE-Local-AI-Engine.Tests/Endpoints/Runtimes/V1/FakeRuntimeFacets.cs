@@ -15,7 +15,10 @@ internal sealed class FakeRuntimeFacets
         Setup.GetStatusAsync(Arg.Any<CancellationToken>()).Returns(Status(state));
         Management = Facet<IRuntimeManagement>(runtimeId);
         Artifacts = Facet<IRuntimeArtifacts>(runtimeId);
-        Artifacts.SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new RuntimeSearchResult { Hits = [] });
+        Artifacts.SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new RuntimeSearchResult
+        {
+            Hits = []
+        });
         Artifacts.ListAsync(Arg.Any<CancellationToken>()).Returns(new RuntimeModelList
         {
             Models = [],
@@ -38,7 +41,10 @@ internal sealed class FakeRuntimeFacets
                 }
             ]
         });
-        Options.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new LaunchOptionValues { Values = new Dictionary<string, LaunchOptionValue>() });
+        Options.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new LaunchOptionValues
+        {
+            Values = new Dictionary<string, LaunchOptionValue>()
+        });
         Verification = Facet<IRuntimeVerification>(runtimeId);
         DirectInference = Facet<IRuntimeDirectInference>(runtimeId);
     }
@@ -123,4 +129,3 @@ internal sealed class FakeRuntimeFacets
         return facet;
     }
 }
-

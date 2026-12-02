@@ -71,7 +71,10 @@ public sealed class EngineRuntimeCodexSessionTests
     [Test]
     public async Task ReservedCollision_UnderACodexSession_NoSendReachesCodexOrAzure_AndOnlyTheExactRoutingIdAnswersLocally()
     {
-        var cloud = new CloudFakes { AzureDeployments = [ToolModel] };
+        var cloud = new CloudFakes
+        {
+            AzureDeployments = [ToolModel]
+        };
         await using var host = await EngineRuntimeTestHost.StartAsync([ToolKey], cloud.Register);
         await SetDefaultAsync(host, ReservedVariant);
         var chat = host.Factory.Services.GetRequiredService<IChatClient>();
@@ -79,10 +82,16 @@ public sealed class EngineRuntimeCodexSessionTests
 
         var modelLess = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
         var reserved = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = ReservedVariant }));
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+            {
+                ModelId = ReservedVariant
+            }));
         cloud.AssertNoCloudRequest();
         AssertEx.Empty(host.Gateway.RecordedRequests);
-        var local = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "local")], new ChatOptions { ModelId = ToolModel });
+        var local = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "local")], new ChatOptions
+        {
+            ModelId = ToolModel
+        });
 
         AssertEx.Equal(StaleModelReference.Describe("this request", ReservedVariant), modelLess.Message);
         AssertEx.Equal(modelLess.Message, reserved.Message);
@@ -111,7 +120,10 @@ public sealed class EngineRuntimeCodexSessionTests
         var chat = host.Factory.Services.GetRequiredService<IChatClient>();
         var listed = await host.Factory.Services.GetRequiredService<ILocalModelProvider>().ListModelsAsync(CancellationToken.None);
 
-        var answer = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions { ModelId = "rt:vllm/Qwen/Qwen3-8B" });
+        var answer = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], new ChatOptions
+        {
+            ModelId = "rt:vllm/Qwen/Qwen3-8B"
+        });
 
         AssertEx.Equal("vllm answer", answer.Text);
         AssertEx.True(vllm.OpenedChatClients.SequenceEqual(["Qwen/Qwen3-8B"]), string.Join(", ", vllm.OpenedChatClients));
@@ -125,8 +137,8 @@ public sealed class EngineRuntimeCodexSessionTests
     internal static void ReplaceVllmRuntime(IServiceCollection services, FakeInferenceRuntime vllm)
     {
         foreach (var descriptor in services.Where(static descriptor => descriptor.ServiceType == typeof(IRuntimeFacet)
-                                                                    && (descriptor.ImplementationType == typeof(VllmRuntime)
-                                                                        || descriptor.ImplementationType == typeof(VllmServing))).ToArray())
+                                                                       && (descriptor.ImplementationType == typeof(VllmRuntime)
+                                                                           || descriptor.ImplementationType == typeof(VllmServing))).ToArray())
         {
             _ = services.Remove(descriptor);
         }
@@ -137,7 +149,10 @@ public sealed class EngineRuntimeCodexSessionTests
     private static async Task SetDefaultAsync(EngineRuntimeTestHost host, string? model)
     {
         _ = await host.Factory.Services.GetRequiredService<INodeSettingsStore>()
-                      .UpdateAsync(settings => settings with { DefaultModelName = model }, CancellationToken.None);
+                      .UpdateAsync(settings => settings with
+                      {
+                          DefaultModelName = model
+                      }, CancellationToken.None);
     }
 
     /// <summary>A signed-in Codex session and an optional Azure connection, both answering through recording substitutes.</summary>
@@ -172,7 +187,13 @@ public sealed class EngineRuntimeCodexSessionTests
                         Endpoint = "https://example.openai.azure.com/",
                         AuthMode = AzureFoundryAuthMode.ApiKey,
                         ApiKey = "test-api-key",
-                        Models = [.. AzureDeployments.Select(static name => new StoredAzureFoundryModel { DeploymentName = name })]
+                        Models =
+                        [
+                            .. AzureDeployments.Select(static name => new StoredAzureFoundryModel
+                            {
+                                DeploymentName = name
+                            })
+                        ]
                     }
                 });
                 services.RemoveAll<ICloudCredentialStore>();

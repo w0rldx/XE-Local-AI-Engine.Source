@@ -71,10 +71,18 @@ public sealed class ToolCapableModelBackfillServiceTests
         };
         var store = new FakeNodeSettingsStore(stored);
         var administration = Substitute.For<INodeSettingsAdministrationService>();
-        _ = administration.FindStaleModelSettingsAsync(stored, Arg.Any<CancellationToken>()).Returns(
-        [
-            new StaleModelSetting { Field = "defaultModelName", Value = "org/Model-GGUF:Q4_K_M", Suggestion = "rt:llamacpp/org/Model-GGUF:Q4_K_M" },
-            new StaleModelSetting { Field = "keepModelWarmModelName", Value = "ext:xe-vllm/gone" }
+        _ = administration.FindStaleModelSettingsAsync(stored, Arg.Any<CancellationToken>()).Returns([
+            new StaleModelSetting
+            {
+                Field = "defaultModelName",
+                Value = "org/Model-GGUF:Q4_K_M",
+                Suggestion = "rt:llamacpp/org/Model-GGUF:Q4_K_M"
+            },
+            new StaleModelSetting
+            {
+                Field = "keepModelWarmModelName",
+                Value = "ext:xe-vllm/gone"
+            }
         ]);
         var logger = new RecordingLogger<ToolCapableModelBackfillService>();
         using var service = new ToolCapableModelBackfillService(Substitute.For<IToolCapableModelRegistrar>(), store, administration, logger);

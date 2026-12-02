@@ -262,10 +262,10 @@ public sealed class TrainingRunServiceTests : IDisposable
     public async Task RunCreate_RecordsThePinnedToolSchemasInOrderOnAV3Freeze()
     {
         const string definition = """
-            {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
-              {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}","requiresApproval":false,"category":"ReadLocal"},
-              {"name":"clock","description":null,"parameterSchema":null,"requiresApproval":false,"category":"ReadLocal"}]}
-            """;
+                                  {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
+                                    {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}","requiresApproval":false,"category":"ReadLocal"},
+                                    {"name":"clock","description":null,"parameterSchema":null,"requiresApproval":false,"category":"ReadLocal"}]}
+                                  """;
         await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
         await using var scope = provider.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
@@ -292,9 +292,9 @@ public sealed class TrainingRunServiceTests : IDisposable
     public async Task RunCreate_AfterTheLiveDefinitionDiverges_FreezesThePinnedToolsAndHoldoutFraction()
     {
         const string pinned = """
-            {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
-              {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\"}","requiresApproval":false,"category":"ReadLocal"}]}
-            """;
+                              {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
+                                {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\"}","requiresApproval":false,"category":"ReadLocal"}]}
+                              """;
         await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
         await using var scope = provider.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
@@ -307,9 +307,9 @@ public sealed class TrainingRunServiceTests : IDisposable
             Name = live.Name,
             Kind = live.Kind,
             DefinitionJson = Encoding.UTF8.GetBytes("""
-                {"schemaVersion":1,"holdoutFraction":0.5,"tools":[
-                  {"name":"edited_tool","description":"Edited","parameterSchema":null,"requiresApproval":false,"category":"ReadLocal"}]}
-                """)
+                                                    {"schemaVersion":1,"holdoutFraction":0.5,"tools":[
+                                                      {"name":"edited_tool","description":"Edited","parameterSchema":null,"requiresApproval":false,"category":"ReadLocal"}]}
+                                                    """)
         });
         var service = BuildService(context);
 
@@ -357,10 +357,10 @@ public sealed class TrainingRunServiceTests : IDisposable
     {
         // Stored directly, as a definition pinned before the definition-time check existed would be.
         const string pinned = """
-            {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
-              {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\"}","requiresApproval":false,"category":"ReadLocal"},
-              {"name":"broken_tool","description":"Array root","parameterSchema":"[\"city\"]","requiresApproval":false,"category":"ReadLocal"}]}
-            """;
+                              {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
+                                {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\"}","requiresApproval":false,"category":"ReadLocal"},
+                                {"name":"broken_tool","description":"Array root","parameterSchema":"[\"city\"]","requiresApproval":false,"category":"ReadLocal"}]}
+                              """;
         await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
         await using var scope = provider.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
@@ -609,9 +609,30 @@ public sealed class TrainingRunServiceTests : IDisposable
         var split = TrainingRunService.Split(samples, holdoutFraction: 0.25);
 
         AssertEx.True(split.Coverage.SequenceEqual([
-                new TrainingSplitKindCoverageV1 { Kind = "chat", Samples = 1, Groups = 1, Train = 1, Holdout = 0 },
-                new TrainingSplitKindCoverageV1 { Kind = "no-tool", Samples = 1, Groups = 1, Train = 1, Holdout = 0 },
-                new TrainingSplitKindCoverageV1 { Kind = "tool-call", Samples = 2, Groups = 2, Train = 1, Holdout = 1 }
+                new TrainingSplitKindCoverageV1
+                {
+                    Kind = "chat",
+                    Samples = 1,
+                    Groups = 1,
+                    Train = 1,
+                    Holdout = 0
+                },
+                new TrainingSplitKindCoverageV1
+                {
+                    Kind = "no-tool",
+                    Samples = 1,
+                    Groups = 1,
+                    Train = 1,
+                    Holdout = 0
+                },
+                new TrainingSplitKindCoverageV1
+                {
+                    Kind = "tool-call",
+                    Samples = 2,
+                    Groups = 2,
+                    Train = 1,
+                    Holdout = 1
+                }
             ]),
             "Coverage is per kind, in ordinal kind order.");
         AssertEx.Equal(expected: 2, split.Warnings.Count);

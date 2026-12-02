@@ -481,9 +481,15 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     [Test]
     public async Task Retry_ReplaysTheFailedOperationsApprovedRequest_RoleIncluded()
     {
-        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var transaction = new ProvisioningDownloadTransaction
+        {
+            FailDownload = true
+        };
         var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
-        var request = Approved() with { Role = GgufRole.Embedding };
+        var request = Approved() with
+        {
+            Role = GgufRole.Embedding
+        };
         var failed = await coordinator.StartAsync(request, CancellationToken.None);
         await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);
 
@@ -504,11 +510,21 @@ public sealed class GgufDownloadCoordinatorRoutingTests
         var transaction = new ProvisioningDownloadTransaction
         {
             FailDownload = true,
-            Interrupted = [new InterruptedGgufDownload { ModelName = "other/Model-GGUF:Q4_K_M", TotalBytes = 42 }]
+            Interrupted =
+            [
+                new InterruptedGgufDownload
+                {
+                    ModelName = "other/Model-GGUF:Q4_K_M",
+                    TotalBytes = 42
+                }
+            ]
         };
         var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
         var interrupted = coordinator.ListStatuses().Single();
-        var legacy = await coordinator.StartAsync(Approved() with { ApprovedWeight = null }, CancellationToken.None);
+        var legacy = await coordinator.StartAsync(Approved() with
+        {
+            ApprovedWeight = null
+        }, CancellationToken.None);
         await WaitForPhaseAsync(coordinator, legacy.ModelName, GgufDownloadPhase.Failed);
 
         AssertEx.Null(await coordinator.RetryAsync(legacy.OperationId, CancellationToken.None));
@@ -523,7 +539,10 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     [Test]
     public async Task Retry_HeldInResolve_WhileANewerStartIsCancelled_StartsNoTransfer()
     {
-        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var transaction = new ProvisioningDownloadTransaction
+        {
+            FailDownload = true
+        };
         var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
         var failed = await coordinator.StartAsync(Approved(), CancellationToken.None);
         await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);
@@ -556,7 +575,10 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     [Test]
     public async Task Retry_HeldInResolve_WhileANewerStartInstallsTheModel_RecordsAndBroadcastsNothing()
     {
-        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var transaction = new ProvisioningDownloadTransaction
+        {
+            FailDownload = true
+        };
         var publisher = new RecordingPublisher();
         var operations = new GgufAcquisitionOperationRegistry(TimeProvider.System);
         var disposition = GgufAcquisitionDisposition.Available;
@@ -599,7 +621,10 @@ public sealed class GgufDownloadCoordinatorRoutingTests
     [Test]
     public async Task Retry_Twice_TheSecondJoinsTheRestart_WhichStaysRetryable()
     {
-        var transaction = new ProvisioningDownloadTransaction { FailDownload = true };
+        var transaction = new ProvisioningDownloadTransaction
+        {
+            FailDownload = true
+        };
         var coordinator = BuildCoordinator(transaction, new InMemoryCoordinatedModelProviderMapStore());
         var failed = await coordinator.StartAsync(Approved(), CancellationToken.None);
         await WaitForPhaseAsync(coordinator, failed.ModelName, GgufDownloadPhase.Failed);

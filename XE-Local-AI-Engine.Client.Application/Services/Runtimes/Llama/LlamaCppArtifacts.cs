@@ -372,8 +372,11 @@ public sealed class LlamaCppArtifacts : IRuntimeArtifacts
     internal static string ManifestDigest(string repo, string revision, IReadOnlyList<GgufRepoFile> files, GgufProjectorFile? projector)
     {
         var manifest = new StringBuilder();
+
         // Length-prefixed fields: no file name can make two different manifests serialize alike.
-        void Field(string? value) => manifest.Append(CultureInfo.InvariantCulture, $"{value?.Length ?? -1}:{value};");
+        void Field(string? value) =>
+            manifest.Append(CultureInfo.InvariantCulture, $"{value?.Length ?? -1}:{value};");
+
         Field(repo);
         Field(revision);
         foreach (var file in files.OrderBy(static file => file.FileName, StringComparer.Ordinal))

@@ -59,7 +59,7 @@ public sealed class InspectRuntimeArtifactEndpoint : Endpoint<InspectRuntimeArti
             }, ct);
         }
         catch (Exception exception) when (exception is HttpRequestException or HuggingFaceDownloadException or TimeoutException
-                                              || (exception is OperationCanceledException && !ct.IsCancellationRequested))
+                                          || (exception is OperationCanceledException && !ct.IsCancellationRequested))
         {
             _logger.LogWarning(exception, "The {RuntimeId} inspection could not reach Hugging Face.", runtime.RuntimeId);
             inspection = new RuntimeInspection

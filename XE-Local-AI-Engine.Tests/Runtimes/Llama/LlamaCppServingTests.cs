@@ -23,7 +23,10 @@ public sealed class LlamaCppServingTests
     [Test]
     public async Task ListOfferableAsync_ListsEveryAvailableKeyByItsRoutingId()
     {
-        var store = StoreWith(Model(SpacedKey), Model(RtBaseKey), Model(HubKey), Model("gone:Q4_K_M") with { IsAvailable = false });
+        var store = StoreWith(Model(SpacedKey), Model(RtBaseKey), Model(HubKey), Model("gone:Q4_K_M") with
+        {
+            IsAvailable = false
+        });
         var serving = new LlamaCppServing(Provider(store));
 
         var listed = await serving.ListOfferableAsync(CancellationToken.None);
@@ -74,7 +77,10 @@ public sealed class LlamaCppServingTests
     [Test]
     public async Task GetBehaviourAsync_ForANativeReasoningModel_ReportsReasoningWithoutAThinkingSwitch()
     {
-        var store = StoreWith(Model(HubKey) with { IsNativeReasoningCapable = true });
+        var store = StoreWith(Model(HubKey) with
+        {
+            IsNativeReasoningCapable = true
+        });
         var serving = new LlamaCppServing(Provider(store));
 
         var behaviour = AssertEx.NotNull(await serving.GetBehaviourAsync(HubKey, CancellationToken.None));
@@ -87,7 +93,10 @@ public sealed class LlamaCppServingTests
     [Test]
     public async Task GetBehaviourAsync_ForAnUnavailableModel_IsNotOfferableWithAReason()
     {
-        var store = StoreWith(Model(HubKey) with { IsAvailable = false });
+        var store = StoreWith(Model(HubKey) with
+        {
+            IsAvailable = false
+        });
         var serving = new LlamaCppServing(Provider(store));
 
         var behaviour = AssertEx.NotNull(await serving.GetBehaviourAsync(HubKey, CancellationToken.None));
@@ -109,7 +118,10 @@ public sealed class LlamaCppServingTests
     [Test]
     public async Task GetBehaviourAsync_ForACaseVariantKey_ReadsTheDescriptor_AsTheGgufCapabilityPathDoesToday()
     {
-        var serving = new LlamaCppServing(Provider(StoreWith(Model(HubKey) with { IsToolCapable = true })));
+        var serving = new LlamaCppServing(Provider(StoreWith(Model(HubKey) with
+        {
+            IsToolCapable = true
+        })));
 
         var behaviour = AssertEx.NotNull(await serving.GetBehaviourAsync("unsloth/qwen3.5-9b-gguf:Q4_K_M", CancellationToken.None));
 

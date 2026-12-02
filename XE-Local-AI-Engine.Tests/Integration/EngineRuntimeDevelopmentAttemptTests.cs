@@ -60,7 +60,13 @@ public sealed class EngineRuntimeDevelopmentAttemptTests
                 Substitute.For<IDevelopmentArtifactBlobStore>(),
                 ActivatorUtilities.CreateInstance<DevelopmentCoderModel>(scope.ServiceProvider),
                 new DevelopmentTestDoubles.UnexpectedCloudContextService(),
-                Options.Create(new DevelopmentOptions { Enabled = true, MaxAttemptDurationSeconds = 60, MaxOutputTokens = 2048, MaxToolCalls = 16 }),
+                Options.Create(new DevelopmentOptions
+                {
+                    Enabled = true,
+                    MaxAttemptDurationSeconds = 60,
+                    MaxOutputTokens = 2048,
+                    MaxToolCalls = 16
+                }),
                 NullLogger<DevelopmentCoderAttemptRunner>.Instance,
                 TimeProvider.System);
 
@@ -90,7 +96,10 @@ public sealed class EngineRuntimeDevelopmentAttemptTests
         // The tools are never called: the refusal comes before the model sees them, so the temp root is never read.
         var tools = new DevelopmentWorkspaceTools(Substitute.For<IDevelopmentSandboxRuntimeProvider>(),
             Session(Snapshot(InstalledKey), Path.GetTempPath()),
-            Options.Create(new DevelopmentOptions { Enabled = true }),
+            Options.Create(new DevelopmentOptions
+            {
+                Enabled = true
+            }),
             DevelopmentCommandProfileCatalog.Materialize(DevelopmentCommandProfileCatalog.GenericGit, buildTarget: null));
 
         var stale = await AssertEx.ThrowsAsync<StaleModelReferenceException>(() =>

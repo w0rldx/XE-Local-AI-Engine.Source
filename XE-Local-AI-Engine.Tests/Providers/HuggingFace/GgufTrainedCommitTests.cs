@@ -304,7 +304,7 @@ public sealed class GgufTrainedCommitTests
     private static HuggingFaceGgufStore ListingStore(GgufModelRegistry registry, HuggingFaceOptions options)
     {
 #pragma warning disable CA2000 // In-memory fake owned by the returned store's download client.
-        var http = new HttpClient(new Infra.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Listing installed models must not download.")));
+        var http = new HttpClient(new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Listing installed models must not download.")));
 #pragma warning restore CA2000
         return Infra.Store(Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options), Infra.DiscoveryWith(), registry, options);
     }

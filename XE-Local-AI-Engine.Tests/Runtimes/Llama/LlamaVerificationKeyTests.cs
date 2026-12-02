@@ -38,7 +38,9 @@ public sealed class LlamaVerificationKeyTests
             ExecutableSha256 = Base.ExecutableSha256,
             Resolved = ResolvedLaunchArguments.Explore(),
             ExploreKvCacheType = Base.ExploreKvCacheType,
-            Fingerprint = Base.Fingerprint with { }
+            Fingerprint = Base.Fingerprint with
+            {
+            }
         };
 
         AssertEx.Equal(LlamaVerificationKey.Compute(Base), LlamaVerificationKey.Compute(copy));
@@ -54,8 +56,14 @@ public sealed class LlamaVerificationKeyTests
             With(role: ModelRole.Embedding),
             With(variant: GpuVariant.Vulkan),
             With(executableSha256: new string('b', 64)),
-            With(fingerprint: Base.Fingerprint with { Value = "strong.other" }),
-            With(fingerprint: Base.Fingerprint with { Version = 6 }),
+            With(fingerprint: Base.Fingerprint with
+            {
+                Value = "strong.other"
+            }),
+            With(fingerprint: Base.Fingerprint with
+            {
+                Version = 6
+            }),
             With(exploreKvCacheType: null),
             With(resolved: ResolvedLaunchArguments.Explore(contextTokensOverride: 4096)),
             With(resolved: ResolvedLaunchArguments.Replay(8192)),

@@ -27,15 +27,17 @@ public static class LlamaLaunchOptionSchema
     };
 
     /// <summary>Whether <paramref name="value" /> is an acceptable thread count on this host.</summary>
-    public static bool IsInRange(long value) => value >= MinimumThreads && value <= MaximumThreads;
+    public static bool IsInRange(long value) =>
+        value >= MinimumThreads && value <= MaximumThreads;
 
-    private static LaunchOptionField ThreadField(string key) => new()
-    {
-        Key = key,
-        Kind = LaunchOptionKind.WholeNumber,
-        Nullable = true,
-        Minimum = MinimumThreads,
-        Maximum = MaximumThreads,
-        Choices = []
-    };
+    private static LaunchOptionField ThreadField(string key) =>
+        new()
+        {
+            Key = key,
+            Kind = LaunchOptionKind.WholeNumber,
+            Nullable = true,
+            Minimum = MinimumThreads,
+            Maximum = MaximumThreads,
+            Choices = []
+        };
 }

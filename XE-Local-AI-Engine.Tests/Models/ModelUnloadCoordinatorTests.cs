@@ -54,7 +54,7 @@ public sealed class ModelUnloadCoordinatorTests
         var vllm = new FakeInferenceRuntime(RuntimeIds.Vllm);
 
         AssertEx.True(await new ModelUnloadCoordinator(supervisor, FakeInferenceRuntime.Registry(new FakeInferenceRuntime(RuntimeIds.LlamaCpp), vllm))
-                          .UnloadAsync("rt:vllm/" + Model));
+            .UnloadAsync("rt:vllm/" + Model));
 
         AssertEx.Equal(Model, string.Join(",", vllm.Unloaded));
         // No operator-eject mark was left on the llama key: a Background load of the same key still launches.
