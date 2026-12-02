@@ -7,11 +7,10 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 internal static class BenchmarkExportProjection
 {
     /// <summary>
-    ///     Current export schema version. Version 7 adds each run's <c>reasoningBudgetTokens</c>, <c>reasoningTokens</c>
-    ///     and <c>appliedReasoningBudgetTokens</c> and each cell's <c>reasoningBudgetTokens</c>, preserving every field
-    ///     from version 6 (the cells' agent identity).
+    ///     Current export schema version. Version 8 adds each run's <c>toolOfferDigest</c> (JSON member and trailing CSV column) and
+    ///     makes <c>stdDev</c> and <c>stddevTs</c> the sample (n-1) form; version 7 and earlier exported the population form.
     /// </summary>
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
 
     public static BenchmarkExportPairwiseFitResponse? ToResponse(BenchmarkPairwiseFitRecord? fit, IReadOnlyList<BenchmarkPairwiseScoreEntry> scores) =>
         fit is null

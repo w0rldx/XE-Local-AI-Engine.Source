@@ -335,7 +335,7 @@ public sealed class OpenApiDocumentTests
         AssertSchemaProperties(schemas, "BenchmarkRunSummaryResponse",
         [
             "id", "projectId", "primaryModelName", "primaryModelOrigin", "modelContentFingerprint", "primaryStatus",
-            "judge", "modelGroupKey", "primaryStopReason", "ttftMs", "repeatGroupId", "isWarmup", "lastStreamSequence",
+            "judge", "modelGroupKey", "primaryStopReason", "ttftMs", "repeatGroupId", "isWarmup", "lastStreamSequence", "toolOfferDigest",
             "version"
         ]);
         AssertSchemaProperties(schemas, "BenchmarkRunJudgeResponse", ["state"]);

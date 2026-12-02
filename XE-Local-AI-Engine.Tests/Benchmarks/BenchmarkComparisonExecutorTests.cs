@@ -13,6 +13,7 @@ using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -125,16 +126,27 @@ public sealed class BenchmarkComparisonExecutorTests
             }
             : part).ToArray();
 
-        var timedPayloads = await JudgePayloadsAsync(timed);
-        var untimedPayloads = await JudgePayloadsAsync(untimed);
+        var timedPayloads = (await JudgePackagesAsync(timed)).ConvertAll(static package => package.ConversationContext[0].Content);
+        var untimedPayloads = (await JudgePackagesAsync(untimed)).ConvertAll(static package => package.ConversationContext[0].Content);
 
         AssertEx.NotEmpty(timedPayloads);
         AssertEx.Contains(timedPayloads[0], "It is 42.", message: "the payload must carry the answer, or the comparison proves nothing");
         AssertEx.True(timedPayloads.SequenceEqual(untimedPayloads, StringComparer.Ordinal), "stored tool timing must never change a pairwise judge prompt");
     }
 
-    /// <summary>Judges every comparison of a one-item, two-model suite whose runs both stored <paramref name="parts" />; returns each judge prompt's user payload.</summary>
-    private static async Task<List<string>> JudgePayloadsAsync(IReadOnlyList<BenchmarkOutputPart> parts)
+    [Test]
+    public async Task Execute_AddressesTheJudgeModelByItsRoutingId()
+    {
+        // The bare artifact key resolves no local window, so the context admission refused every comparison before a verdict.
+        var packages = await JudgePackagesAsync([new BenchmarkOutputPart("output", Content: "It is 42.")]);
+
+        AssertEx.NotEmpty(packages);
+        var routingId = RuntimeModelId.Format(RuntimeIds.LlamaCpp, BenchmarkJudgeTestSupport.Installed().ModelName);
+        AssertEx.True(packages.TrueForAll(package => package.ModelProfile == routingId), $"every judge package must name {routingId}");
+    }
+
+    /// <summary>Judges every comparison of a one-item, two-model suite whose runs both stored <paramref name="parts" />; returns each judge package.</summary>
+    private static async Task<List<RuntimePackage>> JudgePackagesAsync(IReadOnlyList<BenchmarkOutputPart> parts)
     {
         var installed = BenchmarkJudgeTestSupport.Installed();
         var snapshot = BenchmarkJudgeTestSupport.Snapshot(installed);
@@ -188,13 +200,13 @@ public sealed class BenchmarkComparisonExecutorTests
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         dispatcher.ReportInvocationAssignedAsync(Arg.Any<RuntimePackage>(), Arg.Any<CancellationToken>())
                   .Returns(_ => new BenchmarkJudgeTestSupport.TrackingAsyncDisposable());
-        var payloads = new List<string>();
+        var packages = new List<RuntimePackage>();
         var runner = Substitute.For<IInvocationRunner>();
         runner.RunAsync(Arg.Any<InvocationExecutionContext>(), Arg.Any<CancellationToken>())
               .Returns(call =>
               {
                   var package = call.Arg<InvocationExecutionContext>().Package;
-                  payloads.Add(package.ConversationContext[0].Content);
+                  packages.Add(package);
                   dispatcher.InvocationStateChanged += Raise.EventWith(dispatcher,
                       new InvocationStateChangedEventArgs(BenchmarkJudgeTestSupport.State(package.InvocationId,
                           """{"schemaVersion":1,"verdict":"a","rationale":"A."}""")));
@@ -219,7 +231,7 @@ public sealed class BenchmarkComparisonExecutorTests
         }
 
         AssertEx.Empty(failures, "Every comparison reaches its judge.");
-        return payloads;
+        return packages;
     }
 
     /// <summary>Judges one comparison per item of a two-item, two-model suite and returns the reference each judge prompt carried, by item.</summary>

@@ -58,6 +58,12 @@ public sealed record BenchmarkStartRunCommand
 
     /// <summary>The thinking budget frozen onto the run (the launch's override, else the project's), or <see langword="null" /> when none is pinned.</summary>
     public int? ReasoningBudgetTokens { get; init; }
+
+    /// <summary>
+    ///     The frozen tool offer's identity (the names and parameter schemas the run was offered), or <see langword="null" /> on a run frozen before it
+    ///     was recorded. Two runs alike in every other member but this one were offered different tools and are different experiments.
+    /// </summary>
+    public string? ToolOfferDigest { get; init; }
 }
 
 /// <summary>
@@ -256,6 +262,9 @@ public sealed record BenchmarkRunRecord
 
     /// <summary>The frozen thinking budget; see <see cref="BenchmarkStartRunCommand.ReasoningBudgetTokens" />.</summary>
     public int? ReasoningBudgetTokens { get; init; }
+
+    /// <summary>The frozen tool offer's identity; see <see cref="BenchmarkStartRunCommand.ToolOfferDigest" />.</summary>
+    public string? ToolOfferDigest { get; init; }
 
     public int? ReasoningTokens { get; init; }
 
@@ -631,6 +640,9 @@ public sealed class BenchmarkRunPage
 
     /// <summary>Runs matching the filter, not in this page.</summary>
     public required int TotalCount { get; init; }
+
+    /// <summary>The project's run-set revision, read in the same snapshot as the rows and the count.</summary>
+    public long RunSetRevision { get; init; }
 
     public BenchmarkRankCohort? RankCohort { get; init; }
 }

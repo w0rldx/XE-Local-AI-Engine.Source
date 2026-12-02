@@ -112,4 +112,4 @@ In `features/benchmarks/`:
 - **Repeat statistics** key the cohort on the frozen budget, so a 256 and a 4096 run are never pooled into one mean and deviation; the throughput scatter names each cohort's budget once more than one is present.
 - **Quality against budget** (`BenchmarkCharts`) draws from the run list, so it needs no run selected.
 - **Run pane** (`BenchmarkRunPane`): the budget line reads "applied N", "applied —" when the applied value was not recorded, or "not applied" when the budget cannot apply (`reasoningBudgetApplicable` false and nothing applied). The row also shows for an unpinned run once an applied budget was recorded (the effort-ladder cap), with the pinned value "—". Reasoning tokens show beside it, with an "at budget" badge.
-- **Export buttons** (`BenchmarkExportButtons`) name schema 7.
+- **Export buttons** (`BenchmarkExportButtons`) name schema 8.

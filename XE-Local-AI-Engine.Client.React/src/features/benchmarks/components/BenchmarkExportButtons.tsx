@@ -12,14 +12,15 @@ interface BenchmarkExportButtonsProps {
 }
 
 /** What the node currently writes. Named on the buttons so a downloaded file's shape is known before it is opened. */
-const benchmarkExportSchemaVersion = 7;
+const benchmarkExportSchemaVersion = 8;
 
 /**
  * Downloads one project's whole benchmark record. JSON carries every run at full detail — transcript, launch receipt
  * and judge verdict — so a result can be re-read outside this app; CSV is the same runs as flat rows for a spreadsheet.
  *
- * Schema 7 adds each run's frozen thinking budget, reasoning tokens and applied budget, and each cell's budget, on top
- * of schema 6's per-cell agent definition, name and version, schema 5's review decisions, verifier artifact metadata
+ * Schema 8 reports every summary statistic's `stdDev` as the sample (n-1) deviation, the convention the app's own
+ * spreads use, on top of schema 7's frozen thinking budget, reasoning tokens and applied budget per run and budget per
+ * cell, schema 6's per-cell agent definition, name and version, schema 5's review decisions, verifier artifact metadata
  * (never the bytes) and tool-call rollup, and schema 4's task items, per-run item and cell stamps and combinations
  * section. The version is on the buttons because a consumer of an exported file has to know which shape it got, and the file itself is
  * usually read by something other than a person.

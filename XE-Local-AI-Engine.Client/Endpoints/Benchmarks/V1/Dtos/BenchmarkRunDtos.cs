@@ -318,6 +318,12 @@ public class BenchmarkRunSummaryResponse
     /// <summary>The temperature this run was frozen with, or null on a run frozen before it was recorded.</summary>
     public double? SamplingTemperature { get; init; }
 
+    /// <summary>
+    ///     A hash over the tool names and parameter schemas this run was offered, or null on a run frozen before it was recorded. Runs with
+    ///     different values are different configurations.
+    /// </summary>
+    public string? ToolOfferDigest { get; init; }
+
     public int? EffectiveContextTokens { get; init; }
     public long? DurationMs { get; init; }
     public int? TotalTokens { get; init; }
@@ -479,6 +485,9 @@ public sealed class ListBenchmarkRunsResponse
     public int Page { get; init; }
     public int PageSize { get; init; }
     public int TotalCount { get; init; }
+
+    /// <summary>Moves on every run insert or delete, read with this page's rows: pages of one list that differ here were torn by a membership change.</summary>
+    public long RunSetRevision { get; init; }
 
     /// <summary>What the ranking is computed against, so the UI can say "n of m ranked" honestly.</summary>
     public required BenchmarkRankCohortResponse RankCohort { get; init; }

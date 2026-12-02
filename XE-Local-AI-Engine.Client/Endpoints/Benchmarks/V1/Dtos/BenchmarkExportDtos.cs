@@ -33,9 +33,8 @@ public sealed class BenchmarkExportProjectResponse
 
 /// <summary>The spread of one measured quantity across a repeat group.</summary>
 /// <remarks>
-///     Population standard deviation, not sample: the runs ARE the population — this is every measurement that was
-///     taken, not a draw from a larger set — and the sample form would report a spread for a group of one it cannot
-///     know.
+///     Sample (n-1) standard deviation, as the SPA and llama-bench report it; 0 for a group of one, whose spread a
+///     single reading cannot show. Schema 7 and earlier exported the population form.
 /// </remarks>
 public sealed class BenchmarkExportSampleStatisticsResponse
 {

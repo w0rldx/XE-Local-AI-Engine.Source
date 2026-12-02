@@ -3,22 +3,36 @@ import { useTranslation } from "react-i18next";
 
 import type { BenchmarkRunSummary } from "@/features/benchmarks/models/BenchmarkModels";
 import type { BenchmarkRepeatStats } from "@/features/benchmarks/models/BenchmarkThroughput";
-import { formatLatencyMs, formatStatSummary, formatTokensPerSecond } from "@/features/benchmarks/models/BenchmarkThroughput";
+import {
+	benchmarkHeadlineSpeed,
+	formatLatencyMs,
+	formatStatSummary,
+	formatTokensPerSecond,
+} from "@/features/benchmarks/models/BenchmarkThroughput";
 
 // tg (decode) leads because it is the number an operator compares models by; pp and TTFT ride under it because a fast
 // decode over a slow prefill is a different machine from a fast one, and the blended figure this replaced hid that.
 // Exact values live in the tooltip so the column stays narrow without rounding away the measurement.
 export function ThroughputCell({ run, stats }: { run: BenchmarkRunSummary; stats?: BenchmarkRepeatStats }) {
 	const { t } = useTranslation();
-	const { ttftMs, promptTokens, promptTokensPerSecond, generationTokens, cachedPromptTokens } = run.throughput;
+	const { ttftMs, promptTokens, promptTokensPerSecond, generationTokens, generationTokensPerSecond, cachedPromptTokens } =
+		run.throughput;
+	const speed = benchmarkHeadlineSpeed(run);
 	// Only shown from two samples up: the spread is the whole point of repeating, and "± 0 (n=1)" would state a
 	// certainty a single reading does not have.
-	const spread = formatStatSummary(stats?.tokensPerSecond ?? null);
+	const spread = formatStatSummary(stats?.generationTokensPerSecond ?? null);
 	const tooltip = [
 		t("pages.benchmarks.metrics.tgTooltip", "Decode (tg): {{rate}}{{tokens}}", {
-			rate: formatTokensPerSecond(run.tokensPerSecond),
+			rate: formatTokensPerSecond(generationTokensPerSecond),
 			tokens: generationTokens === null ? "" : ` over ${generationTokens} tokens`,
 		}),
+		speed.endToEnd
+			? t(
+					"pages.benchmarks.metrics.endToEndTooltip",
+					"End-to-end: {{rate}}, all tokens over the whole run with the prompt included. The runtime reported no decode timing.",
+					{ rate: formatTokensPerSecond(speed.value) },
+				)
+			: null,
 		t("pages.benchmarks.metrics.ppTooltip", "Prompt (pp): {{rate}}{{tokens}}", {
 			rate: formatTokensPerSecond(promptTokensPerSecond),
 			tokens: promptTokens === null ? "" : ` over ${promptTokens} tokens`,
@@ -53,7 +67,14 @@ export function ThroughputCell({ run, stats }: { run: BenchmarkRunSummary; stats
 	return (
 		<Tooltip label={tooltip} multiline={true} w={300} data-testid={`benchmark-throughput-tooltip-${run.id}`}>
 			<Stack gap={0} data-testid={`benchmark-throughput-${run.id}`}>
-				<Text size="sm">{run.tokensPerSecond?.toFixed(1) ?? "—"}</Text>
+				<Text size="sm">
+					{speed.value?.toFixed(1) ?? "—"}
+					{speed.endToEnd ? (
+						<Text span={true} size="xs" c="dimmed" data-testid={`benchmark-throughput-end-to-end-${run.id}`}>
+							{` ${t("pages.benchmarks.metrics.endToEnd", "end-to-end")}`}
+						</Text>
+					) : null}
+				</Text>
 				<Text size="xs" c="dimmed">
 					{t("pages.benchmarks.metrics.ppAndTtft", "pp {{pp}} · {{ttft}}", {
 						pp: promptTokensPerSecond === null ? "—" : promptTokensPerSecond.toFixed(0),

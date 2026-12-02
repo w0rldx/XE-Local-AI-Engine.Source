@@ -355,7 +355,7 @@ XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkPythonTestsVerifierTests.cs|summary
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkRunExecutorTests.cs|run|8
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkRunFreezeServiceTests.cs|run|7
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkRunFreezeServiceTests.cs|summary|2
-XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkRuntimeSnapshotV1CompatibilityTests.cs|run|3
+XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkRuntimeSnapshotV1CompatibilityTests.cs|run|2
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkRuntimeSnapshotV1CompatibilityTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkTaskItemServiceTests.cs|summary|3
 XE-Local-AI-Engine.Tests/Benchmarks/LlamaPerplexityRunnerLiveTests.cs|run|1

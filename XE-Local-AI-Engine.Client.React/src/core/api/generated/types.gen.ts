@@ -1176,6 +1176,7 @@ export type XeLocalAiEngineClientEndpointsBenchmarksV1BenchmarkRunSummaryRespons
 	repeatMode?: XeLocalAiEngineClientPersistenceEntitiesBenchmarkRepeatMode;
 	samplingSeed?: string | null;
 	samplingTemperature?: number | null;
+	toolOfferDigest?: string | null;
 	effectiveContextTokens?: number | null;
 	durationMs?: number | null;
 	totalTokens?: number | null;
@@ -1380,6 +1381,7 @@ export type XeLocalAiEngineClientEndpointsBenchmarksV1ListBenchmarkRunsResponse 
 	page?: number;
 	pageSize?: number;
 	totalCount?: number;
+	runSetRevision?: number;
 	rankCohort: XeLocalAiEngineClientEndpointsBenchmarksV1BenchmarkRankCohortResponse;
 };
 

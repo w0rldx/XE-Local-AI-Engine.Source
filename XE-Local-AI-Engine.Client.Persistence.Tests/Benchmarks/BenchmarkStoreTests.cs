@@ -1,9 +1,11 @@
 namespace XE_Local_AI_Engine.Client.Persistence.Tests.Benchmarks;
 
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
@@ -550,6 +552,162 @@ public sealed class BenchmarkStoreTests : IDisposable
         AssertEx.Equal<double?>(0.94, measured.TopTokenAgreement);
         AssertEx.Equal("v1:" + new string('c', 64), measured.KldBaseLogitsDigest);
         AssertEx.Equal("llama-perplexity exited 1", AssertEx.NotNull(page.Items.Single(item => item.Id == runIds[3]).Fidelity).ErrorMessage);
+    }
+
+    [Test]
+    public async Task RunSetRevision_MovesOnEveryRunInsertAndDelete_AndNeverOnAStatusOrScoreUpdate()
+    {
+        var databasePath = GetDatabasePath("run-set-revision.sqlite");
+        await using var context = CreateContext(databasePath);
+        await context.Database.EnsureDeletedAsync();
+        await context.Database.EnsureCreatedAsync();
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(CreateProject());
+        async Task<long> RevisionAsync()
+        {
+            var page = await store.ListRunsAsync(project.Id, skip: 0, take: 1);
+            AssertEx.Equal(page.RunSetRevision, (await store.ListAllRunsAsync(project.Id)).RunSetRevision, "the export read and the page read agree");
+            return page.RunSetRevision;
+        }
+
+        var empty = await RevisionAsync();
+        var single = await store.StartRunAsync(CreateRun(project));
+        var afterSingle = await RevisionAsync();
+        project = AssertEx.NotNull(await store.GetProjectAsync(project.Id));
+        var group = await store.StartRunsAsync([CreateRun(project), CreateRun(project)], project.Version);
+        var afterGroup = await RevisionAsync();
+
+        var claimed = AssertEx.NotNull(await store.ClaimNextAsync());
+        AssertEx.Equal(single.Id, claimed.RunId);
+        var succeeded = await store.MarkPrimarySucceededAsync(new BenchmarkPrimarySuccessCommand
+        {
+            RunId = single.Id,
+            ExpectedWorkVersion = claimed.Run.Version,
+            OutputPartsJson = Encoding.UTF8.GetBytes("[{\"text\":\"answer\"}]"),
+            LastStreamSequence = 7,
+            EffectiveContextTokens = 4096,
+            DurationMs = 100,
+            TotalTokens = 12,
+            TokensPerSecond = 120
+        });
+        var scored = await store.SetUserScoreAsync(single.Id, 5, succeeded.Version);
+        var cancelled = await store.CancelAsync(group[0].Id, group[0].Version);
+        var afterUpdates = await RevisionAsync();
+
+        await store.DeleteRunAsync(single.Id, scored.Version);
+        var afterDelete = await RevisionAsync();
+        await store.DeleteRunAsync(cancelled.Id, cancelled.Version);
+        var afterSecondDelete = await RevisionAsync();
+
+        AssertEx.True(empty < afterSingle, "a single start inserts a run");
+        AssertEx.True(afterSingle < afterGroup, "a group start (batch, repeats) inserts runs");
+        AssertEx.Equal(afterGroup, afterUpdates, "a claim, a success, a score and a cancel change no membership");
+        AssertEx.True(afterUpdates < afterDelete, "a delete removes a run");
+        AssertEx.True(afterDelete < afterSecondDelete, "every delete moves it, not only the first");
+    }
+
+    [Test]
+    public async Task ListRuns_ReadsTheRevisionTheCountAndTheRowsInOneSnapshot()
+    {
+        // A run deleted between the count and the rows read came back as a total its rows did not hold, under a revision
+        // that predated the delete; inside one snapshot all three describe the same run set.
+        var databasePath = GetDatabasePath("run-page-snapshot.sqlite");
+        var deleteBeforeRows = new RunBeforeTheRowsRead();
+        await using var context = AgentDefinitionTestContextFactory.Create(databasePath, _keyHolder, deleteBeforeRows);
+        await context.Database.EnsureDeletedAsync();
+        await context.Database.EnsureCreatedAsync();
+        _ = await context.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(CreateProject());
+        var kept = await store.StartRunAsync(CreateRun(project));
+        _ = await store.CancelAsync(kept.Id, kept.Version);
+        project = AssertEx.NotNull(await store.GetProjectAsync(project.Id));
+        var victim = await store.StartRunAsync(CreateRun(project));
+        victim = await store.CancelAsync(victim.Id, victim.Version);
+        var before = await store.ListRunsAsync(project.Id, skip: 0, take: 10);
+        await using var writerContext = CreateContext(databasePath);
+        var writer = new BenchmarkStore(writerContext, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        deleteBeforeRows.Action = () => writer.DeleteRunAsync(victim.Id, victim.Version);
+
+        var page = await store.ListRunsAsync(project.Id, skip: 0, take: 10);
+
+        AssertEx.Null(deleteBeforeRows.Action, "the delete committed between the count and the rows read");
+        AssertEx.Equal(expected: 2, page.TotalCount);
+        AssertEx.Equal(page.TotalCount, page.Items.Count, "the rows are the ones the count counted");
+        AssertEx.Equal(before.RunSetRevision, page.RunSetRevision, "the revision is the one the rows were read under");
+        var after = await store.ListRunsAsync(project.Id, skip: 0, take: 10);
+        AssertEx.Equal(expected: 1, after.Items.Count);
+        AssertEx.True(after.RunSetRevision > page.RunSetRevision, "the next read sees the delete and its revision");
+    }
+
+    [Test]
+    public async Task RunSetRevision_AnInsertAfterADeleteInAnotherScope_MovesPastTheDeletesRevision()
+    {
+        // The inserting scope still tracks the project from its earlier starts; a delete in another scope moves the revision but not the project Version,
+        // so an insert that bumped the tracked value wrote back a revision the delete had already committed.
+        var databasePath = GetDatabasePath("run-set-revision-two-scopes.sqlite");
+        await using var context = CreateContext(databasePath);
+        await context.Database.EnsureDeletedAsync();
+        await context.Database.EnsureCreatedAsync();
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(CreateProject());
+        var victim = await store.StartRunAsync(CreateRun(project));
+        victim = await store.CancelAsync(victim.Id, victim.Version);
+        project = AssertEx.NotNull(await store.GetProjectAsync(project.Id));
+        _ = await store.StartRunAsync(CreateRun(project));
+        await using var otherContext = CreateContext(databasePath);
+        var other = new BenchmarkStore(otherContext, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        await other.DeleteRunAsync(victim.Id, victim.Version);
+        var afterDelete = (await other.ListAllRunsAsync(project.Id)).RunSetRevision;
+
+        project = AssertEx.NotNull(await store.GetProjectAsync(project.Id));
+        _ = await store.StartRunAsync(CreateRun(project));
+
+        var afterInsert = (await other.ListAllRunsAsync(project.Id)).RunSetRevision;
+        AssertEx.True(afterInsert > afterDelete, $"the insert must move past the delete's revision {afterDelete}, got {afterInsert}");
+    }
+
+    [Test]
+    public async Task ListRuns_LeavesTheConnectionAsItFoundIt()
+    {
+        var databasePath = GetDatabasePath("run-page-connection.sqlite");
+        await using var context = CreateContext(databasePath);
+        await context.Database.EnsureDeletedAsync();
+        await context.Database.EnsureCreatedAsync();
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(CreateProject());
+        _ = await store.StartRunAsync(CreateRun(project));
+        var connection = context.Database.GetDbConnection();
+        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "precondition: no scope holds the connection");
+
+        _ = await store.ListRunsAsync(project.Id, skip: 0, take: 10);
+        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "a page read returns the connection it opened");
+
+        await context.Database.OpenConnectionAsync();
+        _ = await store.ListAllRunsAsync(project.Id);
+        AssertEx.Equal(System.Data.ConnectionState.Open, connection.State, "a page read leaves a caller's open connection open");
+        await context.Database.CloseConnectionAsync();
+        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "the caller's one close releases it: the page read took no open it did not give back");
+    }
+
+    [Test]
+    public async Task ListRuns_ReleasesItsOpen_WhenTheReadTransactionCannotBegin()
+    {
+        var databasePath = GetDatabasePath("run-page-begin-failure.sqlite");
+        await using var context = CreateContext(databasePath);
+        await context.Database.EnsureDeletedAsync();
+        await context.Database.EnsureCreatedAsync();
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(CreateProject());
+        var connection = context.Database.GetDbConnection();
+
+        await using (await context.Database.BeginTransactionAsync())
+        {
+            // SQLite has no nested transactions, so the page's own BEGIN throws on a connection that already holds one.
+            _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => store.ListRunsAsync(project.Id, skip: 0, take: 10));
+        }
+
+        AssertEx.Equal(System.Data.ConnectionState.Closed, connection.State, "the failed page read released its open, so the caller's transaction was the last holder");
     }
 
     [Test]
@@ -1534,6 +1692,45 @@ public sealed class BenchmarkStoreTests : IDisposable
     }
 
     [Test]
+    public async Task ToolOfferDigest_RoundTripsThroughEveryRunReadAndStaysNullWhenNotFrozen()
+    {
+        var databasePath = GetDatabasePath("tool-offer-digest.sqlite");
+        await using var context = CreateContext(databasePath);
+        await context.Database.EnsureDeletedAsync();
+        await context.Database.EnsureCreatedAsync();
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(CreateProject());
+        var digest = new string('d', 64);
+        var runs = await store.StartRunsAsync([
+                CreateRun(project) with
+                {
+                    ToolOfferDigest = digest
+                },
+                CreateRun(project)
+            ],
+            project.Version);
+
+        await AssertEveryReadAsync(runs[0].Id, digest);
+        await AssertEveryReadAsync(runs[1].Id, expected: null);
+
+        async Task AssertEveryReadAsync(Guid runId, string? expected)
+        {
+            var detail = AssertEx.NotNull(await store.GetRunAsync(runId));
+            var paged = (await store.ListRunsAsync(project.Id, skip: 0, take: 10)).Items.Single(item => item.Id == runId);
+            var exported = (await store.ListAllRunsAsync(project.Id)).Items.Single(item => item.Id == runId);
+            foreach (var read in new[]
+                     {
+                         detail,
+                         paged,
+                         exported
+                     })
+            {
+                AssertEx.Equal(expected, read.ToolOfferDigest, "every run read carries the frozen tool offer's digest flat; an unstamped run stays unknown");
+            }
+        }
+    }
+
+    [Test]
     public async Task ReasoningColumns_ACancelledPrimaryKeepsTheFrozenBudgetAndNoMeasurement()
     {
         var databasePath = GetDatabasePath("reasoning-columns-cancel.sqlite");
@@ -1888,6 +2085,28 @@ public sealed class BenchmarkStoreTests : IDisposable
     {
         Directory.CreateDirectory(_rootPath);
         return Path.Combine(_rootPath, fileName);
+    }
+
+    /// <summary>Runs a write from another connection just before the next paged rows query, once.</summary>
+    private sealed class RunBeforeTheRowsRead : DbCommandInterceptor
+    {
+        public Func<Task>? Action { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(command);
+            // The rows query is the only one that pages (OFFSET); the ranking, revision and count reads come before it.
+            if (Action is { } action && command.CommandText.Contains("OFFSET", StringComparison.Ordinal))
+            {
+                Action = null;
+                await action();
+            }
+
+            return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     private sealed class RejectingFreezeCommitGuard : IBenchmarkFreezeCommitGuard

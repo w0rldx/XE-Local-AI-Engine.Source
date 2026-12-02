@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/core/ui/components/EmptyState/EmptyState";
 import { BenchmarkRunRow } from "@/features/benchmarks/components/BenchmarkRunRow";
+import { BenchmarkRunsTornNote } from "@/features/benchmarks/components/BenchmarkRunsTornNote";
 import type {
 	BenchmarkPairwiseRunScore,
 	BenchmarkRankCohort,
@@ -25,6 +26,8 @@ interface BenchmarkRunsTableProps {
 	totalCount?: number;
 	isLoadingMore?: boolean;
 	onLoadMore?: () => void;
+	/** Offered only while the loaded pages disagree (offset paging tore them); the coverage note then always shows. */
+	onReload?: () => void;
 	isActionPending?: boolean;
 	onToggleRun: (runId: string) => void;
 	onRejudgeRun: (run: BenchmarkRunSummary) => void;
@@ -45,6 +48,7 @@ export function BenchmarkRunsTable({
 	totalCount,
 	isLoadingMore = false,
 	onLoadMore,
+	onReload,
 	isActionPending = false,
 	onToggleRun,
 	onRejudgeRun,
@@ -88,6 +92,27 @@ export function BenchmarkRunsTable({
 								generation: cohort.cohortGeneration,
 							})}`}
 				</Text>
+				{/* The spreads are computed over the loaded pages only, so their n and mean move as pages load. The note sits
+				    up here, beside the numbers it qualifies, rather than only at the foot of a 200-row table. */}
+				{onReload !== undefined || (totalCount !== undefined && totalCount > runs.length) ? (
+					<Group gap="sm">
+						<Text size="sm" c="dimmed" data-testid="benchmark-runs-partial-stats">
+							{/* The instruction only while there is a button below to follow it. */}
+							{onLoadMore === undefined
+								? t(
+										"pages.benchmarks.rank.partialStatsCoverage",
+										"Spreads (mean ± σ, n) cover the {{loaded}} loaded runs of {{total}}.",
+										{ loaded: runs.length, total: totalCount ?? runs.length },
+									)
+								: t(
+										"pages.benchmarks.rank.partialStats",
+										"Spreads (mean ± σ, n) cover the {{loaded}} loaded runs of {{total}}. Load more below to include the rest.",
+										{ loaded: runs.length, total: totalCount ?? runs.length },
+									)}
+						</Text>
+						{onReload === undefined ? null : <BenchmarkRunsTornNote onReload={onReload} />}
+					</Group>
+				) : null}
 				<Switch
 					size="sm"
 					checked={grouped}
@@ -198,9 +223,18 @@ export function BenchmarkRunsTable({
 							total: totalCount,
 						})}
 					</Text>
-					<Button variant="subtle" size="xs" loading={isLoadingMore} onClick={onLoadMore} data-testid="benchmark-runs-load-more">
-						{t("pages.benchmarks.rank.loadMore", "Load more")}
-					</Button>
+					{/* Absent once the node has no page left to serve, even while rows are missing: a button then fetches nothing. */}
+					{onLoadMore === undefined ? null : (
+						<Button
+							variant="subtle"
+							size="xs"
+							loading={isLoadingMore}
+							onClick={() => onLoadMore()}
+							data-testid="benchmark-runs-load-more"
+						>
+							{t("pages.benchmarks.rank.loadMore", "Load more")}
+						</Button>
+					)}
 				</Group>
 			) : null}
 		</Stack>

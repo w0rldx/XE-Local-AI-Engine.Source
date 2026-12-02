@@ -31735,6 +31735,10 @@
             "format": "double",
             "nullable": true
           },
+          "toolOfferDigest": {
+            "type": "string",
+            "nullable": true
+          },
           "effectiveContextTokens": {
             "type": "integer",
             "format": "int32",
@@ -32380,6 +32384,9 @@
           "totalCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "runSetRevision": {
+            "type": "integer"
           },
           "rankCohort": {
             "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsBenchmarksV1BenchmarkRankCohortResponse"

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { BenchmarkRunSummary, BenchmarkRunThroughput } from "@/features/benchmarks/models/BenchmarkModels";
 import {
+	benchmarkConfigurationKey,
+	benchmarkHeadlineSpeed,
 	benchmarkRepeatCohortKey,
 	benchmarkRepeatStats,
 	formatLatencyMs,
@@ -66,6 +68,7 @@ describe("benchmarkRepeatStats", () => {
 		benchmarkRunSummaryFixture({
 			id,
 			tokensPerSecond,
+			throughput: { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: tokensPerSecond },
 			primaryModelName: "owner/Repo:Q4_K_M",
 			primaryLaunch: {
 				...benchmarkRunSummaryFixture().primaryLaunch,
@@ -81,19 +84,19 @@ describe("benchmarkRepeatStats", () => {
 		const stats = benchmarkRepeatStats([measured("a", 80), measured("b", 82), terse("c", 40), terse("d", 42)]);
 
 		expect(stats.size).toBe(2);
-		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.tokensPerSecond?.mean).toBe(81);
-		expect(stats.get(benchmarkRepeatCohortKey(terse("c", 40)))?.tokensPerSecond?.mean).toBe(41);
+		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.generationTokensPerSecond?.mean).toBe(81);
+		expect(stats.get(benchmarkRepeatCohortKey(terse("c", 40)))?.generationTokensPerSecond?.mean).toBe(41);
 	});
 
 	it("averages a cohort and reports its sample spread", () => {
 		const stats = benchmarkRepeatStats([measured("a", 80), measured("b", 82), measured("c", 84)]);
 
 		const cohort = stats.get(benchmarkRepeatCohortKey(measured("a", 80)));
-		expect(cohort?.tokensPerSecond?.count).toBe(3);
-		expect(cohort?.tokensPerSecond?.mean).toBe(82);
+		expect(cohort?.generationTokensPerSecond?.count).toBe(3);
+		expect(cohort?.generationTokensPerSecond?.mean).toBe(82);
 		// Sample (n-1) deviation of 80/82/84 is exactly 2.
-		expect(cohort?.tokensPerSecond?.stdDev).toBe(2);
-		expect(formatStatSummary(cohort?.tokensPerSecond ?? null)).toBe("82.0 ± 2.0 (n=3)");
+		expect(cohort?.generationTokensPerSecond?.stdDev).toBe(2);
+		expect(formatStatSummary(cohort?.generationTokensPerSecond ?? null)).toBe("82.0 ± 2.0 (n=3)");
 	});
 
 	// A warm-up is the first-launch cost the repeats after it were meant NOT to pay; averaging it in would report the
@@ -106,8 +109,8 @@ describe("benchmarkRepeatStats", () => {
 			measured("b", 82),
 		]);
 
-		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.tokensPerSecond?.count).toBe(2);
-		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.tokensPerSecond?.mean).toBe(81);
+		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.generationTokensPerSecond?.count).toBe(2);
+		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.generationTokensPerSecond?.mean).toBe(81);
 	});
 
 	// The budget is per request, so a sweep's runs match on every launch fact; pooling them would report a spread that
@@ -118,8 +121,8 @@ describe("benchmarkRepeatStats", () => {
 
 		const stats = benchmarkRepeatStats([low, high]);
 
-		expect(stats.get(benchmarkRepeatCohortKey(low))?.tokensPerSecond?.count).toBe(1);
-		expect(stats.get(benchmarkRepeatCohortKey(high))?.tokensPerSecond?.count).toBe(1);
+		expect(stats.get(benchmarkRepeatCohortKey(low))?.generationTokensPerSecond?.count).toBe(1);
+		expect(stats.get(benchmarkRepeatCohortKey(high))?.generationTokensPerSecond?.count).toBe(1);
 	});
 
 	// Two runs of one model on different launch arguments are two experiments; averaging them would report a spread
@@ -153,15 +156,29 @@ describe("benchmarkRepeatStats", () => {
 		const stats = benchmarkRepeatStats([measured("a", 80), measured("b", 82), rebuilt]);
 
 		expect(stats.size).toBe(2);
-		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.tokensPerSecond?.count).toBe(2);
-		expect(stats.get(benchmarkRepeatCohortKey(rebuilt))?.tokensPerSecond?.mean).toBe(40);
+		expect(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.generationTokensPerSecond?.count).toBe(2);
+		expect(stats.get(benchmarkRepeatCohortKey(rebuilt))?.generationTokensPerSecond?.mean).toBe(40);
+	});
+
+	// Without native decode timings the node stores all tokens over the whole run, prefill included. Averaging that into
+	// a decode spread would report a speed the model never decoded at.
+	it("leaves a run without native decode timings out of the decode spread", () => {
+		const blended = measured("blended", 20, {
+			throughput: { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: null },
+		});
+
+		const stats = benchmarkRepeatStats([measured("a", 80), measured("b", 82), blended]);
+
+		expect(stats.get(benchmarkRepeatCohortKey(blended))?.generationTokensPerSecond).toMatchObject({ count: 2, mean: 81 });
 	});
 
 	// "± 0 (n=1)" would state a certainty a single reading does not have, so a lone run renders nothing.
 	it("reports no spread below two samples", () => {
 		const stats = benchmarkRepeatStats([measured("a", 80)]);
 
-		expect(formatStatSummary(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.tokensPerSecond ?? null)).toBeNull();
+		expect(
+			formatStatSummary(stats.get(benchmarkRepeatCohortKey(measured("a", 80)))?.generationTokensPerSecond ?? null),
+		).toBeNull();
 		expect(formatStatSummary(null)).toBeNull();
 	});
 });
@@ -171,7 +188,13 @@ describe("repeat cohorts across modes", () => {
 	// spread is the model. Averaging them would report one number describing neither — and the runs are identical in
 	// every other member of the key, so nothing else would have kept them apart.
 	const sampled = (id: string, repeatMode: BenchmarkRunSummary["repeatMode"], tokensPerSecond: number) =>
-		benchmarkRunSummaryFixture({ id, repeatMode, tokensPerSecond, repeatIndex: 1 });
+		benchmarkRunSummaryFixture({
+			id,
+			repeatMode,
+			tokensPerSecond,
+			throughput: { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: tokensPerSecond },
+			repeatIndex: 1,
+		});
 
 	it("never averages a sampled group together with a deterministic one", () => {
 		const runs = [
@@ -184,8 +207,8 @@ describe("repeat cohorts across modes", () => {
 		const stats = benchmarkRepeatStats(runs);
 
 		expect(stats.size).toBe(2);
-		expect(stats.get(benchmarkRepeatCohortKey(runs[0] as BenchmarkRunSummary))?.tokensPerSecond?.mean).toBe(101);
-		expect(stats.get(benchmarkRepeatCohortKey(runs[2] as BenchmarkRunSummary))?.tokensPerSecond?.mean).toBe(41);
+		expect(stats.get(benchmarkRepeatCohortKey(runs[0] as BenchmarkRunSummary))?.generationTokensPerSecond?.mean).toBe(101);
+		expect(stats.get(benchmarkRepeatCohortKey(runs[2] as BenchmarkRunSummary))?.generationTokensPerSecond?.mean).toBe(41);
 	});
 
 	it("keeps the mode in the cohort key", () => {
@@ -193,5 +216,82 @@ describe("repeat cohorts across modes", () => {
 		const variance = sampled("b", "AnswerVariance", 10);
 
 		expect(benchmarkRepeatCohortKey(throughput)).not.toBe(benchmarkRepeatCohortKey(variance));
+	});
+	// A freeze emits one run per leaf item even for one repeat; two prompts, two temperatures or two agent revisions are
+	// different experiments, and a spread over them describes the difference, not the repeats.
+	it("keeps the task item, its revision, the temperature and the agent version in the cohort key", () => {
+		const base = benchmarkRunSummaryFixture({ taskItemId: "item-1", taskInputHash: "sha256:aaaa", samplingTemperature: 0.2 });
+		const key = benchmarkRepeatCohortKey(base);
+		const repeat: BenchmarkRunSummary = { ...base, id: "repeat", repeatIndex: 2 };
+
+		expect(benchmarkRepeatCohortKey(repeat)).toBe(key);
+		expect(benchmarkRepeatCohortKey({ ...base, taskItemId: "item-2" })).not.toBe(key);
+		expect(benchmarkRepeatCohortKey({ ...base, taskInputHash: "sha256:bbbb" })).not.toBe(key);
+		expect(benchmarkRepeatCohortKey({ ...base, samplingTemperature: 1 })).not.toBe(key);
+		expect(benchmarkRepeatCohortKey({ ...base, agentVersion: 2 })).not.toBe(key);
+	});
+
+	it("reports a spread per item, never across a suite's prompts", () => {
+		const item = (id: string, taskItemId: string, tokensPerSecond: number) => ({
+			...sampled(id, "Throughput", tokensPerSecond),
+			taskItemId,
+		});
+
+		const stats = benchmarkRepeatStats([item("short", "item-1", 100), item("long", "item-2", 40)]);
+
+		expect([...stats.values()].map((cohort) => cohort.generationTokensPerSecond?.count)).toEqual([1, 1]);
+	});
+
+	// The configuration is what a per-configuration aggregate pools: every item, but nothing else.
+	it("pools items, and only items, under one configuration", () => {
+		const base = benchmarkRunSummaryFixture({ taskItemId: "item-1", samplingTemperature: 0.2 });
+
+		const otherItem: BenchmarkRunSummary = { ...base, taskItemId: "item-2", taskInputHash: "sha256:bbbb" };
+
+		expect(benchmarkConfigurationKey(otherItem)).toBe(benchmarkConfigurationKey(base));
+		expect(benchmarkConfigurationKey({ ...base, samplingTemperature: 1 })).not.toBe(benchmarkConfigurationKey(base));
+	});
+
+	// Same agent id and version, different tools offered: a freeze before and after the routing fix. A legacy run's
+	// unknown offer is its own value, never pooled with a known one.
+	it("separates configurations and repeat cohorts by the frozen tool offer, legacy included", () => {
+		const offered = benchmarkRunSummaryFixture({ taskItemId: "item-1", toolOfferDigest: "aaaaaaaa1111" });
+		const reduced: BenchmarkRunSummary = { ...offered, id: "reduced", toolOfferDigest: "bbbbbbbb2222" };
+		const legacy: BenchmarkRunSummary = { ...offered, id: "legacy", toolOfferDigest: null };
+
+		const again: BenchmarkRunSummary = { ...offered, id: "again" };
+
+		expect(benchmarkConfigurationKey(again)).toBe(benchmarkConfigurationKey(offered));
+		for (const other of [reduced, legacy]) {
+			expect(benchmarkConfigurationKey(other)).not.toBe(benchmarkConfigurationKey(offered));
+			expect(benchmarkRepeatCohortKey(other)).not.toBe(benchmarkRepeatCohortKey(offered));
+		}
+	});
+});
+
+describe("benchmarkHeadlineSpeed", () => {
+	it("reads decode from the runtime's own timings", () => {
+		const run = benchmarkRunSummaryFixture({ tokensPerSecond: 24 });
+
+		expect(benchmarkHeadlineSpeed(run)).toEqual({ value: 24, endToEnd: false });
+	});
+
+	// The stored figure falls back to total tokens over the run's duration; it is shown, but never as decode.
+	it("marks the stored figure end-to-end when the runtime timed no decode", () => {
+		const run = benchmarkRunSummaryFixture({
+			tokensPerSecond: 18,
+			throughput: { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: null },
+		});
+
+		expect(benchmarkHeadlineSpeed(run)).toEqual({ value: 18, endToEnd: true });
+	});
+
+	it("marks nothing when no speed was measured at all", () => {
+		const run = benchmarkRunSummaryFixture({
+			tokensPerSecond: null,
+			throughput: { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: null },
+		});
+
+		expect(benchmarkHeadlineSpeed(run)).toEqual({ value: null, endToEnd: false });
 	});
 });

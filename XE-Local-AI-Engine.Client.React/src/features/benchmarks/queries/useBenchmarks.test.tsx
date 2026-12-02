@@ -226,12 +226,12 @@ describe("benchmark queries over the real client", () => {
 		expect(result.current.data?.totalCount).toBe(totalCount);
 
 		act(() => {
-			result.current.loadMore();
+			result.current.loadMore?.();
 		});
 		await waitFor(() => expect(result.current.data?.items).toHaveLength(400));
 
 		act(() => {
-			result.current.loadMore();
+			result.current.loadMore?.();
 		});
 		await waitFor(() => expect(result.current.data?.items).toHaveLength(450));
 
@@ -239,6 +239,7 @@ describe("benchmark queries over the real client", () => {
 		expect(result.current.isError).toBe(false);
 		// Every id survives the concatenation: an appended page must not re-serve rows the previous one already had.
 		expect(new Set(result.current.data?.items.map((run) => run.id)).size).toBe(450);
+		expect(result.current.data?.isTorn).toBe(false);
 	});
 
 	// The store pages by OFFSET over a newest-first order, and the poll refetches every loaded page. A run started
@@ -267,13 +268,267 @@ describe("benchmark queries over the real client", () => {
 		await waitFor(() => expect(result.current.data?.items).toHaveLength(2));
 
 		act(() => {
-			result.current.loadMore();
+			result.current.loadMore?.();
 		});
 
 		await waitFor(() => expect(result.current.data?.items).toHaveLength(3));
 		const ids = result.current.data?.items.map((run) => run.id) ?? [];
 		expect(new Set(ids).size).toBe(ids.length);
 		expect(ids).toEqual([id(1), id(2), id(3)]);
+		// Four raw rows of a total of four: the node has no page left, so nothing may offer one, even with a row missing.
+		await waitFor(() => expect(result.current.hasNextPage).toBe(false));
+		expect(result.current.loadMore).toBeUndefined();
+	});
+
+	// A run started between two page reads shifts every offset: page 2 repeats a row and the newest run is on no page.
+	// The torn page set is re-read in the same click, so the newest run appears rather than staying hidden.
+	it("re-reads the loaded pages when a run started between two page reads", async () => {
+		const id = (index: number) => `bbbbbbbb-0000-4000-8000-${String(index).padStart(12, "0")}`;
+		const stored = [1, 2, 3, 4].map(id);
+		server.use(
+			http.get(localApiPath(`benchmarks/projects/${projectId}/runs`), ({ request }) => {
+				const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+				const served = stored.slice((page - 1) * 2, page * 2);
+				const totalCount = stored.length;
+				if (stored.length === 4) {
+					stored.unshift(id(0));
+				}
+				return HttpResponse.json({
+					items: served.map((runId) => runRow({ id: runId })),
+					page,
+					pageSize: 2,
+					totalCount,
+					rankCohort: { rankedCount: 0, totalScored: 0 },
+				});
+			}),
+		);
+		const { wrapper } = createProvidersWrapper();
+
+		const { result } = renderHook(() => useBenchmarkRuns(projectId), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.items).toHaveLength(2));
+
+		await act(async () => {
+			await result.current.loadMore?.();
+		});
+
+		// The observer notifies on a scheduled tick after the re-read resolves, so the hook result is awaited, not read.
+		await waitFor(() => expect(result.current.data?.items.map((run) => run.id)).toEqual([id(0), id(1), id(2), id(3)]));
+		expect(result.current.data?.totalCount).toBe(5);
+		expect(result.current.loadMore).toBeDefined();
+	});
+
+	// Page one is read, then run 2 is deleted and run 9 started: page two of [9, 1, 3, 4] is [3, 4]. Every count is still
+	// four and every id unique, so only the run-set revision says the set changed, and the click re-reads it.
+	it("re-reads when a start and a delete between two page reads leave every count equal", async () => {
+		const id = (index: number) => `bbbbbbbb-0000-4000-8000-${String(index).padStart(12, "0")}`;
+		let stored = [1, 2, 3, 4];
+		let runSetRevision = 7;
+		server.use(
+			http.get(localApiPath(`benchmarks/projects/${projectId}/runs`), ({ request }) => {
+				const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+				const body = {
+					items: stored.slice((page - 1) * 2, page * 2).map((index) => runRow({ id: id(index) })),
+					page,
+					pageSize: 2,
+					totalCount: stored.length,
+					runSetRevision,
+					rankCohort: { rankedCount: 0, totalScored: 0 },
+				};
+				if (runSetRevision === 7) {
+					stored = [9, 1, 3, 4];
+					runSetRevision = 8;
+				}
+				return HttpResponse.json(body);
+			}),
+		);
+		const { wrapper } = createProvidersWrapper();
+
+		const { result } = renderHook(() => useBenchmarkRuns(projectId), { wrapper });
+		await waitFor(() => expect(result.current.data?.items).toHaveLength(2));
+
+		await act(async () => {
+			await result.current.loadMore?.();
+		});
+
+		await waitFor(() => expect(result.current.data?.items.map((run) => run.id)).toEqual([id(9), id(1), id(3), id(4)]));
+		expect(result.current.data?.isTorn).toBe(false);
+	});
+
+	// A reload clicked while the next page is in flight must not cancel it: the replacement read re-reads only the page
+	// already cached, so a cancelled page two would be lost until the operator asked for it again.
+	it("lets a reload join a next page in flight rather than drop it", async () => {
+		const id = (index: number) => `bbbbbbbb-0000-4000-8000-${String(index).padStart(12, "0")}`;
+		let releasePageTwo: (() => void) | undefined;
+		const pageTwoGate = new Promise<void>((resolve) => {
+			releasePageTwo = resolve;
+		});
+		const pageTwoRequested = vi.fn();
+		server.use(
+			http.get(localApiPath(`benchmarks/projects/${projectId}/runs`), async ({ request }) => {
+				const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+				if (page === 2) {
+					pageTwoRequested();
+					await pageTwoGate;
+				}
+				return HttpResponse.json({
+					items: [1, 2].map((index) => runRow({ id: id(index + (page - 1) * 2) })),
+					page,
+					pageSize: 2,
+					totalCount: 4,
+					runSetRevision: 1,
+					rankCohort: { rankedCount: 0, totalScored: 0 },
+				});
+			}),
+		);
+		const { wrapper } = createProvidersWrapper();
+		const { result } = renderHook(() => useBenchmarkRuns(projectId), { wrapper });
+		await waitFor(() => expect(result.current.data?.items).toHaveLength(2));
+
+		act(() => {
+			result.current.loadMore?.();
+		});
+		await waitFor(() => expect(pageTwoRequested).toHaveBeenCalledTimes(1));
+		act(() => {
+			result.current.reload();
+		});
+		releasePageTwo?.();
+
+		await waitFor(() => expect(result.current.data?.items.map((run) => run.id)).toEqual([1, 2, 3, 4].map(id)));
+		expect(result.current.data?.isTorn).toBe(false);
+	});
+
+	// A page that serves more rows than its total is torn, and the coverage it feeds must not read "2 loaded of 1".
+	it("never reports fewer runs in total than it shows", async () => {
+		const id = (index: number) => `bbbbbbbb-0000-4000-8000-${String(index).padStart(12, "0")}`;
+		server.use(
+			http.get(localApiPath(`benchmarks/projects/${projectId}/runs`), () =>
+				HttpResponse.json({
+					items: [1, 2].map((index) => runRow({ id: id(index) })),
+					page: 1,
+					pageSize: 200,
+					totalCount: 1,
+					runSetRevision: 3,
+					rankCohort: { rankedCount: 0, totalScored: 0 },
+				}),
+			),
+		);
+		const { wrapper } = createProvidersWrapper();
+
+		const { result } = renderHook(() => useBenchmarkRuns(projectId), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.items).toHaveLength(2));
+		expect(result.current.data?.isTorn).toBe(true);
+		expect(result.current.data?.totalCount).toBe(2);
+	});
+
+	// The poll tears a page set too: its page-one read sees run 1 finish, run 1 is deleted before its page-two read, and
+	// the pages say [1, 2] of four then [4] of three. Every run is terminal, so the poll stops there, and three ids equal
+	// the latest total: only `isTorn` says run 3 is on no page. `later` picks what each later read serves: the three runs
+	// left, or a torn view again ("A" is the same one, "B" [2, 3] then [3], a different signature).
+	// Fake timers for the reason the comparisons test gives: the read counts and the negative check need an exact clock.
+	const tornByThePoll = async (later: (read: number) => "consistent" | "A" | "B") => {
+		const id = (index: number) => `bbbbbbbb-0000-4000-8000-${String(index).padStart(12, "0")}`;
+		const firstPageReads = { count: 0 };
+		server.use(
+			http.get(localApiPath(`benchmarks/projects/${projectId}/runs`), ({ request }) => {
+				const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+				firstPageReads.count += page === 1 ? 1 : 0;
+				const read = firstPageReads.count;
+				const view = read === 1 ? "first" : read === 2 ? "A" : later(read);
+				const pages = {
+					first: [
+						[1, 2, 4],
+						[3, 4, 4],
+					],
+					consistent: [
+						[2, 3, 3],
+						[4, 3],
+					],
+					A: [
+						[1, 2, 4],
+						[4, 3],
+					],
+					B: [
+						[2, 3, 3],
+						[3, 3],
+					],
+				}[view][page - 1] as number[];
+				const totalCount = pages.pop() as number;
+				return HttpResponse.json({
+					items: pages.map((index) =>
+						runRow({ id: id(index), primaryStatus: read === 1 && index === 1 ? "Running" : "Succeeded" }),
+					),
+					page,
+					pageSize: 2,
+					totalCount,
+					rankCohort: { rankedCount: 0, totalScored: 0 },
+				});
+			}),
+		);
+		const { wrapper } = createProvidersWrapper();
+		const { result } = renderHook(() => useBenchmarkRuns(projectId), { wrapper });
+		await vi.waitUntil(() => result.current.data?.items.length === 2, { interval: 1 });
+		// Not awaited: under fake timers the observer's notify tick only runs when `vi.waitUntil` advances the clock.
+		act(() => {
+			result.current.loadMore?.();
+		});
+		await vi.waitUntil(() => result.current.data?.items.length === 4 && !result.current.data.isTorn, { interval: 1 });
+
+		// The poll that tears the set.
+		await vi.advanceTimersByTimeAsync(activeComparisonPollMs);
+		await vi.waitUntil(() => result.current.data?.isTorn === true, { interval: 1 });
+		return { id, result, firstPageReads };
+	};
+
+	it("discloses a page set the poll tore and re-reads it only on reload", async () => {
+		vi.useFakeTimers();
+		try {
+			const { id, result, firstPageReads } = await tornByThePoll(() => "consistent");
+			expect(result.current.data?.items.map((run) => run.id)).toEqual([id(1), id(2), id(4)]);
+			expect(result.current.data?.totalCount).toBe(3);
+
+			await vi.advanceTimersByTimeAsync(activeComparisonPollMs * 3);
+			expect(firstPageReads.count).toBe(2);
+
+			act(() => {
+				result.current.reload();
+			});
+			await vi.waitFor(() => expect(result.current.data?.items.map((run) => run.id)).toEqual([id(2), id(3), id(4)]), {
+				interval: 1,
+			});
+			expect(result.current.data?.isTorn).toBe(false);
+			expect(firstPageReads.count).toBe(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// The node keeps answering torn, each read differently: no read may follow without a reload, whatever the signature.
+	it("reads nothing more while alternating torn page sets land, only on each reload", async () => {
+		vi.useFakeTimers();
+		try {
+			const { result, firstPageReads } = await tornByThePoll((read) => (read % 2 === 1 ? "B" : "A"));
+
+			await vi.advanceTimersByTimeAsync(activeComparisonPollMs * 5);
+			expect(firstPageReads.count).toBe(2);
+
+			const reloadAndWait = async (expected: number) => {
+				act(() => {
+					result.current.refetch();
+				});
+				await vi.waitUntil(() => firstPageReads.count === expected, { interval: 1 });
+				await vi.advanceTimersByTimeAsync(activeComparisonPollMs * 5);
+			};
+			await reloadAndWait(3);
+			expect(firstPageReads.count).toBe(3);
+			expect(result.current.data?.isTorn).toBe(true);
+			await reloadAndWait(4);
+			expect(firstPageReads.count).toBe(4);
+			expect(result.current.data?.isTorn).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("stops offering more once every run is loaded", async () => {

@@ -1528,6 +1528,10 @@ namespace XE_Local_AI_Engine.Client.Persistence.Migrations.NodeChatDb
                         .HasDefaultValue(false)
                         .HasColumnName("requires_review");
 
+                    b.Property<long>("RunSetRevision")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("run_set_revision");
+
                     b.Property<string>("TaskItemSetHash")
                         .HasMaxLength(67)
                         .HasColumnType("TEXT")
@@ -1908,6 +1912,11 @@ namespace XE_Local_AI_Engine.Client.Persistence.Migrations.NodeChatDb
                     b.Property<int?>("ToolCallCount")
                         .HasColumnType("INTEGER")
                         .HasColumnName("tool_call_count");
+
+                    b.Property<string>("ToolOfferDigest")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tool_offer_digest");
 
                     b.Property<long?>("ToolTimeMs")
                         .HasColumnType("INTEGER")

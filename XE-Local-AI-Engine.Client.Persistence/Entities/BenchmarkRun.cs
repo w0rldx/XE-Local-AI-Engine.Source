@@ -79,6 +79,12 @@ internal sealed record class BenchmarkRun
     /// </summary>
     public int? ReasoningBudgetTokens { get; set; }
 
+    /// <summary>
+    ///     The frozen tool offer's identity, flat for the same reason: the offer lives in the encrypted snapshot, whose own hash covers its
+    ///     creation time and so cannot compare two runs. NULL on runs frozen before the column existed; never backfilled.
+    /// </summary>
+    public string? ToolOfferDigest { get; set; }
+
     /// <summary>The primary turn's reasoning tokens as the provider round usage reported them; NULL when unmeasured.</summary>
     public int? ReasoningTokens { get; set; }
 

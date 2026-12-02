@@ -4,6 +4,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using XE_Local_AI_Engine.AI.Agent.Tools;
+using XE_Local_AI_Engine.Client.Models;
+using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
@@ -16,6 +19,8 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
+using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
@@ -45,7 +50,84 @@ public sealed class BenchmarkRunFreezeServiceTests
         AssertEx.NotNull(harness.Command);
         AssertEx.NotNull(harness.Command!.FreezeCommitGuard);
         AssertEx.True(harness.LeaseProvider.Leases.All(static lease => lease.Disposed), "All installed-model read leases must be released after commit.");
-        _ = harness.Resolver.Received(1).ResolveAsync(harness.AgentId, "a-primary.gguf", "exact task", true, false, false, Arg.Any<CancellationToken>());
+        // A routing id, not the artifact key: the tool offer's allow-list and trust gate read a bare key as Unresolved.
+        _ = harness.Resolver.Received(1).ResolveAsync(harness.AgentId, "rt:llamacpp/a-primary.gguf", "exact task", true, false, false, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Start_StampsEveryRunWithTheFrozenToolOffersDigest_EqualForTheSameOfferAcrossFreezes()
+    {
+        var first = new FreezeHarness(allowedTools: [Tool("read_file", "{\"type\":\"object\"}"), Tool("list_files", "{}")]);
+        var second = new FreezeHarness(allowedTools: [Tool("list_files", "{}"), Tool("read_file", "{\"type\":\"object\"}")]);
+        var otherTool = new FreezeHarness(allowedTools: [Tool("read_file", "{\"type\":\"object\"}"), Tool("grep_files", "{}")]);
+        var otherSchema = new FreezeHarness(allowedTools: [Tool("read_file", "{\"type\":\"string\"}"), Tool("list_files", "{}")]);
+        var noTools = new FreezeHarness();
+
+        foreach (var harness in new[] { first, second, otherTool, otherSchema, noTools })
+        {
+            _ = await harness.StartAsync(repeatCount: 2, warmup: false);
+        }
+
+        // Two separate freezes at two creation times, the same tools in another order: one identity. The snapshot's own
+        // hash covers its creation time, so it could never say this.
+        var digest = AssertEx.NotNull(first.Commands[0].ToolOfferDigest);
+        AssertEx.True(first.Commands.Concat(second.Commands).All(command => command.ToolOfferDigest == digest),
+            "the same offer must give the same digest on every run of every freeze");
+        AssertEx.NotEqual(digest, otherTool.Commands[0].ToolOfferDigest, "a different tool is a different offer");
+        AssertEx.NotEqual(digest, otherSchema.Commands[0].ToolOfferDigest, "a different parameter schema is a different offer");
+        // An empty offer is a known offer: it must not read as a legacy run's unknown.
+        AssertEx.Equal(BenchmarkRunFreezeService.DigestToolOffer([]), noTools.Commands[0].ToolOfferDigest);
+    }
+
+    [Test]
+    public void DigestToolOffer_HashesEachSchemaAsCanonicalJson()
+    {
+        var compact = BenchmarkRunFreezeService.DigestToolOffer([Tool("read_file", """{"type":"object","properties":{"path":{"type":"string"}}}""")]);
+        var reformatted = BenchmarkRunFreezeService.DigestToolOffer([
+            Tool("read_file", """
+                              {
+                                "properties": { "path": { "type": "string" } },
+                                "type": "object"
+                              }
+                              """)
+        ]);
+        var changed = BenchmarkRunFreezeService.DigestToolOffer([Tool("read_file", """{"type":"object","properties":{"path":{"type":"integer"}}}""")]);
+        var notJson = BenchmarkRunFreezeService.DigestToolOffer([Tool("read_file", "not json")]);
+
+        AssertEx.Equal(compact, reformatted, "whitespace and member order inside a schema are not a different offer");
+        AssertEx.NotEqual(compact, changed, "a changed schema is a different offer");
+        AssertEx.NotEqual(BenchmarkRunFreezeService.DigestToolOffer([Tool("read_file", "not  json")]), notJson,
+            "a schema that is not JSON falls back to its raw text");
+    }
+
+    [Test]
+    public void DigestToolOffer_AgreesOnEquivalentNumbersInASchema()
+    {
+        static string Digest(string maximum) =>
+            BenchmarkRunFreezeService.DigestToolOffer([Tool("read_file", """{"type":"object","properties":{"depth":{"type":"integer","maximum":""" + maximum + "}}}")]);
+
+        AssertEx.Equal(Digest("1"), Digest("1.0"), "a trailing zero is the same number");
+        AssertEx.Equal(Digest("1"), Digest("1e0"), "an exponent form is the same number");
+        AssertEx.Equal(Digest("1e100"), Digest("10e99"), "a number past the decimal range is still compared by value");
+        AssertEx.NotEqual(Digest("1"), Digest("2"), "a different number is a different offer");
+        AssertEx.NotEqual(Digest("1e-29"), Digest("2e-29"), "a number below the decimal precision is not rounded to zero");
+    }
+
+    [Test]
+    public async Task Start_WithAPaddedPrimaryName_GuardsTheCommitWithTheCanonicalArtifactKey()
+    {
+        var harness = new FreezeHarness();
+
+        _ = await harness.StartWithPrimaryNameAsync("  a-primary.gguf  ");
+        var current = await AssertEx.NotNull(AssertEx.NotNull(harness.Command).FreezeCommitGuard).IsCurrentAsync(CancellationToken.None);
+
+        // The guard must hash the profiles of the model the launch resolved, at freeze AND at commit; a padded request name matches no profile row.
+        AssertEx.True(current, "the unchanged dependencies must still read as current at commit");
+        _ = harness.DependencyService.Received(2)
+                   .CaptureAsync(harness.AgentId, Arg.Any<ResolvedAgentRuntime>(), "a-primary.gguf", Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        _ = harness.DependencyService.DidNotReceive()
+                   .CaptureAsync(Arg.Any<Guid>(), Arg.Any<ResolvedAgentRuntime>(), "  a-primary.gguf  ", Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        _ = harness.Resolver.Received(1).ResolveAsync(harness.AgentId, "rt:llamacpp/a-primary.gguf", "exact task", true, false, false, Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -278,6 +360,24 @@ public sealed class BenchmarkRunFreezeServiceTests
         AssertEx.Contains(refusal.Message, "choose an agent with fewer tools");
         AssertEx.Equal(expected: 0, floored.StoreCalls, "a refused freeze queues nothing");
         AssertEx.Equal(expected: 1, capped.StoreCalls, "reserving exactly the 512-token cap, the same prompt fits");
+    }
+
+    [Test]
+    public async Task Start_BudgetsTheItemUnderTheRoutingIdTheRunnerBudgetsWith()
+    {
+        // The runner budgets under the package's routing id. A calibration seeded for that id alone must reach the freeze,
+        // or the freeze queues an item the run then refuses: about 1k tokens at the default divisor, about 4k at one char per token.
+        var calibration = new TokenEstimatorCalibrationStore();
+        calibration.SetDivisor(RuntimeModelId.Format(RuntimeIds.LlamaCpp, "a-primary.gguf"), 1);
+        var prompt = new string('p', 4_000);
+        var uncalibrated = new FreezeHarness(agentSystemPrompt: prompt);
+        var calibrated = new FreezeHarness(agentSystemPrompt: prompt, calibration: calibration);
+
+        _ = await uncalibrated.StartAsync();
+        var refusal = await AssertEx.ThrowsAsync<BenchmarkValidationException>(async () => await calibrated.StartAsync());
+
+        AssertEx.Contains(refusal.Message, "4096-token context window");
+        AssertEx.Equal(expected: 0, calibrated.StoreCalls, "a refused freeze queues nothing");
     }
 
     [Test]
@@ -916,7 +1016,7 @@ public sealed class BenchmarkRunFreezeServiceTests
         // measurement different launch answers.
         _ = harness.LaunchInspector.Received(1).InspectAsync(Arg.Any<CancellationToken>());
         // The agent runtime, by contrast, is resolved PER ITEM: the task text is the resolver's retrieval query.
-        _ = harness.Resolver.Received(3).ResolveAsync(harness.AgentId, "a-primary.gguf", Arg.Any<string>(), true, false, false, Arg.Any<CancellationToken>());
+        _ = harness.Resolver.Received(3).ResolveAsync(harness.AgentId, "rt:llamacpp/a-primary.gguf", Arg.Any<string>(), true, false, false, Arg.Any<CancellationToken>());
     }
 
     /// <summary>
@@ -987,6 +1087,16 @@ public sealed class BenchmarkRunFreezeServiceTests
 
         AssertEx.Equal(1, harness.StoreCalls);
     }
+
+    private static AllowedToolDto Tool(string name, string schema) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            Location = ToolLocation.ClientLocal,
+            ParameterSchema = schema,
+            Category = ToolCategory.ReadLocal
+        };
 
     private static GgufModelFootprintFacts Footprint(string architecture, long blocks, long width) =>
         new()
@@ -1064,7 +1174,9 @@ public sealed class BenchmarkRunFreezeServiceTests
             GgufModelFootprintFacts? primaryFacts = null,
             GgufModelFootprintFacts? baseFacts = null,
             string? reasoningEffort = null,
-            bool reasoningBudgetEnforceable = true)
+            bool reasoningBudgetEnforceable = true,
+            IReadOnlyList<AllowedToolDto>? allowedTools = null,
+            TokenEstimatorCalibrationStore? calibration = null)
         {
             _primaryModel = primaryModel;
             AgentId = Guid.NewGuid();
@@ -1123,7 +1235,8 @@ public sealed class BenchmarkRunFreezeServiceTests
             Resolver.ResolveAsync(AgentId, Arg.Any<string>(), Arg.Any<string>(), true, false, false, Arg.Any<CancellationToken>())
                     .Returns(Runtime(AgentId, agentSystemPrompt) with
                     {
-                        ReasoningEffort = reasoningEffort
+                        ReasoningEffort = reasoningEffort,
+                        AllowedTools = allowedTools ?? []
                     });
             Resolver.ResolveAsync(VariantId, Arg.Any<string>(), Arg.Any<string>(), true, false, false, Arg.Any<CancellationToken>())
                     .Returns(new ResolvedAgentRuntime("variant prompt", [], null, null, 7, VariantId, "Variant", Kind: AgentDefinitionKind.Single));
@@ -1176,7 +1289,7 @@ public sealed class BenchmarkRunFreezeServiceTests
                     FallbackStore(optimizedConfigDisabled),
                     LaunchPolicy(),
                     new LlamaServerLaunchPolicyOptions()),
-                new ConversationContextBudgeter(new HeuristicTokenEstimator(), Options.Create(new ConversationContextBudgetOptions()), StubNodeRuntimeSettings.Create().Build()),
+                new ConversationContextBudgeter(new HeuristicTokenEstimator(calibration), Options.Create(new ConversationContextBudgetOptions()), StubNodeRuntimeSettings.Create().Build()),
                 new LocalChatRuntimePackageBuilder(),
                 Options.Create(new ConversationContextBudgetOptions()),
                 StubNodeRuntimeSettings.Create().Build(),
@@ -1227,6 +1340,14 @@ public sealed class BenchmarkRunFreezeServiceTests
                 PrimaryModelName = _primaryModel,
                 ExpectedProjectVersion = _project.Version,
                 KvCacheType = kvCacheType
+            }))[0];
+
+        public async Task<BenchmarkRunRecord> StartWithPrimaryNameAsync(string primaryModelName) =>
+            (await _service.StartAsync(new BenchmarkRunStartRequest
+            {
+                ProjectId = _project.Id,
+                PrimaryModelName = primaryModelName,
+                ExpectedProjectVersion = _project.Version
             }))[0];
 
         public async Task<BenchmarkRunRecord> StartAsync(Guid agentDefinitionId) =>

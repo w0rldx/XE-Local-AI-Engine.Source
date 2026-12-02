@@ -7,6 +7,7 @@ using XE_Local_AI_Engine.Client.Services.Benchmarks.Implementation;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public interface IBenchmarkCatalogService
 {
@@ -52,8 +53,10 @@ internal sealed class BenchmarkCatalogService : IBenchmarkCatalogService
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
-        _ = await ReadEligibleModelFactsAsync(modelName.Trim(), cancellationToken);
-        var (_, supportsTools, isCloud) = await _modelCapabilities.ResolveAsync(modelName, cancellationToken);
+        var facts = await ReadEligibleModelFactsAsync(modelName.Trim(), cancellationToken);
+        // The catalog speaks artifact keys; the capability and agent resolvers take the routing id a run is served under (ADR 0027).
+        var routingId = RuntimeModelId.Format(RuntimeIds.LlamaCpp, facts.ModelName);
+        var (_, supportsTools, isCloud) = await _modelCapabilities.ResolveAsync(routingId, cancellationToken);
         if (isCloud)
         {
             throw new BenchmarkNotFoundException("Benchmark model was not found.");
@@ -64,7 +67,7 @@ internal sealed class BenchmarkCatalogService : IBenchmarkCatalogService
         foreach (var definition in definitions.Where(static definition => definition.Kind == AgentDefinitionKind.Single))
         {
             var runtime = await _agentResolver.ResolveAsync(definition.Id,
-                modelName,
+                routingId,
                 retrievalQuery: string.Empty,
                 supportsTools,
                 honorModelProfile: false,

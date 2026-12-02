@@ -360,6 +360,79 @@ public sealed class BenchmarkEndpointTests
     }
 
     [Test]
+    [Arguments("abc123")]
+    [Arguments(null)]
+    public async Task GetRunAndListRuns_SerializeTheToolOfferDigestOnSummaryAndDetail(string? digest)
+    {
+        await using var context = CreateContext();
+        var run = Run(BenchmarkPrimaryStatus.Succeeded) with
+        {
+            ToolOfferDigest = digest
+        };
+        context.Stores.Runs.GetRunAsync(RunId, Arg.Any<CancellationToken>()).Returns(run);
+        context.Stores.Projects.GetProjectAsync(ProjectId, Arg.Any<CancellationToken>()).Returns(Project(isFrozen: true));
+        context.Stores.Runs.ListRunsAsync(ProjectId, 0, 50, null, true, Arg.Any<CancellationToken>())
+               .Returns(new BenchmarkRunPage
+               {
+                   Items = [run],
+                   TotalCount = 1,
+                   RankCohort = new BenchmarkRankCohort
+                   {
+                       PolicyRevision = null,
+                       ExecutionKey = null,
+                       CohortGeneration = null,
+                       RankedCount = 0,
+                       TotalScored = 0
+                   }
+               });
+        using var client = context.Factory.CreateClient();
+        using var detailRequest = Authorized(context.Factory, HttpMethod.Get, Api + $"/runs/{RunId}");
+        using var listRequest = Authorized(context.Factory, HttpMethod.Get, Api + $"/projects/{ProjectId}/runs?page=1&pageSize=50");
+        using var detailResponse = await client.SendAsync(detailRequest);
+        using var listResponse = await client.SendAsync(listRequest);
+        var detailBody = await detailResponse.Content.ReadAsStringAsync();
+        var listBody = await listResponse.Content.ReadAsStringAsync();
+
+        AssertEx.Equal(HttpStatusCode.OK, detailResponse.StatusCode, detailBody);
+        AssertEx.Equal(HttpStatusCode.OK, listResponse.StatusCode, listBody);
+        using var detail = JsonDocument.Parse(detailBody);
+        using var list = JsonDocument.Parse(listBody);
+        foreach (var read in new[]
+                 {
+                     detail.RootElement,
+                     list.RootElement.GetProperty("items")[0]
+                 })
+        {
+            // Null on a legacy run; the SPA keys a configuration on it, so the value must round-trip exactly.
+            AssertEx.True(read.TryGetProperty("toolOfferDigest", out var value), "the summary and the detail both carry the digest");
+            AssertEx.Equal<string?>(digest, value.ValueKind == JsonValueKind.Null ? null : value.GetString());
+        }
+    }
+
+    [Test]
+    public async Task ListRuns_SerializesTheRunSetRevisionThePageWasReadUnder()
+    {
+        // The SPA compares it across pages: an equal count with a different revision is a torn page set.
+        await using var context = CreateContext();
+        context.Stores.Projects.GetProjectAsync(ProjectId, Arg.Any<CancellationToken>()).Returns(Project(isFrozen: true));
+        context.Stores.Runs.ListRunsAsync(ProjectId, 0, 50, null, true, Arg.Any<CancellationToken>())
+               .Returns(new BenchmarkRunPage
+               {
+                   Items = [],
+                   TotalCount = 0,
+                   RunSetRevision = 9_000_000_001
+               });
+        using var client = context.Factory.CreateClient();
+        using var request = Authorized(context.Factory, HttpMethod.Get, Api + $"/projects/{ProjectId}/runs?page=1&pageSize=50");
+        using var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode, body);
+        using var list = JsonDocument.Parse(body);
+        AssertEx.Equal(9_000_000_001L, list.RootElement.GetProperty("runSetRevision").GetInt64());
+    }
+
+    [Test]
     public async Task GetRun_ForAnUnmeasuredRun_LeavesEveryThroughputFieldNull()
     {
         // A runtime that reports no timings must not be given a zero: the API says "not measured", and the UI shows a

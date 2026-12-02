@@ -64,6 +64,7 @@ internal sealed class BenchmarkRunConfiguration : IEntityTypeConfiguration<Bench
                .HasDefaultValue(BenchmarkRepeatMode.Throughput);
         builder.Property(entity => entity.SamplingSeed).HasColumnName("sampling_seed").HasMaxLength(32);
         builder.Property(entity => entity.SamplingTemperature).HasColumnName("sampling_temperature");
+        builder.Property(entity => entity.ToolOfferDigest).HasColumnName("tool_offer_digest").HasMaxLength(64);
         // The four immutable identity stamps. Plaintext, like every other column the ranking read scans; cell_key and
         // both hashes are NOT NULL so a missing stamp can never be read as "belongs with everything else".
         builder.Property(entity => entity.TaskItemId).HasColumnName("task_item_id");

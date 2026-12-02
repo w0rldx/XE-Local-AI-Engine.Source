@@ -16,6 +16,18 @@ export function formatLatencyMs(value: number | null): string {
 	return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;
 }
 
+/**
+ * The run's headline tok/s and whether it is decode. `tokensPerSecond` is decode (tg) only while the runtime timed decode
+ * apart; otherwise the node stores all tokens over the whole run, prefill included, which must never read as decode.
+ */
+export function benchmarkHeadlineSpeed(run: Pick<BenchmarkRunSummary, "tokensPerSecond" | "throughput">): {
+	value: number | null;
+	endToEnd: boolean;
+} {
+	const decode = run.throughput.generationTokensPerSecond;
+	return { value: decode ?? run.tokensPerSecond, endToEnd: decode === null && run.tokensPerSecond !== null };
+}
+
 /** `null` when the run carries no split at all, so a caller can hide the whole block rather than render six dashes. */
 export function hasThroughputBreakdown(throughput: BenchmarkRunThroughput): boolean {
 	return (
@@ -49,31 +61,22 @@ export interface BenchmarkStatSummary {
 
 /** The spread of one repeat cohort's throughput. A member is null when no run in the cohort reported it. */
 export interface BenchmarkRepeatStats {
-	tokensPerSecond: BenchmarkStatSummary | null;
+	/** Decode (tg) from the runtime's own timings only; a run without them adds nothing rather than its blended figure. */
+	generationTokensPerSecond: BenchmarkStatSummary | null;
 	promptTokensPerSecond: BenchmarkStatSummary | null;
 	ttftMs: BenchmarkStatSummary | null;
 }
 
 /**
- * What makes two runs comparable measurements of the same thing: the same model BUILD, the same KV-cache type, the
- * same effective launch identity, the same agent definition, the same repeat MODE and the same frozen reasoning budget. Two agent variants of one model are
- * two experiments, not repeats, so the agent definition id keeps them apart. Two runs of one model on different launch arguments are two different experiments,
- * and averaging them would report a spread that is really a configuration difference. The NAME is not the build — a
- * model deleted and reinstalled, or a repo tag repointed at new weights, keeps its name and changes its content
- * fingerprint — so the fingerprint is what keeps two builds out of one mean. Falls back to the INTENDED identity while
- * a run has not launched yet, and to the empty string when neither is recorded (legacy rows), which groups legacy rows
- * of one model+KV together rather than scattering them.
+ * The launch half of {@link benchmarkRepeatCohortKey}: the same model BUILD, KV-cache type and effective launch identity.
+ * It is everything a quant-fidelity measurement depends on, since perplexity replays the run's own placement and never
+ * its agent, sampling or budget. The NAME is not the build — a model deleted and reinstalled, or a repo tag repointed at
+ * new weights, keeps its name and changes its content fingerprint — so the fingerprint is what keeps two builds apart.
+ * Falls back to the INTENDED identity while a run has not launched yet, and to the empty string when neither is
+ * recorded (legacy rows), which groups legacy rows of one model+KV together rather than scattering them.
  */
-export function benchmarkRepeatCohortKey(
-	run: Pick<
-		BenchmarkRunSummary,
-		| "primaryModelName"
-		| "modelContentFingerprint"
-		| "primaryLaunch"
-		| "agentDefinitionId"
-		| "repeatMode"
-		| "reasoningBudgetTokens"
-	>,
+export function benchmarkLaunchCohortKey(
+	run: Pick<BenchmarkRunSummary, "primaryModelName" | "modelContentFingerprint" | "primaryLaunch">,
 ): string {
 	const { kvCacheType, effectiveLaunchIdentity, intendedLaunchIdentity } = run.primaryLaunch;
 	return [
@@ -81,15 +84,58 @@ export function benchmarkRepeatCohortKey(
 		run.modelContentFingerprint,
 		kvCacheType ?? "",
 		effectiveLaunchIdentity ?? intendedLaunchIdentity ?? "",
+	].join("|");
+}
+
+/**
+ * One CONFIGURATION: the same launch ({@link benchmarkLaunchCohortKey}), the same agent definition at the same version,
+ * the same repeat MODE, sampling temperature, frozen reasoning budget and tool offer — everything but the task item. A suite runs
+ * one configuration over several items, so this key pools different prompts: a figure over it is a per-configuration
+ * aggregate, never a repeat spread. {@link benchmarkRepeatCohortKey} is the repeat identity.
+ */
+export function benchmarkConfigurationKey(
+	run: Pick<
+		BenchmarkRunSummary,
+		| "primaryModelName"
+		| "modelContentFingerprint"
+		| "primaryLaunch"
+		| "agentDefinitionId"
+		| "agentVersion"
+		| "repeatMode"
+		| "samplingTemperature"
+		| "reasoningBudgetTokens"
+		| "toolOfferDigest"
+	>,
+): string {
+	return [
+		benchmarkLaunchCohortKey(run),
+		// Two agent variants of one model, or two revisions of one agent, are two experiments.
 		run.agentDefinitionId,
+		run.agentVersion,
 		// The repeat MODE is part of the experiment, not a detail of it. A throughput group is deterministic and its
 		// spread is the machine; an answer-variance group samples and its spread is the model. One mean over both
 		// would describe neither, and the runs are otherwise identical in every member above.
 		run.repeatMode,
+		// Answer-variance launches at 0.2 and 1.0 share the mode; the temperature is what they differ in.
+		run.samplingTemperature ?? "",
 		// The budget rides per request, so a budget sweep shares every member above; 256 and 4096 thinking tokens are
 		// two experiments, not repeats of one.
 		run.reasoningBudgetTokens ?? "",
+		// One agent at one version can still be offered different tools (a routing fix changed the offer under the same
+		// version). A legacy run's unknown offer (null) is its own value and never pools with a known one.
+		run.toolOfferDigest ?? "",
 	].join("|");
+}
+
+/**
+ * What makes two runs repeats of the same measurement: one configuration ({@link benchmarkConfigurationKey}) answering
+ * the same task item at the same revision. A freeze emits one run per leaf item even for a single repeat, so without
+ * the item a short question and a long-context probe would read as a two-sample spread.
+ */
+export function benchmarkRepeatCohortKey(
+	run: Parameters<typeof benchmarkConfigurationKey>[0] & Pick<BenchmarkRunSummary, "taskItemId" | "taskInputHash">,
+): string {
+	return [benchmarkConfigurationKey(run), run.taskItemId ?? "", run.taskInputHash ?? ""].join("|");
 }
 
 function summarize(values: readonly number[]): BenchmarkStatSummary | null {
@@ -129,7 +175,7 @@ export function benchmarkRepeatStats(runs: readonly BenchmarkRunSummary[]): Map<
 		[...cohorts].map(([key, cohort]) => [
 			key,
 			{
-				tokensPerSecond: summarize(cohort.map((run) => run.tokensPerSecond).filter(finite)),
+				generationTokensPerSecond: summarize(cohort.map((run) => run.throughput.generationTokensPerSecond).filter(finite)),
 				promptTokensPerSecond: summarize(cohort.map((run) => run.throughput.promptTokensPerSecond).filter(finite)),
 				ttftMs: summarize(cohort.map((run) => run.throughput.ttftMs).filter(finite)),
 			},

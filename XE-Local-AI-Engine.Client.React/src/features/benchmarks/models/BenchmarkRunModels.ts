@@ -280,6 +280,8 @@ export interface BenchmarkRunSummary {
 	samplingSeed: string | null;
 	/** The temperature the run actually sampled at. Null for legacy rows; 0 for a throughput repeat. */
 	samplingTemperature: number | null;
+	/** The identity of the tool offer the run was frozen with (tool names and parameter schemas), or null for a legacy row. */
+	toolOfferDigest: string | null;
 	agentName: string;
 	/** The agent definition the run was frozen against: two agent variants of one model differ only here. */
 	agentDefinitionId: string;
@@ -309,6 +311,10 @@ export interface BenchmarkRunSummary {
 	userScore: number | null;
 	/** The task item this run answered, or null on a pre-suite run (which counts as scoring). */
 	taskItemId: string | null;
+	/** That item's display position (0-based), or null on a pre-suite run. */
+	taskItemIndex: number | null;
+	/** The item's input hash at freeze: a revised prompt under the same item id is a different task. */
+	taskInputHash: string | null;
 	/** Tool calls the answer made, or null when the node did not measure them. 0 = no calls. Display only. */
 	toolCallCount: number | null;
 	/** Summed execution time of those calls, null when not measured. Display only, never a cell figure. */

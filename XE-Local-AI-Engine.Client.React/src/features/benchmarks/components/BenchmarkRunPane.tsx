@@ -39,7 +39,12 @@ import {
 	toChatMessageParts,
 } from "@/features/benchmarks/models/BenchmarkModels";
 import { answerText } from "@/features/benchmarks/models/BenchmarkSceneSpec";
-import { formatLatencyMs, formatTokensPerSecond, hasThroughputBreakdown } from "@/features/benchmarks/models/BenchmarkThroughput";
+import {
+	benchmarkHeadlineSpeed,
+	formatLatencyMs,
+	formatTokensPerSecond,
+	hasThroughputBreakdown,
+} from "@/features/benchmarks/models/BenchmarkThroughput";
 
 // `three` is its own chunk, fetched only when a run of a `sceneSpec` rubric is opened.
 const BenchmarkSceneViewer = lazy(() => import("@/features/benchmarks/components/BenchmarkSceneViewer"));
@@ -247,6 +252,7 @@ export function BenchmarkRunPane({
 	const active = isPrimaryActive(run.primaryStatus);
 	const truncated = isBenchmarkRunTruncated(run);
 	const messageParts = toChatMessageParts(parts);
+	const speed = benchmarkHeadlineSpeed(run);
 	return (
 		<Card withBorder={true} radius="md" padding="lg" data-testid={`benchmark-run-${run.id}`}>
 			<Stack gap="md">
@@ -278,7 +284,8 @@ export function BenchmarkRunPane({
 						{t("pages.benchmarks.metrics.tokens", "Tokens")}: <b>{run.totalTokens ?? "—"}</b>
 					</Text>
 					<Text size="sm">
-						{t("pages.benchmarks.metrics.speed", "tok/s")}: <b>{run.tokensPerSecond?.toFixed(1) ?? "—"}</b>
+						{t("pages.benchmarks.metrics.speed", "tok/s")}: <b>{speed.value?.toFixed(1) ?? "—"}</b>
+						{speed.endToEnd ? ` ${t("pages.benchmarks.metrics.endToEnd", "end-to-end")}` : ""}
 					</Text>
 					<Text size="sm">
 						{t("pages.benchmarks.rank.quality", "Quality")}: <b>{run.qualityScore ?? "—"}</b>

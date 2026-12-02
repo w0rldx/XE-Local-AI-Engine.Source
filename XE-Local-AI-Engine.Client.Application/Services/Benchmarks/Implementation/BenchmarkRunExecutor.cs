@@ -465,7 +465,9 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
             // The answer is already capped at the project's max output tokens, so exactly that is reserved rather than the chat floor on
             // top of it, which refused small-window projects that fit. No cap keeps the floor. The freeze pre-flight reserves the same.
             ReservedOutputTokensOverride = sampling.MaxOutputTokens,
-            UsesFrozenBenchmarkPolicy = true
+            UsesFrozenBenchmarkPolicy = true,
+            // The model is offered exactly the frozen, digested eligible set: the live node setting must not trim it or add list_tools mid-run.
+            DisableToolRelevanceFilter = true
         });
     }
 

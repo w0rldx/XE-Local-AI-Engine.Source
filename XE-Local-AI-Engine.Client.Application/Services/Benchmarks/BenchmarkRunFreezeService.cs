@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.Benchmarks;
 
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.Client.Models;
@@ -18,6 +19,7 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Policy;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public interface IBenchmarkRunFreezeService
 {
@@ -330,7 +332,6 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
         var frozenItems = await FreezeItemsAsync(project,
             leafItems,
             agentDefinitionId,
-            primaryModelName,
             primary.ModelName,
             capabilities.SupportsTools,
             primarySampling,
@@ -424,7 +425,8 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
                            TaskInputHash = item.Item.InputHash,
                            TaskItemSetHash = project.TaskItemSetHash,
                            // The value the snapshot freezes, so the flat column and the replay cannot disagree.
-                           ReasoningBudgetTokens = sampling.Sampling.ReasoningBudgetTokens
+                           ReasoningBudgetTokens = sampling.Sampling.ReasoningBudgetTokens,
+                           ToolOfferDigest = DigestToolOffer(item.Eligible.AllowedTools)
                        }))
                        .ToArray();
         return new BenchmarkFrozenRunPlan
@@ -433,6 +435,44 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
             ExpectedProjectVersion = expectedProjectVersion,
             Commands = commands
         };
+    }
+
+    /// <summary>The identity of a frozen tool offer: each tool's name and parameter schema in ordinal order, with no timestamp.</summary>
+    /// <remarks>
+    ///     Two freezes offering the same tools agree. The offer is the eligible runtime's <see cref="ResolvedAgentRuntime.AllowedTools" />; an
+    ///     empty offer has a digest too, which is what tells "offered nothing" from a legacy run's unknown. Each schema is hashed as canonical
+    ///     JSON, so its whitespace and member order do not count; a schema that is not JSON counts as its raw text. The digest records the
+    ///     schemas as frozen: execution resolves each tool by name from the live registry, so a later app version may serve a changed schema.
+    /// </remarks>
+    public static string DigestToolOffer(IReadOnlyList<AllowedToolDto> tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        return BenchmarkCanonicalJson.HashOf(tools.Select(static tool => new
+                                                   {
+                                                       tool.Name,
+                                                       ParameterSchema = CanonicalSchema(tool.ParameterSchema)
+                                                   })
+                                                   .OrderBy(static tool => tool.Name, StringComparer.Ordinal)
+                                                   .ThenBy(static tool => tool.ParameterSchema, StringComparer.Ordinal)
+                                                   .ToArray());
+    }
+
+    private static string? CanonicalSchema(string? schema)
+    {
+        if (schema is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(schema);
+            return BenchmarkCanonicalJson.SerializeWithCanonicalNumbers(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return schema;
+        }
     }
 
     /// <summary>The Single agent definition a freeze runs, or the refusal that names whose input it was.</summary>
@@ -493,7 +533,6 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
         BenchmarkTaskItemRecord[] leafItems,
         Guid agentDefinitionId,
         string primaryModelName,
-        string resolvedPrimaryModelName,
         bool supportsTools,
         BenchmarkSamplingSnapshotV1 primarySampling,
         CancellationToken cancellationToken)
@@ -503,11 +542,14 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
         using var unattendedRun = UnattendedRunScope.Begin();
         // Read once per request, the value InvocationRunner would read for the same turn, so the refusal cannot drift from the run.
         var defaultContextTokens = await _runtimeSettings.GetDefaultContextTokensAsync(cancellationToken);
+        // primaryModelName is the registry's canonical artifact key (never the request's padded text), so the commit guard hashes what the launch used.
+        // The tool offer's allow-list and trust gate key off the routing id: a bare key reads as Unresolved and gets the non-capable offer.
+        var primaryRoutingId = RuntimeModelId.Format(RuntimeIds.LlamaCpp, primaryModelName);
         foreach (var item in leafItems)
         {
             var itemCoreTask = BenchmarkTaskItemService.DecodePrompt(item.PromptJson.Span);
             var resolved = await _agentResolver.ResolveAsync(agentDefinitionId,
-                               primaryModelName,
+                               primaryRoutingId,
                                itemCoreTask,
                                supportsTools,
                                honorModelProfile: false,
@@ -515,7 +557,7 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
                                cancellationToken)
                            ?? throw new BenchmarkEligibilityException("The selected agent definition no longer exists.");
             var eligible = BenchmarkEligibilityPolicy.Apply(resolved);
-            EnsureTaskFitsContext(project, eligible, item.Index, itemCoreTask, resolvedPrimaryModelName, primarySampling, defaultContextTokens);
+            EnsureTaskFitsContext(project, eligible, item.Index, itemCoreTask, primaryModelName, primarySampling, defaultContextTokens);
             var dependencySet = await _dependencies.CaptureAsync(agentDefinitionId,
                 eligible,
                 primaryModelName,
@@ -553,7 +595,8 @@ public sealed class BenchmarkRunFreezeService : IBenchmarkRunFreezeService
         int defaultContextTokens)
     {
         var package = BenchmarkRunExecutor.BuildPrimaryPackage(_packageBuilder, runtime, coreTask, modelName, sampling, project.ContextTokens, project.InvocationTimeoutSeconds);
-        var budget = InvocationRunner.BudgetFirstRound(_contextBudgeter, package, _contextBudgetOptions, defaultContextTokens, modelName);
+        // The runner budgets with the package's routing id, so the per-model calibration here must key off the same id.
+        var budget = InvocationRunner.BudgetFirstRound(_contextBudgeter, package, _contextBudgetOptions, defaultContextTokens, RuntimeModelId.Format(RuntimeIds.LlamaCpp, modelName));
         if (!budget.ExceedsBudget)
         {
             return;

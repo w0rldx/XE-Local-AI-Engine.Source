@@ -34,10 +34,11 @@ internal static class BenchmarkExportStatistics
                    .ToArray();
     }
 
-    /// <summary>Mean and POPULATION standard deviation.</summary>
+    /// <summary>Mean and SAMPLE (n-1) standard deviation; 0 for a single reading.</summary>
     /// <remarks>
-    ///     The runs are the population — this is every measurement that was taken, not a draw from a larger set — and
-    ///     the sample form would divide by zero on the single run that is by far the commonest group size.
+    ///     The repeats are samples of a process, not the whole population of its runs. This is the convention of the
+    ///     SPA's repeat statistics and of llama-bench's own <c>stddev_ts</c>, both of which also report 0 below two
+    ///     samples, where n-1 would divide by zero.
     /// </remarks>
     public static BenchmarkExportSampleStatisticsResponse Summarize(IEnumerable<double?> values)
     {
@@ -49,7 +50,7 @@ internal static class BenchmarkExportStatistics
         }
 
         var mean = samples.Average();
-        var variance = samples.Sum(sample => (sample - mean) * (sample - mean)) / samples.Length;
+        var variance = samples.Length < 2 ? 0 : samples.Sum(sample => (sample - mean) * (sample - mean)) / (samples.Length - 1);
         return new BenchmarkExportSampleStatisticsResponse
         {
             SampleCount = samples.Length,

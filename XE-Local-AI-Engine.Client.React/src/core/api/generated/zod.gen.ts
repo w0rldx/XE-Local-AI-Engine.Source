@@ -10437,6 +10437,7 @@ export const zXeLocalAiEngineClientEndpointsBenchmarksV1BenchmarkRunSummaryRespo
 	repeatMode: zXeLocalAiEngineClientPersistenceEntitiesBenchmarkRepeatMode.optional(),
 	samplingSeed: z.string().nullish(),
 	samplingTemperature: z.number().nullish(),
+	toolOfferDigest: z.string().nullish(),
 	effectiveContextTokens: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
@@ -10606,6 +10607,7 @@ export const zXeLocalAiEngineClientEndpointsBenchmarksV1ListBenchmarkRunsRespons
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
 		.optional(),
+	runSetRevision: z.int().optional(),
 	rankCohort: zXeLocalAiEngineClientEndpointsBenchmarksV1BenchmarkRankCohortResponse,
 });
 

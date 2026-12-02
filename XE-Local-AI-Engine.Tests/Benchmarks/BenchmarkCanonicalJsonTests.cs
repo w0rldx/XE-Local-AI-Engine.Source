@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Benchmarks;
 
+using System.Text.Json;
 using XE_Local_AI_Engine.Client.Services.Benchmarks;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -131,6 +132,39 @@ public sealed class BenchmarkCanonicalJsonTests
         AssertEx.Contains(json, "\"outcome\":\"none\"");
         AssertEx.False(json.Contains("\"variant\":1", StringComparison.Ordinal),
             "An enum written as its ordinal re-labels every stored receipt the day a member is inserted.");
+    }
+
+    [Test]
+    [Arguments("1", "1.0")]
+    [Arguments("1", "1e0")]
+    [Arguments("1", "10e-1")]
+    [Arguments("1", "0.1e1")]
+    [Arguments("1e100", "10e99")]
+    [Arguments("0", "-0")]
+    [Arguments("0", "0.00e-5")]
+    [Arguments("1e99999999999999999999", "10E+99999999999999999998")]
+    public void SerializeWithCanonicalNumbers_MathematicallyEqualNumbers_WriteTheSameText(string left, string right) =>
+        AssertEx.Equal(CanonicalNumber(left), CanonicalNumber(right), $"{left} and {right} are the same number");
+
+    [Test]
+    [Arguments("1e-29", "2e-29")]
+    [Arguments("1", "2")]
+    [Arguments("1", "-1")]
+    [Arguments("1e99999999999999999999", "1e99999999999999999998")]
+    public void SerializeWithCanonicalNumbers_DifferentNumbers_WriteDifferentText(string left, string right) =>
+        AssertEx.NotEqual(CanonicalNumber(left), CanonicalNumber(right), $"{left} and {right} are different numbers");
+
+    [Test]
+    public void SerializeWithCanonicalNumbers_WritesSignDigitsAndExponent_AndLeavesTheRestOfTheDocumentCanonical() =>
+        AssertEx.Equal("{\"a\":[-125e-2,0,\"1.0\"],\"b\":15e-1}", Canonical("""{"b":1.50,"a":[-12.50e-1,-0.0,"1.0"]}"""));
+
+    private static string CanonicalNumber(string literal) =>
+        Canonical($"[{literal}]");
+
+    private static string Canonical(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return BenchmarkCanonicalJson.SerializeWithCanonicalNumbers(document.RootElement);
     }
 
     private sealed record Nested

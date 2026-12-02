@@ -1,15 +1,18 @@
 namespace XE_Local_AI_Engine.Tests.Benchmarks;
 
 using System.Text;
+using NSubstitute;
 using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Benchmarks;
 using XE_Local_AI_Engine.Client.Services.Benchmarks.Implementation;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
+using XE_Local_AI_Engine.Tests.Invocation;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -146,25 +149,27 @@ public sealed class BenchmarkRuntimeSnapshotV1CompatibilityTests
     }
 
     [Test]
-    public void BuildPrimaryPackage_ForAnOptedOutAgent_StillRunsUnderTheRelevanceFilter()
+    public async Task BuildPrimaryPackage_ForAReplayedRun_PinsTheRelevanceFilterOffEvenWithTheNodeSettingOn()
     {
-        // The companion to the test above: because the flag never reaches the frozen payload, a benchmark generation
-        // never honors it. Pinned so the omission stays deliberate rather than becoming a silent divergence between a
-        // freshly frozen run and the same run replayed from storage.
+        // The flag never reaches the frozen payload, so the replayed runtime carries false whatever the agent chose. The package must
+        // still pin the filter off: the run's digest names the frozen offer, and the live node setting could trim it or add list_tools.
         var factory = new BenchmarkRuntimeSnapshotFactory();
-        var input = Input();
-        var optedOut = input with
-        {
-            ResolvedRuntime = input.ResolvedRuntime with
-            {
-                DisableToolRelevanceFilter = true
-            }
-        };
+        var replayed = factory.Deserialize(factory.Serialize(factory.Create(Input())));
+        AssertEx.False(replayed.ResolvedRuntime.DisableToolRelevanceFilter, "the opt-out is not frozen, so the package cannot inherit it");
+        var package = BenchmarkRunExecutor.BuildPrimaryPackage(new LocalChatRuntimePackageBuilder(),
+            replayed.ResolvedRuntime,
+            replayed.CoreTask,
+            replayed.PrimaryModel.ModelName,
+            replayed.PrimarySampling,
+            replayed.RequestedContextTokens,
+            invocationTimeoutSeconds: null);
+        var coreSet = Substitute.For<IToolRelevanceCoreSet>();
+        var runner = InvocationRunnerTestSupport.CreateRunner(toolRelevanceRead: static _ => Task.FromResult(true), toolRelevanceCoreSet: coreSet);
 
-        var replayed = factory.Deserialize(factory.Serialize(factory.Create(optedOut)));
+        await InvocationRunnerTestSupport.RunAsync(runner, package);
 
-        AssertEx.False(replayed.ResolvedRuntime.DisableToolRelevanceFilter,
-            "a replayed benchmark run generates under the node-level relevance-filter setting, never the agent's opt-out");
+        AssertEx.True(package.DisableToolRelevanceFilter, "a benchmark package is offered exactly its frozen eligible tools");
+        coreSet.DidNotReceive().GetCoreToolNames();
     }
 
     private static BenchmarkRuntimeSnapshotInput Input() =>

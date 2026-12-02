@@ -9,6 +9,7 @@ import { BenchmarkPairedDelta } from "@/features/benchmarks/components/Benchmark
 import { BenchmarkPairwiseMatrix } from "@/features/benchmarks/components/BenchmarkPairwiseMatrix";
 import { BenchmarkRunLivePane } from "@/features/benchmarks/components/BenchmarkRunLivePane";
 import { BenchmarkRunsTable } from "@/features/benchmarks/components/BenchmarkRunsTable";
+import { BenchmarkRunsTornNote } from "@/features/benchmarks/components/BenchmarkRunsTornNote";
 import type { BenchmarksPageController } from "@/features/benchmarks/hooks/useBenchmarksPageController";
 import { canComparePairedDeltas } from "@/features/benchmarks/models/BenchmarkCells";
 
@@ -41,8 +42,17 @@ export function BenchmarkRunResults({ controller }: { readonly controller: Bench
 		startRun,
 		rerunCell,
 	} = controller;
+	const onReload = runsQuery.data?.isTorn ? runsQuery.reload : undefined;
 	return (
 		<>
+			{/* A torn read can load no row at all (a total read across a delete); the note is then the only thing to show. */}
+			{runs.length === 0 && onReload !== undefined ? (
+				<SectionCard title={t("pages.benchmarks.runs", "Runs")}>
+					<Group gap="sm">
+						<BenchmarkRunsTornNote onReload={onReload} />
+					</Group>
+				</SectionCard>
+			) : null}
 			{runsQuery.data && runs.length > 0 ? (
 				<SectionCard title={t("pages.benchmarks.runs", "Runs")}>
 					{isSuite ? (
@@ -78,6 +88,7 @@ export function BenchmarkRunResults({ controller }: { readonly controller: Bench
 							totalCount={runsQuery.data.totalCount}
 							isLoadingMore={runsQuery.isFetchingNextPage}
 							onLoadMore={runsQuery.loadMore}
+							onReload={onReload}
 							isActionPending={rejudgeRun.isPending || deleteRun.isPending || measureFidelity.isPending}
 							onToggleRun={toggleRun}
 							onRejudgeRun={rejudgeOne}
@@ -116,7 +127,13 @@ export function BenchmarkRunResults({ controller }: { readonly controller: Bench
 								</Group>
 							}
 						>
-							<BenchmarkCharts runs={runs} />
+							<BenchmarkCharts
+								runs={runs}
+								totalCount={runsQuery.data.totalCount}
+								isLoadingMore={runsQuery.isFetchingNextPage}
+								onLoadMore={runsQuery.loadMore}
+								onReload={onReload}
+							/>
 						</Suspense>
 					) : null}
 					<SimpleGrid cols={{ base: 1, lg: selectedRunIds.length > 1 ? 2 : 1 }}>

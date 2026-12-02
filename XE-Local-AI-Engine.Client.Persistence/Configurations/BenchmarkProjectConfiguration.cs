@@ -37,6 +37,7 @@ internal sealed class BenchmarkProjectConfiguration : IEntityTypeConfiguration<B
         builder.Property(entity => entity.RequiresReview).HasColumnName("requires_review").HasDefaultValue(false);
         builder.Property(entity => entity.TaskItemSetHash).HasColumnName("task_item_set_hash").HasMaxLength(67);
         builder.Property(entity => entity.Version).HasColumnName("version").IsConcurrencyToken();
+        builder.Property(entity => entity.RunSetRevision).HasColumnName("run_set_revision");
         builder.Property(entity => entity.CreatedAtUtc).HasColumnName("created_at_utc");
         builder.Property(entity => entity.UpdatedAtUtc).HasColumnName("updated_at_utc");
         builder.HasIndex(entity => entity.AgentDefinitionId).HasDatabaseName("ix_benchmark_projects_agent_definition_id");

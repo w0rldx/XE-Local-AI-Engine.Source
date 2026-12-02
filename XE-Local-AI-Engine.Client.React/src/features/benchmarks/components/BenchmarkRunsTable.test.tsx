@@ -256,12 +256,24 @@ describe("BenchmarkRunsTable", () => {
 	// tg leads the cell and pp/TTFT ride under it: a model that decodes fast over a slow prefill is a different machine
 	// from one that does both fast, and the single blended figure this replaced could not tell the two apart.
 	it("shows decode speed with the prompt rate and time to first token under it", () => {
-		renderTable([benchmarkRunSummaryFixture({ id: "measured", tokensPerSecond: 24.31 })]);
+		const throughput = { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: 24.31 };
+		renderTable([benchmarkRunSummaryFixture({ id: "measured", tokensPerSecond: 24.31, throughput })]);
 
 		const cell = screen.getByTestId("benchmark-throughput-measured");
 		expect(cell.textContent).toContain("24.3");
 		expect(cell.textContent).toContain("pp 640");
 		expect(cell.textContent).toContain("180 ms");
+		expect(screen.queryByTestId("benchmark-throughput-end-to-end-measured")).toBeNull();
+	});
+
+	// Without native decode timings the stored figure is all tokens over the whole run, prefill included. It is shown,
+	// but marked, because the column it sits in reads as decode.
+	it("marks a speed the runtime did not time as decode as end-to-end", () => {
+		const throughput = { ...benchmarkRunSummaryFixture().throughput, generationTokensPerSecond: null };
+		renderTable([benchmarkRunSummaryFixture({ id: "blended", tokensPerSecond: 18, throughput })]);
+
+		expect(screen.getByTestId("benchmark-throughput-blended").textContent).toContain("18.0");
+		expect(screen.getByTestId("benchmark-throughput-end-to-end-blended").textContent).toBe(" end-to-end");
 	});
 
 	it("shows dashes, not zeros, for a run whose runtime timed nothing", () => {
@@ -300,17 +312,52 @@ describe("BenchmarkRunsTable", () => {
 		renderTable([rankedRun, excludedRun], { totalCount: 400, onLoadMore });
 
 		expect(screen.getByTestId("benchmark-runs-loaded").textContent).toBe("Showing 2 of 400 runs");
+		// The spreads sit in the rows above the fold, so the note that they cover the loaded pages only sits there too.
+		expect(screen.getByTestId("benchmark-runs-partial-stats").textContent).toBe(
+			"Spreads (mean ± σ, n) cover the 2 loaded runs of 400. Load more below to include the rest.",
+		);
 
 		fireEvent.click(screen.getByTestId("benchmark-runs-load-more"));
 
 		expect(onLoadMore).toHaveBeenCalledTimes(1);
 	});
 
+	// Rows can be missing with no page left to serve (a run deleted between two page reads): the count stays, but a
+	// button that would fetch nothing does not.
+	it("keeps the count but offers no load-more without a page to load", () => {
+		renderTable([rankedRun, excludedRun], { totalCount: 400 });
+
+		expect(screen.getByTestId("benchmark-runs-loaded").textContent).toBe("Showing 2 of 400 runs");
+		expect(screen.queryByTestId("benchmark-runs-load-more")).toBeNull();
+		expect(screen.getByTestId("benchmark-runs-partial-stats").textContent).toBe(
+			"Spreads (mean ± σ, n) cover the 2 loaded runs of 400.",
+		);
+	});
+
+	// Pages read as [A, B] of four then [D] of three: three runs equal the latest total, yet run C is on no page. The
+	// count alone would look complete, so the torn set keeps the coverage note and offers a reload instead.
+	it("keeps the coverage note and offers a reload when the loaded pages disagree", () => {
+		const onReload = vi.fn();
+		renderTable([rankedRun, excludedRun, benchmarkRunSummaryFixture({ id: "d" })], { totalCount: 3, onReload });
+
+		expect(screen.getByTestId("benchmark-runs-partial-stats").textContent).toBe(
+			"Spreads (mean ± σ, n) cover the 3 loaded runs of 3.",
+		);
+		expect(screen.getByTestId("benchmark-runs-torn").textContent).toBe(
+			"The run list changed while loading, so these figures may be incomplete.",
+		);
+		expect(screen.getByTestId("benchmark-runs-table")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("benchmark-runs-reload"));
+		expect(onReload).toHaveBeenCalledTimes(1);
+	});
+
 	it("offers nothing to load once every run is on screen", () => {
 		renderTable([rankedRun, excludedRun], { totalCount: 2 });
 
 		expect(screen.queryByTestId("benchmark-runs-loaded")).toBeNull();
+		expect(screen.queryByTestId("benchmark-runs-partial-stats")).toBeNull();
 		expect(screen.queryByTestId("benchmark-runs-load-more")).toBeNull();
+		expect(screen.queryByTestId("benchmark-runs-torn")).toBeNull();
 	});
 });
 

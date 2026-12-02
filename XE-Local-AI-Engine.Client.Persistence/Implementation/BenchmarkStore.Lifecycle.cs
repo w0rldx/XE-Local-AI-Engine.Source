@@ -359,6 +359,9 @@ public sealed partial class BenchmarkStore
         // the child with tracked Remove for the parent makes EF interpret the already-deleted child as a severed required association.
         _dbContext.ChangeTracker.Clear();
         _ = await _dbContext.BenchmarkRuns.Where(entity => entity.Id == runId).ExecuteDeleteAsync(cancellationToken);
+        _ = await _dbContext.BenchmarkProjects.Where(entity => entity.Id == projectId)
+                            .ExecuteUpdateAsync(setters => setters.SetProperty(entity => entity.RunSetRevision, entity => entity.RunSetRevision + 1),
+                                cancellationToken);
 
         // The cohort was defined by runs that no longer exist. Leaving the reference key behind would silently keep
         // the next run's judging out of the ranking for a runtime nothing is measured against any more.

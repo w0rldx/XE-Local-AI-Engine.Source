@@ -41,6 +41,7 @@ public sealed class ListBenchmarkRunsEndpoint : Endpoint<ListBenchmarkRunsReques
             Page = req.Page,
             PageSize = req.PageSize,
             TotalCount = page.TotalCount,
+            RunSetRevision = page.RunSetRevision,
             RankCohort = new BenchmarkRankCohortResponse
             {
                 PolicyRevision = page.RankCohort?.PolicyRevision,

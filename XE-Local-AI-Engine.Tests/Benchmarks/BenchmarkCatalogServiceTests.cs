@@ -7,9 +7,15 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Benchmarks;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
+using XE_Local_AI_Engine.Client.Services.CloudProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.ExternalProviders.Implementation;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
+using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -39,6 +45,10 @@ public sealed class BenchmarkCatalogServiceTests
         AssertEx.Equal(expected: 1, leases.Acquired.Count);
     }
 
+    /// <summary>
+    ///     The endpoint receives the bare artifact key the eligible-models list returns; the real capability and trust
+    ///     resolvers read a bare key as Unresolved (cloud), so the catalog must hand them the llama.cpp routing id.
+    /// </summary>
     [Test]
     public async Task ListAgents_ReturnsOnlyResolvedEligibleSingleDefinitions()
     {
@@ -51,12 +61,19 @@ public sealed class BenchmarkCatalogServiceTests
             Definition(Guid.NewGuid(), "Orchestrator", AgentDefinitionKind.Orchestrator)
         ]);
         var resolver = Substitute.For<IAgentDefinitionResolver>();
-        resolver.ResolveAsync(eligibleId, "model", string.Empty, true, false, false, Arg.Any<CancellationToken>())
+        resolver.ResolveAsync(eligibleId, "rt:llamacpp/model", string.Empty, true, false, false, Arg.Any<CancellationToken>())
                 .Returns(new ResolvedAgentRuntime("prompt", [], null, null, 7, eligibleId, "Eligible"));
-        resolver.ResolveAsync(missingId, "model", string.Empty, true, false, false, Arg.Any<CancellationToken>())
+        resolver.ResolveAsync(missingId, "rt:llamacpp/model", string.Empty, true, false, false, Arg.Any<CancellationToken>())
                 .Returns((ResolvedAgentRuntime?)null);
-        var capabilities = Substitute.For<IModelCapabilityResolver>();
-        capabilities.ResolveAsync("model", Arg.Any<CancellationToken>()).Returns(new ModelCapabilitySnapshot(false, true, false));
+        var llama = new FakeInferenceRuntime(RuntimeIds.LlamaCpp);
+        llama.Models["model"] = FakeInferenceRuntime.Behaviour(tools: true);
+        var runtimes = FakeInferenceRuntime.Registry(llama);
+        var capabilities = new ModelCapabilityResolver(runtimes,
+            new ModelTrustResolver(new FakeExternalProviderRegistry(),
+                Substitute.For<IExternalProviderRegistryCache>(),
+                Substitute.For<IActiveCloudChatClientFactory>(),
+                runtimes,
+                NullLogger<ModelTrustResolver>.Instance));
         var models = Substitute.For<IGgufModelStore>();
         var service = new BenchmarkCatalogService(definitions,
             resolver,

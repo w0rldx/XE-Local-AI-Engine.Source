@@ -1,10 +1,11 @@
-import { BarChart, LineChart, ScatterChart } from "@mantine/charts";
-import { Stack, Text } from "@mantine/core";
+import { BarChart, ScatterChart } from "@mantine/charts";
+import { Button, ColorSwatch, Group, Stack, Text } from "@mantine/core";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/core/ui/components/EmptyState/EmptyState";
 import { SectionCard } from "@/core/ui/components/SectionCard/SectionCard";
+import { BenchmarkRunsTornNote } from "@/features/benchmarks/components/BenchmarkRunsTornNote";
 import {
 	fidelityBarSeries,
 	hasChartableRuns,
@@ -12,7 +13,6 @@ import {
 	speedBarSeries,
 	throughputScatterSeries,
 } from "@/features/benchmarks/models/BenchmarkChartData";
-import { benchmarkCellBudgetLabel } from "@/features/benchmarks/models/BenchmarkCells";
 import type { BenchmarkRunSummary } from "@/features/benchmarks/models/BenchmarkModels";
 import { formatStatSummary } from "@/features/benchmarks/models/BenchmarkThroughput";
 
@@ -46,6 +46,35 @@ const seriesColors = [
 const chartHeight = 240;
 const oneDecimal = (value: number): string => value.toFixed(1);
 
+/**
+ * A scatter series is NAMED by a letter, never by its label: the chart library's legend splits a series name on dots and
+ * keeps the last segment, so `alpha.gguf` and `beta.gguf` would both read `gguf`. The label is rendered here instead,
+ * as plain text beside the plot, and the letter is what the chart's own tooltip and announcer say.
+ */
+const seriesKey = (index: number): string => String.fromCharCode(65 + index);
+
+function CohortLegend({ labels, testId }: { labels: readonly string[]; testId: string }) {
+	return (
+		<Stack component="ul" gap={2} m={0} p={0} style={{ listStyle: "none" }} data-testid={testId}>
+			{labels.map((label, index) => (
+				<Group component="li" key={seriesKey(index)} gap={6} wrap="nowrap">
+					<ColorSwatch color={seriesColors[index] as string} size={10} withShadow={false} aria-hidden={true} />
+					<Text size="xs">{`${seriesKey(index)} · ${label}`}</Text>
+				</Group>
+			))}
+		</Stack>
+	);
+}
+
+/** The tooltip names a point by its series letter; this restores the cohort label beside it. */
+const tooltipLabel =
+	(labels: readonly string[]) =>
+	(_label: unknown, payload: readonly { payload?: { name?: string } }[]): string => {
+		const key = payload[0]?.payload?.name ?? "";
+		const label = labels[key.charCodeAt(0) - 65];
+		return label === undefined ? key : `${key} · ${label}`;
+	};
+
 /** Panel wrapper: one title, one optional note, one plot. */
 function ChartPanel({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
 	return (
@@ -64,20 +93,26 @@ function ChartPanel({ title, note, children }: { title: string; note?: string; c
 }
 
 /**
- * Every measured repeat as its own point, one series per repeat cohort — the same model build, KV type, launch
- * identity and repeat mode. Cohorts rather than models, because two runs of one model on different launch arguments
- * are two different experiments and one cloud over both would show a spread that is really a configuration difference.
+ * Every measured repeat as its own point, one series per repeat cohort — one task item under one configuration (model
+ * build, KV type, launch identity, agent version, repeat mode, temperature, budget). Cohorts rather than models, because
+ * two runs of one model on different launch arguments are two different experiments and one cloud over both would show
+ * a spread that is really a configuration difference.
+ * Decode only: a run whose runtime timed no decode stores an end-to-end figure, and it is left off this axis.
  */
 function ThroughputScatter({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 	const { t } = useTranslation();
-	const series = useMemo(() => throughputScatterSeries(runs), [runs]);
+	const series = useMemo(() => throughputScatterSeries(runs, t), [runs, t]);
 	if (series.length === 0) {
 		return null;
 	}
 	const shown = series.slice(0, seriesColors.length);
 	const hidden = series.length - shown.length;
-	// A budget sweep yields cohorts that differ only in budget; without it in the name their legend rows read the same.
-	const withBudget = new Set(series.map((cohort) => cohort.reasoningBudgetTokens)).size > 1;
+	// The cohort's mean and sigma ride in the legend rather than as a second mark: they are one fact about the cloud,
+	// and drawing them would double the marks for a number the label already states.
+	const labels = shown.map((cohort) => {
+		const stats = formatStatSummary(cohort.stats);
+		return stats === null ? cohort.label : `${cohort.label} — ${stats}`;
+	});
 	return (
 		<ChartPanel
 			title={t("pages.benchmarks.charts.throughputTitle", "Decode speed per repeat")}
@@ -93,38 +128,46 @@ function ThroughputScatter({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 			<ScatterChart
 				h={chartHeight}
 				data={shown.map((cohort, index) => ({
-					// The cohort's mean and sigma ride in the legend rather than as a second mark: they are one fact about
-					// the cloud, and drawing them would double the marks for a number the label already states.
-					name: `${cohort.label}${withBudget ? ` · ${benchmarkCellBudgetLabel(cohort, t)}` : ""}${formatStatSummary(cohort.stats) === null ? "" : ` — ${formatStatSummary(cohort.stats)}`}`,
+					name: seriesKey(index),
 					color: seriesColors[index] as string,
-					data: cohort.points.map((point) => ({ repeat: point.repeat, tokensPerSecond: point.tokensPerSecond })),
+					data: cohort.points.map((point) => ({
+						repeat: point.repeat,
+						generationTokensPerSecond: point.generationTokensPerSecond,
+					})),
 				}))}
-				dataKey={{ x: "repeat", y: "tokensPerSecond" }}
+				dataKey={{ x: "repeat", y: "generationTokensPerSecond" }}
 				labels={{
 					x: t("pages.benchmarks.charts.repeatAxis", "Repeat"),
 					y: t("pages.benchmarks.metrics.speed", "tok/s"),
 				}}
 				xAxisProps={{ allowDecimals: false }}
-				withLegend={true}
+				tooltipProps={{ labelFormatter: tooltipLabel(labels) }}
 				data-testid="benchmark-chart-throughput"
 			/>
+			<CohortLegend labels={labels} testId="benchmark-chart-throughput-legend" />
 		</ChartPanel>
 	);
 }
 
 /**
- * Prefill and decode side by side. Time to first token is a SEPARATE panel rather than a third bar here: it is
+ * Prefill and decode side by side, one bar group per repeat cohort. Time to first token is a SEPARATE panel rather than a third bar here: it is
  * milliseconds against tokens per second, and two scales on one axis makes every comparison drawn on it meaningless.
  */
 function SpeedBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 	const { t } = useTranslation();
-	const bars = useMemo(() => speedBarSeries(runs), [runs]);
+	const bars = useMemo(() => speedBarSeries(runs, t), [runs, t]);
 	if (bars.length === 0) {
 		return null;
 	}
 	return (
 		<>
-			<ChartPanel title={t("pages.benchmarks.charts.speedTitle", "Prefill and decode speed per model")}>
+			<ChartPanel
+				title={t("pages.benchmarks.charts.speedTitle", "Prefill and decode speed per configuration")}
+				note={t(
+					"pages.benchmarks.charts.speedNote",
+					"Mean over every measured run of a configuration, across its task items. Not a repeat spread.",
+				)}
+			>
 				<BarChart
 					h={chartHeight}
 					data={[...bars]}
@@ -148,7 +191,13 @@ function SpeedBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 				/>
 			</ChartPanel>
 			{/* One series, so no legend box: the title names it. */}
-			<ChartPanel title={t("pages.benchmarks.charts.ttftTitle", "Time to first token per model")}>
+			<ChartPanel
+				title={t("pages.benchmarks.charts.ttftTitle", "Time to first token per configuration")}
+				note={t(
+					"pages.benchmarks.charts.speedNote",
+					"Mean over every measured run of a configuration, across its task items. Not a repeat spread.",
+				)}
+			>
 				<BarChart
 					h={chartHeight}
 					data={[...bars]}
@@ -170,7 +219,7 @@ function SpeedBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
  */
 function FidelityBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 	const { t } = useTranslation();
-	const groups = useMemo(() => fidelityBarSeries(runs), [runs]);
+	const groups = useMemo(() => fidelityBarSeries(runs, t), [runs, t]);
 	const displayOnly = t("pages.benchmarks.fidelity.displayOnly", "Display only — fidelity never ranks a run.");
 	if (groups.length === 0) {
 		return null;
@@ -181,7 +230,7 @@ function FidelityBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 				<ChartPanel
 					key={group.key}
 					title={t("pages.benchmarks.charts.perplexityTitle", "Perplexity per quant — {{model}}", { model: group.label })}
-					note={displayOnly}
+					note={`${group.measurement} ${displayOnly}`}
 				>
 					<BarChart
 						h={chartHeight}
@@ -208,7 +257,7 @@ function FidelityBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 					<ChartPanel
 						key={`${group.key}-kld`}
 						title={t("pages.benchmarks.charts.kldTitle", "KL divergence per quant — {{model}}", { model: group.label })}
-						note={displayOnly}
+						note={`${group.measurement} ${displayOnly}`}
 					>
 						<BarChart
 							h={chartHeight}
@@ -225,29 +274,49 @@ function FidelityBars({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 }
 
 /**
- * Quality against the reasoning budget the run was frozen with. Rendered only while the budget actually varies across
- * the runs in hand — with one budget the line is a vertical stack of points that answers nothing.
+ * Quality against the reasoning budget the run was frozen with, one series per cohort (the budget left out, since it is
+ * the axis), so two models or two KV types are two clouds rather than one line zig-zagging between them. Rendered only
+ * for a cohort whose budget actually varies — with one budget it is a vertical stack of points that answers nothing.
  */
-function ReasoningBudgetLine({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
+function ReasoningBudgetPanel({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
 	const { t } = useTranslation();
-	const points = useMemo(() => reasoningBudgetSeries(runs), [runs]);
-	if (points.length === 0) {
+	const series = useMemo(() => reasoningBudgetSeries(runs, t), [runs, t]);
+	if (series.length === 0) {
 		return null;
 	}
+	const shown = series.slice(0, seriesColors.length);
 	return (
 		<ChartPanel
 			title={t("pages.benchmarks.charts.reasoningBudgetTitle", "Quality against the frozen reasoning budget")}
-			note={t("pages.benchmarks.charts.reasoningBudgetNote", "Across the measured runs listed above.")}
+			note={
+				series.length > shown.length
+					? t("pages.benchmarks.charts.cohortsHidden", "Showing {{shown}} of {{total}} repeat cohorts.", {
+							shown: shown.length,
+							total: series.length,
+						})
+					: t("pages.benchmarks.charts.reasoningBudgetNote", "Across the measured runs listed above.")
+			}
 		>
-			<LineChart
+			<ScatterChart
 				h={chartHeight}
-				data={[...points]}
-				dataKey="reasoningBudgetTokens"
+				data={shown.map((cohort, index) => ({
+					name: seriesKey(index),
+					color: seriesColors[index] as string,
+					data: cohort.points.map((point) => ({
+						reasoningBudgetTokens: point.reasoningBudgetTokens,
+						qualityScore: point.qualityScore,
+					})),
+				}))}
+				dataKey={{ x: "reasoningBudgetTokens", y: "qualityScore" }}
+				labels={{
+					x: t("pages.benchmarks.charts.budgetAxis", "Thinking budget (tokens)"),
+					y: t("pages.benchmarks.rank.quality", "Quality"),
+				}}
 				yAxisProps={{ domain: [0, 100] }}
-				curveType="monotone"
-				series={[{ name: "qualityScore", label: t("pages.benchmarks.rank.quality", "Quality"), color: seriesColors[5] }]}
+				tooltipProps={{ labelFormatter: tooltipLabel(shown.map((cohort) => cohort.label)) }}
 				data-testid="benchmark-chart-reasoning-budget"
 			/>
+			<CohortLegend labels={shown.map((cohort) => cohort.label)} testId="benchmark-chart-reasoning-budget-legend" />
 		</ChartPanel>
 	);
 }
@@ -257,8 +326,49 @@ function ReasoningBudgetLine({ runs }: { runs: readonly BenchmarkRunSummary[] })
  * panel hides itself when its data does not exist — a project with one model and no fidelity measurement renders the
  * empty state rather than four axes with nothing on them.
  */
-export default function BenchmarkCharts({ runs }: { runs: readonly BenchmarkRunSummary[] }) {
+export default function BenchmarkCharts({
+	runs,
+	totalCount,
+	isLoadingMore = false,
+	onLoadMore,
+	onReload,
+}: {
+	runs: readonly BenchmarkRunSummary[];
+	/** Runs the project has in total; more than `runs.length` means the charts are drawn from the loaded pages only. */
+	totalCount?: number;
+	isLoadingMore?: boolean;
+	/** Loads the next page of runs. Offered here because a suite's combinations view hides the run list and its pager. */
+	onLoadMore?: () => void;
+	/** Offered only while the loaded pages disagree (offset paging tore them); the coverage note then always shows. */
+	onReload?: () => void;
+}) {
 	const { t } = useTranslation();
+	// Every panel and every spread is computed client-side over the loaded pages, so n and the means move as pages load.
+	// Saying so is the whole fix: fetching every page here would be unbounded for a large project. Shown on the empty
+	// branch too, since older measured runs may sit on a page not loaded yet.
+	const partial =
+		onReload !== undefined || (totalCount !== undefined && totalCount > runs.length) ? (
+			<Group gap="sm">
+				<Text size="sm" c="dimmed" data-testid="benchmark-charts-partial">
+					{t("pages.benchmarks.charts.partial", "These charts cover the {{loaded}} loaded runs of {{total}}.", {
+						loaded: runs.length,
+						total: totalCount ?? runs.length,
+					})}
+				</Text>
+				{onReload === undefined ? null : <BenchmarkRunsTornNote onReload={onReload} />}
+				{onLoadMore === undefined ? null : (
+					<Button
+						variant="subtle"
+						size="xs"
+						loading={isLoadingMore}
+						onClick={() => onLoadMore()}
+						data-testid="benchmark-charts-load-more"
+					>
+						{t("pages.benchmarks.rank.loadMore", "Load more")}
+					</Button>
+				)}
+			</Group>
+		) : null;
 	// `titleOrder={3}` on both branches: this card is mounted INSIDE the "Runs" SectionCard, so its heading is a
 	// subsection of that section rather than another top-level one. It is the only nested SectionCard in the app.
 	// Every panel draws from the same plottable set, so one check answers "is this section empty" rather than four
@@ -266,7 +376,10 @@ export default function BenchmarkCharts({ runs }: { runs: readonly BenchmarkRunS
 	if (!hasChartableRuns(runs)) {
 		return (
 			<SectionCard title={t("pages.benchmarks.charts.title", "Charts")} titleOrder={3} data-testid="benchmark-charts">
-				<EmptyState message={t("pages.benchmarks.charts.empty", "No measured runs to chart yet.")} size="sm" />
+				<Stack gap="sm">
+					{partial}
+					<EmptyState message={t("pages.benchmarks.charts.empty", "No measured runs to chart yet.")} size="sm" />
+				</Stack>
 			</SectionCard>
 		);
 	}
@@ -274,10 +387,11 @@ export default function BenchmarkCharts({ runs }: { runs: readonly BenchmarkRunS
 	return (
 		<SectionCard title={t("pages.benchmarks.charts.title", "Charts")} titleOrder={3} data-testid="benchmark-charts">
 			<Stack gap="lg">
+				{partial}
 				<ThroughputScatter runs={runs} />
 				<SpeedBars runs={runs} />
 				<FidelityBars runs={runs} />
-				<ReasoningBudgetLine runs={runs} />
+				<ReasoningBudgetPanel runs={runs} />
 			</Stack>
 		</SectionCard>
 	);

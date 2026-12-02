@@ -1,10 +1,12 @@
 namespace XE_Local_AI_Engine.Client.Services.Benchmarks;
 
-using System.Buffers;
+using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using XE_Local_AI_Engine.Client.Common;
 
 /// <summary>
 ///     Canonical JSON for the benchmark launch evidence — the persisted launch receipt and the runtime environment
@@ -33,17 +35,16 @@ public static class BenchmarkCanonicalJson
     public static string Serialize<T>(T value)
     {
         using var document = JsonSerializer.SerializeToDocument(value, SerializerOptions);
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
-               {
-                   Indented = false
-               }))
-        {
-            WriteCanonical(document.RootElement, writer);
-        }
-
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return Write(document.RootElement, canonicalNumbers: false);
     }
+
+    /// <summary>The canonical JSON text for a parsed document, with every number also written in one exact canonical form, so 1, 1.0 and 1e0 agree.</summary>
+    /// <remarks>
+    ///     For a digest recomputed from its source each time, such as a tool schema's. <see cref="Serialize{T}" /> keeps each number's text,
+    ///     so the hashes already persisted over it cannot change. Two numbers agree exactly when they are mathematically equal: nothing is rounded.
+    /// </remarks>
+    public static string SerializeWithCanonicalNumbers(JsonElement element) =>
+        Write(element, canonicalNumbers: true);
 
     /// <summary>
     ///     Reads a document this class wrote back into its record. Same options, so the camel-case enum NAMES it
@@ -63,7 +64,10 @@ public static class BenchmarkCanonicalJson
     public static string HashOf<T>(T value) =>
         Hash(Serialize(value));
 
-    private static void WriteCanonical(JsonElement element, Utf8JsonWriter writer)
+    private static string Write(JsonElement element, bool canonicalNumbers) =>
+        Encoding.UTF8.GetString(Utf8JsonBuffer.Write(writer => WriteCanonical(element, writer, canonicalNumbers)));
+
+    private static void WriteCanonical(JsonElement element, Utf8JsonWriter writer, bool canonicalNumbers)
     {
         switch (element.ValueKind)
         {
@@ -72,7 +76,7 @@ public static class BenchmarkCanonicalJson
                 foreach (var property in element.EnumerateObject().OrderBy(static member => member.Name, StringComparer.Ordinal))
                 {
                     writer.WritePropertyName(property.Name);
-                    WriteCanonical(property.Value, writer);
+                    WriteCanonical(property.Value, writer, canonicalNumbers);
                 }
 
                 writer.WriteEndObject();
@@ -82,15 +86,43 @@ public static class BenchmarkCanonicalJson
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray())
                 {
-                    WriteCanonical(item, writer);
+                    WriteCanonical(item, writer, canonicalNumbers);
                 }
 
                 writer.WriteEndArray();
+                return;
+
+            case JsonValueKind.Number when canonicalNumbers:
+                writer.WriteRawValue(CanonicalNumber(element.GetRawText()));
                 return;
 
             default:
                 element.WriteTo(writer);
                 return;
         }
+    }
+
+    /// <summary>A JSON number literal as its sign, its significant digits without leading or trailing zeros, and an integer exponent; zero is 0.</summary>
+    private static string CanonicalNumber(string literal)
+    {
+        var exponentAt = literal.IndexOfAny(['e', 'E']);
+        var exponent = exponentAt < 0 ? BigInteger.Zero : BigInteger.Parse(literal.AsSpan(exponentAt + 1), CultureInfo.InvariantCulture);
+        var mantissa = exponentAt < 0 ? literal : literal[..exponentAt];
+        var unsigned = mantissa.TrimStart('-');
+        var point = unsigned.IndexOf('.', StringComparison.Ordinal);
+        if (point >= 0)
+        {
+            exponent -= unsigned.Length - point - 1;
+        }
+
+        var significant = unsigned.Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+        var digits = significant.TrimEnd('0');
+        if (digits.Length == 0)
+        {
+            return "0";
+        }
+
+        exponent += significant.Length - digits.Length;
+        return string.Create(CultureInfo.InvariantCulture, $"{(literal.StartsWith('-') ? "-" : "")}{digits}e{exponent}");
     }
 }

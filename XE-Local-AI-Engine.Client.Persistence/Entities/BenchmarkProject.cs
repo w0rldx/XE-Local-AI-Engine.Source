@@ -73,6 +73,13 @@ internal sealed record class BenchmarkProject
     public bool RequiresReview { get; set; }
 
     public long Version { get; set; }
+
+    /// <summary>
+    ///     Bumped by every run insert and delete, never by a run update, so a paged runs list can tell that membership
+    ///     changed between two page reads even when the count did not.
+    /// </summary>
+    public long RunSetRevision { get; set; }
+
     public long CreatedAtUtc { get; set; }
     public long UpdatedAtUtc { get; set; }
 }

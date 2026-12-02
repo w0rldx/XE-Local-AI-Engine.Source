@@ -101,6 +101,30 @@ function toBenchmarkRunList(page: ListBenchmarkRunsResponse): BenchmarkRunList {
 	};
 }
 
+function nextRunsPage(lastPage: ListBenchmarkRunsResponse, pages: readonly ListBenchmarkRunsResponse[]): number | undefined {
+	const loaded = pages.reduce((count, page) => count + (page.items ?? []).length, 0);
+	// The empty-page guard is what stops a "load more" loop if the node ever reports a total it cannot serve.
+	return (lastPage.items ?? []).length > 0 && loaded < toBenchmarkRunList(lastPage).totalCount ? pages.length + 1 : undefined;
+}
+
+/**
+ * Whether offset paging tore the loaded page set. A run started or deleted between two page reads shifts the offsets, so
+ * a row repeats or is skipped: the pages then repeat an id, report different totals or run-set revisions, or end (no next
+ * page) with a run count the latest total does not match. The revision is what catches a start and a delete that cancel
+ * out in every count.
+ */
+function areRunPagesTorn(pages: readonly ListBenchmarkRunsResponse[]): boolean {
+	const ids = pages.flatMap((page) => (page.items ?? []).map((run) => run.id));
+	const unique = new Set(ids).size;
+	const lastPage = pages.at(-1);
+	return (
+		unique !== ids.length ||
+		new Set(pages.map((page) => page.totalCount)).size > 1 ||
+		new Set(pages.map((page) => page.runSetRevision)).size > 1 ||
+		(lastPage !== undefined && nextRunsPage(lastPage, pages) === undefined && unique !== toBenchmarkRunList(lastPage).totalCount)
+	);
+}
+
 export function useBenchmarkProjects() {
 	return useQuery<BenchmarkProjectSummary[]>({
 		queryKey: listBenchmarkProjectsQueryKey(),
@@ -142,11 +166,9 @@ export function useBenchmarkRuns(projectId: string | null) {
 		queryFn,
 		enabled: Boolean(projectId),
 		initialPageParam: 1,
-		getNextPageParam: (lastPage, pages) => {
-			const loaded = pages.reduce((count, page) => count + (page.items ?? []).length, 0);
-			// The empty-page guard is what stops a "load more" loop if the node ever reports a total it cannot serve.
-			return (lastPage.items ?? []).length > 0 && loaded < toBenchmarkRunList(lastPage).totalCount ? pages.length + 1 : undefined;
-		},
+		getNextPageParam: nextRunsPage,
+		// Case (c), an active run no hub covers. A torn page set is never re-read on its own: it is disclosed as `isTorn`
+		// and the operator reloads, so a node that keeps serving torn pages costs no loop.
 		refetchInterval: (query) =>
 			query.state.data?.pages.some((page) => toBenchmarkRunList(page).items.some(isRunActive)) ? activeRunPollIntervalMs : false,
 		// Flattened here so every consumer keeps seeing one ranked list and never the page machinery. Deduplicated by
@@ -154,17 +176,34 @@ export function useBenchmarkRuns(projectId: string | null) {
 		// pages are loaded shifts every row down one and the next page re-serves the row that just left the previous
 		// one. Un-deduplicated that is a repeated React key and one real run hidden behind its own copy.
 		// simplified: keyset paging on (createdAtUtc, id) would remove the overlap itself rather than absorb it.
-		select: (data): BenchmarkRunList => {
+		select: (data): BenchmarkRunList & { isTorn: boolean } => {
 			const pages = data.pages.map(toBenchmarkRunList);
+			const items = [...new Map(pages.flatMap((page) => page.items).map((run) => [run.id, run])).values()];
 			return {
-				items: [...new Map(pages.flatMap((page) => page.items).map((run) => [run.id, run])).values()],
+				items,
 				cohort: (pages[0] as BenchmarkRunList).cohort,
-				totalCount: (pages[0] as BenchmarkRunList).totalCount,
+				// The latest page's total, which is the one `getNextPageParam` decides against. Never below the rows shown: more
+				// rows than the total is a torn set (`isTorn`), and coverage must not read "200 loaded of 199".
+				totalCount: Math.max((pages.at(-1) as BenchmarkRunList).totalCount, items.length),
+				// The rows may hide a run or count one twice; the UI says so and offers a reload (`refetch`) from page one.
+				isTorn: areRunPagesTorn(data.pages),
 			};
 		},
 	});
-	// The promise is the caller's to ignore: a failed page read is already reported as the query's error state.
-	return { ...query, loadMore: query.fetchNextPage };
+	// A page appended across a run start or deletion lands torn, so the click re-reads the loaded pages once. Bounded by
+	// the click: a re-read that comes back torn stays disclosed as `isTorn` rather than read again.
+	// The promises are the caller's to ignore: a failed read is already reported as the query's error state.
+	const loadMore = async (): Promise<void> => {
+		const { data } = await query.fetchNextPage();
+		if (data?.isTorn) {
+			await query.refetch();
+		}
+	};
+	// The operator's re-read of a torn set. It joins a read in flight rather than cancelling it: a cancelled next page is
+	// lost, since the replacement read re-reads only the pages already cached. A next page that lands torn re-reads itself.
+	const reload = () => query.refetch({ cancelRefetch: false });
+	// Offered only while the node has a page to serve: past that a "load more" would fetch nothing.
+	return { ...query, loadMore: query.hasNextPage ? loadMore : undefined, reload };
 }
 
 // Shared by the single-run hook and the N-run one so both read through ONE cache entry per run: the compare view, the

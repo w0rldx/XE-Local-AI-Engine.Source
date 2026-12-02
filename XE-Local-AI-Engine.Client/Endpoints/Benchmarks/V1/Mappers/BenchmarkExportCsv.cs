@@ -33,7 +33,10 @@ internal static class BenchmarkExportCsv
         + "agentDefinitionId,agentName,agentVersion,"
 
         // Appended again. A budget sweep's runs differ only here; the derived at-budget flag stays out (a read rule, not a measurement).
-        + "reasoningBudgetTokens,reasoningTokens,appliedReasoningBudgetTokens";
+        + "reasoningBudgetTokens,reasoningTokens,appliedReasoningBudgetTokens,"
+
+        // Appended again. Runs alike in every column above can still have been offered different tools.
+        + "toolOfferDigest";
 
     /// <summary>Renders the export rows, applying the same KLD comparability gate as the live read.</summary>
     /// <remarks>
@@ -205,6 +208,8 @@ internal static class BenchmarkExportCsv
                    .Append(Number(run.ReasoningTokens))
                    .Append(',')
                    .Append(Number(run.AppliedReasoningBudgetTokens))
+                   .Append(',')
+                   .Append(Field(run.ToolOfferDigest))
                    .Append("\r\n");
     }
 
