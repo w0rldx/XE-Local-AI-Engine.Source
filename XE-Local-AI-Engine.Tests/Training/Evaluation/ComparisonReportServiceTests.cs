@@ -95,6 +95,91 @@ public sealed class ComparisonReportServiceTests
     }
 
     [Test]
+    public void ComputeDeltas_MeasuresAccuracyOnlyOverSamplesJudgedOnBothSides()
+    {
+        // Sample 2 errored on the base side, sample 3 on the tuned side: neither may move either accuracy.
+        var membership = Membership([SampleId(1), SampleId(2), SampleId(3), SampleId(4)]);
+        var baseEvaluation = Evaluation("base-model",
+            membership,
+            [
+                Verdict(1, "tool-call", passed: false), Errored(2, "tool-call"), Verdict(3, "tool-call", passed: true),
+                Verdict(4, "no-tool", passed: false)
+            ]);
+        var tunedEvaluation = Evaluation("tuned-model",
+            membership,
+            [
+                Verdict(1, "tool-call", passed: true), Verdict(2, "tool-call", passed: false), Errored(3, "tool-call"),
+                Verdict(4, "no-tool", passed: true)
+            ]);
+
+        var deltas = ComparisonReportService.ComputeDeltas(baseEvaluation, tunedEvaluation, baseBenchmark: null, tunedBenchmark: null);
+
+        AssertEx.Equal(expected: 2, deltas.JudgedCount, "Only samples 1 and 4 were judged on both sides.");
+        AssertEx.Equal(expected: 0d, deltas.BaseAccuracy);
+        AssertEx.Equal(expected: 1d, deltas.TunedAccuracy);
+        AssertEx.Equal(expected: 1d, deltas.AccuracyDelta);
+        AssertEx.True(deltas.AccuracyAvailable);
+        AssertEx.Equal(expected: 4, deltas.BaseScoredCount, "Attempted counts keep the errored samples.");
+        AssertEx.Equal(expected: 1, deltas.BaseErroredCount);
+        AssertEx.Equal(expected: 1, deltas.BasePassedCount);
+        AssertEx.Equal(expected: 4, deltas.TunedScoredCount);
+        AssertEx.Equal(expected: 1, deltas.TunedErroredCount);
+        AssertEx.Equal(expected: 2, deltas.TunedPassedCount);
+
+        var toolCall = AssertEx.NotNull(deltas.PerKind.FirstOrDefault(kind => kind.Kind == "tool-call"));
+        AssertEx.Equal(expected: 1, toolCall.JudgedTotal);
+        AssertEx.Equal(expected: 3, toolCall.BaseTotal);
+        AssertEx.Equal(expected: 1, toolCall.BaseErrored);
+        AssertEx.Equal(expected: 1, toolCall.TunedErrored);
+        AssertEx.Equal(expected: 0d, toolCall.BaseAccuracy, "The base pass on sample 3 errored on the tuned side, so it is not counted.");
+        AssertEx.Equal(expected: 1d, toolCall.TunedAccuracy);
+    }
+
+    [Test]
+    public void ComputeDeltas_WhenEverySampleErroredOnOneSide_MarksAccuracyUnavailable()
+    {
+        var membership = Membership([SampleId(1), SampleId(2)]);
+        var baseEvaluation = Evaluation("base-model", membership, [Errored(1, "tool-call"), Errored(2, "no-tool")]);
+        var tunedEvaluation = Evaluation("tuned-model", membership, [Verdict(1, "tool-call", passed: true), Verdict(2, "no-tool", passed: true)]);
+
+        var deltas = ComparisonReportService.ComputeDeltas(baseEvaluation, tunedEvaluation, baseBenchmark: null, tunedBenchmark: null);
+
+        AssertEx.False(deltas.AccuracyAvailable, "Errors on one side are no evidence the other side improved.");
+        AssertEx.Equal(ComparisonReportService.NothingJudgedReason, deltas.UnavailableReason!);
+        AssertEx.Equal(expected: 0, deltas.JudgedCount);
+        AssertEx.Equal(expected: 0d, deltas.AccuracyDelta);
+        AssertEx.Equal(expected: 2, deltas.BaseErroredCount);
+    }
+
+    [Test]
+    public async Task Create_WithErroredSamples_IsAllowedAndReportsThem()
+    {
+        // An errored sample is attempted, so the evaluation is complete; the report shows the errors rather than refusing.
+        var membership = Membership([SampleId(1), SampleId(2)]);
+        var baseEvaluation = Evaluation("base-model", membership, [Verdict(1, "tool-call", passed: true), Errored(2, "tool-call")]);
+        var tunedEvaluation = Evaluation("tuned-model", membership, [Verdict(1, "tool-call", passed: true), Verdict(2, "tool-call", passed: true)]);
+        var evaluations = Substitute.For<ITrainingEvaluationStore>();
+        _ = evaluations.GetAsync(baseEvaluation.Id, Arg.Any<CancellationToken>()).Returns(baseEvaluation);
+        _ = evaluations.GetAsync(tunedEvaluation.Id, Arg.Any<CancellationToken>()).Returns(tunedEvaluation);
+        TrainingComparisonInput? captured = null;
+        _ = evaluations.CreateComparisonAsync(Arg.Do<TrainingComparisonInput>(input => captured = input), Arg.Any<CancellationToken>())
+                       .Returns(callInfo => Report(callInfo.Arg<TrainingComparisonInput>()));
+        var service = new ComparisonReportService(evaluations, Substitute.For<ITrainingRunStore>(), Substitute.For<IBenchmarkRunStore>());
+
+        _ = await service.CreateAsync(new CreateComparisonCommand
+        {
+            Name = "base vs tuned",
+            BaseEvaluationRunId = baseEvaluation.Id,
+            TunedEvaluationRunId = tunedEvaluation.Id
+        });
+
+        var stored = AssertEx.NotNull(JsonSerializer.Deserialize<TrainingComparisonDeltasV1>(AssertEx.NotNull(captured).DeltasJson.Span, TrainingJson.Options));
+        AssertEx.Equal(expected: 1, stored.BaseErroredCount);
+        AssertEx.Equal(expected: 1, stored.JudgedCount);
+        AssertEx.Equal(expected: 0d, stored.AccuracyDelta);
+    }
+
+    [Test]
     public async Task Create_WhenTheTwoSidesFrozeDifferentDatasetVersions_IsRejected()
     {
         var membership = Membership([SampleId(1), SampleId(2)]);
@@ -281,13 +366,15 @@ public sealed class ComparisonReportServiceTests
 
         AssertEx.Equal("base-model", unpromoted.BaseModelName!);
         AssertEx.Null(unpromoted.TunedModelName, "An incomplete export is not a staged evaluation target.");
+        AssertEx.Null(unpromoted.TunedArtifactId);
         AssertEx.NotNull(unpromoted.UnavailableReason);
 
         // Complete the staged artifact and match its evaluation by immutable source-artifact identity.
         var staged = Artifact(runId, completed: true);
         _ = runs.ListArtifactsAsync(runId, Arg.Any<CancellationToken>())
                 .Returns<IReadOnlyList<TrainingArtifactRecord>>([staged]);
-        var tuned = Evaluation("tuned-model.gguf", Membership([SampleId(1)]), [Verdict(1, "tool-call", passed: true)]) with
+        // Named like the installed base on purpose: a side is its target, never a name match alone.
+        var tuned = Evaluation("base-model", Membership([SampleId(1)]), [Verdict(1, "tool-call", passed: true)]) with
         {
             TargetKind = EvaluationModelTargetKind.StagedTrainingArtifact,
             SourceArtifactId = staged.Id
@@ -297,8 +384,9 @@ public sealed class ComparisonReportServiceTests
         var complete = await service.SuggestAsync(runId);
 
         AssertEx.Equal("tuned-model.gguf", complete.TunedModelName!);
+        AssertEx.Equal(staged.Id, complete.TunedArtifactId!.Value, "a tuned evaluation is created with the artifact's id, not its name");
         AssertEx.Equal(tuned.Id, complete.TunedEvaluationRunId!.Value);
-        AssertEx.Null(complete.BaseEvaluationRunId, "The base has not been evaluated yet.");
+        AssertEx.Null(complete.BaseEvaluationRunId, "The base has not been evaluated yet; the tuned row sharing its name is no base evaluation.");
         AssertEx.Null(complete.UnavailableReason, "With both sides nameable there is nothing to warn about.");
     }
 
@@ -430,6 +518,16 @@ public sealed class ComparisonReportServiceTests
             SampleId = SampleId(index),
             Kind = kind,
             Passed = passed,
+            ScoredBy = "deterministic"
+        };
+
+    private static TrainingEvaluationResultEntry Errored(int index, string kind) =>
+        new()
+        {
+            SampleId = SampleId(index),
+            Kind = kind,
+            Passed = false,
+            Errored = true,
             ScoredBy = "deterministic"
         };
 

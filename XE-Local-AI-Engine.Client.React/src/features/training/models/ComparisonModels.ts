@@ -13,6 +13,8 @@ export interface EvaluationKindTally {
 	kind: string;
 	total: number;
 	passed: number;
+	/** Of total, the samples the model provider failed on: never passed, never judged. */
+	errored: number;
 }
 
 export interface EvaluationRun {
@@ -29,6 +31,8 @@ export interface EvaluationRun {
 	totalCount: number;
 	scoredCount: number;
 	passedCount: number;
+	/** Of scoredCount, the samples the model provider failed on. */
+	erroredCount: number;
 	perKind: EvaluationKindTally[];
 	errorMessage: string | null;
 	version: number;
@@ -38,8 +42,12 @@ export interface ComparisonKindDelta {
 	kind: string;
 	baseTotal: number;
 	basePassed: number;
+	baseErrored: number;
 	tunedTotal: number;
 	tunedPassed: number;
+	tunedErrored: number;
+	/** Samples of this kind judged on both sides: the accuracies' denominator. */
+	judgedTotal: number;
 	baseAccuracy: number;
 	tunedAccuracy: number;
 	accuracyDelta: number;
@@ -64,8 +72,12 @@ export interface ComparisonDeltas {
 	tunedModelName: string;
 	baseScoredCount: number;
 	basePassedCount: number;
+	baseErroredCount: number;
 	tunedScoredCount: number;
 	tunedPassedCount: number;
+	tunedErroredCount: number;
+	/** Samples judged (not errored) on both sides: the only samples the accuracies and deltas measure. */
+	judgedCount: number;
 	baseAccuracy: number;
 	tunedAccuracy: number;
 	accuracyDelta: number;
@@ -92,6 +104,7 @@ export interface ComparisonSuggestion {
 	trainingRunId: string;
 	baseModelName: string | null;
 	tunedModelName: string | null;
+	tunedArtifactId: string | null;
 	baseEvaluationRunId: string | null;
 	tunedEvaluationRunId: string | null;
 	unavailableReason: string | null;
@@ -118,7 +131,13 @@ export function toEvaluationRun(response: EvaluationResponse): EvaluationRun {
 		totalCount: response.totalCount,
 		scoredCount: response.scoredCount,
 		passedCount: response.passedCount,
-		perKind: (response.perKind ?? []).map((tally) => ({ kind: tally.kind, total: tally.total, passed: tally.passed })),
+		erroredCount: response.erroredCount,
+		perKind: (response.perKind ?? []).map((tally) => ({
+			kind: tally.kind,
+			total: tally.total,
+			passed: tally.passed,
+			errored: tally.errored,
+		})),
 		errorMessage: response.errorMessage ?? null,
 		version: response.version,
 	};
@@ -142,8 +161,11 @@ export function toComparisonReport(response: ComparisonResponse): ComparisonRepo
 						tunedModelName: deltas.tunedModelName,
 						baseScoredCount: deltas.baseScoredCount,
 						basePassedCount: deltas.basePassedCount,
+						baseErroredCount: deltas.baseErroredCount,
 						tunedScoredCount: deltas.tunedScoredCount,
 						tunedPassedCount: deltas.tunedPassedCount,
+						tunedErroredCount: deltas.tunedErroredCount,
+						judgedCount: deltas.judgedCount,
 						baseAccuracy: deltas.baseAccuracy,
 						tunedAccuracy: deltas.tunedAccuracy,
 						accuracyDelta: deltas.accuracyDelta,
@@ -177,6 +199,7 @@ export function toComparisonSuggestion(response: ComparisonSuggestionResponse): 
 		trainingRunId: response.trainingRunId,
 		baseModelName: response.baseModelName ?? null,
 		tunedModelName: response.tunedModelName ?? null,
+		tunedArtifactId: response.tunedArtifactId ?? null,
 		baseEvaluationRunId: response.baseEvaluationRunId ?? null,
 		tunedEvaluationRunId: response.tunedEvaluationRunId ?? null,
 		unavailableReason: response.unavailableReason ?? null,
@@ -188,9 +211,17 @@ export function isEvaluationActive(status: EvaluationStatus): boolean {
 	return status === "Queued" || status === "Running";
 }
 
-/** An evaluation is usable as a comparison input once it has finished scoring at least one sample. */
+/**
+ * An evaluation is usable as a comparison input once it succeeded with every sample attempted, as the server requires;
+ * one where every sample errored still is, and the report then shows accuracy unavailable.
+ */
 export function isEvaluationUsable(evaluation: EvaluationRun | null | undefined): boolean {
-	return evaluation != null && evaluation.status === "Succeeded" && evaluation.scoredCount > 0;
+	return (
+		evaluation != null &&
+		evaluation.status === "Succeeded" &&
+		evaluation.totalCount > 0 &&
+		evaluation.scoredCount === evaluation.totalCount
+	);
 }
 
 /** Accuracy as a percentage string, or a dash when nothing was scored — never a misleading "0%". */
@@ -198,8 +229,16 @@ export function formatAccuracy(accuracy: number, scored: number): string {
 	return scored === 0 ? "—" : `${(accuracy * 100).toFixed(1)}%`;
 }
 
-/** A signed percentage-point delta, so an improvement reads as "+12.5pp" rather than "0.125". */
-export function formatDelta(delta: number): string {
+/**
+ * A signed percentage-point delta, so an improvement reads as "+12.5pp" rather than "0.125"; a dash when no sample was
+ * judged on both sides, where a "+0.0pp" would read as "no change".
+ */
+export function formatDelta(delta: number, judged: number): string {
 	const points = delta * 100;
-	return `${points >= 0 ? "+" : ""}${points.toFixed(1)}pp`;
+	return judged === 0 ? "—" : `${points >= 0 ? "+" : ""}${points.toFixed(1)}pp`;
+}
+
+/** Samples a report left out of its match rates: attempted, but errored on at least one side. Counted once per sample. */
+export function notJudgedCount(deltas: ComparisonDeltas): number {
+	return Math.max(deltas.baseScoredCount, deltas.tunedScoredCount) - deltas.judgedCount;
 }

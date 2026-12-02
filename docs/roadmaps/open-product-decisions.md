@@ -162,14 +162,7 @@ Small items, each kept as it ships until its trigger fires.
   over-estimated about two-fold. Revisit when an FP32 checkpoint is refused that would fit.
 - Memory fields named `vramBytes` mean reserved bytes in `train.py` and allocated bytes in `modellab.py`. Revisit when
   a UI compares the two.
-- The hold-out split (`TrainingRunService.Split`) is stratified by sample kind but not grouped by related prompts, so
-  near-duplicates can land on both sides. Revisit when hold-out scores look inflated.
-- Known gap, not a future trigger: a generated answer after a tool call is written in the same teacher turn as the
-  call, before the mocked tool result exists, and the critic never sees the result. `SampleValidationPipeline.ValidateAsync`
-  stores that answer after the tool result and `train.py main` supervises every assistant turn, so training already
-  teaches answers that never read the result they follow. Fixing it means a second teacher turn that sees the real
-  result and writes the answer, or training the call only and masking the post-tool answer.
-- Evaluation counts a provider error as a failed sample in the same denominator as a wrong call. Revisit when flaky
-  runtimes skew a comparison.
+- The hold-out split (`TrainingRunService.Split`) groups samples by exact normalized prompt across kinds, so a
+  paraphrase of a held-out prompt can still train. Revisit when hold-out scores look inflated on paraphrased data.
 - `tools/training/export.py` still has the always-on heartbeat thread `train.py` had (`_Heartbeat`), so a wedged merge
   is caught only by max duration. Revisit when an export wedges.

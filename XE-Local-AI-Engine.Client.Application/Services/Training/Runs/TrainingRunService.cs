@@ -8,6 +8,7 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Common;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
+using XE_Local_AI_Engine.Client.Services.Training.Evaluation;
 
 /// <summary>
 ///     Creation, listing and cancellation of training runs.
@@ -46,6 +47,7 @@ public sealed class TrainingRunService : ITrainingRunService
     private readonly ITrainingOptionDefaultsCalculator _defaults;
     private readonly IDatasetExportService _exportService;
     private readonly LicenseGateService _licenseGate;
+    private readonly ILogger<TrainingRunService> _logger;
     private readonly ITrainingRunStore _runStore;
     private readonly ITrainingRunQueueSignal _signal;
     private readonly TrainingRunWorkspace _workspace;
@@ -60,8 +62,11 @@ public sealed class TrainingRunService : ITrainingRunService
         ITrainingRunQueueSignal signal,
         IInstalledBaseModelLinker linker,
         IJobCreatedPublisher jobCreated,
-        ITrainingRunEventBuffer events)
+        ITrainingRunEventBuffer events,
+        ILogger<TrainingRunService> logger)
     {
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         ArgumentNullException.ThrowIfNull(events);
         _events = events;
         ArgumentNullException.ThrowIfNull(jobCreated);
@@ -154,45 +159,131 @@ public sealed class TrainingRunService : ITrainingRunService
     }
 
     /// <summary>
-    ///     Stratified holdout split. Stratifying by sample kind keeps every kind represented on both sides — a random
-    ///     split on a dataset with one rare kind can put all of it in the holdout and train on none of it.
+    ///     Grouped, stratified holdout split: samples sharing a normalized user prompt land on one side, even across kinds,
+    ///     so a relabelled or re-kinded copy is never trained on and then scored.
     /// </summary>
+    /// <remarks>
+    ///     A group's stratum is the kind of its lowest-sequence sample, so a rare kind is still represented on both sides
+    ///     instead of landing wholly in the holdout or wholly in training.
+    /// </remarks>
     internal static TrainingSplit Split(IReadOnlyList<TrainingSampleRecord> samples, double holdoutFraction)
     {
         ArgumentNullException.ThrowIfNull(samples);
+        // Sorted first, so each group's first member is its lowest-sequence sample and groups come out in that order
+        // (GroupBy keeps first-appearance order) whatever order the caller listed the samples in.
+        var groups = samples.OrderBy(static sample => sample.Sequence)
+                            .GroupBy(GroupKey, StringComparer.Ordinal)
+                            .Select(static group => group.ToArray())
+                            .ToArray();
         var train = new List<Guid>(samples.Count);
         var holdout = new List<Guid>();
         var holdoutSequences = new List<int>();
-        foreach (var stratum in samples.GroupBy(static sample => sample.Kind, StringComparer.Ordinal))
+        var warnings = new List<string>();
+        var strata = groups.GroupBy(static group => group[0].Kind, StringComparer.Ordinal).ToArray();
+        foreach (var stratum in strata)
         {
-            var ordered = stratum.OrderBy(static sample => sample.Sequence).ToArray();
+            var ordered = stratum.ToArray();
+            // Rounded up to one so every stratum with two prompts is evaluated, and capped below the group count so the
+            // stratum always keeps training data.
+            var take = ordered.Length < 2 || holdoutFraction <= 0
+                ? 0
+                : Math.Clamp((int)Math.Floor(ordered.Length * holdoutFraction), 1, ordered.Length - 1);
+            if (ordered.Length < 2)
+            {
+                warnings.Add($"The '{stratum.Key}' stratum has one distinct prompt, so it holds nothing back for evaluation.");
+            }
+
             // Deterministic every-Nth pick rather than a shuffle: the freeze must be reproducible from the same input,
             // and a seeded shuffle would only add a seed to explain.
-            var take = (int)Math.Floor(ordered.Length * holdoutFraction);
             var stride = take > 0 ? ordered.Length / take : 0;
             // Counted per stratum, not against the shared list: comparing the global count would let the first kind fill the
             // quota and leave every later kind entirely on the training side — the failure stratifying exists to prevent.
             var taken = 0;
             for (var index = 0; index < ordered.Length; index++)
             {
-                if (stride > 0 && taken < take && index % stride == 0)
+                var held = stride > 0 && taken < take && index % stride == 0;
+                taken += held ? 1 : 0;
+                foreach (var sample in ordered[index])
                 {
-                    taken++;
-                    holdout.Add(ordered[index].Id);
-                    holdoutSequences.Add(ordered[index].Sequence);
-                    continue;
+                    (held ? holdout : train).Add(sample.Id);
+                    if (held)
+                    {
+                        holdoutSequences.Add(sample.Sequence);
+                    }
                 }
-
-                train.Add(ordered[index].Id);
             }
         }
+
+        var holdoutIds = holdout.ToHashSet();
+        var coverage = samples.GroupBy(static sample => sample.Kind, StringComparer.Ordinal)
+                              .OrderBy(static kind => kind.Key, StringComparer.Ordinal)
+                              .Select(kind =>
+                              {
+                                  var holdoutCount = kind.Count(sample => holdoutIds.Contains(sample.Id));
+                                  return new TrainingSplitKindCoverageV1
+                                  {
+                                      Kind = kind.Key,
+                                      Samples = kind.Count(),
+                                      Groups = groups.Count(group => group.Any(sample => string.Equals(sample.Kind, kind.Key, StringComparison.Ordinal))),
+                                      Train = kind.Count() - holdoutCount,
+                                      Holdout = holdoutCount
+                                  };
+                              })
+                              .ToArray();
+        warnings.AddRange(coverage.Where(kind => kind.Holdout == 0 && !strata.Any(stratum => string.Equals(stratum.Key, kind.Kind, StringComparison.Ordinal)))
+                                  .Select(static kind => $"The '{kind.Kind}' kind has nothing held back: each of its prompts is split with another kind's samples."));
 
         return new TrainingSplit
         {
             Train = train,
             Holdout = holdout,
-            HoldoutSequences = holdoutSequences
+            HoldoutSequences = holdoutSequences,
+            Coverage = coverage,
+            Warnings = warnings
         };
+    }
+
+    /// <summary>The split group: the normalized user prompt, or the sample's own id when the prompt is blank or unreadable.</summary>
+    private static string GroupKey(TrainingSampleRecord sample)
+    {
+        var prompt = SampleValidationPipeline.NormalizeUserMessage(ReadUserPrompt(sample));
+        // Distinct prefixes, so no prompt text can ever equal a singleton's key.
+        return prompt.Length == 0 ? "id:" + sample.Id.ToString("N") : "prompt:" + prompt;
+    }
+
+    private static string? ReadUserPrompt(TrainingSampleRecord sample) =>
+        ReadContent(sample) is { } content ? EvaluationScorer.ReadUserPrompt(content) : null;
+
+    /// <summary>
+    ///     The sample's content, or null when its bytes are empty, malformed, unreadable or not an object, or its part
+    ///     list is missing or holds a null or kindless part.
+    /// </summary>
+    private static TrainingSampleContentV1? ReadContent(TrainingSampleRecord sample)
+    {
+        if (!TrainingJson.TryParse(sample.ContentJson, out var document, out _))
+        {
+            return null;
+        }
+
+        using (document)
+        {
+            // The member is checked on the document: the contract's initializer turns a missing one into an empty list.
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.EnumerateObject().Any(static member => string.Equals(member.Name, "parts", StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            try
+            {
+                var content = document.RootElement.Deserialize<TrainingSampleContentV1>(TrainingJson.Options);
+                return content?.Parts is { } parts && parts.All(static part => part is not null && !string.IsNullOrWhiteSpace(part.Kind)) ? content : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
     }
 
     private async Task<TrainingRunFreezeV1> MaterializeFreezeAsync(TrainingDatasetRecord dataset, Guid freezeId, CancellationToken cancellationToken)
@@ -200,6 +291,20 @@ public sealed class TrainingRunService : ITrainingRunService
         // The body the dataset PINNED at creation: the tools its samples demonstrate and the hold-out share it declared.
         // The live definition may have changed since, and training against it would teach schemas the data never used.
         var definition = ReadPinnedDefinition(dataset);
+        // A stored definition may predate the definition-time check; a schema the evaluation client cannot send must not freeze.
+        if (ToolSchemaWireCheck.RefusalOrNull(definition.Tools) is { } refusal)
+        {
+            throw new TrainingRunRejectedException(refusal);
+        }
+
+        // Before the export, which throws on empty content and skips null content: either would leave a split member
+        // with no frozen row.
+        var samples = await _datasetStore.ListAllSamplesAsync(dataset.Id, cancellationToken);
+        var unreadable = samples.Count(static sample => sample.ReviewState != TrainingSampleReviewState.Rejected && ReadContent(sample) is null);
+        if (unreadable > 0)
+        {
+            throw new TrainingRunRejectedException(UnreadableContentMessage(unreadable));
+        }
 
         // The export service is the canonical writer: template-agnostic JSONL with rejected samples excluded.
         // Re-implementing the same line format here would guarantee the two drift apart.
@@ -210,7 +315,6 @@ public sealed class TrainingRunService : ITrainingRunService
             throw new TrainingRunRejectedException("The dataset has no reviewable samples to train on.");
         }
 
-        var samples = await _datasetStore.ListAllSamplesAsync(dataset.Id, cancellationToken);
         // Bad rows stay in the frozen file (the trainer drops them itself) but join neither side of the split: a held-out
         // Bad sample would be scored as the target answer, rewarding the very call it demonstrates as wrong.
         var eligible = samples.Where(static sample => sample.ReviewState != TrainingSampleReviewState.Rejected
@@ -223,10 +327,29 @@ public sealed class TrainingRunService : ITrainingRunService
 
         var holdoutFraction = Math.Clamp(definition.HoldoutFraction, DatasetDefinitionBodyV1.MinHoldoutFraction, DatasetDefinitionBodyV1.MaxHoldoutFraction);
         var split = Split(eligible, holdoutFraction);
+        // Counts and kinds only: prompt text never reaches the log.
+        _logger.LogInformation("Split dataset {DatasetId}: {TrainCount} training and {HoldoutCount} held-back samples; per kind {Coverage}.",
+            dataset.Id,
+            split.Train.Count,
+            split.Holdout.Count,
+            string.Join("; ", split.Coverage.Select(static kind => string.Create(CultureInfo.InvariantCulture,
+                $"{kind.Kind}: {kind.Samples} samples in {kind.Groups} prompts, {kind.Train} train, {kind.Holdout} held back"))));
+        foreach (var warning in split.Warnings)
+        {
+            _logger.LogWarning("Split dataset {DatasetId}: {SplitWarning}", dataset.Id, warning);
+        }
+
         if (split.Holdout.Count == 0)
         {
             // A run that holds nothing back can never be evaluated, so its artifacts can never pass the quality gate.
-            throw new TrainingRunRejectedException(HoldoutTooSmallMessage(eligible.Length, holdoutFraction));
+            throw new TrainingRunRejectedException(HoldoutTooSmallMessage(eligible.Length));
+        }
+
+        // The export and the listing are two reads: a sample that changed between them must not join a side with no row.
+        var rows = FrozenTrainingCorpus.ReadSampleIds(plaintext);
+        if (!split.Train.Concat(split.Holdout).All(rows.Contains))
+        {
+            throw new TrainingRunRejectedException(SplitWithoutCorpusRowMessage);
         }
 
         await _workspace.WriteFrozenDatasetAsync(dataset.Id, freezeId, plaintext, cancellationToken);
@@ -241,9 +364,20 @@ public sealed class TrainingRunService : ITrainingRunService
             TrainSampleIds = split.Train,
             HoldoutSampleIds = split.Holdout,
             HoldoutSequences = split.HoldoutSequences,
-            Tools = definition.Tools
+            Tools = definition.Tools,
+            SplitCoverage = split.Coverage,
+            SplitWarnings = split.Warnings
         };
     }
+
+    /// <summary>The refusal for a split member the exported corpus has no row for.</summary>
+    internal const string SplitWithoutCorpusRowMessage =
+        "The dataset changed while it was being frozen: a sample of the split is missing from the frozen corpus. Start the run again.";
+
+    /// <summary>The refusal for samples whose stored content cannot be read, so they can be neither exported nor split.</summary>
+    internal static string UnreadableContentMessage(int count) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"{count} samples of the dataset have content that cannot be read, so they can be neither trained on nor held back. Reject them in review to train on the rest.");
 
     /// <summary>The refusal for a dataset whose every sample is labelled Bad or rejected, so nothing can be trained on or held out.</summary>
     internal const string NoEligibleSamplesMessage =
@@ -262,19 +396,10 @@ public sealed class TrainingRunService : ITrainingRunService
         }
     }
 
-    /// <summary>The refusal for a dataset too small for <see cref="Split" /> to hold back a single sample of any kind.</summary>
-    internal static string HoldoutTooSmallMessage(int sampleCount, double holdoutFraction)
-    {
-        // The smallest kind size whose floored share is one sample, counted rather than derived from 1 / fraction.
-        var needed = 1;
-        while ((int)Math.Floor(needed * holdoutFraction) < 1)
-        {
-            needed++;
-        }
-
-        return string.Create(CultureInfo.InvariantCulture,
-            $"The dataset has {sampleCount} usable samples (not Bad, not rejected), too few to hold any back for evaluation: the hold-out takes {Math.Round(holdoutFraction * 100)}% of each sample kind, so at least one kind needs {needed} samples.");
-    }
+    /// <summary>The refusal for a dataset where <see cref="Split" /> holds back nothing: no stratum has two distinct prompts.</summary>
+    internal static string HoldoutTooSmallMessage(int sampleCount) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"The dataset has {sampleCount} usable samples (not Bad, not rejected) but none can be held back for evaluation: samples sharing a prompt stay on one side of the split, so at least one sample kind needs two distinct prompts.");
 
     private async Task<TrainingRunRecord> EnqueueAsync(CreateTrainingRunCommand command,
         TrainingRunDefaults resolved,

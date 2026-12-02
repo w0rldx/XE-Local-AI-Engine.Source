@@ -145,19 +145,13 @@ public sealed class DatasetExportService : IDatasetExportService
 
     private static string ToolCallJson(TrainingSamplePartV1 part)
     {
-        // Arguments travel as a JSON object inside the call, not as an escaped string: that is what Hermes consumers
-        // parse. A body that will not parse degrades to an empty object rather than corrupting the whole line.
+        // Arguments travel as a JSON object, which Hermes consumers parse. Text that will not read degrades to an empty
+        // object rather than failing the download; the canonical export keeps it as a raw string.
         JsonNode? arguments = null;
-        if (!string.IsNullOrWhiteSpace(part.Arguments))
+        if (!string.IsNullOrWhiteSpace(part.Arguments) && TrainingJson.TryParse(part.Arguments, out var document, out _))
         {
-            try
-            {
-                arguments = JsonNode.Parse(part.Arguments);
-            }
-            catch (JsonException)
-            {
-                arguments = null;
-            }
+            document.Dispose();
+            arguments = JsonNode.Parse(part.Arguments);
         }
 
         return new JsonObject

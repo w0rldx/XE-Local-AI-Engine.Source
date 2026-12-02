@@ -36,21 +36,28 @@ internal static class TrainingComparisonEndpointMapper
             TrainingRunId = suggestion.TrainingRunId,
             BaseModelName = suggestion.BaseModelName,
             TunedModelName = suggestion.TunedModelName,
+            TunedArtifactId = suggestion.TunedArtifactId,
             BaseEvaluationRunId = suggestion.BaseEvaluationRunId,
             TunedEvaluationRunId = suggestion.TunedEvaluationRunId,
             UnavailableReason = suggestion.UnavailableReason
         };
     }
 
-    private static ComparisonDeltasResponse ToResponse(this TrainingComparisonDeltasV1 deltas) =>
-        new()
+    private static ComparisonDeltasResponse ToResponse(this TrainingComparisonDeltasV1 deltas)
+    {
+        // A schema-1 report predates errored verdicts: everything scored was judged, so its absent counts are not zero.
+        var legacy = deltas.SchemaVersion < TrainingComparisonDeltasV1.PairedJudgedSchemaVersion;
+        return new ComparisonDeltasResponse
         {
             BaseModelName = deltas.BaseModelName,
             TunedModelName = deltas.TunedModelName,
             BaseScoredCount = deltas.BaseScoredCount,
             BasePassedCount = deltas.BasePassedCount,
+            BaseErroredCount = legacy ? 0 : deltas.BaseErroredCount,
             TunedScoredCount = deltas.TunedScoredCount,
             TunedPassedCount = deltas.TunedPassedCount,
+            TunedErroredCount = legacy ? 0 : deltas.TunedErroredCount,
+            JudgedCount = legacy ? Math.Min(deltas.BaseScoredCount, deltas.TunedScoredCount) : deltas.JudgedCount,
             BaseAccuracy = deltas.BaseAccuracy,
             TunedAccuracy = deltas.TunedAccuracy,
             AccuracyDelta = deltas.AccuracyDelta,
@@ -59,8 +66,11 @@ internal static class TrainingComparisonEndpointMapper
                                 Kind = kind.Kind,
                                 BaseTotal = kind.BaseTotal,
                                 BasePassed = kind.BasePassed,
+                                BaseErrored = legacy ? 0 : kind.BaseErrored,
                                 TunedTotal = kind.TunedTotal,
                                 TunedPassed = kind.TunedPassed,
+                                TunedErrored = legacy ? 0 : kind.TunedErrored,
+                                JudgedTotal = legacy ? Math.Min(kind.BaseTotal, kind.TunedTotal) : kind.JudgedTotal,
                                 BaseAccuracy = kind.BaseAccuracy,
                                 TunedAccuracy = kind.TunedAccuracy,
                                 AccuracyDelta = kind.AccuracyDelta
@@ -85,4 +95,5 @@ internal static class TrainingComparisonEndpointMapper
                     JudgeScoreDelta = benchmark.JudgeScoreDelta
                 }
         };
+    }
 }

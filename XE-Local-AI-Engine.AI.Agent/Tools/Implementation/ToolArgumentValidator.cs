@@ -2,7 +2,9 @@ namespace XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
 
 using System.Collections;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 /// <summary>
 ///     Applies tolerant coercion and then structural validation to the arguments a model supplied for a tool call,
@@ -17,6 +19,8 @@ using System.Text.Json;
 /// </remarks>
 internal static class ToolArgumentValidator
 {
+    private static readonly TimeSpan PatternTimeout = TimeSpan.FromMilliseconds(100);
+
     /// <summary>
     ///     Coerces common small-model argument mistakes in <paramref name="arguments" /> in place, then validates the
     ///     post-coercion arguments against <paramref name="schema" />.
@@ -56,8 +60,13 @@ internal static class ToolArgumentValidator
 
         if (!hasProperties)
         {
-            // Nothing more to check without a declared property map.
-            return ToolArgumentValidation.Valid(wasCoerced);
+            // Without a property map only an explicit additionalProperties:false constrains the keys.
+            return rejectUnknownProperties
+                   && schema.TryGetProperty("additionalProperties", out var additional)
+                   && additional.ValueKind == JsonValueKind.False
+                   && TryFindUnknownPropertyViolation(schema, properties, arguments, out var closedReason)
+                ? ToolArgumentValidation.Invalid(closedReason)
+                : ToolArgumentValidation.Valid(wasCoerced);
         }
 
         if (TryFindTypeViolation(properties, arguments, out var typeReason))
@@ -219,7 +228,8 @@ internal static class ToolArgumentValidator
 
         foreach (var key in arguments.Keys)
         {
-            if (!properties.TryGetProperty(key, out _))
+            var declared = properties.ValueKind == JsonValueKind.Object && properties.TryGetProperty(key, out _);
+            if (!declared && !MatchesPatternProperty(schema, key))
             {
                 reason = $"Unknown property '{key}' is not part of this tool's schema.";
                 return true;
@@ -227,6 +237,80 @@ internal static class ToolArgumentValidator
         }
 
         return false;
+    }
+
+    /// <summary>Whether a <c>patternProperties</c> pattern declares <paramref name="key" />; its value schema is not checked.</summary>
+    private static bool MatchesPatternProperty(JsonElement schema, string key)
+    {
+        if (!schema.TryGetProperty("patternProperties", out var patterns) || patterns.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var pattern in patterns.EnumerateObject())
+        {
+            try
+            {
+                // JSON Schema patterns are ECMA-262, where \d and \w are ASCII; .NET's default reads them as Unicode.
+                // A \S inside a class has no spelling over the explicit set, so that pattern stays permissive.
+                if (WithEcmaSemantics(pattern.Name) is not { } ecmaPattern
+                    || Regex.IsMatch(key, ecmaPattern, RegexOptions.ECMAScript, PatternTimeout))
+                {
+                    return true;
+                }
+            }
+            catch (Exception exception) when (exception is ArgumentException or RegexMatchTimeoutException)
+            {
+                // A pattern .NET cannot evaluate is no evidence against the key, so it stays permissive.
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     <paramref name="pattern" /> rewritten so .NET's ECMAScript mode reads <c>\s</c>, <c>\S</c>, <c>$</c> and
+    ///     <c>.</c> as ECMA-262 does; null for a <c>\S</c> inside a character class.
+    /// </summary>
+    private static string? WithEcmaSemantics(string pattern)
+    {
+        const string Whitespace = @"\t\n\v\f\r    -     　﻿";
+        var rewritten = new StringBuilder(pattern.Length);
+        var inClass = false;
+        var index = 0;
+        while (index < pattern.Length)
+        {
+            var current = pattern[index++];
+            if (current != '\\' || index == pattern.Length)
+            {
+                // Outside a class, ECMA-262's $ (no multiline flag) is the end of input only and . matches no line
+                // terminator; .NET's $ also matches before a final \n and its . matches \r, U+2028 and U+2029.
+                _ = (inClass, current) switch
+                {
+                    (false, '$') => rewritten.Append(@"\z"),
+                    (false, '.') => rewritten.Append("[^\n\r\u2028\u2029]"),
+                    _ => rewritten.Append(current)
+                };
+                inClass = current == '[' || (inClass && current != ']');
+                continue;
+            }
+
+            var escaped = pattern[index++];
+            if (escaped == 'S' && inClass)
+            {
+                return null;
+            }
+
+            _ = escaped switch
+            {
+                's' => rewritten.Append(inClass ? Whitespace : $"[{Whitespace}]"),
+                'S' => rewritten.Append($"[^{Whitespace}]"),
+                _ => rewritten.Append(current).Append(escaped)
+            };
+        }
+
+        return rewritten.ToString();
     }
 
     private static IReadOnlyList<string> SchemaTypes(JsonElement propertySchema)
@@ -310,12 +394,20 @@ internal static class ToolArgumentValidator
 
     private static string? AsString(object? value)
     {
-        return value switch
+        try
         {
-            string text => text,
-            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
-            _ => null
-        };
+            return value switch
+            {
+                string text => text,
+                JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+                _ => null
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            // An escaped lone surrogate is no text to coerce; the type check then names the mismatch.
+            return null;
+        }
     }
 
     private static JsonKind KindOf(object? value)

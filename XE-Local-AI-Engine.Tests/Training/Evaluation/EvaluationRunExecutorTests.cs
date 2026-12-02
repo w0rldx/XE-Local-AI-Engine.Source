@@ -1,5 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Training.Evaluation;
 
+using System.ClientModel;
+using System.ClientModel.Primitives;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +10,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using OpenAI;
 using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
@@ -128,25 +132,42 @@ public sealed class EvaluationRunExecutorTests : IDisposable
     }
 
     [Test]
-    public async Task Evaluation_ProviderFailure_IsPersistedAsSanitizedVerdict()
+    [Arguments(false, "The local model provider could not complete this sample. (HttpRequestException)")]
+    [Arguments(true, "The model did not answer within 5 minutes (TaskCanceledException).")]
+    public async Task Evaluation_ProviderFailure_IsAnErroredEntryNotAFailedVerdict(bool timeout, string expectedReason)
     {
         const string secret = "https://provider.invalid/?token=secret";
         var datasets = Substitute.For<ITrainingDatasetStore>();
         _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool")));
         var evaluation = Evaluation();
         TrainingEvaluationResultEntry? verdict = null;
+        TrainingRunPayload? progress = null;
         var store = Substitute.For<ITrainingEvaluationStore>();
         _ = store.GetAsync(evaluation.Id, Arg.Any<CancellationToken>()).Returns(evaluation);
+        // The store derives the tally from the appended entry, as TrainingEvaluationStore does.
         _ = store.AppendResultsAsync(evaluation.Id, Arg.Do<IReadOnlyList<TrainingEvaluationResultEntry>>(items => verdict = items.Single()),
-            Arg.Any<CancellationToken>()).Returns(evaluation);
+                     Arg.Any<CancellationToken>())
+                 .Returns(callInfo => evaluation with
+                 {
+                     ScoredCount = 1,
+                     PerKindJson = TrainingEvaluationResults.WriteTally(TrainingEvaluationResults.Tally(callInfo.Arg<IReadOnlyList<TrainingEvaluationResultEntry>>()))
+                 });
         _ = store.CompleteAsync(evaluation.Id, Arg.Any<TrainingWorkStatus>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(evaluation);
-        using var client = new ThrowingChatClient(new HttpRequestException(secret));
-        var executor = await CreateExecutorAsync(store, datasets, client, evaluation);
+        var events = Substitute.For<ITrainingRunEventBuffer>();
+        _ = events.Append(Arg.Any<Guid>(), TrainingRunEventKind.EvaluationProgress, Arg.Do<TrainingRunPayload>(payload => progress = payload));
+        using var client = new ThrowingChatClient(timeout ? new TaskCanceledException(secret) : new HttpRequestException(secret));
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation, events: events);
 
         await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
 
-        AssertEx.Equal("The local model provider could not complete this sample.", AssertEx.NotNull(verdict).Reason!);
-        AssertEx.False(verdict!.Reason!.Contains(secret, StringComparison.Ordinal));
+        var entry = AssertEx.NotNull(verdict);
+        AssertEx.Equal(expectedReason, entry.Reason!, "The reason names the exception type, never its message.");
+        AssertEx.False(entry.Reason!.Contains(secret, StringComparison.Ordinal));
+        AssertEx.True(entry.Errored, "A provider failure is not a verdict on the model.");
+        AssertEx.False(entry.Passed);
+        AssertEx.Equal(EvaluationScorer.Version, entry.ScorerVersion);
+        _ = await store.Received(1).CompleteAsync(evaluation.Id, TrainingWorkStatus.Succeeded, null, Arg.Any<CancellationToken>());
+        AssertEx.Equal(expected: 1, AssertEx.NotNull(progress, "Each appended sample publishes progress.").ErroredCount);
     }
 
     [Test]
@@ -233,7 +254,8 @@ public sealed class EvaluationRunExecutorTests : IDisposable
     [Test]
     [Arguments(null, false)]
     [Arguments(1, false)]
-    [Arguments(2, true)]
+    [Arguments(2, false)]
+    [Arguments(3, true)]
     public async Task Evaluation_ResumingVerdictsOfAnotherScorerVersion_IsRefused(int? storedVersion, bool resumes)
     {
         // A previous attempt scored the first of two hold-out samples; absent scorerVersion is a verdict from before it
@@ -439,6 +461,86 @@ public sealed class EvaluationRunExecutorTests : IDisposable
     }
 
     [Test]
+    public async Task Evaluation_APinnedSchemaTheEvaluationClientCannotSend_IsRefusedBeforeHarnessLaunch()
+    {
+        var evaluation = Evaluation();
+        var datasets = Substitute.For<ITrainingDatasetStore>();
+        _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool") with
+        {
+            Tools = [new DatasetToolSnapshotV1("pinned_tool", "does a thing", """{"type":"object","required":"city"}""", RequiresApproval: false, ToolCategory.ReadLocal)]
+        }));
+        var store = StoreFor(evaluation);
+        var harness = EvaluationHarness();
+        using var client = new RecordingChatClient();
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation, evaluationHarness: harness);
+
+        await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
+
+        AssertEx.Empty(harness.ReceivedCalls());
+        AssertEx.Null(client.LastOptions, "No request is made with a schema the client would throw on.");
+        _ = await store.Received(1).CompleteAsync(evaluation.Id,
+            TrainingWorkStatus.Failed,
+            "The parameter schema of tool 'pinned_tool' cannot be sent to a model: 'required' is not an array of strings.",
+            Arg.Any<CancellationToken>());
+        _ = await store.DidNotReceiveWithAnyArgs().TransitionAsync(Guid.Empty, default, default, default);
+    }
+
+    /// <summary>
+    ///     The verdict is reached over the argument text the model sent through the real OpenAI adapter: the adapter's
+    ///     parsed bag keeps the last of repeated keys and reads unparseable text as no arguments, either of which passed.
+    /// </summary>
+    [Test]
+    [Arguments("""{"path":"good"}""", """{"path":"good"}""", true, null)]
+    [Arguments("""{"path":"good"}""", """{"path":"bad","path":"good"}""", false, "could not be validated: Duplicate property 'path'")]
+    [Arguments("{}", """{"path":"good""", false, "The model's tool arguments could not be validated:")]
+    // A lone surrogate escape in a key throws where the repeated-key check unescapes it: one sample's verdict, not the run.
+    [Arguments("{}", """{"\uD800":"x"}""", false, "The model's tool arguments could not be validated: a string or name in it is not valid text")]
+    public async Task Evaluation_ScoresTheArgumentTextTheModelSent(string expected, string sent, bool passes, string? reasonStart)
+    {
+        var evaluation = Evaluation();
+        var datasets = Substitute.For<ITrainingDatasetStore>();
+        _ = datasets.GetDatasetAsync(DatasetId, Arg.Any<CancellationToken>()).Returns(Dataset(Body("PINNED", "pinned_tool") with
+        {
+            Tools =
+            [
+                new DatasetToolSnapshotV1("pinned_tool", "does a thing", """{"type":"object","properties":{"path":{"type":"string"}}}""",
+                    RequiresApproval: false, ToolCategory.ReadLocal)
+            ]
+        }));
+        var store = StoreFor(evaluation);
+        var entries = new List<TrainingEvaluationResultEntry>();
+        _ = store.AppendResultsAsync(evaluation.Id, Arg.Do<IReadOnlyList<TrainingEvaluationResultEntry>>(entries.AddRange), Arg.Any<CancellationToken>())
+                 .Returns(evaluation);
+        using var handler = new ToolCallCompletion("pinned_tool", sent);
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var client = new OpenAIClient(new ApiKeyCredential("ignored"), new OpenAIClientOptions
+                           {
+                               Endpoint = new Uri("http://127.0.0.1:1/v1"),
+                               Transport = new HttpClientPipelineTransport(http),
+                               RetryPolicy = new ClientRetryPolicy(maxRetries: 0)
+                           }).GetChatClient("test-model")
+                             .AsIChatClient();
+        var factory = Substitute.For<IInferenceChatClientFactory>();
+        _ = factory.CreateChatClient(Arg.Any<Uri>(), Arg.Any<string>()).Returns(client);
+        var executor = await CreateExecutorAsync(store, datasets, client, evaluation, chatClientFactory: factory, sampleArguments: expected);
+
+        await executor.ExecuteAsync(Claim(evaluation.Id), CancellationToken.None);
+
+        AssertEx.Equal(1, entries.Count, "one sample, one verdict");
+        var entry = entries[0];
+        AssertEx.Equal(passes, entry.Passed, entry.Reason);
+        AssertEx.False(entry.Errored, "a malformed call is the model's mistake, not a provider error");
+        if (reasonStart is null)
+        {
+            AssertEx.Null(entry.Reason);
+        }
+        else
+        {
+            AssertEx.Contains(AssertEx.NotNull(entry.Reason), reasonStart);
+        }
+    }
+
+    [Test]
     public async Task Evaluation_InstalledBaseFingerprintReplacement_FailsBeforeHarnessLaunch()
     {
         var evaluation = Evaluation();
@@ -572,7 +674,8 @@ public sealed class EvaluationRunExecutorTests : IDisposable
         Exception? harnessFailure = null,
         Exception? clientFactoryFailure = null,
         string? installedFingerprint = null,
-        string? installedModelSha256 = null)
+        string? installedModelSha256 = null,
+        string sampleArguments = "{}")
     {
         var workspace = new TrainingRunWorkspace(new FakeNodeDataDirectory(_root), _keyHolder);
         var membership = JsonSerializer.Deserialize<TrainingEvaluationMembershipV1>(evaluation.MembershipJson.Span, TrainingJson.Options)!;
@@ -591,7 +694,7 @@ public sealed class EvaluationRunExecutorTests : IDisposable
             FrozenFixtureMode.FreezeV2 => LegacyV2CorpusLine("Good"),
             FrozenFixtureMode.BadHoldout => LegacyV2CorpusLine("Bad"),
             FrozenFixtureMode.MissingHoldout => FrozenTrainingCorpus.Write([Sample(Guid.NewGuid())]),
-            _ => FrozenTrainingCorpus.Write(membership.HoldoutSampleIds.Select(static (id, index) => Sample(id, sequence: index)))
+            _ => FrozenTrainingCorpus.Write(membership.HoldoutSampleIds.Select((id, index) => Sample(id, sequence: index, sampleArguments)))
         };
         if (mode is FrozenFixtureMode.LegacyV1)
         {
@@ -759,14 +862,14 @@ public sealed class EvaluationRunExecutorTests : IDisposable
             UpdatedAtUtc = 0
         };
 
-    private static TrainingSampleRecord Sample(Guid? sampleId = null, int sequence = 0)
+    private static TrainingSampleRecord Sample(Guid? sampleId = null, int sequence = 0, string arguments = "{}")
     {
         var content = new TrainingSampleContentV1
         {
             Parts =
             [
                 new TrainingSamplePartV1("user", 0, "call the tool"),
-                new TrainingSamplePartV1("tool", 1, ToolName: "pinned_tool", Arguments: "{}")
+                new TrainingSamplePartV1("tool", 1, ToolName: "pinned_tool", Arguments: arguments)
             ]
         };
         return new TrainingSampleRecord
@@ -996,6 +1099,30 @@ public sealed class EvaluationRunExecutorTests : IDisposable
 
         public void Dispose()
         {
+        }
+    }
+
+    /// <summary>A chat completion making one call to <c>toolName</c> whose argument text is exactly <c>arguments</c>.</summary>
+    private sealed class ToolCallCompletion : HttpMessageHandler
+    {
+        private readonly string _toolName;
+        private readonly string _arguments;
+
+        public ToolCallCompletion(string toolName, string arguments)
+        {
+            _toolName = toolName;
+            _arguments = arguments;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = """{"id":"c","object":"chat.completion","created":0,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"t","type":"function","function":{"name":"""
+                       + JsonSerializer.Serialize(_toolName) + ",\"arguments\":" + JsonSerializer.Serialize(_arguments)
+                       + """}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
         }
     }
 

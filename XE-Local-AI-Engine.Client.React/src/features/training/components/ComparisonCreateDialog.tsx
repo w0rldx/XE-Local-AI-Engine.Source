@@ -29,8 +29,8 @@ interface ComparisonCreateDialogProps {
 	onClose: () => void;
 	/** Preselects and locks the originating run when validation starts from a staged artifact. */
 	initialRunId?: string;
-	/** Binds the tuned evaluation to these exact staged bytes instead of an installed model name. */
-	artifactId?: string;
+	/** Binds the tuned evaluation to these exact staged bytes; its file name is the tuned side's model name. */
+	artifact?: { id: string; fileName: string };
 	/** Requires two newly-created evaluation ids, ignoring any evaluations already bound to an older report. */
 	freshEvaluations?: boolean;
 	onComparisonCreated?: (comparisonId: string) => void;
@@ -45,7 +45,7 @@ export function ComparisonCreateDialog({
 	opened,
 	onClose,
 	initialRunId,
-	artifactId,
+	artifact,
 	freshEvaluations = false,
 	onComparisonCreated,
 }: ComparisonCreateDialogProps) {
@@ -78,17 +78,27 @@ export function ComparisonCreateDialog({
 	const resumeEvaluation = useResumeEvaluation();
 	const createComparison = useCreateComparison();
 
-	const findByModel = (modelName: string | null): EvaluationRun | null =>
-		modelName == null ? null : (rows.find((evaluation) => evaluation.modelName === modelName) ?? null);
+	// The server refuses an evaluation already bound to a report (`EvaluationBound`), so a side with only bound ones
+	// shows Evaluate, which starts a fresh one. A fresh selection another report bound meanwhile is dropped the same way.
+	const unbound = rows.filter((evaluation) => evaluation.comparisonId == null);
+	// The server evaluates a tuned side only by its staged artifact id; the list page has no artifact, so the run's
+	// suggested one stands in, and the side is labelled with the artifact it actually evaluates.
+	const tunedArtifactId = artifact?.id ?? suggestion?.tunedArtifactId ?? null;
+	const tunedModelName = artifact != null ? artifact.fileName : (suggestion?.tunedModelName ?? null);
+	const baseModelName = suggestion?.baseModelName ?? null;
+	// By target kind as well as name: a staged artifact may share the installed base model's file name.
 	const baseEvaluation = freshEvaluations
-		? (rows.find((evaluation) => evaluation.id === freshEvaluationIds.Base) ?? null)
-		: findByModel(suggestion?.baseModelName ?? null);
+		? (unbound.find((evaluation) => evaluation.id === freshEvaluationIds.Base) ?? null)
+		: baseModelName == null
+			? null
+			: (unbound.find((evaluation) => evaluation.targetKind === "InstalledModel" && evaluation.modelName === baseModelName) ??
+				null);
 	const tunedEvaluation = freshEvaluations
-		? (rows.find((evaluation) => evaluation.id === freshEvaluationIds.Tuned) ?? null)
-		: artifactId == null
-			? findByModel(suggestion?.tunedModelName ?? null)
-			: (rows.find(
-					(evaluation) => evaluation.targetKind === "StagedTrainingArtifact" && evaluation.sourceArtifactId === artifactId,
+		? (unbound.find((evaluation) => evaluation.id === freshEvaluationIds.Tuned) ?? null)
+		: tunedArtifactId == null
+			? null
+			: (unbound.find(
+					(evaluation) => evaluation.targetKind === "StagedTrainingArtifact" && evaluation.sourceArtifactId === tunedArtifactId,
 				) ?? null);
 	const canCreate = isEvaluationUsable(baseEvaluation) && isEvaluationUsable(tunedEvaluation) && name.trim().length > 0;
 
@@ -105,9 +115,9 @@ export function ComparisonCreateDialog({
 		// The suggested name is a starting point, not a lock: replacing it only while the operator has not typed keeps
 		// a hand-written name from being overwritten when the suggestion refetches.
 		if (suggestion != null && name.trim().length === 0) {
-			setName(`${suggestion.baseModelName ?? "base"} → ${suggestion.tunedModelName ?? "tuned"}`);
+			setName(`${suggestion.baseModelName ?? "base"} → ${tunedModelName ?? "tuned"}`);
 		}
-	}, [suggestion, name]);
+	}, [suggestion, tunedModelName, name]);
 
 	const close = (): void => {
 		setRunId(initialRunId ?? null);
@@ -124,7 +134,7 @@ export function ComparisonCreateDialog({
 			return;
 		}
 		createEvaluation.mutate(
-			{ body: { trainingRunId: runId, target, artifactId: target === "Tuned" ? artifactId : undefined } },
+			{ body: { trainingRunId: runId, target, artifactId: target === "Tuned" ? (tunedArtifactId ?? undefined) : undefined } },
 			{
 				onSuccess: (response) => {
 					if (freshEvaluations) {
@@ -213,7 +223,7 @@ export function ComparisonCreateDialog({
 						<EvaluationSide
 							evaluation={tunedEvaluation}
 							label={t("training.comparisons.create.tunedEvaluation", "Tuned evaluation")}
-							modelName={suggestion.tunedModelName}
+							modelName={tunedModelName}
 							onEvaluate={() => startEvaluation("Tuned")}
 							onResume={(id) =>
 								resumeEvaluation.mutate(
@@ -387,13 +397,28 @@ function EvaluationSide({ label, modelName, evaluation, pending, onEvaluate, onR
 				</Button>
 			) : (
 				<Group gap="xs">
-					<Text size="xs">
-						{t("training.comparisons.evaluation.progress", "{{scored}} of {{total}} scored, {{passed}} passed", {
-							scored: evaluation.scoredCount,
-							total: evaluation.totalCount,
-							passed: evaluation.passedCount,
-						})}
-					</Text>
+					{evaluation.erroredCount > 0 ? (
+						<Text c="yellow" size="xs">
+							{t(
+								"training.comparisons.evaluation.progressErrored",
+								"{{scored}} of {{total}} scored, {{passed}} passed ({{errored}} errored)",
+								{
+									scored: evaluation.scoredCount,
+									total: evaluation.totalCount,
+									passed: evaluation.passedCount,
+									errored: evaluation.erroredCount,
+								},
+							)}
+						</Text>
+					) : (
+						<Text size="xs">
+							{t("training.comparisons.evaluation.progress", "{{scored}} of {{total}} scored, {{passed}} passed", {
+								scored: evaluation.scoredCount,
+								total: evaluation.totalCount,
+								passed: evaluation.passedCount,
+							})}
+						</Text>
+					)}
 					<Text c="dimmed" size="xs">
 						{cancelling
 							? t("training.comparisons.evaluation.cancelling", "Cancelling…")

@@ -8,4 +8,9 @@ internal sealed class TrainingSplit
     public required IReadOnlyList<Guid> Holdout { get; init; }
 
     public required IReadOnlyList<int> HoldoutSequences { get; init; }
+
+    /// <summary>Per sample kind, in ordinal kind order.</summary>
+    public required IReadOnlyList<TrainingSplitKindCoverageV1> Coverage { get; init; }
+
+    public required IReadOnlyList<string> Warnings { get; init; }
 }

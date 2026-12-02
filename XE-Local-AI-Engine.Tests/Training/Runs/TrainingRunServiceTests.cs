@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Persistence;
@@ -96,12 +97,12 @@ public sealed class TrainingRunServiceTests : IDisposable
     [Test]
     public async Task RunCreate_WhenTheHoldoutWouldBeEmpty_IsRejectedWithTheCountsAndLeavesNothingBehind()
     {
-        // Three samples at a quarter hold-out floor to nothing held back. Such a run is refused, since it could
+        // Three samples sharing one prompt form one group, which can only train. Such a run is refused, since it could
         // only dead-end later: evaluation refuses an empty hold-out, so its artifacts could never pass the quality gate.
         await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
         await using var scope = provider.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
-        var fixture = await SeedAsync(context, sampleCount: 3);
+        var fixture = await SeedAsync(context, sampleCount: 3, sharedPrompt: "the same question");
         var service = BuildService(context);
 
         var rejection = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() =>
@@ -113,9 +114,9 @@ public sealed class TrainingRunServiceTests : IDisposable
                 LicenseConfirmed = true
             }));
 
-        AssertEx.Equal(TrainingRunService.HoldoutTooSmallMessage(3, 0.25), rejection.Message);
+        AssertEx.Equal(TrainingRunService.HoldoutTooSmallMessage(3), rejection.Message);
         AssertEx.Contains(rejection.Message, "has 3 usable samples");
-        AssertEx.Contains(rejection.Message, "25% of each sample kind, so at least one kind needs 4 samples");
+        AssertEx.Contains(rejection.Message, "at least one sample kind needs two distinct prompts");
         var runStore = new TrainingRunStore(context, TimeProvider.System);
         AssertEx.Null(await runStore.ClaimNextAsync(), "A refused creation must queue nothing.");
         var frozenDirectory = Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen");
@@ -150,6 +151,17 @@ public sealed class TrainingRunServiceTests : IDisposable
         AssertEx.False(freeze.TrainSampleIds.Contains(bad.Id), "The split covers only usable samples.");
         AssertEx.Equal(expected: 1, freeze.HoldoutSampleIds.Count);
         AssertEx.Equal(expected: 3, freeze.TrainSampleIds.Count);
+        // The coverage is stored on the freeze, over the eligible samples only.
+        AssertEx.Equal(new TrainingSplitKindCoverageV1
+            {
+                Kind = "tool-call",
+                Samples = 4,
+                Groups = 4,
+                Train = 3,
+                Holdout = 1
+            },
+            freeze.SplitCoverage.Single());
+        AssertEx.Empty(freeze.SplitWarnings);
         var plaintext = await BuildWorkspace().ReadFrozenDatasetAsync(fixture.DatasetId, freeze.FreezeId, CancellationToken.None);
         var lines = FrozenTrainingCorpus.Read(plaintext.Span, freeze);
         AssertEx.Equal(expected: 5, lines.Count, "The frozen file stays the canonical export, Bad rows included.");
@@ -179,6 +191,71 @@ public sealed class TrainingRunServiceTests : IDisposable
         var frozenDirectory = Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen");
         AssertEx.True(!Directory.Exists(frozenDirectory) || Directory.GetFiles(frozenDirectory).Length == 0,
             "A refused creation must not leave a frozen copy on disk.");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("null")]
+    [Arguments("""{"parts":[null]}""")]
+    [Arguments("""{"parts":[{"kind":"user","sequence":0,"content":"hi"},null]}""")]
+    [Arguments("""{"parts":null}""")]
+    [Arguments("""{"parts":[{"sequence":0,"content":"hi"}]}""")]
+    [Arguments("""{"parts":{"kind":"user"}}""")]
+    [Arguments("""{"parts":[1]}""")]
+    [Arguments("{}")]
+    [Arguments("""{"schemaVersion":1,"systemInstructions":"s"}""")]
+    [Arguments("[]")]
+    // A lone surrogate escape in a root member name, read before the part list is found.
+    [Arguments("""{"\uD800":1,"parts":[{"kind":"user","sequence":0,"content":"hi"}]}""")]
+    public async Task RunCreate_ASampleWhoseContentCannotBeRead_IsRefusedWithoutThrowingOrFreezing(string content)
+    {
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, sampleCount: 8, lastContent: Encoding.UTF8.GetBytes(content));
+        var service = BuildService(context);
+
+        var rejection = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() =>
+            service.CreateAsync(new CreateTrainingRunCommand
+            {
+                DatasetId = fixture.DatasetId,
+                ExpectedDatasetVersion = fixture.DatasetVersion,
+                BaseArtifactId = fixture.BaseArtifactId,
+                LicenseConfirmed = true
+            }));
+
+        AssertEx.Equal(TrainingRunService.UnreadableContentMessage(1), rejection.Message);
+        AssertEx.Null(await new TrainingRunStore(context, TimeProvider.System).ClaimNextAsync(), "A refused creation must queue nothing.");
+        var frozenDirectory = Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen");
+        AssertEx.True(!Directory.Exists(frozenDirectory) || Directory.GetFiles(frozenDirectory).Length == 0,
+            "A refused creation must not leave a frozen copy on disk.");
+    }
+
+    [Test]
+    public async Task RunCreate_WhenASplitMemberHasNoRowInTheExportedCorpus_IsRefused()
+    {
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, sampleCount: 8);
+        // The export read the dataset a moment before one sample's row existed: every line but the first.
+        var full = await new DatasetExportService(new TrainingDatasetStore(context, TimeProvider.System)).ExportAsync(fixture.DatasetId, DatasetExportFormat.Jsonl);
+        var export = Substitute.For<IDatasetExportService>();
+        _ = export.ExportAsync(fixture.DatasetId, DatasetExportFormat.Jsonl, Arg.Any<CancellationToken>())
+                  .Returns(full[(full.IndexOf('\n', StringComparison.Ordinal) + 1)..]);
+        var service = BuildService(context, export);
+
+        var rejection = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() =>
+            service.CreateAsync(new CreateTrainingRunCommand
+            {
+                DatasetId = fixture.DatasetId,
+                ExpectedDatasetVersion = fixture.DatasetVersion,
+                BaseArtifactId = fixture.BaseArtifactId,
+                LicenseConfirmed = true
+            }));
+
+        AssertEx.Equal(TrainingRunService.SplitWithoutCorpusRowMessage, rejection.Message);
+        AssertEx.Null(await new TrainingRunStore(context, TimeProvider.System).ClaimNextAsync(), "A refused creation must queue nothing.");
     }
 
     [Test]
@@ -276,11 +353,39 @@ public sealed class TrainingRunServiceTests : IDisposable
     }
 
     [Test]
-    public void HoldoutTooSmallMessage_NamesTheSmallestKindSizeThatHoldsOneSampleBack()
+    public async Task RunCreate_WhenThePinnedDefinitionCarriesANonObjectToolSchema_IsRefusedAtFreezeNamingTheTool()
     {
-        AssertEx.Contains(TrainingRunService.HoldoutTooSmallMessage(2, 0.05), "5% of each sample kind, so at least one kind needs 20 samples");
-        AssertEx.Contains(TrainingRunService.HoldoutTooSmallMessage(2, 0.1), "10% of each sample kind, so at least one kind needs 10 samples");
-        AssertEx.Contains(TrainingRunService.HoldoutTooSmallMessage(2, 0.3), "30% of each sample kind, so at least one kind needs 4 samples");
+        // Stored directly, as a definition pinned before the definition-time check existed would be.
+        const string pinned = """
+            {"schemaVersion":1,"holdoutFraction":0.25,"tools":[
+              {"name":"weather","description":"Forecast","parameterSchema":"{\"type\":\"object\"}","requiresApproval":false,"category":"ReadLocal"},
+              {"name":"broken_tool","description":"Array root","parameterSchema":"[\"city\"]","requiresApproval":false,"category":"ReadLocal"}]}
+            """;
+        await using var provider = await BuildProviderAsync(Guid.NewGuid().ToString("N"));
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        var fixture = await SeedAsync(context, definitionJson: pinned);
+        var service = BuildService(context);
+
+        var rejection = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() =>
+            service.CreateAsync(new CreateTrainingRunCommand
+            {
+                DatasetId = fixture.DatasetId,
+                ExpectedDatasetVersion = fixture.DatasetVersion,
+                BaseArtifactId = fixture.BaseArtifactId,
+                LicenseConfirmed = true
+            }));
+
+        AssertEx.True(rejection.Message.Contains("'broken_tool'", StringComparison.Ordinal), rejection.Message);
+        var runStore = new TrainingRunStore(context, TimeProvider.System);
+        AssertEx.Equal(expected: 0, (await runStore.ListAsync(new TrainingRunQuery
+            {
+                Page = 1,
+                PageSize = 50
+            })).TotalCount,
+            "A refused freeze leaves no run behind.");
+        AssertEx.False(Directory.Exists(Path.Combine(_root, "training", "datasets", fixture.DatasetId.ToString(), "frozen")),
+            "Nothing is frozen for a definition the evaluation client could not send.");
     }
 
     /// <summary>
@@ -418,10 +523,11 @@ public sealed class TrainingRunServiceTests : IDisposable
                                 .ToArray();
 
         var first = TrainingRunService.Split(samples, holdoutFraction: 0.25);
-        var second = TrainingRunService.Split(samples, holdoutFraction: 0.25);
+        var second = TrainingRunService.Split(samples.Reverse().ToArray(), holdoutFraction: 0.25);
 
         AssertEx.Equal(first.Holdout.Count, second.Holdout.Count, "The freeze must be reproducible from the same input.");
-        AssertEx.True(first.Holdout.SequenceEqual(second.Holdout), "The same input must produce the same membership.");
+        AssertEx.True(first.Holdout.SequenceEqual(second.Holdout), "The same samples, in any listed order, must produce the same membership.");
+        AssertEx.True(first.Train.SequenceEqual(second.Train), "The training side is just as reproducible.");
         AssertEx.Equal(samples.Length, first.Train.Count + first.Holdout.Count, "Every eligible sample lands on exactly one side.");
         // Stratified: the rare kind is represented on the holdout side rather than swallowed whole by training.
         var holdoutKinds = first.HoldoutSequences.Select(sequence => samples.First(sample => sample.Sequence == sequence).Kind).Distinct().ToArray();
@@ -429,14 +535,90 @@ public sealed class TrainingRunServiceTests : IDisposable
     }
 
     [Test]
-    public void Split_WithAFractionTooSmallToTakeASample_HoldsNothingBack()
+    public void Split_WithAFractionTooSmallToTakeAGroup_RoundsUpToOne()
     {
         var samples = Enumerable.Range(0, 3).Select(index => Sample(index, "tool-call")).ToArray();
 
         var split = TrainingRunService.Split(samples, holdoutFraction: 0.05);
 
-        AssertEx.Equal(expected: 0, split.Holdout.Count, "Rounding down to zero holdout is correct: a partial sample cannot be held back.");
+        AssertEx.Equal(expected: 1, split.Holdout.Count, "A stratum with two or more prompts is always evaluated.");
+        AssertEx.Equal(expected: 2, split.Train.Count);
+    }
+
+    [Test]
+    public void Split_NeverHoldsBackAWholeStratum()
+    {
+        var samples = Enumerable.Range(0, 3).Select(index => Sample(index, "tool-call")).ToArray();
+
+        var split = TrainingRunService.Split(samples, holdoutFraction: 1.0);
+
+        AssertEx.Equal(expected: 2, split.Holdout.Count, "Every group but one may be held back.");
+        AssertEx.Equal(expected: 1, split.Train.Count, "The stratum keeps training data.");
+    }
+
+    [Test]
+    public void Split_KeepsEveryNormalizedPromptOnOneSide_AcrossKinds()
+    {
+        // Group "q0" spans two kinds and its later copy differs only in case and whitespace; it is the tool-call
+        // stratum's first group, so the every-Nth pick holds it back, and the no-tool copy has to follow it.
+        string[] prompts = ["q0", "q1", "q2", "q3", "q4", "q5", "  Q0 ", "q1"];
+        string[] kinds = ["tool-call", "tool-call", "tool-call", "tool-call", "no-tool", "no-tool", "no-tool", "tool-call"];
+        var samples = prompts.Select((prompt, index) => Sample(index, kinds[index], prompt)).ToArray();
+
+        var split = TrainingRunService.Split(samples, holdoutFraction: 0.25);
+
+        AssertEx.True(split.Holdout.Contains(samples[0].Id) && split.Holdout.Contains(samples[6].Id),
+            "A prompt held back in one kind is held back in every kind.");
+        var promptOf = samples.ToDictionary(sample => sample.Id, sample => SampleValidationPipeline.NormalizeUserMessage(prompts[sample.Sequence]));
+        var straddling = split.Train.Select(id => promptOf[id]).Intersect(split.Holdout.Select(id => promptOf[id]), StringComparer.Ordinal).ToArray();
+        AssertEx.Empty(straddling);
+        AssertEx.Equal(samples.Length, split.Train.Count + split.Holdout.Count, "Every eligible sample lands on exactly one side.");
+    }
+
+    [Test]
+    public void Split_BlankAndUnreadablePrompts_AreEachTheirOwnGroup()
+    {
+        // Grouped together these four would be one group that can only train, and nothing would be held back.
+        var samples = new[]
+        {
+            Sample(0, "tool-call", "   "),
+            Sample(1, "tool-call", ""),
+            Sample(2, "tool-call", contentJson: []),
+            Sample(3, "tool-call", contentJson: Encoding.UTF8.GetBytes("""{"schemaVersion":1,"parts":[]}"""))
+        };
+
+        var split = TrainingRunService.Split(samples, holdoutFraction: 0.25);
+
+        AssertEx.Equal(expected: 1, split.Holdout.Count);
         AssertEx.Equal(expected: 3, split.Train.Count);
+        AssertEx.Equal(expected: 4, split.Coverage.Single().Groups);
+    }
+
+    [Test]
+    public void Split_RecordsCoverageAndWarnsForKindsItCannotEvaluate()
+    {
+        // "no-tool" only repeats a prompt the tool-call stratum keeps for training; "chat" has a single prompt of its own.
+        var samples = new[]
+        {
+            Sample(0, "tool-call", "q0"),
+            Sample(1, "tool-call", "q1"),
+            Sample(2, "no-tool", "q1"),
+            Sample(3, "chat", "q3")
+        };
+
+        var split = TrainingRunService.Split(samples, holdoutFraction: 0.25);
+
+        AssertEx.True(split.Coverage.SequenceEqual([
+                new TrainingSplitKindCoverageV1 { Kind = "chat", Samples = 1, Groups = 1, Train = 1, Holdout = 0 },
+                new TrainingSplitKindCoverageV1 { Kind = "no-tool", Samples = 1, Groups = 1, Train = 1, Holdout = 0 },
+                new TrainingSplitKindCoverageV1 { Kind = "tool-call", Samples = 2, Groups = 2, Train = 1, Holdout = 1 }
+            ]),
+            "Coverage is per kind, in ordinal kind order.");
+        AssertEx.Equal(expected: 2, split.Warnings.Count);
+        AssertEx.True(split.Warnings.Any(warning => warning.Contains("'chat' stratum has one distinct prompt", StringComparison.Ordinal)),
+            "A single-prompt stratum is named.");
+        AssertEx.True(split.Warnings.Any(warning => warning.Contains("'no-tool' kind has nothing held back", StringComparison.Ordinal)),
+            "A kind whose prompts all belong to another stratum is named.");
     }
 
     /// <summary>Deserializing in its own method keeps the span off an await path.</summary>
@@ -447,7 +629,11 @@ public sealed class TrainingRunServiceTests : IDisposable
         AssertEx.NotNull(JsonSerializer.Deserialize<TrainingLicenseConfirmationV1>(run.LicenseConfirmationJson!.Value.Span, TrainingJson.Options),
             "The confirmation must decode.");
 
-    private static TrainingSampleRecord Sample(int sequence, string kind) =>
+    /// <summary>
+    ///     A sample whose user turn is <paramref name="prompt" />, by default one no other sequence shares;
+    ///     <paramref name="contentJson" /> replaces the whole content.
+    /// </summary>
+    private static TrainingSampleRecord Sample(int sequence, string kind, string? prompt = null, byte[]? contentJson = null) =>
         new()
         {
             Id = Guid.NewGuid(),
@@ -456,7 +642,11 @@ public sealed class TrainingRunServiceTests : IDisposable
             Kind = kind,
             Label = TrainingSampleLabel.Good,
             ReviewState = TrainingSampleReviewState.Approved,
-            ContentJson = ReadOnlyMemory<byte>.Empty,
+            ContentJson = contentJson ?? JsonSerializer.SerializeToUtf8Bytes(new TrainingSampleContentV1
+                {
+                    Parts = [new TrainingSamplePartV1("user", Sequence: 0, prompt ?? $"q{sequence}")]
+                },
+                TrainingJson.Options),
             ValidationJson = null,
             Provenance = TrainingSampleProvenance.Generated,
             SourceHash = $"hash-{sequence}",
@@ -464,7 +654,7 @@ public sealed class TrainingRunServiceTests : IDisposable
             UpdatedAtUtc = 0
         };
 
-    private ITrainingRunService BuildService(NodeChatDbContext context)
+    private ITrainingRunService BuildService(NodeChatDbContext context, IDatasetExportService? exportService = null)
     {
         var runStore = new TrainingRunStore(context, TimeProvider.System);
         var datasetStore = new TrainingDatasetStore(context, TimeProvider.System);
@@ -491,7 +681,7 @@ public sealed class TrainingRunServiceTests : IDisposable
 
         return new TrainingRunService(runStore,
             datasetStore,
-            new DatasetExportService(datasetStore),
+            exportService ?? new DatasetExportService(datasetStore),
             defaults,
             new LicenseGateService(artifactStore, TimeProvider.System),
             BuildWorkspace(),
@@ -499,14 +689,24 @@ public sealed class TrainingRunServiceTests : IDisposable
             Substitute.For<ITrainingRunQueueSignal>(),
             Substitute.For<IInstalledBaseModelLinker>(),
             _jobCreated,
-            _events);
+            _events,
+            NullLogger<TrainingRunService>.Instance);
     }
 
     private TrainingRunWorkspace BuildWorkspace() =>
         new(new FakeNodeDataDirectory(_root), _keyHolder);
 
-    /// <summary>A quarter is held back, so the default four samples hold back exactly one. The first <paramref name="badCount" /> samples are labelled Bad.</summary>
-    private static async Task<RunFixture> SeedAsync(NodeChatDbContext context, int sampleCount = 4, int badCount = 0, string? definitionJson = null)
+    /// <summary>
+    ///     A quarter is held back, so the default four distinct prompts hold back exactly one. The first
+    ///     <paramref name="badCount" /> samples are labelled Bad; <paramref name="sharedPrompt" /> gives every sample one prompt;
+    ///     <paramref name="lastContent" /> replaces the last sample's content bytes.
+    /// </summary>
+    private static async Task<RunFixture> SeedAsync(NodeChatDbContext context,
+        int sampleCount = 4,
+        int badCount = 0,
+        string? definitionJson = null,
+        string? sharedPrompt = null,
+        byte[]? lastContent = null)
     {
         var datasets = new TrainingDatasetStore(context, TimeProvider.System);
         var definition = await datasets.CreateDefinitionAsync(new TrainingDefinitionInput
@@ -529,7 +729,9 @@ public sealed class TrainingRunServiceTests : IDisposable
                 DatasetId = dataset.Id,
                 Kind = "tool-call",
                 Label = index < badCount ? TrainingSampleLabel.Bad : TrainingSampleLabel.Good,
-                ContentJson = Encoding.UTF8.GetBytes($$"""{"schemaVersion":1,"parts":[{"kind":"user","sequence":0,"content":"q{{index}}"}]}"""),
+                ContentJson = index == sampleCount - 1 && lastContent is not null
+                    ? lastContent
+                    : Encoding.UTF8.GetBytes($$"""{"schemaVersion":1,"parts":[{"kind":"user","sequence":0,"content":"{{sharedPrompt ?? $"q{index}"}}"}]}"""),
                 ValidationJson = null,
                 Provenance = TrainingSampleProvenance.Generated,
                 SourceHash = new string((char)('a' + index), count: 64)

@@ -114,11 +114,12 @@ export function useCreateComparison() {
 	return useMutation({
 		...createComparisonMutation(),
 		onSuccess: async () => {
-			await Promise.all([
-				invalidate(queryClient, comparisonQueryIds.comparisons),
-				// Creating a report binds both evaluations, which changes their delete-ability.
-				invalidate(queryClient, comparisonQueryIds.evaluations),
-			]);
+			await invalidate(queryClient, comparisonQueryIds.comparisons);
+		},
+		// Settled, not succeeded: a report binds both evaluations, which changes their delete-ability, and a refusal
+		// (`EvaluationBound`: another report bound one first) means the list is stale; the refetch drops that selection.
+		onSettled: async () => {
+			await invalidate(queryClient, comparisonQueryIds.evaluations);
 		},
 	});
 }

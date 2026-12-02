@@ -5,8 +5,10 @@ using XE_Local_AI_Engine.Client.Services.Training.Export;
 
 internal static class TrainingExportEndpointMapper
 {
-    public static TrainingArtifactResponse ToResponse(this TrainingArtifactRecord record) =>
-        new()
+    public static TrainingArtifactResponse ToResponse(this TrainingArtifactRecord record)
+    {
+        var decision = ArtifactQualityService.ReadDecision(record);
+        return new TrainingArtifactResponse
         {
             Id = record.Id,
             RunId = record.RunId,
@@ -20,7 +22,9 @@ internal static class TrainingExportEndpointMapper
             SmokeReason = record.SmokeReason,
             CommittedModelName = record.CommittedModelName,
             QualityComparisonId = record.QualityComparisonId,
-            QualityOutcome = ArtifactQualityService.ReadDecision(record)?.Outcome.ToString(),
+            QualityOutcome = decision?.Outcome.ToString(),
+            QualityPolicyCurrent = decision?.PolicyVersion == ArtifactQualityDecisionV1.CurrentPolicyVersion,
+            QualityOverridable = decision is not null && ArtifactQualityService.IsOverridable(decision),
             DiscardedAtUtc = record.DiscardedAtUtc,
             DiscardReason = record.DiscardReason,
             DiscardCleanupPending = record.DiscardCleanupPending,
@@ -28,4 +32,5 @@ internal static class TrainingExportEndpointMapper
             CreatedAtUtc = record.CreatedAtUtc,
             UpdatedAtUtc = record.UpdatedAtUtc
         };
+    }
 }

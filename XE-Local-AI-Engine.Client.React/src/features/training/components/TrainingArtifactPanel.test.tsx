@@ -42,18 +42,19 @@ vi.mock("@/features/training/queries/useTrainingArtifacts", () => ({
 vi.mock("@/features/training/components/ComparisonCreateDialog", () => ({
 	ComparisonCreateDialog: ({
 		opened,
-		artifactId,
+		artifact,
 		freshEvaluations,
 		onComparisonCreated,
 	}: {
 		opened: boolean;
-		artifactId?: string;
+		artifact?: { id: string; fileName: string };
 		freshEvaluations?: boolean;
 		onComparisonCreated?: (id: string) => void;
 	}) =>
 		opened ? (
 			<button
-				data-artifact-id={artifactId}
+				data-artifact-id={artifact?.id}
+				data-artifact-file-name={artifact?.fileName}
 				data-fresh-evaluations={String(freshEvaluations)}
 				data-testid="mock-comparison-complete"
 				onClick={() => onComparisonCreated?.("comparison-1")}
@@ -77,6 +78,8 @@ function artifact(overrides: Partial<TrainingArtifactView> = {}): TrainingArtifa
 		committedModelName: null,
 		qualityComparisonId: null,
 		qualityOutcome: "Pending",
+		qualityPolicyCurrent: true,
+		qualityOverridable: false,
 		discardedAtUtc: null,
 		discardReason: null,
 		discardCleanupPending: false,
@@ -134,6 +137,7 @@ describe("TrainingArtifactPanel quality gate", () => {
 
 		const comparison = screen.getByTestId("mock-comparison-complete");
 		expect(comparison.getAttribute("data-artifact-id")).toBe("artifact-1");
+		expect(comparison.getAttribute("data-artifact-file-name")).toBe("merged-Q4_K_M.gguf");
 		fireEvent.click(comparison);
 
 		expect(mocks.decide).toHaveBeenCalledWith(
@@ -214,7 +218,9 @@ describe("TrainingArtifactPanel quality gate", () => {
 	});
 
 	it("requires a non-empty reason only when overriding a complete failed comparison", async () => {
-		const view = renderPanel(artifact({ qualityComparisonId: "comparison-1", qualityOutcome: "Failed" }));
+		const view = renderPanel(
+			artifact({ qualityComparisonId: "comparison-1", qualityOutcome: "Failed", qualityOverridable: true }),
+		);
 
 		fireEvent.click(screen.getByRole("button", { name: "Override failure" }));
 		const submit = (await screen.findByRole("button", { name: "Record override" })) as HTMLButtonElement;
@@ -231,8 +237,19 @@ describe("TrainingArtifactPanel quality gate", () => {
 		);
 
 		view.unmount();
-		renderPanel(artifact({ qualityComparisonId: null, qualityOutcome: "Failed" }));
+		const unlinked = renderPanel(artifact({ qualityComparisonId: null, qualityOutcome: "Failed", qualityOverridable: true }));
 		expect(screen.queryByRole("button", { name: "Override failure" })).toBeNull();
+
+		// An errored or stale failure the server would refuse to override offers no override at all.
+		unlinked.unmount();
+		renderPanel(artifact({ qualityComparisonId: "comparison-1", qualityOutcome: "Failed", qualityOverridable: false }));
+		expect(screen.queryByRole("button", { name: "Override failure" })).toBeNull();
+	});
+
+	it("keeps promotion disabled for a pass decided under an older quality policy", () => {
+		renderPanel(artifact({ qualityComparisonId: "comparison-1", qualityOutcome: "Passed", qualityPolicyCurrent: false }));
+
+		expect((screen.getByRole("button", { name: "Register as model" }) as HTMLButtonElement).disabled).toBe(true);
 	});
 
 	it("requires an audited reason to discard a completed staged artifact", async () => {

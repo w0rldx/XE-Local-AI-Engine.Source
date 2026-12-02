@@ -91,6 +91,23 @@ public sealed class HeadlessToolExecutorTests
     }
 
     [Test]
+    [Arguments("""{"path":"\uD800"}""")]
+    [Arguments("""{"path":"README.md","\uDC00":1}""")]
+    [Arguments("""{"path":"README.md","nested":{"items":["ok","\uD800"]}}""")]
+    public async Task HeadlessExecutor_ArgumentsWithAnUnreadableString_FailTheSample_BeforeMockDispatch(string arguments)
+    {
+        // An Equality rule reads the argument as text, which throws on an escaped lone surrogate.
+        var harness = new Harness(ToolCategory.ReadLocal, catalogDefault: false, policyTightens: true);
+        harness.WithVerifiedMock("""{"schemaVersion":1,"rules":[{"field":"path","match":"Equality","value":"README.md","response":"mocked body"}]}""");
+
+        var outcome = await harness.Executor.ExecuteAsync(ToolName, arguments, "teacher.gguf");
+
+        AssertEx.Equal(HeadlessToolOutcomeKind.Failed, outcome.Kind);
+        AssertEx.Equal("The generated tool arguments hold a string that is not valid text (a lone surrogate escape).", outcome.Reason);
+        _ = await harness.Store.DidNotReceiveWithAnyArgs().ListUsableMocksAsync(default!, default);
+    }
+
+    [Test]
     public async Task HeadlessExecutor_UnknownTool_FailsWithoutThrowing()
     {
         var harness = new Harness(ToolCategory.ReadLocal, catalogDefault: false, policyTightens: false);

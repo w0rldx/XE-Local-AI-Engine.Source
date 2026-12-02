@@ -30,6 +30,21 @@ public sealed class ArtifactQualityService : IArtifactQualityService
 
     /// <summary>The failure code for base and tuned verdicts reached under different scorer versions (<c>EvaluationScorer.Version</c>).</summary>
     public const string ScorerVersionMismatchCode = "ScorerVersionMismatch";
+
+    /// <summary>
+    ///     The failure code for an evaluation with a verdict not reached under the current <c>EvaluationScorer.Version</c>:
+    ///     older rules scored provider errors as model mistakes. Not overridable; the fix is a fresh evaluation.
+    /// </summary>
+    public const string StaleScorerVersionCode = "StaleScorerVersion";
+
+    /// <summary>The failure codes for an evaluation with at least one sample the model provider failed on.</summary>
+    public const string BaseEvaluationErroredCode = "BaseEvaluationErrored";
+
+    public const string TunedEvaluationErroredCode = "TunedEvaluationErrored";
+
+    /// <summary>The failure code for a comparison with no sample judged on both sides: no evidence, so not a regression and not overridable.</summary>
+    public const string NothingJudgedCode = "NothingJudged";
+
     private const int MaxDecisionHistoryEntries = 64;
     private readonly ITrainingEvaluationStore _evaluations;
     private readonly ITrainingRunStore _runs;
@@ -98,9 +113,25 @@ public sealed class ArtifactQualityService : IArtifactQualityService
             failures.Add("ComparisonDeltasMismatch");
         }
 
+        // Zero tolerance, from the fresh computation: an errored sample is one the gate never saw judged, so it cannot
+        // vouch for it. These codes are not overridable; the fix is a fresh evaluation.
+        if (currentDeltas.BaseErroredCount > 0)
+        {
+            failures.Add(BaseEvaluationErroredCode);
+        }
+
+        if (currentDeltas.TunedErroredCount > 0)
+        {
+            failures.Add(TunedEvaluationErroredCode);
+        }
+
         // The persisted report is a cache, not authority. Policy is always applied to a fresh computation from the
         // bound evaluations so an appended/resumed result can never preserve an earlier, more favorable verdict.
-        if (!currentDeltas.AccuracyAvailable || currentDeltas.AccuracyDelta < 0)
+        if (!currentDeltas.AccuracyAvailable)
+        {
+            failures.Add(NothingJudgedCode);
+        }
+        else if (currentDeltas.AccuracyDelta < 0)
         {
             failures.Add("AggregateRegression");
         }
@@ -201,10 +232,9 @@ public sealed class ArtifactQualityService : IArtifactQualityService
             throw new TrainingExportRejectedException("Only a complete failed quality comparison can be overridden.");
         }
 
-        if (current.FailureCodes.Count == 0
-            || current.FailureCodes.Any(code => code is not ("AggregateRegression" or "PerKindRegression")))
+        if (!IsOverridable(current))
         {
-            throw new TrainingExportRejectedException("Only a complete comparison that failed the regression policy can be overridden.");
+            throw new TrainingExportRejectedException("Only a complete comparison that failed the current regression policy can be overridden.");
         }
 
         if (!string.Equals(current.ArtifactSha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -220,6 +250,19 @@ public sealed class ArtifactQualityService : IArtifactQualityService
         };
         return await _runs.SetArtifactQualityDecisionAsync(artifact.Id, expectedVersion, comparisonId,
             JsonSerializer.SerializeToUtf8Bytes(overridden, TrainingJson.Options), cancellationToken);
+    }
+
+    /// <summary>
+    ///     A failure <see cref="OverrideAsync" /> accepts: only the current regression policy failed, so no errored, stale,
+    ///     mismatched or unpromotable decision is overridden. The artifact response reports it for the UI.
+    /// </summary>
+    public static bool IsOverridable(ArtifactQualityDecisionV1 decision)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        return decision.PolicyVersion == ArtifactQualityDecisionV1.CurrentPolicyVersion
+               && decision.Outcome == ArtifactQualityOutcome.Failed
+               && decision.FailureCodes.Count > 0
+               && decision.FailureCodes.All(static code => code is "AggregateRegression" or "PerKindRegression");
     }
 
     public static ArtifactQualityDecisionV1? ReadDecision(TrainingArtifactRecord artifact)
@@ -292,6 +335,11 @@ public sealed class ArtifactQualityService : IArtifactQualityService
             failures.Add(ScorerVersionMismatchCode);
         }
 
+        if (IsStale(baseEvaluation) || IsStale(tunedEvaluation))
+        {
+            failures.Add(StaleScorerVersionCode);
+        }
+
         var baseExecution = ReadExecutionProvenance(baseEvaluation);
         var tunedExecution = ReadExecutionProvenance(tunedEvaluation);
         if (baseExecution is null || tunedExecution is null)
@@ -331,6 +379,9 @@ public sealed class ArtifactQualityService : IArtifactQualityService
 
         return failures;
     }
+
+    private static bool IsStale(TrainingEvaluationRecord evaluation) =>
+        TrainingEvaluationResults.Read(evaluation.ResultsJson).Any(static entry => entry.ScorerVersion != EvaluationScorer.Version);
 
     private static bool SameExecutionPolicy(TrainingEvaluationExecutionProvenanceV1 left,
         TrainingEvaluationExecutionProvenanceV1 right) =>
@@ -393,8 +444,11 @@ public sealed class ArtifactQualityService : IArtifactQualityService
         && string.Equals(stored.TunedModelName, current.TunedModelName, StringComparison.Ordinal)
         && stored.BaseScoredCount == current.BaseScoredCount
         && stored.BasePassedCount == current.BasePassedCount
+        && stored.BaseErroredCount == current.BaseErroredCount
         && stored.TunedScoredCount == current.TunedScoredCount
         && stored.TunedPassedCount == current.TunedPassedCount
+        && stored.TunedErroredCount == current.TunedErroredCount
+        && stored.JudgedCount == current.JudgedCount
         && SameDouble(stored.BaseAccuracy, current.BaseAccuracy)
         && SameDouble(stored.TunedAccuracy, current.TunedAccuracy)
         && SameDouble(stored.AccuracyDelta, current.AccuracyDelta)

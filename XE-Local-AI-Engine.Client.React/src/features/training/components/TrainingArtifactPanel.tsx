@@ -191,7 +191,7 @@ export function TrainingArtifactPanel({ runId, exportPhase, onExportStarted }: T
 			/>
 
 			<ComparisonCreateDialog
-				artifactId={validating?.id}
+				artifact={validating ?? undefined}
 				freshEvaluations={validating?.qualityOutcome === "Pending" && validating?.qualityComparisonId != null}
 				initialRunId={validating?.runId}
 				onClose={() => setValidating(null)}

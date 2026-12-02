@@ -130,6 +130,13 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
                 return;
             }
 
+            // A freeze stored before the wire check existed can carry a schema the evaluation client cannot send.
+            if (ToolSchemaWireCheck.RefusalOrNull(freeze.Tools) is { } refusal)
+            {
+                await TerminalizeAsync(run.Id, TrainingWorkStatus.Failed, refusal);
+                return;
+            }
+
             // Reserved HERE rather than inside the preparation below: assigning the handle from a returned value would lose it
             // if anything after the reservation threw, and the ledger would hold those bytes for the lifetime of the process.
             var estimate = await _defaults.EstimateAsync(run.BaseArtifactId, runOptions, stoppingToken);

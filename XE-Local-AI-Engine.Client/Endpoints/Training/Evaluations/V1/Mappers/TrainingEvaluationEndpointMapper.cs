@@ -23,6 +23,7 @@ internal static class TrainingEvaluationEndpointMapper
             TotalCount = record.TotalCount,
             ScoredCount = record.ScoredCount,
             PassedCount = record.PassedCount,
+            ErroredCount = TrainingEvaluationResults.ErroredCount(record.PerKindJson),
             // Projected to a list rather than a map: the generated TypeScript client renders a named row type, and the
             // per-kind table wants a stable order anyway.
             PerKind = TrainingEvaluationResults.ReadTally(record.PerKindJson)
@@ -31,7 +32,8 @@ internal static class TrainingEvaluationEndpointMapper
                                                {
                                                    Kind = entry.Key,
                                                    Total = entry.Value.Total,
-                                                   Passed = entry.Value.Passed
+                                                   Passed = entry.Value.Passed,
+                                                   Errored = entry.Value.Errored
                                                })
                                                .ToArray(),
             ErrorMessage = record.ErrorMessage,

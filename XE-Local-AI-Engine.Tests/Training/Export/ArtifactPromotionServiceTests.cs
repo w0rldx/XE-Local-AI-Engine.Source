@@ -170,6 +170,21 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
     }
 
     [Test]
+    [Arguments(ArtifactQualityOutcome.Passed)]
+    [Arguments(ArtifactQualityOutcome.Overridden)]
+    public async Task Promote_WithADecisionFromThePreviousQualityPolicy_DoesNotPrepareAnImport(ArtifactQualityOutcome outcome)
+    {
+        // Policy 1 let provider errors count as model mistakes, so its passes and overrides no longer vouch for anything.
+        var harness = Harness.Create(this, TrainingArtifactKind.MergedGguf, TrainingArtifactSmokeState.Passed,
+            qualityOutcome: outcome, qualityPolicyVersion: 1);
+
+        var failure = await AssertEx.ThrowsAsync<TrainingExportRejectedException>(() => harness.PromoteAsync());
+
+        AssertEx.Contains(failure.Message, "no current successful quality decision", StringComparison.Ordinal);
+        _ = await harness.Importer.DidNotReceiveWithAnyArgs().PrepareAsync(default!, default!, default, default);
+    }
+
+    [Test]
     public async Task Promote_AcceptsDecisionPersistedByArtifactQualityService()
     {
         var harness = Harness.Create(this,
@@ -314,7 +329,8 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
             ArtifactQualityOutcome? qualityOutcome = ArtifactQualityOutcome.Passed,
             string? installedModelName = BaseModelName,
             bool installedModelAvailable = true,
-            string installedModelFingerprint = "v1:dataset")
+            string installedModelFingerprint = "v1:dataset",
+            int qualityPolicyVersion = ArtifactQualityDecisionV1.CurrentPolicyVersion)
         {
             _ = Directory.CreateDirectory(owner._root);
             var stagedPath = Path.Combine(owner._root, kind == TrainingArtifactKind.AdapterGguf ? "adapter-F16.gguf" : "merged-Q4_K_M.gguf");
@@ -324,10 +340,14 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
             ReadOnlyMemory<byte>? qualityJson = qualityOutcome is { } outcome
                 ? JsonSerializer.SerializeToUtf8Bytes(new ArtifactQualityDecisionV1
                 {
+                    PolicyVersion = qualityPolicyVersion,
                     ArtifactId = ArtifactId,
                     ArtifactSha256 = sha256,
                     ComparisonId = comparisonId,
-                    Outcome = outcome
+                    Outcome = outcome,
+                    // Read only for an Overridden outcome, which needs both to count as audited.
+                    OverrideReason = "operator accepts known regression",
+                    OverriddenAtUtc = 1
                 }, TrainingJson.Options)
                 : null;
 
@@ -458,13 +478,14 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
 
         public Task<TrainingArtifactRecord> DecideQualityAsync()
         {
+            var sampleId = Guid.NewGuid();
             var membership = JsonSerializer.SerializeToUtf8Bytes(new TrainingEvaluationMembershipV1
             {
                 TrainingRunId = RunId,
                 FreezeId = Guid.NewGuid(),
                 DatasetId = _run.DatasetId,
                 DatasetContentFingerprint = _run.DatasetContentFingerprint,
-                HoldoutSampleIds = [Guid.NewGuid()]
+                HoldoutSampleIds = [sampleId]
             }, TrainingJson.Options);
             var baseProvenance = JsonSerializer.SerializeToUtf8Bytes(new TrainingEvaluationExecutionProvenanceV1
             {
@@ -491,9 +512,9 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
                 ModelSizeBytes = 4
             }, TrainingJson.Options);
             var baseEvaluation = Evaluation("base:Q4_K_M", "v1:dataset", membership, baseProvenance,
-                EvaluationModelTargetKind.InstalledModel, sourceArtifactId: null);
+                EvaluationModelTargetKind.InstalledModel, sourceArtifactId: null, sampleId);
             var tunedEvaluation = Evaluation("tuned.gguf", ArtifactSha256, membership, tunedProvenance,
-                EvaluationModelTargetKind.StagedTrainingArtifact, ArtifactId);
+                EvaluationModelTargetKind.StagedTrainingArtifact, ArtifactId, sampleId);
             var comparison = new TrainingComparisonRecord
             {
                 Id = Guid.NewGuid(),
@@ -522,7 +543,8 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
             ReadOnlyMemory<byte> membership,
             ReadOnlyMemory<byte> provenance,
             EvaluationModelTargetKind targetKind,
-            Guid? sourceArtifactId) =>
+            Guid? sourceArtifactId,
+            Guid sampleId) =>
             new()
             {
                 Id = Guid.NewGuid(),
@@ -537,10 +559,11 @@ public sealed class ArtifactPromotionServiceTests : IDisposable
                 ResultsJson = TrainingEvaluationResults.Write([
                     new TrainingEvaluationResultEntry
                     {
-                        SampleId = Guid.NewGuid(),
+                        SampleId = sampleId,
                         Kind = "tool",
                         Passed = true,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        ScorerVersion = EvaluationScorer.Version
                     }
                 ]),
                 TotalCount = 1,

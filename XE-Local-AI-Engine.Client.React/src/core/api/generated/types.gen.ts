@@ -6292,8 +6292,11 @@ export type XeLocalAiEngineClientEndpointsTrainingComparisonsV1ComparisonDeltasR
 	tunedModelName: string;
 	baseScoredCount: number;
 	basePassedCount: number;
+	baseErroredCount: number;
 	tunedScoredCount: number;
 	tunedPassedCount: number;
+	tunedErroredCount: number;
+	judgedCount: number;
 	baseAccuracy: number;
 	tunedAccuracy: number;
 	accuracyDelta: number;
@@ -6307,8 +6310,11 @@ export type XeLocalAiEngineClientEndpointsTrainingComparisonsV1ComparisonKindDel
 	kind: string;
 	baseTotal: number;
 	basePassed: number;
+	baseErrored: number;
 	tunedTotal: number;
 	tunedPassed: number;
+	tunedErrored: number;
+	judgedTotal: number;
 	baseAccuracy: number;
 	tunedAccuracy: number;
 	accuracyDelta: number;
@@ -6332,6 +6338,7 @@ export type XeLocalAiEngineClientEndpointsTrainingComparisonsV1ComparisonSuggest
 	trainingRunId: string;
 	baseModelName?: string | null;
 	tunedModelName?: string | null;
+	tunedArtifactId?: string | null;
 	baseEvaluationRunId?: string | null;
 	tunedEvaluationRunId?: string | null;
 	unavailableReason?: string | null;
@@ -6377,6 +6384,7 @@ export type XeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationKindTal
 	kind: string;
 	total: number;
 	passed: number;
+	errored: number;
 };
 
 export type XeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationResponse = {
@@ -6394,6 +6402,7 @@ export type XeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationRespons
 	totalCount: number;
 	scoredCount: number;
 	passedCount: number;
+	erroredCount: number;
 	perKind: Array<XeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationKindTallyResponse>;
 	errorMessage?: string | null;
 	version: number;
@@ -6478,6 +6487,8 @@ export type XeLocalAiEngineClientEndpointsTrainingExportsV1TrainingArtifactRespo
 	committedModelName?: string | null;
 	qualityComparisonId?: string | null;
 	qualityOutcome?: string | null;
+	qualityPolicyCurrent: boolean;
+	qualityOverridable: boolean;
 	discardedAtUtc?: number | null;
 	discardReason?: string | null;
 	discardCleanupPending: boolean;

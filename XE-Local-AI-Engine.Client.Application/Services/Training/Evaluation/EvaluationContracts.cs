@@ -83,6 +83,9 @@ public sealed class ComparisonSuggestion
 
     public required string? TunedModelName { get; init; }
 
+    /// <summary>The staged artifact <see cref="TunedModelName" /> names: what a tuned evaluation of it must be created with.</summary>
+    public required Guid? TunedArtifactId { get; init; }
+
     public required Guid? BaseEvaluationRunId { get; init; }
 
     public required Guid? TunedEvaluationRunId { get; init; }

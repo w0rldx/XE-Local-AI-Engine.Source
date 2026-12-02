@@ -42,6 +42,9 @@ public sealed class EvaluationKindTallyResponse
     public required string Kind { get; init; }
     public required int Total { get; init; }
     public required int Passed { get; init; }
+
+    /// <summary>Of <see cref="Total" />, the samples the model provider failed on: never passed, never judged.</summary>
+    public required int Errored { get; init; }
 }
 
 public sealed class EvaluationResponse
@@ -69,6 +72,10 @@ public sealed class EvaluationResponse
     public required int TotalCount { get; init; }
     public required int ScoredCount { get; init; }
     public required int PassedCount { get; init; }
+
+    /// <summary>Of <see cref="ScoredCount" />, the samples the model provider failed on: attempted, never passed, never judged.</summary>
+    public required int ErroredCount { get; init; }
+
     public required IReadOnlyList<EvaluationKindTallyResponse> PerKind { get; init; }
     public string? ErrorMessage { get; init; }
     public required long Version { get; init; }

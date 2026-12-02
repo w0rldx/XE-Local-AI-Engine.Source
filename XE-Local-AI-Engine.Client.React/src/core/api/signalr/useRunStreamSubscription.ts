@@ -23,6 +23,8 @@ export const runStreamEventSchema = z.object({
 		vramBytes: z.number().nullish(),
 		message: z.string().nullish(),
 		runVersion: z.number().nullish(),
+		/** Evaluation frames only: samples the model provider failed on, which are neither passed nor judged. */
+		erroredCount: z.number().nullish(),
 	}),
 });
 

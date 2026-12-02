@@ -39,8 +39,14 @@ public sealed class ComparisonKindDeltaResponse
     public required string Kind { get; init; }
     public required int BaseTotal { get; init; }
     public required int BasePassed { get; init; }
+    public required int BaseErrored { get; init; }
     public required int TunedTotal { get; init; }
     public required int TunedPassed { get; init; }
+    public required int TunedErrored { get; init; }
+
+    /// <summary>The kind's samples judged (not errored) on both sides; the accuracies are measured over these only.</summary>
+    public required int JudgedTotal { get; init; }
+
     public required double BaseAccuracy { get; init; }
     public required double TunedAccuracy { get; init; }
     public required double AccuracyDelta { get; init; }
@@ -67,14 +73,20 @@ public sealed class ComparisonDeltasResponse
     public required string TunedModelName { get; init; }
     public required int BaseScoredCount { get; init; }
     public required int BasePassedCount { get; init; }
+    public required int BaseErroredCount { get; init; }
     public required int TunedScoredCount { get; init; }
     public required int TunedPassedCount { get; init; }
+    public required int TunedErroredCount { get; init; }
+
+    /// <summary>Samples judged (not errored) on both sides; the accuracies and deltas are measured over these only.</summary>
+    public required int JudgedCount { get; init; }
+
     public required double BaseAccuracy { get; init; }
     public required double TunedAccuracy { get; init; }
     public required double AccuracyDelta { get; init; }
     public required IReadOnlyList<ComparisonKindDeltaResponse> PerKind { get; init; }
 
-    /// <summary>False when either side scored nothing; the accuracy section renders as unavailable rather than as 0%.</summary>
+    /// <summary>False when no sample was judged on both sides; the accuracy section renders as unavailable rather than as 0%.</summary>
     public required bool AccuracyAvailable { get; init; }
 
     public string? UnavailableReason { get; init; }
@@ -106,6 +118,10 @@ public sealed class ComparisonSuggestionResponse
     public required Guid TrainingRunId { get; init; }
     public string? BaseModelName { get; init; }
     public string? TunedModelName { get; init; }
+
+    /// <summary>The staged artifact a tuned evaluation is created with; null while the run has no completed staged GGUF.</summary>
+    public Guid? TunedArtifactId { get; init; }
+
     public Guid? BaseEvaluationRunId { get; init; }
     public Guid? TunedEvaluationRunId { get; init; }
 

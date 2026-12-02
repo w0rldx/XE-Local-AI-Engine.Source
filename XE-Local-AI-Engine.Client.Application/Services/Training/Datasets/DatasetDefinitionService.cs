@@ -271,13 +271,16 @@ public sealed class DatasetDefinitionService : IDatasetDefinitionService
             throw new TrainingValidationException($"The tool catalog does not offer: {string.Join(", ", missing)}.");
         }
 
-        return requested.Order(StringComparer.Ordinal)
-                        .Select(name => byName[name])
-                        .Select(tool => new DatasetToolSnapshotV1(tool.Name,
-                            tool.Description,
-                            tool.ParameterSchema,
-                            _approvalPolicy.RequiresApproval(tool.Name, tool.Category, tool.RequiresApproval),
-                            tool.Category))
-                        .ToArray();
+        var snapshot = requested.Order(StringComparer.Ordinal)
+                                .Select(name => byName[name])
+                                .Select(tool => new DatasetToolSnapshotV1(tool.Name,
+                                    tool.Description,
+                                    tool.ParameterSchema,
+                                    _approvalPolicy.RequiresApproval(tool.Name, tool.Category, tool.RequiresApproval),
+                                    tool.Category))
+                                .ToArray();
+
+        // A schema evaluation cannot send would fail every evaluation request and train a tool block nothing can offer.
+        return ToolSchemaWireCheck.RefusalOrNull(snapshot) is { } refusal ? throw new TrainingValidationException(refusal) : snapshot;
     }
 }

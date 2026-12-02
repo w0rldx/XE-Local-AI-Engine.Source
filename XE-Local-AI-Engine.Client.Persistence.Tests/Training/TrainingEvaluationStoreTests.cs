@@ -210,6 +210,76 @@ public sealed class TrainingEvaluationStoreTests : IDisposable
     }
 
     [Test]
+    public async Task ErroredEntries_CountAsAttempted_NeverPassed_AndSurviveAppendAndResume()
+    {
+        var databasePath = GetDatabasePath("errored.sqlite");
+        Guid evaluationId;
+        await using (var setup = await CreateDatabaseAsync(databasePath))
+        {
+            var fixture = await SeedAsync(setup);
+            var store = new TrainingEvaluationStore(setup, TimeProvider.System);
+            var evaluation = await store.CreateAndEnqueueAsync(Command(fixture));
+            evaluationId = evaluation.Id;
+            _ = await BindAsync(store, evaluationId);
+            _ = await store.AppendResultsAsync(evaluationId,
+            [
+                new TrainingEvaluationResultEntry
+                {
+                    SampleId = fixture.SampleIds[0],
+                    Kind = "tool-call",
+                    Passed = false,
+                    Errored = true,
+                    ScoredBy = "deterministic",
+                    Reason = "The local model provider could not complete this sample. (HttpRequestException)"
+                }
+            ]);
+            // A replay of the same sample with a judged verdict must not turn the error into a verdict.
+            _ = await store.AppendResultsAsync(evaluationId,
+            [
+                new TrainingEvaluationResultEntry
+                {
+                    SampleId = fixture.SampleIds[0],
+                    Kind = "tool-call",
+                    Passed = true,
+                    ScoredBy = "deterministic"
+                }
+            ]);
+            _ = await store.AppendResultsAsync(evaluationId,
+                fixture.SampleIds.Skip(1).Select(id => new TrainingEvaluationResultEntry
+                {
+                    SampleId = id,
+                    Kind = "tool-call",
+                    Passed = true,
+                    ScoredBy = "deterministic"
+                }).ToArray());
+            _ = await store.CompleteAsync(evaluationId, TrainingWorkStatus.Succeeded, errorMessage: null);
+        }
+
+        await using var after = CreateContext(databasePath);
+        var afterStore = new TrainingEvaluationStore(after, TimeProvider.System);
+        var done = AssertEx.NotNull(await afterStore.GetAsync(evaluationId));
+        AssertEx.Equal(done.TotalCount, done.ScoredCount, "An errored sample is attempted, so the evaluation is fully scored.");
+        AssertEx.Equal(done.TotalCount - 1, done.PassedCount);
+        AssertEx.Equal(expected: 1, TrainingEvaluationResults.ErroredCount(done.PerKindJson));
+        AssertEx.Equal(expected: 1, TrainingEvaluationResults.ReadTally(done.PerKindJson)["tool-call"].Errored);
+        var errored = TrainingEvaluationResults.Read(done.ResultsJson).Single(static entry => entry.Errored);
+        AssertEx.False(errored.Passed, "The first entry for a sample stands, so the error is not overwritten by a replay.");
+
+        // Attempted means resume has nothing left to retry: an errored evaluation is redone as a fresh evaluation.
+        var complete = await AssertEx.ThrowsAsync<TrainingConflictException>(() => afterStore.ResumeAsync(evaluationId, done.Version));
+        AssertEx.Equal("EvaluationComplete", complete.Code);
+    }
+
+    [Test]
+    public void ReadTally_WrittenBeforeErroredExisted_ReadsZeroErrored()
+    {
+        var tally = TrainingEvaluationResults.ReadTally("""{"tool-call":{"total":3,"passed":2}}""");
+
+        AssertEx.Equal(new TrainingEvaluationKindTally(Total: 3, Passed: 2, Errored: 0), tally["tool-call"]);
+        AssertEx.Equal(expected: 0, TrainingEvaluationResults.ErroredCount("""{"tool-call":{"total":3,"passed":2}}"""));
+    }
+
+    [Test]
     public async Task Resume_IsRefusedWhileInFlight_AndOnceEverySampleIsScored()
     {
         await using var context = await CreateDatabaseAsync("resume-guards.sqlite");

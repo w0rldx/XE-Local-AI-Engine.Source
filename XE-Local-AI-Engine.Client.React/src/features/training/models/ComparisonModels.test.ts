@@ -22,7 +22,8 @@ describe("ComparisonModels", () => {
 			totalCount: 10,
 			scoredCount: 4,
 			passedCount: 3,
-			perKind: [{ kind: "tool-call", total: 4, passed: 3 }],
+			erroredCount: 1,
+			perKind: [{ kind: "tool-call", total: 4, passed: 3, errored: 1 }],
 			version: 2,
 			createdAtUtc: 1,
 			updatedAtUtc: 2,
@@ -31,7 +32,8 @@ describe("ComparisonModels", () => {
 		expect(run.trainingRunId).toBeNull();
 		expect(run.comparisonId).toBeNull();
 		expect(run.errorMessage).toBeNull();
-		expect(run.perKind).toEqual([{ kind: "tool-call", total: 4, passed: 3 }]);
+		expect(run.perKind).toEqual([{ kind: "tool-call", total: 4, passed: 3, errored: 1 }]);
+		expect(run.erroredCount).toBe(1);
 		// The frozen fingerprint rides through verbatim — it is what the drift warning compares against.
 		expect(run.datasetId).toBe("d1");
 		expect(run.datasetContentFingerprint).toBe("fp-1");
@@ -49,6 +51,7 @@ describe("ComparisonModels", () => {
 			totalCount: 10,
 			scoredCount: 10,
 			passedCount: 9,
+			erroredCount: 0,
 			perKind: [],
 			version: 2,
 			createdAtUtc: 1,
@@ -73,6 +76,7 @@ describe("ComparisonModels", () => {
 				totalCount: 1,
 				scoredCount: 0,
 				passedCount: 0,
+				erroredCount: 0,
 				perKind: [],
 				version: 1,
 				createdAtUtc: 1,
@@ -101,20 +105,26 @@ describe("ComparisonModels", () => {
 		expect(formatAccuracy(0.75, 4)).toBe("75.0%");
 	});
 
-	it("formats deltas as signed percentage points", () => {
-		expect(formatDelta(0.125)).toBe("+12.5pp");
-		expect(formatDelta(-0.5)).toBe("-50.0pp");
+	it("formats deltas as signed percentage points, and a dash when nothing was judged", () => {
+		expect(formatDelta(0.125, 8)).toBe("+12.5pp");
+		expect(formatDelta(-0.5, 8)).toBe("-50.0pp");
+		expect(formatDelta(0, 0)).toBe("—");
 	});
 
-	it("treats only queued and running evaluations as active, and only scored ones as usable", () => {
+	it("treats only queued and running evaluations as active, and only fully attempted ones as usable", () => {
 		expect(isEvaluationActive("Queued")).toBe(true);
 		expect(isEvaluationActive("Running")).toBe(true);
 		expect(isEvaluationActive("Succeeded")).toBe(false);
 
 		const succeeded = { status: "Succeeded" as const, scoredCount: 3 };
 		expect(isEvaluationUsable({ ...base, ...succeeded })).toBe(true);
-		// A "succeeded" evaluation that scored nothing is not a comparison input.
+		// A "succeeded" evaluation that scored nothing, or not every sample, is not a comparison input.
 		expect(isEvaluationUsable({ ...base, ...succeeded, scoredCount: 0 })).toBe(false);
+		expect(isEvaluationUsable({ ...base, ...succeeded, scoredCount: 2 })).toBe(false);
+		expect(isEvaluationUsable({ ...base, ...succeeded, totalCount: 0, scoredCount: 0 })).toBe(false);
+		// Errored samples are attempted: the server accepts an all-error evaluation and reports accuracy unavailable.
+		expect(isEvaluationUsable({ ...base, ...succeeded, erroredCount: 3 })).toBe(true);
+		expect(isEvaluationUsable({ ...base, ...succeeded, erroredCount: 2 })).toBe(true);
 		expect(isEvaluationUsable({ ...base, status: "Failed", scoredCount: 3 })).toBe(false);
 		expect(isEvaluationUsable(null)).toBe(false);
 	});
@@ -133,6 +143,7 @@ const base = {
 	totalCount: 3,
 	scoredCount: 3,
 	passedCount: 3,
+	erroredCount: 0,
 	perKind: [],
 	errorMessage: null,
 	version: 1,

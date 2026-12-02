@@ -30,6 +30,7 @@ vi.mock("@/core/api/signalr/SharedHubConnection", () => ({
 	acquireHubConnection: hubMock.acquire,
 }));
 
+import { trainingRunStream, useRunStreamSubscription } from "@/core/api/signalr/useRunStreamSubscription";
 import { useTrainingRunHub } from "@/features/training/hooks/useTrainingRunHub";
 
 const runId = "11111111-1111-4111-8111-111111111111";
@@ -40,6 +41,8 @@ const progressFrame = `{"runId":"${runId}","sequence":1,"kind":"Progress","paylo
 const numericKindFrame = `{"runId":"${runId}","sequence":1,"kind":2,"payload":{"state":null,"phase":"training","step":7,"totalSteps":40,"epoch":1.5,"loss":1.25,"learningRate":0.0002,"vramBytes":null,"message":null,"runVersion":3}}`;
 // An evaluation riding the run's own group: `state` is the EVALUATION's status and step/totalSteps are samples scored.
 const evaluationStateFrame = `{"runId":"${runId}","sequence":2,"kind":"EvaluationState","payload":{"state":"Succeeded","phase":null,"step":12,"totalSteps":12,"epoch":null,"loss":null,"learningRate":null,"vramBytes":null,"message":null,"runVersion":null,"evaluationId":"22222222-2222-4222-8222-222222222222","passedCount":9}}`;
+// A provider error mid-evaluation: two of the five scored samples errored.
+const evaluationProgressFrame = `{"runId":"${runId}","sequence":1,"kind":"EvaluationProgress","payload":{"state":"Running","phase":null,"step":5,"totalSteps":12,"epoch":null,"loss":null,"learningRate":null,"vramBytes":null,"message":null,"runVersion":null,"evaluationId":"22222222-2222-4222-8222-222222222222","passedCount":3,"erroredCount":2}}`;
 
 function emit(wireText: string): void {
 	const handler = hubMock.handlers.get("trainingRun.event");
@@ -127,5 +130,16 @@ describe("useTrainingRunHub", () => {
 		expect(result.current.step).toBe(7);
 		expect(result.current.totalSteps).toBe(40);
 		expect(result.current.status).toBeNull();
+	});
+
+	it("hands a subscriber an evaluation progress frame with its errored count intact", async () => {
+		const onEvent = vi.fn();
+		renderHook(() => useRunStreamSubscription(trainingRunStream, runId, { onEvent, onResync: vi.fn() }));
+		await waitFor(() => expect(hubMock.connection.invoke).toHaveBeenCalledWith("Subscribe", runId, 0));
+
+		emit(evaluationProgressFrame);
+
+		expect(onEvent).toHaveBeenCalledTimes(1);
+		expect(onEvent.mock.calls[0]?.[0]).toMatchObject({ kind: "EvaluationProgress", payload: { step: 5, erroredCount: 2 } });
 	});
 });

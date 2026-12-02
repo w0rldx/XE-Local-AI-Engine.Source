@@ -17,6 +17,11 @@ public sealed class ComparisonReportService
     internal const string ScorerVersionMismatchMessage =
         "The two evaluations were scored under different versions of the scoring rules, so their tool-call match rates cannot be subtracted. Re-run the older evaluation.";
 
+    internal const string NothingScoredReason = "One of the two evaluations scored no samples.";
+
+    internal const string NothingJudgedReason =
+        "No sample was judged on both sides: every sample errored at the model provider on at least one side.";
+
     private readonly IBenchmarkRunStore _benchmarks;
     private readonly ITrainingEvaluationStore _evaluations;
     private readonly ITrainingRunStore _runs;
@@ -122,7 +127,8 @@ public sealed class ComparisonReportService
 
         // Matched by model name rather than by a stored "side" flag: the side an evaluation is on IS which model it
         // scored, and one stored flag that disagreed with the model name would be a second truth to keep in sync.
-        var baseEvaluation = existing.FirstOrDefault(item => Matches(item.ModelName, run.LinkedInstalledModelName));
+        var baseEvaluation = existing.FirstOrDefault(item => item.TargetKind == EvaluationModelTargetKind.InstalledModel
+                                                             && Matches(item.ModelName, run.LinkedInstalledModelName));
         var tunedEvaluation = existing.FirstOrDefault(item => item.TargetKind == EvaluationModelTargetKind.StagedTrainingArtifact
                                                               && item.SourceArtifactId == tunedArtifact?.Id);
 
@@ -132,6 +138,7 @@ public sealed class ComparisonReportService
             TrainingRunId = trainingRunId,
             BaseModelName = run.LinkedInstalledModelName,
             TunedModelName = tunedModelName,
+            TunedArtifactId = tunedArtifact?.Id,
             BaseEvaluationRunId = baseEvaluation?.Id,
             TunedEvaluationRunId = tunedEvaluation?.Id,
             UnavailableReason = reason
@@ -251,11 +258,24 @@ public sealed class ComparisonReportService
         var baseTally = TrainingEvaluationResults.Tally(baseEntries);
         var tunedTally = TrainingEvaluationResults.Tally(tunedEntries);
 
-        var basePassed = baseEntries.Count(entry => entry.Passed);
-        var tunedPassed = tunedEntries.Count(entry => entry.Passed);
-        var baseAccuracy = Accuracy(basePassed, baseEntries.Count);
-        var tunedAccuracy = Accuracy(tunedPassed, tunedEntries.Count);
-        var available = baseEntries.Count > 0 && tunedEntries.Count > 0;
+        // Only samples judged on BOTH sides count: an error says nothing about the model, and dropping it from one side
+        // alone would compare two sample sets. Both sides replay one corpus, so the base entry's kind is the sample's.
+        var tunedJudged = tunedEntries.Where(static entry => !entry.Errored)
+                                      .DistinctBy(static entry => entry.SampleId)
+                                      .ToDictionary(static entry => entry.SampleId);
+        var pairs = baseEntries.Where(static entry => !entry.Errored)
+                               .DistinctBy(static entry => entry.SampleId)
+                               .Where(entry => tunedJudged.ContainsKey(entry.SampleId))
+                               .Select(entry => new JudgedPair
+                               {
+                                   Kind = TrainingEvaluationResults.KindOf(entry),
+                                   BasePassed = entry.Passed,
+                                   TunedPassed = tunedJudged[entry.SampleId].Passed
+                               })
+                               .ToArray();
+        var baseAccuracy = Accuracy(pairs.Count(static pair => pair.BasePassed), pairs.Length);
+        var tunedAccuracy = Accuracy(pairs.Count(static pair => pair.TunedPassed), pairs.Length);
+        var available = pairs.Length > 0;
 
         var perKind = baseTally.Keys.Union(tunedTally.Keys, StringComparer.Ordinal)
                                .OrderBy(kind => kind, StringComparer.Ordinal)
@@ -263,15 +283,19 @@ public sealed class ComparisonReportService
                                {
                                    var left = baseTally.TryGetValue(kind, out var found) ? found : new TrainingEvaluationKindTally(0, 0);
                                    var right = tunedTally.TryGetValue(kind, out var other) ? other : new TrainingEvaluationKindTally(0, 0);
-                                   var leftAccuracy = Accuracy(left.Passed, left.Total);
-                                   var rightAccuracy = Accuracy(right.Passed, right.Total);
+                                   var judged = pairs.Where(pair => string.Equals(pair.Kind, kind, StringComparison.Ordinal)).ToArray();
+                                   var leftAccuracy = Accuracy(judged.Count(static pair => pair.BasePassed), judged.Length);
+                                   var rightAccuracy = Accuracy(judged.Count(static pair => pair.TunedPassed), judged.Length);
                                    return new ComparisonKindDeltaV1
                                    {
                                        Kind = kind,
                                        BaseTotal = left.Total,
                                        BasePassed = left.Passed,
+                                       BaseErrored = left.Errored,
                                        TunedTotal = right.Total,
                                        TunedPassed = right.Passed,
+                                       TunedErrored = right.Errored,
+                                       JudgedTotal = judged.Length,
                                        BaseAccuracy = leftAccuracy,
                                        TunedAccuracy = rightAccuracy,
                                        AccuracyDelta = rightAccuracy - leftAccuracy
@@ -284,17 +308,30 @@ public sealed class ComparisonReportService
             BaseModelName = baseEvaluation.ModelName,
             TunedModelName = tunedEvaluation.ModelName,
             BaseScoredCount = baseEntries.Count,
-            BasePassedCount = basePassed,
+            BasePassedCount = baseEntries.Count(static entry => entry.Passed),
+            BaseErroredCount = baseEntries.Count(static entry => entry.Errored),
             TunedScoredCount = tunedEntries.Count,
-            TunedPassedCount = tunedPassed,
+            TunedPassedCount = tunedEntries.Count(static entry => entry.Passed),
+            TunedErroredCount = tunedEntries.Count(static entry => entry.Errored),
+            JudgedCount = pairs.Length,
             BaseAccuracy = baseAccuracy,
             TunedAccuracy = tunedAccuracy,
             AccuracyDelta = tunedAccuracy - baseAccuracy,
             PerKind = perKind,
             AccuracyAvailable = available,
-            UnavailableReason = available ? null : "One of the two evaluations scored no samples.",
+            UnavailableReason = UnavailableAccuracyReason(available, baseEntries.Count, tunedEntries.Count),
             Benchmark = ComputeBenchmarkDelta(baseBenchmark, tunedBenchmark)
         };
+    }
+
+    private static string? UnavailableAccuracyReason(bool available, int baseScored, int tunedScored)
+    {
+        if (available)
+        {
+            return null;
+        }
+
+        return baseScored == 0 || tunedScored == 0 ? NothingScoredReason : NothingJudgedReason;
     }
 
     private static ComparisonBenchmarkDeltaV1? ComputeBenchmarkDelta(BenchmarkRunRecord? baseRun, BenchmarkRunRecord? tunedRun)
@@ -351,4 +388,14 @@ public sealed class ComparisonReportService
 
     private static bool Matches(string modelName, string? candidate) =>
         !string.IsNullOrWhiteSpace(candidate) && string.Equals(modelName, candidate, StringComparison.Ordinal);
+
+    /// <summary>One sample judged on both sides.</summary>
+    private sealed record JudgedPair
+    {
+        public required string Kind { get; init; }
+
+        public required bool BasePassed { get; init; }
+
+        public required bool TunedPassed { get; init; }
+    }
 }

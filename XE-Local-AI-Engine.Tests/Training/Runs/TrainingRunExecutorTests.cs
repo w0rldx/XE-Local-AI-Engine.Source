@@ -113,6 +113,26 @@ public sealed class TrainingRunExecutorTests : IDisposable
     }
 
     [Test]
+    public async Task Execute_AFreezeStoredWithASchemaTheEvaluationClientCannotSend_FailsBeforeReservingCapacity()
+    {
+        DatasetToolSnapshotV1[] tools =
+        [
+            new("weather", "Forecast", """{"type":"object"}""", RequiresApproval: false, ToolCategory.Network),
+            new("lookup", "Looks up", """{"type":["object","null"]}""", RequiresApproval: false, ToolCategory.ReadLocal)
+        ];
+        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""], tools: tools);
+
+        await harness.ExecuteAsync();
+
+        _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId,
+            TrainingWorkStatus.Failed,
+            "The parameter schema of tool 'lookup' cannot be sent to a model: 'type' is not a string.",
+            Arg.Any<CancellationToken>());
+        _ = await harness.Capacity.DidNotReceiveWithAnyArgs().ReserveAsync(default!, default);
+        AssertEx.Null(harness.Spawner.LastRequest, "Nothing is spawned for a run whose tools could never be evaluated.");
+    }
+
+    [Test]
     public async Task Execute_RegistersTheReportedAdapterAsAStagedArtifact()
     {
         await using var harness = await Harness.CreateAsync(this,

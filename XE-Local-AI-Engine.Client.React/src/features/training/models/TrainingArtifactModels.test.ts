@@ -5,6 +5,7 @@ import { runStreamEventSchema } from "@/core/api/signalr/useRunStreamSubscriptio
 import type { TrainingArtifactView } from "@/features/training/models/TrainingModels";
 import {
 	applyRunEvent,
+	canOverrideArtifactQuality,
 	canPromote,
 	defaultTrainingExportQuantization,
 	emptyTrainingRunProgress,
@@ -28,6 +29,8 @@ function artifact(overrides: Partial<TrainingArtifactView> = {}): TrainingArtifa
 		committedModelName: null,
 		qualityComparisonId: null,
 		qualityOutcome: "Pending",
+		qualityPolicyCurrent: true,
+		qualityOverridable: false,
 		discardedAtUtc: null,
 		discardReason: null,
 		discardCleanupPending: false,
@@ -45,6 +48,8 @@ describe("staged artifact view", () => {
 			fileName: "adapter-F16.gguf",
 			sizeBytes: 512,
 			smokeState: "Pending",
+			qualityPolicyCurrent: false,
+			qualityOverridable: false,
 			discardCleanupPending: false,
 			version: 1,
 			createdAtUtc: 0,
@@ -71,6 +76,19 @@ describe("staged artifact view", () => {
 		expect(canPromote(artifact({ smokeState: "Pending" }))).toBe(false);
 		// Already in the registry: promoting again would be a second entry over the same bytes.
 		expect(canPromote(artifact({ qualityOutcome: "Passed", committedModelName: "tuned:Q4_K_M" }))).toBe(false);
+	});
+
+	it("never offers promotion for a pass or override decided under an older quality policy", () => {
+		expect(canPromote(artifact({ qualityOutcome: "Passed", qualityPolicyCurrent: false }))).toBe(false);
+		expect(canPromote(artifact({ qualityOutcome: "Overridden", qualityPolicyCurrent: false }))).toBe(false);
+	});
+
+	it("offers an override only for a failure the server would accept one for", () => {
+		const failed = { qualityOutcome: "Failed", qualityComparisonId: "comparison-1" } as const;
+		expect(canOverrideArtifactQuality(artifact({ ...failed, qualityOverridable: true }))).toBe(true);
+		// Errored, stale-scorer or mismatched evidence: the server refuses, so the action is not offered.
+		expect(canOverrideArtifactQuality(artifact({ ...failed, qualityOverridable: false }))).toBe(false);
+		expect(canOverrideArtifactQuality(artifact({ ...failed, qualityOverridable: true, discardedAtUtc: 5 }))).toBe(false);
 	});
 
 	it("hides the trainer's own adapter directory, which is an export INPUT rather than a result", () => {

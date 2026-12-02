@@ -1,12 +1,13 @@
 import { Alert, Anchor, Button, Group, Stack, Table, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { nodeRoutePaths } from "@/capabilities/NodeCapabilities";
 import { SectionCard } from "@/core/ui/components/SectionCard/SectionCard";
 import { DatasetDriftAlert } from "@/features/training/components/DatasetDriftAlert";
-import { type ComparisonReport, formatAccuracy, formatDelta } from "@/features/training/models/ComparisonModels";
+import { type ComparisonReport, formatAccuracy, formatDelta, notJudgedCount } from "@/features/training/models/ComparisonModels";
 import { useTrainingEvaluations } from "@/features/training/queries/useTrainingComparisons";
 
 export function ComparisonReportCard({ report, onDelete }: { report: ComparisonReport; onDelete: () => void }) {
@@ -62,44 +63,57 @@ export function ComparisonReportCard({ report, onDelete }: { report: ComparisonR
 									{deltas.perKind.map((kind) => (
 										<Table.Tr key={kind.kind}>
 											<Table.Td>{kind.kind}</Table.Td>
-											<Table.Td>{formatAccuracy(kind.baseAccuracy, kind.baseTotal)}</Table.Td>
-											<Table.Td>{formatAccuracy(kind.tunedAccuracy, kind.tunedTotal)}</Table.Td>
-											<Table.Td c={kind.accuracyDelta >= 0 ? "green" : "red"}>{formatDelta(kind.accuracyDelta)}</Table.Td>
+											<Table.Td>{formatAccuracy(kind.baseAccuracy, kind.judgedTotal)}</Table.Td>
+											<Table.Td>{formatAccuracy(kind.tunedAccuracy, kind.judgedTotal)}</Table.Td>
+											<Table.Td c={deltaColor(kind.accuracyDelta, kind.judgedTotal)}>
+												{formatDelta(kind.accuracyDelta, kind.judgedTotal)}
+											</Table.Td>
 										</Table.Tr>
 									))}
 									<Table.Tr>
 										<Table.Td fw={600}>{t("training.comparisons.report.overall", "Overall")}</Table.Td>
-										<Table.Td fw={600}>{formatAccuracy(deltas.baseAccuracy, deltas.baseScoredCount)}</Table.Td>
-										<Table.Td fw={600}>{formatAccuracy(deltas.tunedAccuracy, deltas.tunedScoredCount)}</Table.Td>
-										<Table.Td c={deltas.accuracyDelta >= 0 ? "green" : "red"} fw={600}>
-											{formatDelta(deltas.accuracyDelta)}
+										<Table.Td fw={600}>{formatAccuracy(deltas.baseAccuracy, deltas.judgedCount)}</Table.Td>
+										<Table.Td fw={600}>{formatAccuracy(deltas.tunedAccuracy, deltas.judgedCount)}</Table.Td>
+										<Table.Td c={deltaColor(deltas.accuracyDelta, deltas.judgedCount)} fw={600}>
+											{formatDelta(deltas.accuracyDelta, deltas.judgedCount)}
 										</Table.Td>
 									</Table.Tr>
 								</Table.Tbody>
 							</Table>
 						</Table.ScrollContainer>
+					</Stack>
+				)}
+
+				{/* Outside the accuracy branch: with nothing judged the errored counts are the whole story. */}
+				{deltas == null ? null : (
+					<Stack gap="xs">
 						<Group gap="lg">
 							<Text c="dimmed" size="xs">
-								{`${deltas.baseModelName} · ${t(
-									"training.comparisons.report.samples",
-									"{{passed}} of {{scored}} samples matched",
-									{
-										passed: deltas.basePassedCount,
-										scored: deltas.baseScoredCount,
-									},
+								{`${deltas.baseModelName} · ${samplesMatched(
+									t,
+									deltas.basePassedCount,
+									deltas.baseScoredCount,
+									deltas.baseErroredCount,
 								)}`}
 							</Text>
 							<Text c="dimmed" size="xs">
-								{`${deltas.tunedModelName} · ${t(
-									"training.comparisons.report.samples",
-									"{{passed}} of {{scored}} samples matched",
-									{
-										passed: deltas.tunedPassedCount,
-										scored: deltas.tunedScoredCount,
-									},
+								{`${deltas.tunedModelName} · ${samplesMatched(
+									t,
+									deltas.tunedPassedCount,
+									deltas.tunedScoredCount,
+									deltas.tunedErroredCount,
 								)}`}
 							</Text>
 						</Group>
+						{notJudgedCount(deltas) > 0 ? (
+							<Alert color="yellow" data-testid="training-comparison-errored-warning" icon={<IconAlertTriangle size={16} />}>
+								{t(
+									"training.comparisons.report.erroredWarning",
+									"{{errored}} samples errored at the model provider and are left out: the match rates count only the {{judged}} samples judged on both sides. An artifact quality check refuses evidence with errors; evaluate again to judge them.",
+									{ errored: notJudgedCount(deltas), judged: deltas.judgedCount },
+								)}
+							</Alert>
+						) : null}
 					</Stack>
 				)}
 
@@ -153,6 +167,22 @@ export function ComparisonReportCard({ report, onDelete }: { report: ComparisonR
 			</Stack>
 		</SectionCard>
 	);
+}
+
+/** "X of Y samples matched", naming the errored samples only when there are any. */
+function samplesMatched(t: TFunction, passed: number, scored: number, errored: number): string {
+	return errored > 0
+		? t("training.comparisons.report.samplesErrored", "{{passed}} of {{scored}} samples matched ({{errored}} errored)", {
+				passed,
+				scored,
+				errored,
+			})
+		: t("training.comparisons.report.samples", "{{passed}} of {{scored}} samples matched", { passed, scored });
+}
+
+/** No colour for a delta measured over nothing: neither better nor worse. */
+function deltaColor(delta: number, judged: number): string | undefined {
+	return judged === 0 ? undefined : delta >= 0 ? "green" : "red";
 }
 
 function formatBenchmarkValue(value: number | null): string {

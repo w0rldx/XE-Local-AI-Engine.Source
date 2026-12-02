@@ -59,6 +59,29 @@ public sealed class DatasetExportServiceTests
     }
 
     [Test]
+    [Arguments("""{"\uD800":1}""")]
+    [Arguments("""{"path":"\uDC00"}""")]
+    [Arguments("""{"path":"a","path":"b"}""")]
+    [Arguments("{not json")]
+    public async Task DatasetExport_ArgumentsThatDoNotRead_ExportAsTheCanonicalRawText_AndAnEmptyHermesObject(string arguments)
+    {
+        // A Bad sample keeps the model's raw argument text, so an accepted row can carry text no JSON reader takes.
+        var export = Create(Sample(0, TrainingSampleReviewState.Approved, arguments));
+
+        var hermes = await export.ExportAsync(DatasetId, DatasetExportFormat.Hermes);
+        var canonical = await export.ExportAsync(DatasetId, DatasetExportFormat.Jsonl);
+
+        using var hermesLine = JsonDocument.Parse(hermes.Split('\n', StringSplitOptions.RemoveEmptyEntries).Single());
+        AssertEx.Succeeded(DatasetExportService.TryReadHermesToolCall(
+                hermesLine.RootElement.GetProperty("conversations")[2].GetProperty("value").GetString()!, out var toolName, out var hermesArguments),
+            "The Hermes tool_call block must be parseable.");
+        AssertEx.Equal("read_file", toolName);
+        AssertEx.Equal("{}", hermesArguments);
+        using var canonicalLine = JsonDocument.Parse(canonical.Split('\n', StringSplitOptions.RemoveEmptyEntries).Single());
+        AssertEx.Equal(arguments, canonicalLine.RootElement.GetProperty("parts")[1].GetProperty("arguments").GetString());
+    }
+
+    [Test]
     public async Task DatasetExport_ExcludesRejectedSamples()
     {
         var export = Create(Sample(0, TrainingSampleReviewState.Approved), Sample(1, TrainingSampleReviewState.Rejected));
@@ -97,7 +120,7 @@ public sealed class DatasetExportServiceTests
         return new DatasetExportService(store);
     }
 
-    private static TrainingSampleRecord Sample(int sequence, TrainingSampleReviewState reviewState)
+    private static TrainingSampleRecord Sample(int sequence, TrainingSampleReviewState reviewState, string arguments = """{"path":"README.md"}""")
     {
         var content = new TrainingSampleContentV1
         {
@@ -106,7 +129,7 @@ public sealed class DatasetExportServiceTests
             [
                 new TrainingSamplePartV1("user", 0, "read the readme"),
                 new TrainingSamplePartV1("tool", 1, ToolCallId: "generated-1", ToolName: "read_file",
-                    Arguments: """{"path":"README.md"}""", Result: "# Title", IsError: false),
+                    Arguments: arguments, Result: "# Title", IsError: false),
                 new TrainingSamplePartV1("text", 2, "Here is the readme.")
             ]
         };

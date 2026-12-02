@@ -81,6 +81,7 @@ function evaluationRow({ status = "Succeeded", comparisonId: bound = null }: Eva
 		totalCount: 4,
 		scoredCount: status === "Succeeded" ? 4 : 1,
 		passedCount: 1,
+		erroredCount: 0,
 		perKind: [],
 		version: 7,
 		createdAtUtc: 1_700_000_000_000,
@@ -189,19 +190,25 @@ describe("ComparisonCreateDialog evaluation lifecycle", () => {
 		expect(toastMock.error).not.toHaveBeenCalled();
 	});
 
-	it("offers delete only on a terminal evaluation no comparison report binds", async () => {
-		const bound = serveEvaluations(evaluationRow({ comparisonId }));
+	it("skips an evaluation a comparison report binds, offering a fresh one, and deletes only an unbound terminal one", async () => {
+		const listed = serveEvaluations(evaluationRow());
+		const creates = recordCalls("post", "training/evaluations");
 		renderDialog();
 
-		const boundDelete = (await screen.findByRole("button", { name: "Delete evaluation" })) as HTMLButtonElement;
-		expect(boundDelete.disabled).toBe(true);
-		expect(screen.queryByRole("button", { name: "Cancel evaluation" })).toBeNull();
-		cleanup();
-
-		bound.rows = [evaluationRow()];
-		renderDialog();
 		const unbound = (await screen.findByRole("button", { name: "Delete evaluation" })) as HTMLButtonElement;
 		expect(unbound.disabled).toBe(false);
+		expect(screen.getByText(terminalRowProgress)).toBeDefined();
+
+		// A report binds it. The server refuses a bound evaluation as a report side (`EvaluationBound`), so the side
+		// drops it and starts a fresh one instead.
+		listed.rows = [evaluationRow({ comparisonId })];
+		hubMock.resync();
+		await waitFor(() => expect(screen.queryByText(terminalRowProgress)).toBeNull());
+		expect(screen.queryByRole("button", { name: "Delete evaluation" })).toBeNull();
+		expect((screen.getByRole("button", { name: "Create report" }) as HTMLButtonElement).disabled).toBe(true);
+		const [baseEvaluate] = screen.getAllByRole("button", { name: "Evaluate" });
+		fireEvent.click(baseEvaluate as HTMLElement);
+		await waitFor(() => expect(creates.count).toBe(1));
 	});
 
 	it("deletes the evaluation once the operator confirms, and the refetched list no longer carries it", async () => {

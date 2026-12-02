@@ -24,10 +24,13 @@ internal static class EvaluationScorer
 
     /// <summary>
     ///     The scoring rules every verdict is stamped with (<see cref="TrainingEvaluationResultEntry.ScorerVersion" />).
-    ///     2: a no-tool sample also needs a non-empty answer, and a response cut off by its output budget says so.
     ///     Bump it whenever a verdict for the same response could change.
     /// </summary>
-    public const int Version = 2;
+    /// <remarks>
+    ///     2: a no-tool sample also needs a non-empty answer, and a response cut off by its output budget says so.
+    ///     3: a provider failure is an <see cref="Error" /> entry, not a failed verdict.
+    /// </remarks>
+    public const int Version = 3;
 
     public const string OutOfBudgetReason = "The model ran out of output budget before answering.";
 
@@ -144,15 +147,14 @@ internal static class EvaluationScorer
     private static bool ArgumentsSatisfySchema(string argumentsJson, string? parameterSchema, out string reason)
     {
         reason = string.Empty;
-        if (string.IsNullOrWhiteSpace(parameterSchema))
+        if (!TrainingJson.TryParse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson, out var arguments, out var problem))
         {
-            return true;
+            reason = $"The model's tool arguments could not be validated: {problem}";
+            return false;
         }
 
-        try
+        using (arguments)
         {
-            using var schema = JsonDocument.Parse(parameterSchema);
-            using var arguments = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             if (arguments.RootElement.ValueKind != JsonValueKind.Object)
             {
                 reason = "The model's tool arguments are not a JSON object.";
@@ -163,18 +165,13 @@ internal static class EvaluationScorer
             // across the module rather than two subtly different things.
             var bag = arguments.RootElement.EnumerateObject()
                                .ToDictionary(property => property.Name, property => (object?)property.Value, StringComparer.Ordinal);
-            var validation = ToolArgumentValidator.CoerceAndValidate(schema.RootElement, bag);
+            var validation = ToolArgumentValidator.CoerceAndValidate(ToolSchemaWireCheck.WireSchema(parameterSchema), bag);
             if (validation.IsValid)
             {
                 return true;
             }
 
             reason = validation.Reason ?? "The model's tool arguments do not satisfy the tool's parameter schema.";
-            return false;
-        }
-        catch (JsonException exception)
-        {
-            reason = $"The model's tool arguments could not be validated: {exception.Message}";
             return false;
         }
     }
@@ -185,16 +182,23 @@ internal static class EvaluationScorer
     /// </summary>
     internal static bool ArgumentsMatch(string? expectedJson, string? actualJson)
     {
-        try
+        // An unreadable expectation cannot be matched against anything; that is a failed sample, not a crash.
+        if (!TrainingJson.TryParse(string.IsNullOrWhiteSpace(expectedJson) ? "{}" : expectedJson, out var expected, out _))
         {
-            using var expected = JsonDocument.Parse(string.IsNullOrWhiteSpace(expectedJson) ? "{}" : expectedJson);
-            using var actual = JsonDocument.Parse(string.IsNullOrWhiteSpace(actualJson) ? "{}" : actualJson);
-            return Equivalent(expected.RootElement, actual.RootElement);
-        }
-        catch (JsonException)
-        {
-            // An unparseable expectation cannot be matched against anything; that is a failed sample, not a crash.
             return false;
+        }
+
+        using (expected)
+        {
+            if (!TrainingJson.TryParse(string.IsNullOrWhiteSpace(actualJson) ? "{}" : actualJson, out var actual, out _))
+            {
+                return false;
+            }
+
+            using (actual)
+            {
+                return Equivalent(expected.RootElement, actual.RootElement);
+            }
         }
     }
 
@@ -248,21 +252,19 @@ internal static class EvaluationScorer
     }
 
     /// <summary>Non-whitespace text left once the leading reasoning is removed.</summary>
+    internal static bool HasAnswer(string? text) => !string.IsNullOrWhiteSpace(AfterReasoning(text));
+
+    /// <summary>The text after the leading reasoning, start-trimmed; null when a reasoning block never closed.</summary>
     /// <remarks>
     ///     Reasoning is every leading <c>&lt;think&gt;…&lt;/think&gt;</c> block, plus the text before a <c>&lt;/think&gt;</c>
     ///     with no opener ahead of it: a template that opens the block in the prompt leaves only the close in the reply.
-    ///     An unclosed opener is reasoning that never reached an answer.
+    ///     An unclosed opener is reasoning that never reached an answer. The generation pipeline reads teacher turns by it too.
     /// </remarks>
-    internal static bool HasAnswer(string? text)
+    internal static string? AfterReasoning(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
         const string thinkOpen = "<think>";
         const string thinkClose = "</think>";
-        var rest = text.AsSpan();
+        var rest = (text ?? string.Empty).AsSpan();
         var firstOpen = rest.IndexOf(thinkOpen, StringComparison.OrdinalIgnoreCase);
         var firstClose = rest.IndexOf(thinkClose, StringComparison.OrdinalIgnoreCase);
         if (firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen))
@@ -276,13 +278,13 @@ internal static class EvaluationScorer
             var end = rest[thinkOpen.Length..].IndexOf(thinkClose, StringComparison.OrdinalIgnoreCase);
             if (end < 0)
             {
-                return false;
+                return null;
             }
 
             rest = rest[(thinkOpen.Length + end + thinkClose.Length)..].TrimStart();
         }
 
-        return !rest.IsEmpty;
+        return rest.ToString();
     }
 
     private static TrainingEvaluationResultEntry Pass(Guid sampleId, string kind) =>
@@ -302,6 +304,19 @@ internal static class EvaluationScorer
             SampleId = sampleId,
             Kind = kind,
             Passed = false,
+            ScoredBy = Deterministic,
+            Reason = reason,
+            ScorerVersion = Version
+        };
+
+    /// <summary>The provider failed before the model answered: attempted and not passed, but no verdict on the model.</summary>
+    internal static TrainingEvaluationResultEntry Error(Guid sampleId, string kind, string reason) =>
+        new()
+        {
+            SampleId = sampleId,
+            Kind = kind,
+            Passed = false,
+            Errored = true,
             ScoredBy = Deterministic,
             Reason = reason,
             ScorerVersion = Version

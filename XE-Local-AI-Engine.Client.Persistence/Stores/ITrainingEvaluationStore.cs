@@ -189,6 +189,12 @@ public sealed class TrainingEvaluationResultEntry
     public string? Reason { get; init; }
 
     /// <summary>
+    ///     The provider failed before the model answered, so no verdict exists. Still counted as scored (attempted) and
+    ///     never passed, but excluded from every accuracy: a transport error is not a model mistake.
+    /// </summary>
+    public bool Errored { get; init; }
+
+    /// <summary>
     ///     The scorer rules this verdict was reached under (the application's <c>EvaluationScorer.Version</c>). A verdict
     ///     written before the version was recorded reads as 1. Verdicts of different versions are never compared or mixed.
     /// </summary>
@@ -204,7 +210,9 @@ public sealed record TrainingEvaluationResultsV1
 }
 
 /// <summary>One kind's tally, as the plaintext <c>per_kind_json</c> column carries it.</summary>
-public sealed record TrainingEvaluationKindTally(int Total, int Passed);
+/// <param name="Total">Samples attempted, errored ones included.</param>
+/// <param name="Errored">Of <paramref name="Total" />, those the provider failed; absent in a tally written before it existed.</param>
+public sealed record TrainingEvaluationKindTally(int Total, int Passed, int Errored = 0);
 
 /// <summary>
 ///     Reading and writing the two derived documents — the results blob and the per-kind tally. Shared by the store
@@ -245,13 +253,26 @@ public static class TrainingEvaluationResults
         var tally = new Dictionary<string, TrainingEvaluationKindTally>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
-            var kind = string.IsNullOrWhiteSpace(entry.Kind) ? "unknown" : entry.Kind;
+            var kind = KindOf(entry);
             var current = tally.TryGetValue(kind, out var found) ? found : new TrainingEvaluationKindTally(Total: 0, Passed: 0);
-            tally[kind] = new TrainingEvaluationKindTally(current.Total + 1, current.Passed + (entry.Passed ? 1 : 0));
+            tally[kind] = new TrainingEvaluationKindTally(current.Total + 1,
+                current.Passed + (entry.Passed ? 1 : 0),
+                current.Errored + (entry.Errored ? 1 : 0));
         }
 
         return tally;
     }
+
+    /// <summary>The tally key an entry counts under.</summary>
+    public static string KindOf(TrainingEvaluationResultEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return string.IsNullOrWhiteSpace(entry.Kind) ? "unknown" : entry.Kind;
+    }
+
+    /// <summary>The evaluation's errored count, summed from its per-kind tally (there is no column for it).</summary>
+    public static int ErroredCount(string? perKindJson) =>
+        ReadTally(perKindJson).Values.Sum(static kind => kind.Errored);
 
     public static string WriteTally(IReadOnlyDictionary<string, TrainingEvaluationKindTally> tally) =>
         JsonSerializer.Serialize(tally, Options);

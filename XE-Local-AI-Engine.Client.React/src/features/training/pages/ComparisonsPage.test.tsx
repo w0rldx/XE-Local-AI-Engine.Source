@@ -39,8 +39,11 @@ const report: ComparisonReport = {
 		tunedModelName: "tuned.gguf",
 		baseScoredCount: 20,
 		basePassedCount: 15,
+		baseErroredCount: 0,
 		tunedScoredCount: 20,
 		tunedPassedCount: 18,
+		tunedErroredCount: 0,
+		judgedCount: 20,
 		baseAccuracy: 0.75,
 		tunedAccuracy: 0.9,
 		accuracyDelta: 0.15,
@@ -51,8 +54,11 @@ const report: ComparisonReport = {
 				kind: "instruction",
 				baseTotal: 10,
 				basePassed: 7,
+				baseErrored: 0,
 				tunedTotal: 10,
 				tunedPassed: 9,
+				tunedErrored: 0,
+				judgedTotal: 10,
 				baseAccuracy: 0.7,
 				tunedAccuracy: 0.9,
 				accuracyDelta: 0.2,
@@ -100,6 +106,122 @@ describe("ComparisonsPage", () => {
 		expect(screen.getByText("14.25")).toBeTruthy();
 		expect(screen.getByText("+2.25")).toBeTruthy();
 		expect(screen.getByText("Compare outputs live on the benchmarks page")).toBeTruthy();
+		expect(screen.getByText("base.gguf · 15 of 20 samples matched")).toBeTruthy();
+		expect(screen.queryByTestId("training-comparison-errored-warning")).toBeNull();
+	});
+
+	it("names the errored samples and warns that the match rates leave them out", async () => {
+		const deltas = report.deltas;
+		if (deltas == null) {
+			throw new Error("The fixture report carries deltas.");
+		}
+		comparisonsMock.useComparisonReports.mockReturnValue({
+			data: [{ ...report, deltas: { ...deltas, tunedErroredCount: 2, judgedCount: 18 } }],
+		});
+
+		renderWithProviders(
+			<ConfirmProvider>
+				<ComparisonsPage />
+			</ConfirmProvider>,
+			{ withRouter: true },
+		);
+
+		expect(await screen.findByText("tuned.gguf · 18 of 20 samples matched (2 errored)")).toBeTruthy();
+		expect(screen.getByText("base.gguf · 15 of 20 samples matched")).toBeTruthy();
+		expect(screen.getByTestId("training-comparison-errored-warning").textContent).toContain(
+			"2 samples errored at the model provider",
+		);
+		expect(screen.getByTestId("training-comparison-errored-warning").textContent).toContain("only the 18 samples judged");
+	});
+
+	it("counts a sample errored on both sides once among the samples left out", async () => {
+		const deltas = report.deltas;
+		if (deltas == null) {
+			throw new Error("The fixture report carries deltas.");
+		}
+		comparisonsMock.useComparisonReports.mockReturnValue({
+			data: [{ ...report, deltas: { ...deltas, baseErroredCount: 1, tunedErroredCount: 1, judgedCount: 19 } }],
+		});
+
+		renderWithProviders(
+			<ConfirmProvider>
+				<ComparisonsPage />
+			</ConfirmProvider>,
+			{ withRouter: true },
+		);
+
+		const warning = await screen.findByTestId("training-comparison-errored-warning");
+		expect(warning.textContent).toContain("1 samples errored at the model provider");
+		expect(warning.textContent).toContain("only the 19 samples judged");
+	});
+
+	it("keeps both errored counts and the not-judged warning when nothing was judged on both sides", async () => {
+		const deltas = report.deltas;
+		if (deltas == null) {
+			throw new Error("The fixture report carries deltas.");
+		}
+		comparisonsMock.useComparisonReports.mockReturnValue({
+			data: [
+				{
+					...report,
+					deltas: {
+						...deltas,
+						baseErroredCount: 20,
+						basePassedCount: 0,
+						tunedErroredCount: 3,
+						tunedPassedCount: 15,
+						judgedCount: 0,
+						accuracyAvailable: false,
+						unavailableReason: "No sample was judged on both sides.",
+					},
+				},
+			],
+		});
+
+		renderWithProviders(
+			<ConfirmProvider>
+				<ComparisonsPage />
+			</ConfirmProvider>,
+			{ withRouter: true },
+		);
+
+		expect(await screen.findByText("No sample was judged on both sides.")).toBeTruthy();
+		expect(screen.queryByTestId("training-comparison-accuracy-table")).toBeNull();
+		expect(screen.getByText("base.gguf · 0 of 20 samples matched (20 errored)")).toBeTruthy();
+		expect(screen.getByText("tuned.gguf · 15 of 20 samples matched (3 errored)")).toBeTruthy();
+		const warning = screen.getByTestId("training-comparison-errored-warning");
+		expect(warning.textContent).toContain("20 samples errored at the model provider");
+		expect(warning.textContent).toContain("only the 0 samples judged");
+	});
+
+	it("shows a dash, not +0.0pp, for a kind with nothing judged on both sides", async () => {
+		const deltas = report.deltas;
+		const kind = deltas?.perKind[0];
+		if (deltas == null || kind == null) {
+			throw new Error("The fixture report carries a per-kind delta.");
+		}
+		comparisonsMock.useComparisonReports.mockReturnValue({
+			data: [
+				{
+					...report,
+					deltas: {
+						...deltas,
+						perKind: [{ ...kind, judgedTotal: 0, baseAccuracy: 0, tunedAccuracy: 0, accuracyDelta: 0 }],
+					},
+				},
+			],
+		});
+
+		renderWithProviders(
+			<ConfirmProvider>
+				<ComparisonsPage />
+			</ConfirmProvider>,
+			{ withRouter: true },
+		);
+
+		const row = (await screen.findByText("instruction")).closest("tr");
+		expect(row?.textContent).toBe("instruction———");
+		expect(screen.queryByText("+0.0pp")).toBeNull();
 	});
 
 	it("keeps both report tables inside their own scroll containers", async () => {

@@ -79,6 +79,12 @@ public sealed class TrainingArtifactResponse
 
     public string? QualityOutcome { get; init; }
 
+    /// <summary>The quality decision was reached under the current policy; promotion accepts no other.</summary>
+    public required bool QualityPolicyCurrent { get; init; }
+
+    /// <summary>The quality decision is a failure the override endpoint accepts: regressions only, nothing errored or stale.</summary>
+    public required bool QualityOverridable { get; init; }
+
     public long? DiscardedAtUtc { get; init; }
 
     public string? DiscardReason { get; init; }

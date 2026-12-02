@@ -12,6 +12,7 @@ using XE_Local_AI_Engine.Client.Services.Inference;
 using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
+using ChatToolCall = OpenAI.Chat.ChatToolCall;
 
 public interface IEvaluationRunExecutor
 {
@@ -420,7 +421,7 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
                 continue;
             }
 
-            var entry = await ScoreSampleAsync(chatClient, running.ModelName, sampleId, context, cancellationToken);
+            var entry = await ScoreSampleAsync(chatClient, running, sampleId, context, cancellationToken);
             // Durable per sample rather than per batch: an interruption between two samples must cost at most the one
             // that was in flight.
             var latest = await _store.AppendResultsAsync(running.Id, [entry], CancellationToken.None);
@@ -428,8 +429,8 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
         }
     }
 
-    private static async Task<TrainingEvaluationResultEntry> ScoreSampleAsync(IChatClient chatClient,
-        string modelName,
+    private async Task<TrainingEvaluationResultEntry> ScoreSampleAsync(IChatClient chatClient,
+        TrainingEvaluationRecord running,
         Guid sampleId,
         EvaluationContext context,
         CancellationToken cancellationToken)
@@ -467,7 +468,7 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
 
         // Temperature 0 plus the definition's own seed: a re-run of the same evaluation has to reach the same
         // verdicts, or a comparison is measuring sampling noise rather than the tuning.
-        var options = TrainingAiClientPolicy.CreateOptions(modelName, temperature: 0f, context.Offers);
+        var options = TrainingAiClientPolicy.CreateOptions(running.ModelName, temperature: 0f, context.Offers);
         if (TryParseSeed(context.Seed, out var seed))
         {
             options.Seed = seed;
@@ -483,14 +484,19 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
             response = await chatClient.GetResponseAsync(messages, options, turnCancellation.Token);
             activity?.SetStatus(ActivityStatusCode.Ok);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        // One sample's transport or model failure is that sample's errored entry, never the evaluation's outcome and
+        // never a verdict on the model. The reason names the exception type only: its message can carry provider URLs.
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return EvaluationScorer.Fail(sampleId, sample.Kind, $"The model did not answer within {StructuredAgentRunner.TurnTimeout.TotalMinutes:0} minutes.");
+            LogSampleError(running.Id, sampleId, exception);
+            return EvaluationScorer.Error(sampleId, sample.Kind,
+                $"The model did not answer within {StructuredAgentRunner.TurnTimeout.TotalMinutes:0} minutes ({exception.GetType().Name}).");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // One sample's transport or model failure is that sample's verdict, never the evaluation's.
-            return EvaluationScorer.Fail(sampleId, sample.Kind, TrainingAiClientPolicy.TranslateProviderFailure(activity, exception));
+            LogSampleError(running.Id, sampleId, exception);
+            return EvaluationScorer.Error(sampleId, sample.Kind,
+                $"{TrainingAiClientPolicy.TranslateProviderFailure(activity, exception)} ({exception.GetType().Name})");
         }
 
         var calls = response.Messages
@@ -499,11 +505,15 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
                             .Select(call => new EvaluationToolCall
                             {
                                 ToolName = call.Name,
-                                ArgumentsJson = SerializeArguments(call.Arguments)
+                                ArgumentsJson = ArgumentsAsSent(call)
                             })
                             .ToArray();
         return EvaluationScorer.Score(sampleId, sample.Kind, expectation, calls, response.Text, response.FinishReason);
     }
+
+    private void LogSampleError(Guid evaluationId, Guid sampleId, Exception exception) =>
+        _logger.LogWarning("Evaluation {EvaluationId} sample {SampleId} errored at the provider ({ExceptionType}); it is recorded as errored, not failed.",
+            evaluationId, sampleId, exception.GetType().FullName);
 
     private async Task<EvaluationContext> LoadAsync(TrainingEvaluationRecord evaluation,
         TrainingEvaluationMembershipV1 membership,
@@ -516,6 +526,12 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
         // definition would score the model against tools and instructions this dataset never demonstrated.
         var definition = DatasetDefinitionService.ReadPinnedBody(dataset)
                          ?? throw new EvaluationRejectedException(DatasetDefinitionService.UnpinnedDatasetReason);
+
+        // A body pinned before the wire check existed can carry a schema the evaluation client cannot send.
+        if (ToolSchemaWireCheck.RefusalOrNull(definition.Tools) is { } refusal)
+        {
+            throw new EvaluationRejectedException(refusal);
+        }
 
         var run = await _runs.GetAsync(membership.TrainingRunId, cancellationToken)
                   ?? throw new EvaluationRejectedException("The training run behind the frozen corpus no longer exists.");
@@ -605,12 +621,24 @@ public sealed class EvaluationRunExecutor : IEvaluationRunExecutor
                 TotalSteps = evaluation.TotalCount,
                 Message = message,
                 EvaluationId = evaluation.Id,
-                PassedCount = evaluation.PassedCount
+                PassedCount = evaluation.PassedCount,
+                ErroredCount = TrainingEvaluationResults.ErroredCount(evaluation.PerKindJson)
             });
     }
 
-    private static string SerializeArguments(IDictionary<string, object?>? arguments) =>
-        arguments is null or { Count: 0 } ? "{}" : JsonSerializer.Serialize(arguments, TrainingJson.Options);
+    /// <summary>The argument text the model sent, so the scorer judges repeated keys and unparseable text as written.</summary>
+    /// <remarks>
+    ///     The adapter's <see cref="FunctionCallContent.Arguments" /> keep the last of repeated keys and read
+    ///     unparseable text as no arguments at all, either of which could pass. Only a client that carries no raw call
+    ///     (a test double) falls back to the parsed bag.
+    /// </remarks>
+    private static string ArgumentsAsSent(FunctionCallContent call) =>
+        call switch
+        {
+            { RawRepresentation: ChatToolCall toolCall } => toolCall.FunctionArguments?.ToString() ?? string.Empty,
+            { Arguments: null or { Count: 0 } } => "{}",
+            _ => JsonSerializer.Serialize(call.Arguments, TrainingJson.Options)
+        };
 
     private static bool TryParseSeed(string? seed, out long value)
     {

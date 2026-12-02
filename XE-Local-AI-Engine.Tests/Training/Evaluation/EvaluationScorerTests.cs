@@ -51,6 +51,57 @@ public sealed class EvaluationScorerTests
     }
 
     [Test]
+    [Arguments("""{"TYPE":"object","PROPERTIES":{"city":{"type":"string"}},"REQUIRED":["city"]}""", "{}", false)]
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}},"required":[],"Required":["city"]}""", "{}", false)]
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}},"Properties":{"days":{"type":"integer"}}}""", """{"city":"Berlin"}""", false)]
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}},"requıred":["city"]}""", "{}", true)]
+    // Blank and unparseable: the open-object fallback, which offers no argument at all.
+    [Arguments("", "{}", true)]
+    [Arguments("", """{"city":"Berlin"}""", false)]
+    [Arguments("{not json", "{}", true)]
+    [Arguments("{not json", """{"city":"Berlin"}""", false)]
+    // Default-filled: absent properties is sent as {} and absent additionalProperties as false.
+    [Arguments("""{"type":"object","required":["city"]}""", """{"city":"Berlin"}""", false)]
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":null}""", """{"city":"Berlin","days":3}""", false)]
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":true}""", """{"city":"Berlin","days":3}""", true)]
+    // A null property map is dropped from the wire; additionalProperties false still closes the object.
+    [Arguments("""{"type":"object","properties":null,"additionalProperties":false}""", """{"city":"Berlin"}""", false)]
+    [Arguments("""{"type":"object","properties":null,"additionalProperties":false}""", "{}", true)]
+    [Arguments("""{"type":"object","properties":null,"additionalProperties":true}""", """{"city":"Berlin"}""", true)]
+    // patternProperties declares the keys it matches, also beside the default-filled empty map.
+    [Arguments("""{"type":"object","patternProperties":{"^x_":{"type":"string"}}}""", """{"x_city":"Berlin"}""", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x_":{"type":"string"}}}""", """{"city":"Berlin"}""", false)]
+    [Arguments("""{"type":"object","properties":null,"patternProperties":{"^x_":{}},"additionalProperties":false}""", """{"x_city":"Berlin"}""", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x_":{}},"additionalProperties":true}""", """{"city":"Berlin"}""", true)]
+    // Patterns are ECMA-262: \d is ASCII, so an Arabic-Indic digit (escaped on the wire) is not a digit.
+    [Arguments("""{"type":"object","patternProperties":{"^x_\\d+$":{}}}""", """{"x_12":"Berlin"}""", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x_\\d+$":{}}}""", """{"x_١٢":"Berlin"}""", false)]
+    // A repeated key or a lone surrogate escape is a failed call, never a scorer crash.
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}}}""", """{"city":"Berlin","city":"Paris"}""", false)]
+    [Arguments("""{"type":"object","properties":{"days":{"type":"integer"}}}""", """{"days":"\uD800"}""", false)]
+    [Arguments("""{"type":"object","properties":{"city":{"type":"string"}}}""", """{"city":"\uD800"}""", false)]
+    public void Score_ValidatesArgumentsAgainstTheSchemaAsTheAdapterSendsIt(string schema, string arguments, bool passes)
+    {
+        // Keyword spelling, duplicates and defaults resolve as in EvaluationToolSchemaShapeWireTests; a look-alike is no keyword there.
+        var expectation = new EvaluationExpectation
+        {
+            ToolName = "get_weather",
+            ArgumentsJson = arguments,
+            ParameterSchema = schema
+        };
+        var entry = ScoreCalls(SampleId, "tool-call", expectation,
+        [
+            new EvaluationToolCall
+            {
+                ToolName = "get_weather",
+                ArgumentsJson = arguments
+            }
+        ]);
+
+        AssertEx.Equal(passes, entry.Passed, entry.Reason ?? "passed");
+    }
+
+    [Test]
     public void ArgumentsMatch_ComparesNumbersByValueAndArraysByOrder()
     {
         // 3 and 3.0 are the same value; a reordered array is a different call. (Whether an `integer`-typed property
@@ -153,6 +204,19 @@ public sealed class EvaluationScorerTests
         AssertEx.False(entry.Passed, "Not calling a tool is only half of a no-tool answer.");
         AssertEx.Equal(EvaluationScorer.NoAnswerReason, entry.Reason);
         AssertEx.Equal(EvaluationScorer.Version, entry.ScorerVersion);
+    }
+
+    [Test]
+    public void Error_IsAttemptedNotPassed_AndOnlyErrorIsErrored()
+    {
+        var errored = EvaluationScorer.Error(SampleId, "no-tool", "provider down");
+        var failed = EvaluationScorer.Fail(SampleId, "no-tool", "wrong");
+
+        AssertEx.True(errored.Errored);
+        AssertEx.False(errored.Passed);
+        AssertEx.Equal("provider down", errored.Reason);
+        AssertEx.Equal(expected: 3, errored.ScorerVersion, "Version 3 is the first whose provider failures are errored entries.");
+        AssertEx.False(failed.Errored, "A model mistake is a judged verdict.");
     }
 
     [Test]

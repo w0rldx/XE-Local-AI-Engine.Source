@@ -33,6 +33,17 @@ internal static class FrozenTrainingCorpus
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
+    /// <summary>The sample ids of a corpus written at <see cref="LineSchemaVersion" />, one per line.</summary>
+    public static IReadOnlySet<Guid> ReadSampleIds(ReadOnlySpan<byte> plaintext) =>
+        Encoding.UTF8.GetString(plaintext)
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(static line =>
+                {
+                    using var document = JsonDocument.Parse(line);
+                    return document.RootElement.GetProperty("sampleId").GetGuid();
+                })
+                .ToHashSet();
+
     public static IReadOnlyList<TrainingSampleRecord> Read(ReadOnlySpan<byte> plaintext, TrainingRunFreezeV1 freeze)
     {
         ArgumentNullException.ThrowIfNull(freeze);

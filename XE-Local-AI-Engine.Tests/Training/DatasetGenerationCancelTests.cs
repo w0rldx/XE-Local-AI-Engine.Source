@@ -15,6 +15,7 @@ using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Tests.Chat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -109,6 +110,7 @@ public sealed class DatasetGenerationCancelTests
         _ = services.AddScoped(_ => Substitute.For<ISampleValidationPipeline>());
         _ = services.AddScoped(_ => events);
         _ = services.AddSingleton<IModelTrustResolver>(new FakeModelTrustResolver());
+        _ = services.AddSingleton(NodeChatStreamServiceTestSupport.CreateFenceSeedProvider());
         _ = services.AddScoped<IDatasetGenerationExecutor, DatasetGenerationExecutor>();
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }

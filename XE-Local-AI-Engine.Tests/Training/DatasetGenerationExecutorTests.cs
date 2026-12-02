@@ -14,6 +14,7 @@ using XE_Local_AI_Engine.Client.Services.Training.Datasets;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Tests.Chat;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -57,7 +58,7 @@ public sealed class DatasetGenerationExecutorTests
 
         var requestedModels = new List<string>();
         var executor = new DatasetGenerationExecutor(store, runner, pipeline, Resolver(requestedModels), Events(),
-            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(Body("rt:llamacpp/pinned-teacher.gguf", "PINNED INSTRUCTIONS", "pinned_tool"))), CancellationToken.None);
 
@@ -77,6 +78,48 @@ public sealed class DatasetGenerationExecutorTests
     }
 
     [Test]
+    public async Task Generation_HandsThePipelineTheTeacher_TheSampleSeed_AndTheDatasetFenceSeed()
+    {
+        // The answer turn reuses the sample's seed (seed + 1 is the next sample's) and a fence keyed by the dataset, so a
+        // seeded generation reproduces its answers.
+        var store = Substitute.For<ITrainingDatasetStore>();
+        _ = store.AppendSampleAsync(Arg.Any<TrainingSampleInput>(), Arg.Any<CancellationToken>())
+                 .Returns(new TrainingSampleAppendResult
+                 {
+                     Sample = null,
+                     Duplicate = false
+                 });
+        var requests = new List<StructuredAgentRequest>();
+        var runner = Substitute.For<IStructuredAgentRunner>();
+        _ = runner.RunAsync(Arg.Any<IChatClient>(), Arg.Do<StructuredAgentRequest>(requests.Add), Arg.Any<CancellationToken>())
+                  .Returns(new StructuredAgentResult
+                  {
+                      Success = true,
+                      Text = "{}",
+                      FailureReason = null
+                  });
+        var contexts = new List<SampleValidationContext>();
+        var pipeline = Substitute.For<ISampleValidationPipeline>();
+        _ = pipeline.ValidateAsync(Arg.Any<string>(), Arg.Do<SampleValidationContext>(contexts.Add), Arg.Any<CancellationToken>())
+                    .Returns(Accepted());
+        var fenceSeeds = NodeChatStreamServiceTestSupport.CreateFenceSeedProvider();
+        var dataset = Dataset(Body("rt:llamacpp/teacher.gguf", "instructions", "tool") with
+        {
+            BaseSeed = "40",
+            SampleKinds = [new DatasetSampleKindTargetV1("rivers", Count: 2, TrainingSampleLabel.Good)]
+        });
+        var executor = new DatasetGenerationExecutor(store, runner, pipeline, Resolver([]), Events(),
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), fenceSeeds, NullLogger<DatasetGenerationExecutor>.Instance);
+
+        await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
+
+        AssertEx.Equal("40,41", string.Join(',', requests.Select(static request => request.Seed)));
+        AssertEx.Equal("40,41", string.Join(',', contexts.Select(static context => context.Seed)));
+        AssertEx.True(contexts.All(context => context.FenceSeed == fenceSeeds.DeriveSeed(dataset.Id)), "every sample is fenced with the dataset's seed");
+        AssertEx.NotNull(contexts[0].TeacherChatClient);
+    }
+
+    [Test]
     public async Task Generation_WhenTheDatasetPredatesPinning_FailsWithAReason()
     {
         var store = Substitute.For<ITrainingDatasetStore>();
@@ -85,7 +128,7 @@ public sealed class DatasetGenerationExecutorTests
         var runner = Substitute.For<IStructuredAgentRunner>();
 
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), Events(),
-            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(pinnedBody: null)), CancellationToken.None);
 
@@ -96,6 +139,32 @@ public sealed class DatasetGenerationExecutorTests
             DatasetDefinitionService.UnpinnedDatasetReason,
             Arg.Any<CancellationToken>());
         _ = await runner.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
+    }
+
+    [Test]
+    public async Task Generation_WhenThePinnedToolSchemaCannotBeSent_FailsWithTheNamedRefusal_BeforeAnyTeacherTurn()
+    {
+        // Pinned before the wire check existed: the unreadable property name would otherwise throw inside argument
+        // validation and fail the run with the generic reason.
+        const string Schema = """{"type":"object","properties":{"\uD800":{"type":"string"}}}""";
+        var store = Substitute.For<ITrainingDatasetStore>();
+        var runner = Substitute.For<IStructuredAgentRunner>();
+        var requestedModels = new List<string>();
+        var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver(requestedModels), Events(),
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
+        var body = Body("rt:llamacpp/teacher.gguf", "instructions", "lookup") with
+        {
+            Tools = [new DatasetToolSnapshotV1("lookup", "looks a thing up", Schema, RequiresApproval: false, ToolCategory.ReadLocal)]
+        };
+
+        await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
+
+        _ = await store.Received(1).CompleteGenerationAsync(Arg.Any<Guid>(),
+            DatasetGenerationWorkStatus.Failed,
+            AssertEx.NotNull(ToolSchemaWireCheck.RefusalOrNull("lookup", Schema)),
+            Arg.Any<CancellationToken>());
+        _ = await runner.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
+        AssertEx.Empty(requestedModels, "no teacher client is built for a run that cannot validate its samples");
     }
 
     [Test]
@@ -113,7 +182,7 @@ public sealed class DatasetGenerationExecutorTests
             Events(),
             new TrainingRunCancellationRegistry(),
             new FakeModelTrustResolver(),
-            NullLogger<DatasetGenerationExecutor>.Instance);
+            NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(Body("ext:local-box/qwen3", "instructions", "tool"))), CancellationToken.None);
 
@@ -141,7 +210,7 @@ public sealed class DatasetGenerationExecutorTests
             Events(),
             new TrainingRunCancellationRegistry(),
             new FakeModelTrustResolver(),
-            NullLogger<DatasetGenerationExecutor>.Instance);
+            NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
 
@@ -159,7 +228,7 @@ public sealed class DatasetGenerationExecutorTests
         var runner = Substitute.For<IStructuredAgentRunner>();
         var requestedModels = new List<string>();
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver(requestedModels), Events(),
-            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(Body("my-model:Q4_K_M", "instructions", "tool"))), CancellationToken.None);
 
@@ -184,7 +253,7 @@ public sealed class DatasetGenerationExecutorTests
             CriticModelName = "critic.gguf"
         };
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver(requestedModels), Events(),
-            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
 
@@ -239,7 +308,7 @@ public sealed class DatasetGenerationExecutorTests
             SampleKinds = [new DatasetSampleKindTargetV1("rivers", Count: 3, TrainingSampleLabel.Good)]
         };
         var executor = new DatasetGenerationExecutor(store, runner, pipeline, Resolver([]), Events(),
-            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
 
@@ -271,7 +340,7 @@ public sealed class DatasetGenerationExecutorTests
                       };
                   });
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), Events(),
-            registry, new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            registry, new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -304,7 +373,7 @@ public sealed class DatasetGenerationExecutorTests
         var published = new List<DatasetGenerationEvent>();
         events.EventPublished += (_, args) => published.Add(args.Event);
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), events,
-            registry, new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            registry, new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -329,7 +398,7 @@ public sealed class DatasetGenerationExecutorTests
         var events = Events();
         events.EventPublished += (_, args) => order.Add($"publish {args.Event.Payload.State}");
         var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
-            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(dataset), CancellationToken.None);
 
@@ -347,7 +416,7 @@ public sealed class DatasetGenerationExecutorTests
         var published = new List<DatasetGenerationEvent>();
         events.EventPublished += (_, args) => published.Add(args.Event);
         var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
-            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            Resolver([]), events, new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteAsync(Work(dataset), CancellationToken.None));
 
@@ -370,7 +439,7 @@ public sealed class DatasetGenerationExecutorTests
                       FailureReason = "x"
                   });
         var executor = new DatasetGenerationExecutor(store, runner, Substitute.For<ISampleValidationPipeline>(), Resolver([]), Events(),
-            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NullLogger<DatasetGenerationExecutor>.Instance);
+            new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(), NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
 
         await executor.ExecuteAsync(Work(Dataset(Body("rt:llamacpp/teacher.gguf", "instructions", "tool"))), CancellationToken.None);
 

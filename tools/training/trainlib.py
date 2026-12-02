@@ -9,6 +9,7 @@ Run the checks with ``python3 tools/training/test_trainlib.py``.
 """
 
 import json
+import math
 import os
 import sys
 import threading
@@ -185,9 +186,10 @@ def tools_from_config(config):
     """The job's pinned tool offer in the chat-template shape, in the job's order.
 
     Mirrors what evaluation actually sends llama-server, so a model trains on the same tool block it is later evaluated
-    against: ``DeclaredOnlyAIFunction`` degrades a null, blank or unparseable schema to ``{"type": "object"}`` and a null
-    description to "", then the OpenAI chat adapter reserializes the parameters (``_wire_parameters``) and writes the
-    function's keys as description, name, parameters. Key order matters: the chat template renders the dicts as JSON.
+    against: ``DeclaredOnlyAIFunction`` degrades a null, blank or unparseable schema to ``{"type": "object"}`` and a
+    null description to "", then the OpenAI chat adapter reserializes the parameters (``_wire_parameters``) and writes
+    the function's keys as description, name, parameters. Key order matters: the chat template renders the dicts as
+    JSON.
     """
     tools = config.get("tools")
     if not isinstance(tools, list) or not all(
@@ -200,7 +202,7 @@ def tools_from_config(config):
             "function": {
                 "description": tool.get("description") or "",
                 "name": tool["name"],
-                "parameters": _wire_parameters(_parse_schema(tool.get("parameterSchema"))),
+                "parameters": _wire_parameters(_parse_schema(tool.get("parameterSchema"), tool["name"])),
             },
         }
         for tool in tools
@@ -210,35 +212,95 @@ def tools_from_config(config):
 def _wire_parameters(schema):
     """The parameters as evaluation's OpenAI adapter sends them (no strict mode, which evaluation never sets).
 
-    The adapter round-trips the schema through a model with four known keys: a missing ``type``, ``required``,
-    ``properties`` or ``additionalProperties`` is filled with ``"object"``, ``[]``, ``{}`` or ``false``, those four come
-    first, and every other keyword follows in its original order. Pinned by the C# test
-    ``EvaluationToolOfferWireTests.EvaluationOffer_ReachesTheWireInTheShapeTrainingRenders``.
+    The adapter round-trips the schema through a model with four known keys, matched case-insensitively with the last
+    duplicate winning: a missing ``type``, ``required``, ``properties`` or ``additionalProperties`` is filled with
+    ``"object"``, ``[]``, ``{}`` or ``false``, a null one of the first three is left out, ``required`` loses duplicates,
+    those four come first under their canonical names, and every other keyword follows in its original order. Pinned
+    by the C# tests ``EvaluationToolOfferWireTests`` and ``EvaluationToolSchemaShapeWireTests``; the shapes the adapter
+    cannot send are refused before a job exists (``ToolSchemaWireCheck``).
     """
     if not isinstance(schema, dict):
         return schema  # No wire shape is pinned for a non-object schema; the adapter's round-trip expects an object.
-    wire = {
-        "type": schema.get("type", "object"),
-        "required": schema.get("required", []),
-        "properties": schema.get("properties", {}),
-        "additionalProperties": schema.get("additionalProperties", False),
-    }
-    wire.update((key, value) for key, value in schema.items() if key not in wire)
+    known = {"type": "object", "required": [], "properties": {}, "additionalProperties": False}
+    rest = {}
+    # The members in wire order, duplicates included, so "last wins" means what it means to .NET.
+    for key, value in schema.pairs if isinstance(schema, _Pairs) else schema.items():
+        # .NET compares the names with OrdinalIgnoreCase, which never maps a non-ASCII character (dotless i, long s)
+        # onto ASCII as str.upper does, so only an ASCII key can name one of these keywords.
+        canonical = next((name for name in known if key.isascii() and name.upper() == key.upper()), None)
+        if canonical is None:
+            rest[key] = value
+        else:
+            known[canonical] = value
+    if isinstance(known["required"], list):
+        known["required"] = list(dict.fromkeys(known["required"]))  # The adapter reads it into a set.
+    wire = {key: value for key, value in known.items() if value is not None or key == "additionalProperties"}
+    wire.update(rest)
     return wire
 
 
-def _parse_schema(raw):
+_MAX_SCHEMA_DEPTH = 64  # System.Text.Json's default MaxDepth, which DeclaredOnlyAIFunction parses the schema with.
+
+
+class _Pairs(dict):
+    """A JSON object that also keeps its members as parsed: in order, duplicate names included."""
+
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        self.pairs = pairs
+
+
+class _OverflowingNumberError(Exception):
+    """A JSON number past the double range; deliberately not a ValueError, so no open-object fallback swallows it."""
+
+
+def _parse_schema(raw, tool_name):
     if not isinstance(raw, str) or not raw.strip():
         return {"type": "object"}
     try:
         # .NET's JSON parser rejects NaN and Infinity, so DeclaredOnlyAIFunction falls back to the open object too.
-        return json.loads(raw, parse_constant=_reject_constant)
-    except ValueError:  # JSONDecodeError included
+        schema = json.loads(
+            raw,
+            parse_constant=_reject_constant,
+            parse_float=_finite_number(float),
+            parse_int=_finite_number(int),
+            object_pairs_hook=_Pairs,
+        )
+    except ValueError, RecursionError:  # JSONDecodeError included; RecursionError is nesting far past .NET's limit
         return {"type": "object"}
+    except _OverflowingNumberError:
+        # Mirrors ToolSchemaWireCheck.OverflowingNumberProblem: .NET sends the literal, llama-server refuses it, and
+        # here it would become inf and render as Infinity.
+        raise ValueError(
+            f"The parameter schema of tool '{tool_name}' cannot be sent to a model: "
+            "a number in it is past the double range, which llama-server refuses."
+        ) from None
+    # Nesting past .NET's limit fails its parse, and DeclaredOnlyAIFunction falls back the same way.
+    return {"type": "object"} if _too_deep(schema) else schema
+
+
+def _too_deep(value, depth=1):
+    if isinstance(value, _Pairs):
+        children = [child for _, child in value.pairs]
+    elif isinstance(value, list):
+        children = value
+    else:
+        return False
+    return depth > _MAX_SCHEMA_DEPTH or any(_too_deep(child, depth + 1) for child in children)
 
 
 def _reject_constant(name):
     raise ValueError(f"{name} is not JSON")
+
+
+def _finite_number(parse):
+    def parse_finite(text):
+        # float() of the literal, integers included, is inf exactly where .NET's TryGetDouble is.
+        if math.isinf(float(text)):
+            raise _OverflowingNumberError(text)
+        return parse(text)
+
+    return parse_finite
 
 
 def render(processing_class, messages, tools=None):
@@ -285,7 +347,7 @@ def overlong_problem(lengths, max_seq_length):
 
 
 def check_dataset_lengths(processing_class, texts, max_seq_length):
-    """Raises ``DatasetError`` (``overlong_problem``) when a rendered row, tokenized as the trainer will, is too long."""
+    """Raises ``DatasetError`` (``overlong_problem``) when a rendered row, tokenized as the trainer will, runs long."""
     problem = overlong_problem(token_lengths(processing_class, texts), max_seq_length)
     if problem:
         raise DatasetError(problem)

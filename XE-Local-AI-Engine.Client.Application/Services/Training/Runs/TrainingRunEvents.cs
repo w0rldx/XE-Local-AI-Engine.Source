@@ -64,6 +64,9 @@ public sealed class TrainingRunPayload
 
     /// <summary>Evaluation kinds only: how many of the scored samples passed.</summary>
     public int? PassedCount { get; init; }
+
+    /// <summary>Evaluation kinds only: how many of the scored samples errored at the provider (never passed, never judged).</summary>
+    public int? ErroredCount { get; init; }
 }
 
 public sealed class TrainingRunEvent

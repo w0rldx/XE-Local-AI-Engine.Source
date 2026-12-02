@@ -5673,11 +5673,23 @@ export const zXeLocalAiEngineClientEndpointsTrainingComparisonsV1ComparisonKindD
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	baseErrored: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	tunedTotal: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	tunedPassed: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	tunedErrored: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	judgedTotal: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
@@ -5697,11 +5709,23 @@ export const zXeLocalAiEngineClientEndpointsTrainingComparisonsV1ComparisonDelta
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	baseErroredCount: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	tunedScoredCount: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	tunedPassedCount: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	tunedErroredCount: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	judgedCount: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
@@ -5732,6 +5756,7 @@ export const zXeLocalAiEngineClientEndpointsTrainingComparisonsV1ComparisonSugge
 	trainingRunId: z.guid(),
 	baseModelName: z.string().nullish(),
 	tunedModelName: z.string().nullish(),
+	tunedArtifactId: z.guid().nullish(),
 	baseEvaluationRunId: z.guid().nullish(),
 	tunedEvaluationRunId: z.guid().nullish(),
 	unavailableReason: z.string().nullish(),
@@ -5772,6 +5797,10 @@ export const zXeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationKindT
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	errored: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 });
 
 export const zXeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationResponse = z.object({
@@ -5795,6 +5824,10 @@ export const zXeLocalAiEngineClientEndpointsTrainingEvaluationsV1EvaluationRespo
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	passedCount: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	erroredCount: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
@@ -5869,6 +5902,8 @@ export const zXeLocalAiEngineClientEndpointsTrainingExportsV1TrainingArtifactRes
 	committedModelName: z.string().nullish(),
 	qualityComparisonId: z.guid().nullish(),
 	qualityOutcome: z.string().nullish(),
+	qualityPolicyCurrent: z.boolean(),
+	qualityOverridable: z.boolean(),
 	discardedAtUtc: z.int().nullish(),
 	discardReason: z.string().nullish(),
 	discardCleanupPending: z.boolean(),

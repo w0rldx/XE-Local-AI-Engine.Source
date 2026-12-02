@@ -236,6 +236,14 @@ internal sealed class HeadlessToolExecutor : IHeadlessToolExecutor
                 return false;
             }
 
+            // The mock engine reads argument strings as text, so an escaped lone surrogate is this sample's failure here
+            // rather than a throw that would fail the whole generation run.
+            if (!ToolSchemaWireCheck.IsReadableText(document.RootElement))
+            {
+                error = "The generated tool arguments hold a string that is not valid text (a lone surrogate escape).";
+                return false;
+            }
+
             element = document.RootElement.Clone();
             return true;
         }

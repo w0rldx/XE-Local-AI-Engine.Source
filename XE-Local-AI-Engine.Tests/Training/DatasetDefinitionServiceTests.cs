@@ -134,6 +134,23 @@ public sealed class DatasetDefinitionServiceTests
     }
 
     [Test]
+    [Arguments("""{"type":"object","properties":[]}""", "'properties' is not an object.")]
+    // Sent as-is, but tool arguments are always an object, so no call the model makes could satisfy it.
+    [Arguments("""{"type":"string"}""", "its root 'type' is not \"object\", and tool arguments are always a JSON object.")]
+    public async Task Definition_ToolWhoseSchemaTheEvaluationClientCannotSend_IsRefusedAtSave_BeforeTheStore(string schema, string problem)
+    {
+        var harness = new Harness(readFileSchema: schema);
+
+        var exception = await AssertEx.ThrowsAsync<TrainingValidationException>(() => harness.Service.CreateAsync(Draft(Body() with
+        {
+            Tools = [new DatasetToolSnapshotV1("read_file", null, null, RequiresApproval: false, ToolCategory.Unknown)]
+        })));
+
+        AssertEx.Equal("The parameter schema of tool 'read_file' cannot be sent to a model: " + problem, exception.Message);
+        AssertEx.False(harness.ReachedStore, "a refused definition is never saved");
+    }
+
+    [Test]
     public async Task Definition_UnknownTool_IsRejected()
     {
         var harness = new Harness();
@@ -200,7 +217,7 @@ public sealed class DatasetDefinitionServiceTests
     {
         private TrainingDefinitionInput? _captured;
 
-        public Harness(bool teacherSupportsThinking = false)
+        public Harness(bool teacherSupportsThinking = false, string? readFileSchema = null)
         {
             var offerProvider = Substitute.For<ILocalToolOfferProvider>();
             _ = offerProvider.GetOfferedToolsAsync(Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<ExternalProviderCloudGrants?>(), Arg.Any<CancellationToken>())
@@ -211,7 +228,8 @@ public sealed class DatasetDefinitionServiceTests
                                      Name = "read_file",
                                      Location = ToolLocation.ClientLocal,
                                      RequiresApproval = false,
-                                     Category = ToolCategory.ReadLocal
+                                     Category = ToolCategory.ReadLocal,
+                                     ParameterSchema = readFileSchema
                                  }
                              ]);
 
@@ -272,6 +290,8 @@ public sealed class DatasetDefinitionServiceTests
         public IDatasetDefinitionService Service { get; }
 
         public IToolApprovalPolicy Policy { get; }
+
+        public bool ReachedStore => _captured is not null;
 
         public DatasetDefinitionBodyV1 Saved() =>
             JsonSerializer.Deserialize<DatasetDefinitionBodyV1>(AssertEx.NotNull(_captured, "The service should have reached the store.").DefinitionJson.Span, TrainingJson.Options)!;

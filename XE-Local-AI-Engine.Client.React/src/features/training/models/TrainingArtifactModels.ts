@@ -22,6 +22,10 @@ export interface TrainingArtifactView {
 	readonly committedModelName: string | null;
 	readonly qualityComparisonId: string | null;
 	readonly qualityOutcome: TrainingArtifactQualityOutcomeValue;
+	/** The decision was reached under the server's current quality policy; promotion accepts no other. */
+	readonly qualityPolicyCurrent: boolean;
+	/** The server would accept an override: a failure on regressions only, nothing errored or stale. */
+	readonly qualityOverridable: boolean;
 	readonly discardedAtUtc: number | null;
 	readonly discardReason: string | null;
 	readonly discardCleanupPending: boolean;
@@ -49,6 +53,8 @@ export function toTrainingArtifactView(response: TrainingArtifactResponse): Trai
 		committedModelName: response.committedModelName ?? null,
 		qualityComparisonId: response.qualityComparisonId ?? null,
 		qualityOutcome: toArtifactQualityOutcome(response.qualityOutcome),
+		qualityPolicyCurrent: response.qualityPolicyCurrent,
+		qualityOverridable: response.qualityOverridable,
 		discardedAtUtc: response.discardedAtUtc ?? null,
 		discardReason: response.discardReason ?? null,
 		discardCleanupPending: response.discardCleanupPending,
@@ -61,12 +67,16 @@ export function shortDigest(sha256: string | null): string | null {
 	return sha256 == null || sha256.length < 12 ? sha256 : sha256.slice(0, 12);
 }
 
-/** Promotion remains an explicit action, but only after smoke + quality pass (or an audited override). */
+/**
+ * Promotion remains an explicit action, but only after smoke + quality pass (or an audited override) under the current
+ * policy: the server refuses a pass or override decided under an older one, which a revalidation replaces.
+ */
 export function canPromote(artifact: TrainingArtifactView): boolean {
 	return (
 		artifact.smokeState === "Passed" &&
 		artifact.committedModelName == null &&
 		artifact.discardedAtUtc == null &&
+		artifact.qualityPolicyCurrent &&
 		(artifact.qualityOutcome === "Passed" || artifact.qualityOutcome === "Overridden")
 	);
 }
@@ -75,9 +85,10 @@ export function canValidateArtifact(artifact: TrainingArtifactView): boolean {
 	return artifact.smokeState === "Passed" && artifact.committedModelName == null && artifact.discardedAtUtc == null;
 }
 
+/** Only a failure the server accepts an override for: errored, stale or mismatched evidence is fixed by evaluating again. */
 export function canOverrideArtifactQuality(artifact: TrainingArtifactView): boolean {
 	return (
-		artifact.qualityOutcome === "Failed" &&
+		artifact.qualityOverridable &&
 		artifact.qualityComparisonId != null &&
 		artifact.committedModelName == null &&
 		artifact.discardedAtUtc == null

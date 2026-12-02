@@ -50645,8 +50645,11 @@
           "tunedModelName",
           "baseScoredCount",
           "basePassedCount",
+          "baseErroredCount",
           "tunedScoredCount",
           "tunedPassedCount",
+          "tunedErroredCount",
+          "judgedCount",
           "baseAccuracy",
           "tunedAccuracy",
           "accuracyDelta",
@@ -50668,11 +50671,23 @@
             "type": "integer",
             "format": "int32"
           },
+          "baseErroredCount": {
+            "type": "integer",
+            "format": "int32"
+          },
           "tunedScoredCount": {
             "type": "integer",
             "format": "int32"
           },
           "tunedPassedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "tunedErroredCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "judgedCount": {
             "type": "integer",
             "format": "int32"
           },
@@ -50718,8 +50733,11 @@
           "kind",
           "baseTotal",
           "basePassed",
+          "baseErrored",
           "tunedTotal",
           "tunedPassed",
+          "tunedErrored",
+          "judgedTotal",
           "baseAccuracy",
           "tunedAccuracy",
           "accuracyDelta"
@@ -50736,11 +50754,23 @@
             "type": "integer",
             "format": "int32"
           },
+          "baseErrored": {
+            "type": "integer",
+            "format": "int32"
+          },
           "tunedTotal": {
             "type": "integer",
             "format": "int32"
           },
           "tunedPassed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "tunedErrored": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "judgedTotal": {
             "type": "integer",
             "format": "int32"
           },
@@ -50837,6 +50867,11 @@
           },
           "tunedModelName": {
             "type": "string",
+            "nullable": true
+          },
+          "tunedArtifactId": {
+            "type": "string",
+            "format": "guid",
             "nullable": true
           },
           "baseEvaluationRunId": {
@@ -50971,7 +51006,8 @@
         "required": [
           "kind",
           "total",
-          "passed"
+          "passed",
+          "errored"
         ],
         "properties": {
           "kind": {
@@ -50982,6 +51018,10 @@
             "format": "int32"
           },
           "passed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "errored": {
             "type": "integer",
             "format": "int32"
           }
@@ -51000,6 +51040,7 @@
           "totalCount",
           "scoredCount",
           "passedCount",
+          "erroredCount",
           "perKind",
           "version",
           "createdAtUtc",
@@ -51058,6 +51099,10 @@
             "format": "int32"
           },
           "passedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "erroredCount": {
             "type": "integer",
             "format": "int32"
           },
@@ -51318,6 +51363,8 @@
           "fileName",
           "sizeBytes",
           "smokeState",
+          "qualityPolicyCurrent",
+          "qualityOverridable",
           "discardCleanupPending",
           "version",
           "createdAtUtc",
@@ -51364,6 +51411,12 @@
           "qualityOutcome": {
             "type": "string",
             "nullable": true
+          },
+          "qualityPolicyCurrent": {
+            "type": "boolean"
+          },
+          "qualityOverridable": {
+            "type": "boolean"
           },
           "discardedAtUtc": {
             "type": "integer",

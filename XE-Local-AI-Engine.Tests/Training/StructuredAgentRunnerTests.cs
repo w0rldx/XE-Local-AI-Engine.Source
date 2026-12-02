@@ -30,6 +30,25 @@ public sealed class StructuredAgentRunnerTests
     }
 
     [Test]
+    [Arguments("0", 0L)]
+    [Arguments("-1", -1L)]
+    [Arguments("-2", null)]
+    [Arguments("-9223372036854775808", null)]
+    public async Task Seed_IsSentFromTheRandomSentinelUp_AndDroppedBelowIt(string seed, long? expected)
+    {
+        // -1 reaches the runtime, which reads it as "random"; anything below is not sent, so the turn is unseeded too.
+        using var client = new RecordingChatClient(SampleJson);
+        var runner = CreateRunner(supportsThinking: false);
+
+        _ = await runner.RunAsync(client, Request(TeacherOutputMode.ValidateAfter) with
+        {
+            Seed = seed
+        });
+
+        AssertEx.Equal(expected, client.LastOptions?.Seed);
+    }
+
+    [Test]
     public async Task StructuredOutput_ReasoningTeacher_AdmittedInValidateAfterMode()
     {
         using var client = new RecordingChatClient(SampleJson);

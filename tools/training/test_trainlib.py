@@ -192,7 +192,8 @@ WIRE_FIXTURES = [
         "annotated",
         "Lookup.",
         '{"description":"By id.","type":"object","properties":{"id":{"type":"string"}}}',
-        '{"type":"function","function":{"description":"Lookup.","name":"annotated","parameters":{"type":"object","required":[],"properties":{"id":{"type":"string"}},"additionalProperties":false,"description":"By id."}}}',
+        '{"type":"function","function":{"description":"Lookup.","name":"annotated","parameters":{"type":"object",'
+        '"required":[],"properties":{"id":{"type":"string"}},"additionalProperties":false,"description":"By id."}}}',
     ),
     (
         "untyped",
@@ -215,6 +216,163 @@ def test_tools_render_exactly_what_evaluation_sends():
     rendered = [json.dumps(tool, separators=(",", ":")) for tool in tools_from_config(config)]
 
     assert rendered == [wire for *_, wire in WIRE_FIXTURES], rendered
+
+
+_OPEN_OBJECT_WIRE = '{"type":"object","required":[],"properties":{},"additionalProperties":false}'
+
+# Lockstep with the C# EvaluationToolSchemaShapeWireTests.Shapes: every shape the adapter sends, with the same literals.
+# The shapes it throws on are refused by ToolSchemaWireCheck and never reach a job. The 5000-deep shape is Python-only:
+# it pins that nesting past the parser's own recursion limit degrades too instead of raising.
+SCHEMA_SHAPE_WIRE = [
+    ("null", "null"),
+    ('{"type":"string"}', '{"type":"string","required":[],"properties":{},"additionalProperties":false}'),
+    ('{"type":null}', '{"required":[],"properties":{},"additionalProperties":false}'),
+    (
+        '{"type":"object","required":["q",null],"properties":{"q":{"type":"string"}}}',
+        '{"type":"object","required":["q",null],"properties":{"q":{"type":"string"}},"additionalProperties":false}',
+    ),
+    (
+        '{"type":"object","required":["q","q"],"properties":{"q":{"type":"string"}}}',
+        '{"type":"object","required":["q"],"properties":{"q":{"type":"string"}},"additionalProperties":false}',
+    ),
+    (
+        '{"type":"object","properties":{"q":{"type":"string"}},"required":null}',
+        '{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":false}',
+    ),
+    (
+        '{"type":"object","properties":{"q":true}}',
+        '{"type":"object","required":[],"properties":{"q":true},"additionalProperties":false}',
+    ),
+    ('{"type":"object","properties":null}', '{"type":"object","required":[],"additionalProperties":false}'),
+    (
+        '{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":{"type":"string"}}',
+        '{"type":"object","required":[],"properties":{"q":{"type":"string"}},"additionalProperties":{"type":"string"}}',
+    ),
+    (
+        '{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":"no"}',
+        '{"type":"object","required":[],"properties":{"q":{"type":"string"}},"additionalProperties":"no"}',
+    ),
+    (
+        '{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":null}',
+        '{"type":"object","required":[],"properties":{"q":{"type":"string"}},"additionalProperties":null}',
+    ),
+    (
+        '{"type":"object","properties":{"tags":{"type":"object","additionalProperties":{"type":"string"}}}}',
+        '{"type":"object","required":[],"properties":{"tags":{"type":"object","additionalProperties":{"type":"string"}}},'
+        '"additionalProperties":false}',
+    ),
+    (
+        '{"Description":"d","Type":"string","Properties":{"q":{}},"Required":["q"],"AdditionalProperties":true}',
+        '{"type":"string","required":["q"],"properties":{"q":{}},"additionalProperties":true,"Description":"d"}',
+    ),
+    (
+        '{"type":"object","TYPE":"string","properties":{"a":{}},"PROPERTIES":{"b":{}}}',
+        '{"type":"string","required":[],"properties":{"b":{}},"additionalProperties":false}',
+    ),
+    (
+        '{"type":"object","properties":{"q":{"type":"string"},"q":{"type":"integer"}}}',
+        '{"type":"object","required":[],"properties":{"q":{"type":"integer"}},"additionalProperties":false}',
+    ),
+    (
+        '{"type":"object","title":"a","title":"b"}',
+        '{"type":"object","required":[],"properties":{},"additionalProperties":false,"title":"b"}',
+    ),
+    (
+        '{"type":"object","$schema":"http://json-schema.org/draft-07/schema#","x-extra":{"a":1}}',
+        '{"type":"object","required":[],"properties":{},"additionalProperties":false,'
+        '"$schema":"http://json-schema.org/draft-07/schema#","x-extra":{"a":1}}',
+    ),
+    ("{}", '{"type":"object","required":[],"properties":{},"additionalProperties":false}'),
+    (
+        '{"type":"object","TYPE":"array","type":"string"}',
+        '{"type":"string","required":[],"properties":{},"additionalProperties":false}',
+    ),
+    (
+        '{"title":"a","type":"object","x-a":1,"title":"b"}',
+        '{"type":"object","required":[],"properties":{},"additionalProperties":false,"title":"b","x-a":1}',
+    ),
+    # A dotless i (written I here) upper-cases to a keyword in Python but names none in .NET.
+    (
+        '{"type":"object","requIred":["q"],"properties":{"q":{"type":"string"}}}'.replace("I", chr(0x131)),
+        '{"type":"object","required":[],"properties":{"q":{"type":"string"}},"additionalProperties":false,"requIred":["q"]}'.replace(
+            "I", chr(92) + "u0131"
+        ),
+    ),
+    # Nesting: the root object is level 1; past System.Text.Json's default MaxDepth (64) the schema is the open object.
+    (
+        '{"type":"object","x-deep":' + "[" * 63 + "]" * 63 + "}",
+        '{"type":"object","required":[],"properties":{},"additionalProperties":false,"x-deep":'
+        + "[" * 63
+        + "]" * 63
+        + "}",
+    ),
+    ('{"type":"object","x-deep":' + "[" * 64 + "]" * 64 + "}", _OPEN_OBJECT_WIRE),
+    ('{"type":"object","x-deep":' + "[" * 5000 + "]" * 5000 + "}", _OPEN_OBJECT_WIRE),
+    # Blank and unparseable schemas fall back to the open object.
+    ("", _OPEN_OBJECT_WIRE),
+    ("  ", _OPEN_OBJECT_WIRE),
+    ("{not json", _OPEN_OBJECT_WIRE),
+]
+
+
+def test_wire_parameters_matches_the_adapter():
+    config = {"tools": [{"name": "probe", "parameterSchema": schema} for schema, _ in SCHEMA_SHAPE_WIRE]}
+
+    rendered = [json.dumps(tool["function"]["parameters"], separators=(",", ":")) for tool in tools_from_config(config)]
+
+    for (schema, wire), actual in zip(SCHEMA_SHAPE_WIRE, rendered, strict=True):
+        assert actual == wire, (schema, actual)
+
+
+# The same literal as EvaluationToolSchemaShapeWireTests.OverflowingNumbers: the adapter sends it as written, the
+# overflowing-number rule refuses it there, and llama-server's parser would reject it at evaluation.
+_OVERFLOWING_NUMBERS = (
+    '{"type":"object","properties":{"n":{"type":"number","maximum":1e400,"minimum":-1E+400}},"x-big":'
+    + "1"
+    + "0" * 400
+    + "}"
+)
+
+
+def test_a_schema_with_a_number_past_the_double_range_is_refused_not_trained_as_infinity():
+    for schema in (_OVERFLOWING_NUMBERS, '{"type":"object","maximum":1e400}', '{"type":"object","x":[[{"y":1e309}]]}'):
+        try:
+            tools_from_config({"tools": [{"name": "probe", "parameterSchema": schema}]})
+        except ValueError as error:
+            assert str(error) == (
+                "The parameter schema of tool 'probe' cannot be sent to a model: "
+                "a number in it is past the double range, which llama-server refuses."
+            ), error
+            continue
+        raise AssertionError(f"accepted {schema[:80]!r}")
+
+
+def test_numbers_within_the_double_range_keep_their_value():
+    schema = (
+        '{"type":"object","maximum":1.7976931348623157e308,"minimum":-1e-400,"x-exact":12345678901234567890123456789}'
+    )
+
+    [tool] = tools_from_config({"tools": [{"name": "probe", "parameterSchema": schema}]})
+
+    wire = tool["function"]["parameters"]
+    assert wire["maximum"] == 1.7976931348623157e308, wire
+    assert wire["minimum"] == 0.0, wire
+    assert wire["x-exact"] == 12345678901234567890123456789, wire
+
+
+def test_wire_parameters_never_maps_a_unicode_look_alike_onto_a_keyword():
+    # Python upper-cases a long s to S; .NET's OrdinalIgnoreCase does not (pinned in EvaluationToolSchemaShapeWireTests,
+    # whose escaped output differs from json.dumps only in hex case).
+    long_s = chr(0x17F)
+    schema = {"type": "object", "propertie" + long_s: {"q": {}}, "additionalPropertie" + long_s: True}
+
+    [tool] = tools_from_config({"tools": [{"name": "probe", "parameterSchema": json.dumps(schema)}]})
+    wire = tool["function"]["parameters"]
+
+    assert wire["properties"] == {}, wire
+    assert wire["additionalProperties"] is False, wire
+    assert wire["propertie" + long_s] == {"q": {}}, wire
+    assert wire["additionalPropertie" + long_s] is True, wire
 
 
 def test_a_job_without_a_tools_list_is_refused():
@@ -498,7 +656,9 @@ def _supervised(rendered, delimiters, mask_out=""):
     """Per character, whether unsloth_zoo's masking keeps it: from each response delimiter up to the next message
     opener (the special prefix both delimiters share), with each ``mask_out`` occurrence re-masked."""
     instruction, response = delimiters
-    opener = "".join(a for a, _ in itertools.takewhile(lambda pair: pair[0] == pair[1], zip(instruction, response)))
+    opener = "".join(
+        a for a, _ in itertools.takewhile(lambda pair: pair[0] == pair[1], zip(instruction, response, strict=False))
+    )
     kept, start = [False] * len(rendered), rendered.find(response)
     while start >= 0:
         begin = start + len(response)
@@ -590,12 +750,14 @@ def test_the_empty_think_scaffold_is_masked_while_real_reasoning_stays_supervise
     assert scaffold == "<think>\n\n</think>\n\n", scaffold
     plain = dict(SAMPLE, parts=[SAMPLE["parts"][0], {"kind": "text", "sequence": 1, "content": "Here is the readme."}])
     kept = _supervised_text(_qwen_think_render(to_messages(plain), tools), delimiters, scaffold)
-    assert "Here is the readme." in kept and "<think>" not in kept, kept
+    assert "Here is the readme." in kept, kept
+    assert "<think>" not in kept, kept
     # Two assistant turns after the last user turn (tool call, answer): both scaffolds go, the call stays supervised.
     rendered = _qwen_think_render(to_messages(SAMPLE), tools)
     assert rendered.count(scaffold) == 2, rendered
     kept = _supervised_text(rendered, delimiters, scaffold)
-    assert "Here is the readme." in kept and "<think>" not in kept, kept
+    assert "Here is the readme." in kept, kept
+    assert "<think>" not in kept, kept
     assert "<tool_call>\n<function=read_file>\n<parameter=path>\nREADME.md\n</parameter>" in kept, kept
     assert "# Title" not in kept, kept
     reasoned = dict(

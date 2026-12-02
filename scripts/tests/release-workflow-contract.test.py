@@ -405,7 +405,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 self.assertEqual(1, leaked.returncode, leaked.stdout)
                 self.assertIn(planted, leaked.stderr)
 
-    @unittest.skipUnless(shutil.which("pwsh"),"pwsh is not on PATH; the Windows packager guard cannot run here")
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not on PATH; the Windows packager guard cannot run here")
     def test_windows_publish_output_guard_refuses_training_tests_and_requires_train_py(self) -> None:
         guard = re.search(
             r"^\$forbiddenPublishArtifacts = @\(\n.*?^Write-Host \">> Publish output carries[^\n]*\n",

@@ -80,6 +80,29 @@ public sealed record TrainingRunFreezeV1
     ///     generated against. Empty on a v3 freeze is a no-tool dataset; empty below v3 means "never recorded".
     /// </summary>
     public IReadOnlyList<DatasetToolSnapshotV1> Tools { get; init; } = [];
+
+    /// <summary>How the grouped split covered each sample kind. Empty on a freeze made before grouping was recorded.</summary>
+    public IReadOnlyList<TrainingSplitKindCoverageV1> SplitCoverage { get; init; } = [];
+
+    /// <summary>Kinds the split could not evaluate, with the reason. Empty on a freeze made before grouping was recorded.</summary>
+    public IReadOnlyList<string> SplitWarnings { get; init; } = [];
+}
+
+/// <summary>
+///     One sample kind's share of the split. <see cref="Groups" /> counts the distinct prompts holding a sample of this
+///     kind, whichever kind's stratum the prompt was split in.
+/// </summary>
+public sealed record TrainingSplitKindCoverageV1
+{
+    public string Kind { get; init; } = string.Empty;
+
+    public int Samples { get; init; }
+
+    public int Groups { get; init; }
+
+    public int Train { get; init; }
+
+    public int Holdout { get; init; }
 }
 
 /// <summary>

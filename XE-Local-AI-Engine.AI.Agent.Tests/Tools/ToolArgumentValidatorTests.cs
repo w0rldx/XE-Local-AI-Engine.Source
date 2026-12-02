@@ -197,10 +197,86 @@ public sealed class ToolArgumentValidatorTests
         AssertEx.True(present.IsValid, present.Reason);
     }
 
+    [Test]
+    public void CoerceAndValidate_ClosedSchemaWithoutProperties_RejectsUndeclaredKeysOnlyWhenStrict()
+    {
+        const string schema = """{"type":"object","properties":null,"additionalProperties":false}""";
+
+        var strict = ToolArgumentValidator.CoerceAndValidate(Schema(schema), One("path", "a.txt"));
+        AssertEx.False(strict.IsValid);
+        AssertEx.Contains(strict.Reason, "Unknown property 'path'");
+
+        AssertEx.True(ToolArgumentValidator.CoerceAndValidate(Schema(schema), Args()).IsValid);
+        AssertEx.True(ToolArgumentValidator.CoerceAndValidate(Schema(schema), One("path", "a.txt"), rejectUnknownProperties: false).IsValid);
+    }
+
+    [Test]
+    [Arguments("""{"type":"object","properties":{},"patternProperties":{"^x_":{"type":"string"}},"additionalProperties":false}""", "x_path", true)]
+    [Arguments("""{"type":"object","properties":{},"patternProperties":{"^x_":{"type":"string"}},"additionalProperties":false}""", "path", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x_":{}},"additionalProperties":false}""", "x_path", true)]
+    // A pattern .NET cannot parse is no evidence against the key.
+    [Arguments("""{"type":"object","properties":{},"patternProperties":{"(":{}},"additionalProperties":false}""", "path", true)]
+    // Patterns are ECMA-262: \d and \w are ASCII, so an Arabic-Indic digit or an accented letter matches neither.
+    [Arguments("""{"type":"object","patternProperties":{"^x_\\d+$":{}},"additionalProperties":false}""", "x_12", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x_\\d+$":{}},"additionalProperties":false}""", "x_١٢", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x_\\w+$":{}},"additionalProperties":false}""", "x_é", false)]
+    // ECMAScript mode still reads a Unicode category escape, so such a pattern is applied rather than waved through.
+    [Arguments("""{"type":"object","patternProperties":{"^\\p{Lu}+$":{}},"additionalProperties":false}""", "ABC", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^\\p{Lu}+$":{}},"additionalProperties":false}""", "abc", false)]
+    // ECMA-262 \s is Unicode whitespace (U+00A0, U+FEFF and more), wider than .NET's ECMAScript mode, in a class too.
+    [Arguments("""{"type":"object","patternProperties":{"^x\\sy$":{}},"additionalProperties":false}""", "x y", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x\\sy$":{}},"additionalProperties":false}""", "x﻿y", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x\\Sy$":{}},"additionalProperties":false}""", "x y", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x\\Sy$":{}},"additionalProperties":false}""", "x﻿y", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x[_\\s]y$":{}},"additionalProperties":false}""", "x y", true)]
+    // An escaped backslash before s is a literal backslash, not the class.
+    [Arguments("""{"type":"object","patternProperties":{"^x\\\\s$":{}},"additionalProperties":false}""", "x\\s", true)]
+    // A \S inside a class has no spelling over the explicit set, so that pattern is waved through.
+    [Arguments("""{"type":"object","patternProperties":{"^x[\\S]y$":{}},"additionalProperties":false}""", "x y", true)]
+    // ECMA-262 $ (no multiline flag) is the end of input, not also the place before a final line feed.
+    [Arguments("""{"type":"object","patternProperties":{"^x$":{}},"additionalProperties":false}""", "x", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x$":{}},"additionalProperties":false}""", "x\n", false)]
+    // ECMA-262 . matches no line terminator: LF, CR, U+2028, U+2029.
+    [Arguments("""{"type":"object","patternProperties":{"^x.y$":{}},"additionalProperties":false}""", "xay", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x.y$":{}},"additionalProperties":false}""", "x\ny", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x.y$":{}},"additionalProperties":false}""", "x\ry", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x.y$":{}},"additionalProperties":false}""", "x\u2028y", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x.y$":{}},"additionalProperties":false}""", "x\u2029y", false)]
+    // Escaped, or inside a class, . and $ are literals.
+    [Arguments("""{"type":"object","patternProperties":{"^x\\.y\\$$":{}},"additionalProperties":false}""", "x.y$", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x\\.y$":{}},"additionalProperties":false}""", "xay", false)]
+    [Arguments("""{"type":"object","patternProperties":{"^x[.$]$":{}},"additionalProperties":false}""", "x$", true)]
+    [Arguments("""{"type":"object","patternProperties":{"^x[.$]$":{}},"additionalProperties":false}""", "xa", false)]
+    public void CoerceAndValidate_PatternProperties_DeclareTheKeysTheyMatch(string schema, string key, bool valid)
+    {
+        var result = ToolArgumentValidator.CoerceAndValidate(Schema(schema), One(key, "a.txt"));
+
+        AssertEx.Equal(valid, result.IsValid, result.Reason ?? "valid");
+    }
+
+    [Test]
+    public void CoerceAndValidate_LoneSurrogateWhereANumberIsDeclared_IsATypeMismatchNotAThrow()
+    {
+        using var document = JsonDocument.Parse("""{"count":"\uD800"}""");
+        var arguments = One("path", "a.txt");
+        arguments["count"] = document.RootElement.GetProperty("count");
+
+        var result = ToolArgumentValidator.CoerceAndValidate(Schema(ObjectSchema), arguments);
+
+        AssertEx.False(result.IsValid);
+        AssertEx.Equal("Property 'count' should be of type integer.", result.Reason);
+    }
+
     private static JsonElement Schema(string json)
     {
         return MetadataToolFunction.ParseSchema(json);
     }
+
+    private static Dictionary<string, object?> One(string key, object? value) =>
+        new(StringComparer.Ordinal)
+        {
+            [key] = value
+        };
 
     private static Dictionary<string, object?> Args(params (string Key, object? Value)[] pairs)
     {

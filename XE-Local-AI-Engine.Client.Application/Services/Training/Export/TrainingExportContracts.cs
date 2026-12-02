@@ -182,7 +182,8 @@ public sealed record ArtifactQualityDecisionAuditV1
 
 public sealed record ArtifactQualityDecisionV1
 {
-    public const int CurrentPolicyVersion = 1;
+    /// <summary>2: provider-errored evaluations fail the gate, and accuracies count only samples judged on both sides.</summary>
+    public const int CurrentPolicyVersion = 2;
     public int SchemaVersion { get; init; } = 1;
     public int PolicyVersion { get; init; } = CurrentPolicyVersion;
     public Guid ArtifactId { get; init; }

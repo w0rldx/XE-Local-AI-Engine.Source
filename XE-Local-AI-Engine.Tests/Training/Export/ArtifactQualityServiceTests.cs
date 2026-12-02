@@ -84,7 +84,7 @@ public sealed class ArtifactQualityServiceTests
     public async Task Decide_BaseAndTunedScoredUnderDifferentScorerVersions_FailsClosed()
     {
         // No regression on paper: the gate must still refuse, because the two accuracies were measured by different rules.
-        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, tunedScorerVersion: EvaluationScorer.Version);
+        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, baseScorerVersion: EvaluationScorer.Version - 1);
 
         var artifact = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
 
@@ -92,6 +92,77 @@ public sealed class ArtifactQualityServiceTests
         AssertEx.Equal(ArtifactQualityOutcome.Failed, decision.Outcome);
         AssertEx.True(decision.FailureCodes.Contains(ArtifactQualityService.ScorerVersionMismatchCode, StringComparer.Ordinal),
             "Evidence from two scorer versions is not evidence of a comparison.");
+    }
+
+    [Test]
+    [Arguments(2, ArtifactQualityOutcome.Failed)]
+    [Arguments(EvaluationScorer.Version, ArtifactQualityOutcome.Passed)]
+    public async Task Decide_RequiresBothEvaluationsScoredUnderTheCurrentScorerVersion(int scorerVersion,
+        ArtifactQualityOutcome expected)
+    {
+        // Same version on both sides and no regression: only the age of the scoring rules decides.
+        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, baseScorerVersion: scorerVersion, tunedScorerVersion: scorerVersion);
+
+        var decided = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
+
+        var decision = AssertEx.NotNull(ArtifactQualityService.ReadDecision(decided));
+        AssertEx.Equal(expected, decision.Outcome, string.Join(",", decision.FailureCodes));
+        if (expected == ArtifactQualityOutcome.Passed)
+        {
+            AssertEx.Empty(decision.FailureCodes);
+            return;
+        }
+
+        AssertEx.Equal(ArtifactQualityService.StaleScorerVersionCode, string.Join(",", decision.FailureCodes));
+        _ = await AssertEx.ThrowsAsync<TrainingExportRejectedException>(() =>
+            harness.Service.OverrideAsync(decided.Id, decided.Version, "operator accepts the old scorer"));
+    }
+
+    [Test]
+    [Arguments(true, false, ArtifactQualityService.BaseEvaluationErroredCode)]
+    [Arguments(false, true, ArtifactQualityService.TunedEvaluationErroredCode)]
+    public async Task Decide_AnErroredEvaluation_FailsClosed_AndCannotBeOverridden(bool baseErrored, bool tunedErrored, string expectedCode)
+    {
+        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, baseErrored: baseErrored, tunedErrored: tunedErrored);
+
+        var failed = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
+
+        var decision = AssertEx.NotNull(ArtifactQualityService.ReadDecision(failed));
+        AssertEx.Equal(ArtifactQualityOutcome.Failed, decision.Outcome);
+        AssertEx.True(decision.FailureCodes.Contains(expectedCode, StringComparer.Ordinal), string.Join(",", decision.FailureCodes));
+        AssertEx.False(decision.FailureCodes.Contains("ComparisonDeltasMismatch", StringComparer.Ordinal), "The stored report is current.");
+        _ = await AssertEx.ThrowsAsync<TrainingExportRejectedException>(() =>
+            harness.Service.OverrideAsync(failed.Id, failed.Version, "operator accepts the error"));
+    }
+
+    [Test]
+    public async Task Decide_WithNothingJudgedOnBothSides_FailsAsNothingJudged_NotAsARegression()
+    {
+        // The single hold-out sample errored on the base side, so no sample is judged on both.
+        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, baseErrored: true);
+
+        var failed = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
+
+        var decision = AssertEx.NotNull(ArtifactQualityService.ReadDecision(failed));
+        AssertEx.Equal(ArtifactQualityOutcome.Failed, decision.Outcome);
+        AssertEx.Equal(ArtifactQualityService.BaseEvaluationErroredCode + "," + ArtifactQualityService.NothingJudgedCode, string.Join(",", decision.FailureCodes));
+        AssertEx.False(ArtifactQualityService.IsOverridable(decision with
+        {
+            FailureCodes = [ArtifactQualityService.NothingJudgedCode]
+        }), "nothing judged is no evidence, never a regression the operator can waive");
+    }
+
+    [Test]
+    public async Task Decide_WhenTheStoredErroredCountIsStale_FailsClosed()
+    {
+        var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0, tunedErrored: true, storedErroredCountStale: true);
+
+        var artifact = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
+
+        var decision = AssertEx.NotNull(ArtifactQualityService.ReadDecision(artifact));
+        AssertEx.True(decision.FailureCodes.Contains("ComparisonDeltasMismatch", StringComparer.Ordinal), "Errored counts are part of the evidence.");
+        AssertEx.True(decision.FailureCodes.Contains(ArtifactQualityService.TunedEvaluationErroredCode, StringComparer.Ordinal),
+            "The gate counts errors from the fresh computation, not the stored report.");
     }
 
     [Test]
@@ -285,6 +356,21 @@ public sealed class ArtifactQualityServiceTests
     }
 
     [Test]
+    public async Task Overridable_RequiresTheCurrentPolicyVersion()
+    {
+        var harness = Harness.Create(aggregateDelta: -0.01, kindDelta: 0);
+        var failed = await harness.Service.DecideAsync(harness.Artifact.Id, harness.Comparison.Id, harness.Artifact.Version);
+        var decision = AssertEx.NotNull(ArtifactQualityService.ReadDecision(failed));
+
+        AssertEx.True(ArtifactQualityService.IsOverridable(decision), "a regression failure under the current policy");
+        // Promotion refuses any other policy version, so an audited override of an older decision could never promote.
+        AssertEx.False(ArtifactQualityService.IsOverridable(decision with
+        {
+            PolicyVersion = ArtifactQualityDecisionV1.CurrentPolicyVersion - 1
+        }));
+    }
+
+    [Test]
     public async Task Override_PassedDecision_IsRejected()
     {
         var harness = Harness.Create(aggregateDelta: 0, kindDelta: 0);
@@ -431,7 +517,11 @@ public sealed class ArtifactQualityServiceTests
             bool comparisonRunMismatch = false,
             bool evaluationRunMismatch = false,
             bool unlinked = false,
-            int tunedScorerVersion = 1)
+            int baseScorerVersion = EvaluationScorer.Version,
+            int tunedScorerVersion = EvaluationScorer.Version,
+            bool baseErrored = false,
+            bool tunedErrored = false,
+            bool storedErroredCountStale = false)
         {
             var runId = Guid.NewGuid();
             var artifactId = Guid.NewGuid();
@@ -500,14 +590,16 @@ public sealed class ArtifactQualityServiceTests
                         SampleId = firstSampleId,
                         Kind = "tool",
                         Passed = true,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        ScorerVersion = baseScorerVersion
                     },
                     new TrainingEvaluationResultEntry
                     {
                         SampleId = secondSampleId,
                         Kind = "other",
                         Passed = false,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        ScorerVersion = baseScorerVersion
                     }
                 ]
                 :
@@ -517,7 +609,8 @@ public sealed class ArtifactQualityServiceTests
                         SampleId = firstSampleId,
                         Kind = "tool",
                         Passed = true,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        ScorerVersion = baseScorerVersion
                     }
                 ];
             IReadOnlyList<TrainingEvaluationResultEntry> tunedResults = kindOnlyRegression
@@ -528,14 +621,16 @@ public sealed class ArtifactQualityServiceTests
                         SampleId = firstSampleId,
                         Kind = "tool",
                         Passed = false,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        ScorerVersion = tunedScorerVersion
                     },
                     new TrainingEvaluationResultEntry
                     {
                         SampleId = secondSampleId,
                         Kind = "other",
                         Passed = true,
-                        ScoredBy = "deterministic"
+                        ScoredBy = "deterministic",
+                        ScorerVersion = tunedScorerVersion
                     }
                 ]
                 :
@@ -546,10 +641,19 @@ public sealed class ArtifactQualityServiceTests
                         Kind = "tool",
                         Passed = aggregateDelta >= 0 && !currentEvaluationRegressed,
                         ScoredBy = "deterministic",
-                        // The base side's entries carry no stamp, so they read as version 1.
                         ScorerVersion = tunedScorerVersion
                     }
                 ];
+            if (baseErrored)
+            {
+                baseResults = [AsErrored(baseResults[0]), .. baseResults.Skip(1)];
+            }
+
+            if (tunedErrored)
+            {
+                tunedResults = [AsErrored(tunedResults[0]), .. tunedResults.Skip(1)];
+            }
+
             var baseEvaluation = Evaluation(runId, "base:Q4_K_M", "v1:base", membership, EvaluationModelTargetKind.InstalledModel, null,
                 variant: "Cuda", modelSha256: new string('b', 64), entries: baseResults);
             var tunedEvaluation = Evaluation(runId, "tuned.gguf", tunedFingerprint ?? sha, membership,
@@ -617,6 +721,15 @@ public sealed class ArtifactQualityServiceTests
                 };
             }
 
+            if (storedErroredCountStale)
+            {
+                // A report cached before the tuned side's error was appended: every other number still matches.
+                deltas = deltas with
+                {
+                    TunedErroredCount = 0
+                };
+            }
+
             if (benchmarkRegression)
             {
                 deltas = deltas with
@@ -667,6 +780,18 @@ public sealed class ArtifactQualityServiceTests
             return new Harness(new ArtifactQualityService(runs, evaluations, TimeProvider.System), artifact, comparison, evaluations,
                 baseEvaluation, tunedEvaluation);
         }
+
+        private static TrainingEvaluationResultEntry AsErrored(TrainingEvaluationResultEntry entry) =>
+            new()
+            {
+                SampleId = entry.SampleId,
+                Kind = entry.Kind,
+                Passed = false,
+                Errored = true,
+                ScoredBy = entry.ScoredBy,
+                Reason = "The local model provider could not complete this sample. (HttpRequestException)",
+                ScorerVersion = entry.ScorerVersion
+            };
 
         private static TrainingEvaluationRecord Evaluation(Guid runId, string name, string fingerprint, ReadOnlyMemory<byte> membership,
             EvaluationModelTargetKind kind,

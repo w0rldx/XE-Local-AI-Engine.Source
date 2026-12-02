@@ -9,6 +9,7 @@ using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
@@ -72,6 +73,7 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
 
     private readonly TrainingRunCancellationRegistry _cancellations;
     private readonly IDatasetGenerationEventBuffer _events;
+    private readonly IUntrustedContentFenceSeedProvider _fenceSeeds;
     private readonly ILogger<DatasetGenerationExecutor> _logger;
     private readonly ISampleValidationPipeline _pipeline;
     private readonly ILocalModelProviderResolver _providerResolver;
@@ -86,8 +88,11 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
         IDatasetGenerationEventBuffer events,
         TrainingRunCancellationRegistry cancellations,
         IModelTrustResolver trust,
+        IUntrustedContentFenceSeedProvider fenceSeeds,
         ILogger<DatasetGenerationExecutor> logger)
     {
+        ArgumentNullException.ThrowIfNull(fenceSeeds);
+        _fenceSeeds = fenceSeeds;
         ArgumentNullException.ThrowIfNull(trust);
         _trust = trust;
         ArgumentNullException.ThrowIfNull(cancellations);
@@ -208,6 +213,13 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
         // swap the teacher, the tool snapshot or the instructions while the dataset still claims its DefinitionVersion.
         var definition = DatasetDefinitionService.ReadPinnedBody(work.Dataset)
                          ?? throw new TrainingValidationException(DatasetDefinitionService.UnpinnedDatasetReason);
+
+        // A body pinned before the wire check existed can carry a schema that neither validates arguments nor can be sent.
+        if (ToolSchemaWireCheck.RefusalOrNull(definition.Tools) is { } refusal)
+        {
+            throw new TrainingValidationException(refusal);
+        }
+
         var plan = BuildPlan(definition);
 
         // Both pinned ids before either client exists, so a stale critic never lets the teacher generate a sample first.
@@ -239,6 +251,7 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
         var tally = new GenerationTally();
         // One set per run: the pipeline refuses a user turn this generation already produced.
         var acceptedUserMessages = new HashSet<string>(StringComparer.Ordinal);
+        var fenceSeed = _fenceSeeds.DeriveSeed(work.DatasetId);
         for (var index = 0; index < plan.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -271,6 +284,9 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
                     RequestedLabel = target.Label,
                     RecordSchema = RecordSchema,
                     CriticChatClient = criticClient,
+                    TeacherChatClient = teacherClient,
+                    Seed = request.Seed,
+                    FenceSeed = fenceSeed,
                     AcceptedUserMessages = acceptedUserMessages
                 },
                 cancellationToken);
