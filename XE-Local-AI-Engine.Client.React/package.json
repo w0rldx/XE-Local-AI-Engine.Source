@@ -45,27 +45,27 @@
 		"openapi:check:live": "node scripts/CheckLiveOpenapi.mjs && pnpm run openapi:check"
 	},
 	"dependencies": {
-		"@mantine/charts": "^9.8.2",
-		"@mantine/colors-generator": "^9.8.2",
-		"@mantine/core": "^9.8.2",
-		"@mantine/hooks": "^9.8.2",
-		"@mantine/notifications": "^9.8.2",
+		"@mantine/charts": "^9.8.3",
+		"@mantine/colors-generator": "^9.8.3",
+		"@mantine/core": "^9.8.3",
+		"@mantine/hooks": "^9.8.3",
+		"@mantine/notifications": "^9.8.3",
 		"@microsoft/signalr": "^11.0.0",
 		"@t3-oss/env-core": "^0.13.11",
-		"@tabler/icons-react": "^3.52.0",
+		"@tabler/icons-react": "^3.54.0",
 		"@tanstack/react-query": "^5.108.3",
 		"@tanstack/react-router": "^1.170.46",
-		"@tanstack/react-virtual": "^3.14.28",
-		"@xyflow/react": "13.0.2",
+		"@tanstack/react-virtual": "^3.14.29",
+		"@xyflow/react": "13.0.3",
 		"axios": "^1.21.1",
 		"clsx": "^2.1.1",
 		"fflate": "^0.8.3",
 		"framer-motion": "^14.14.0",
-		"i18next": "^27.2.4",
+		"i18next": "^27.2.10",
 		"i18next-browser-languagedetector": "^8.3.1",
 		"idb": "^8.0.4",
 		"katex": "0.19.1",
-		"monaco-editor": "^0.57.0",
+		"monaco-editor": "^0.58.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
 		"react-error-boundary": "^6.1.6",
@@ -73,7 +73,7 @@
 		"react-joyride": "3.2.0",
 		"react-markdown": "^10.1.0",
 		"react-syntax-highlighter": "^16.1.2",
-		"recharts": "^3.11.0",
+		"recharts": "^3.11.3",
 		"rehype-katex": "^7.0.1",
 		"remark": "^15.0.1",
 		"remark-gfm": "^4.0.1",
@@ -122,6 +122,6 @@
 		"vitest": "^5.1.1"
 	},
 	"optionalDependencies": {
-		"@rollup/rollup-linux-x64-gnu": "4.68.8"
+		"@rollup/rollup-linux-x64-gnu": "4.69.0"
 	}
 }
