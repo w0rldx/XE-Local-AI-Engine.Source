@@ -107,7 +107,10 @@ public sealed class WhisperModelDownloadCoordinator : IWhisperModelDownloadCoord
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
 
-        if (!_inFlight.TryGetValue(modelId, out var cts))
+        // The run publishes its terminal phase before its finally removes the _inFlight entry, so the entry alone does not
+        // mean the download is still going: a cancel landing in that window must not claim to stop a finished download.
+        if (!_inFlight.TryGetValue(modelId, out var cts)
+            || (_status.TryGetValue(modelId, out var status) && status.Phase != WhisperModelDownloadPhase.Running))
         {
             return false;
         }

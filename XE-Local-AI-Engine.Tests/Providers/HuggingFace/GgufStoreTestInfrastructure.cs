@@ -63,12 +63,13 @@ internal static class GgufStoreTestInfrastructure
     public static HuggingFaceGgufStore Store(HfDownloadClient downloadClient,
         IHuggingFaceGgufDiscovery discovery,
         GgufModelRegistry registry,
-        HuggingFaceOptions options)
+        HuggingFaceOptions options,
+        long localHeaderReadCapBytes = GgufHeaderReader.DefaultLocalReadCapBytes)
     {
         return new HuggingFaceGgufStore(downloadClient,
             discovery,
             registry,
-            HeaderReader(options),
+            HeaderReader(options, localHeaderReadCapBytes),
             options,
             NullLogger<HuggingFaceGgufStore>.Instance,
             TimeProvider.System);
@@ -76,13 +77,16 @@ internal static class GgufStoreTestInfrastructure
 
     // The store only ever calls the reader's local-file path (ReadHeaderFromFileAsync), which never touches the HTTP
     // client — so a bare client over a throwing handler is safe and asserts no network read sneaks into the list path.
-    public static GgufHeaderReader HeaderReader(HuggingFaceOptions options)
+    public static GgufHeaderReader HeaderReader(HuggingFaceOptions options, long localReadCapBytes = GgufHeaderReader.DefaultLocalReadCapBytes)
     {
 #pragma warning disable CA2000 // The returned reader retains this client; its throwing in-memory handler owns no sockets, and disposing it here would invalidate the reader.
         var http = new HttpClient(new ScriptedHandler(static (_, _) =>
             throw new InvalidOperationException("The installed-model list must read headers from disk, never over HTTP.")));
 #pragma warning restore CA2000
-        return new GgufHeaderReader(http, NoTokenStore(), options, NullLogger<GgufHeaderReader>.Instance, TimeProvider.System);
+        return new GgufHeaderReader(http, NoTokenStore(), options, NullLogger<GgufHeaderReader>.Instance, TimeProvider.System)
+        {
+            LocalReadCapBytes = localReadCapBytes
+        };
     }
 
     public static IHfTokenStore NoTokenStore()

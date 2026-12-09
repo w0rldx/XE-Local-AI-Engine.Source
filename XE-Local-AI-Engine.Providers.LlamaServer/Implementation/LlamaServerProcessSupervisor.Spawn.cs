@@ -87,6 +87,11 @@ public sealed partial class LlamaServerProcessSupervisor
         // Retries exhausted: surface (and now log) the LAST underlying cause, which the sanitized wrapper otherwise hides.
         _logger.LogError(lastError, "llama-server failed to start for model {ModelName} role {Role} after {Attempts} attempt(s).",
             key.ModelName, key.Role, _options.MaxRestartAttempts);
+        if (lastError is LlamaRuntimeException unread && unread.Data.Contains(HeaderUnreadMarker))
+        {
+            throw new LlamaRuntimeException(unread.Message, unread);
+        }
+
         throw new LlamaRuntimeException("The local model runtime failed to start after several attempts. Check available memory and try again.",
             lastError ?? new InvalidOperationException("Spawn failed."));
     }
@@ -140,12 +145,6 @@ public sealed partial class LlamaServerProcessSupervisor
     {
         var inputs = await PrepareLaunchInputsAsync(key, resolveArgs, admission, benchmarkPolicy, ct).ConfigureAwait(false);
         var variant = inputs.Variant;
-
-        // Every consumer of this process shares the fallback, so the one spawn says it once.
-        if (key.Role == ModelRole.Embedding && EmbeddingModelProfile.For(key.ModelName) is { IsFallback: true } fallback)
-        {
-            _logger.LogInformation("No known embedding profile for {ModelName}: plain input, {Pooling} pooling.", key.ModelName, fallback.Pooling);
-        }
 
         // Serializes the spawn-through-readiness window of GPU-backed loads process-wide; CPU loads bypass. Acquired HERE, immediately before the cap decision that
         // may evict, and spanning BOTH plan attempts below. On the GPU load-admission gate, see wiki 03, section Spawn attempt sequencing.
@@ -367,6 +366,7 @@ public sealed partial class LlamaServerProcessSupervisor
         // retry it before it can finish (a measured hang). A missing or unreadable size (0) falls back to the base timeout.
         var readinessTimeout = _options.ResolveReadinessTimeout(TryGetFileSizeBytes(modelFilePath) + adapterSizeBytes);
 
+        var embeddingPooling = key.Role == ModelRole.Embedding ? await ResolveEmbeddingPoolingAsync(key.ModelName, ct).ConfigureAwait(false) : null;
         var launchTuning = LlamaServerLaunchArgumentComposer.ResolveChatLaunchTuning(benchmarkPolicy, _options);
         var speculative = await ResolveSpeculativeAsync(key, launchTuning.Speculative, ct).ConfigureAwait(false);
 
@@ -404,6 +404,7 @@ public sealed partial class LlamaServerProcessSupervisor
         }
 
         return new SpawnLaunchInputs(modelFilePath,
+            embeddingPooling,
             adapterFilePath,
             projectorFilePath,
             readinessTimeout,
@@ -523,7 +524,8 @@ public sealed partial class LlamaServerProcessSupervisor
             inputs.AdapterFilePath,
             // The id clients route by, so a relayed response names the model rather than its absolute host path. Same capability gate as the
             // transient launcher; a runtime without --alias keeps serving under the path.
-            inputs.CapabilityManifest.SupportsOption(LlamaServerManagedFlags.Alias) ? key.ModelName : null);
+            inputs.CapabilityManifest.SupportsOption(LlamaServerManagedFlags.Alias) ? key.ModelName : null,
+            inputs.EmbeddingPooling);
 
         // Benchmark spawns need /metrics on ANY variant. Both GPU modes emit it themselves, so this now only
         // fills in the CPU case — and guards against a future spec shape that omits it.
@@ -771,7 +773,7 @@ public sealed partial class LlamaServerProcessSupervisor
                     key.Role,
                     inputs.LaunchTuning.ChatCacheReuse,
                     inputs.LaunchTuning.ChatCacheRamMiB,
-                    EmbeddingModelProfile.For(key.ModelName).Pooling),
+                    inputs.EmbeddingPooling),
                 new LlamaServerLaunchAuxAssets(!string.IsNullOrWhiteSpace(inputs.AdapterFilePath),
                     !string.IsNullOrWhiteSpace(inputs.ProjectorFilePath),
                     !string.IsNullOrWhiteSpace(inputs.Speculative.DraftModelPath)),
@@ -795,6 +797,7 @@ public sealed partial class LlamaServerProcessSupervisor
             SuccessfulLaunchArguments = fitParamsCapture is null ? [] : [.. spec.Arguments],
             LoadObservation = loadObservation,
             LaunchReceipt = launchReceipt,
+            EmbeddingPooling = inputs.EmbeddingPooling,
             IsProfilingOwned = profilingOwned,
             AwaitingFirstLease = true,
 
@@ -1360,6 +1363,7 @@ public sealed partial class LlamaServerProcessSupervisor
     /// </remarks>
     private readonly record struct SpawnLaunchInputs(
         string ModelFilePath,
+        string? EmbeddingPooling,
         string? AdapterFilePath,
         string? ProjectorFilePath,
         TimeSpan ReadinessTimeout,

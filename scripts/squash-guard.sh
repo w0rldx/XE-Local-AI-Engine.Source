@@ -26,7 +26,8 @@
 #
 # Last, scripts/ratchet-baseline-check.py compares every shrink-only allowlist and baseline at the branch tip with
 # the merge base: an added key or a raised limit fails 21, and so does a comparison that cannot run. The operator
-# accepts a reviewed widening by setting XE_RATCHET_WIDEN_REASON=<why> for this run; the reason is printed. A list new
+# accepts a reviewed widening by setting XE_RATCHET_WIDEN_REASON=<why> for this run, or the branch adds a
+# `<path> | <reason>` entry to scripts/ratchet-widen-reasons.txt (what CI accepts); the reason is printed. A list new
 # on the branch is allowed once and printed as NEW, also when this develop copy of the checker cannot parse it.
 #
 # Exit codes (each failure also prints its numbered reason on stderr):

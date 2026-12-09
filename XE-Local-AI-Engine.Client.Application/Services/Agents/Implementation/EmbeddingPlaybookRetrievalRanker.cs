@@ -24,8 +24,8 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 /// </remarks>
 public sealed class EmbeddingPlaybookRetrievalRanker : IPlaybookRetrievalRanker
 {
-    // RAM-only, keyed by action id, version and embedding model: the version invalidates an edited action and the
-    // model name stops a stale-dimension vector meeting a new model's query. Concurrent misses share one round-trip.
+    // RAM-only, keyed by action id, version, model, its declared pooling and its weights' revision: the version invalidates an edited
+    // action, the model a stale-dimension vector, the pooling and revision one from other weights under the same name. Misses share one round-trip.
     private readonly ByteBudgetedCache<EmbeddingCacheKey, ReadOnlyMemory<float>> _cache;
     private readonly LexicalPlaybookRetrievalRanker _lexical;
     private readonly ILogger<EmbeddingPlaybookRetrievalRanker> _logger;
@@ -50,7 +50,7 @@ public sealed class EmbeddingPlaybookRetrievalRanker : IPlaybookRetrievalRanker
         _logger = logger;
         _cache = new ByteBudgetedCache<EmbeddingCacheKey, ReadOnlyMemory<float>>(EmbeddingVectorCacheBudget.MaxBytes,
             _options.EmbeddingCacheMaxEntries,
-            static (key, vector) => (vector.Length * sizeof(float)) + (key.Model.Length * sizeof(char)) + EmbeddingVectorCacheBudget.EntryOverheadBytes,
+            static (key, vector) => (vector.Length * sizeof(float)) + ((key.Model.Length + (key.Revision?.Length ?? 0)) * sizeof(char)) + EmbeddingVectorCacheBudget.EntryOverheadBytes,
             timeProvider);
     }
 
@@ -127,19 +127,30 @@ public sealed class EmbeddingPlaybookRetrievalRanker : IPlaybookRetrievalRanker
             ResidencyIntent = UnattendedRunScope.IsActive ? ModelResidencyIntent.Background : ModelResidencyIntent.Interactive
         });
 
+        // The pooling the model's GGUF declares, which with the model name fixes how its vectors are pooled: a same-name
+        // file replacement can change it, and a vector cached under the old pooling must not meet a fresh query.
+        var listed = (await provider.ListModelsAsync(cancellationToken)).FirstOrDefault(descriptor => string.Equals(descriptor.ModelName, model, StringComparison.OrdinalIgnoreCase));
+        var pooling = listed?.PoolingType;
+        var revision = listed?.RevisionFingerprint;
+
+        // A model the listing left out, weights with no revision, or a header unread or cut before any pooling key cannot be
+        // told from other weights under the same name: that ranking embeds everything and neither reads nor writes the cache.
+        var weightsUnknown = listed is null or { HeaderUnread: true } or { HeaderTruncated: true, PoolingType: null } || string.IsNullOrWhiteSpace(revision);
         var keys = new EmbeddingCacheKey[candidates.Count];
         var textByKey = new Dictionary<EmbeddingCacheKey, string>(candidates.Count);
         for (var index = 0; index < candidates.Count; index++)
         {
             var candidate = candidates[index];
-            keys[index] = new EmbeddingCacheKey(candidate.Id, candidate.Version, model);
+            keys[index] = new EmbeddingCacheKey(candidate.Id, candidate.Version, model, pooling, revision);
             textByKey[keys[index]] = CandidateText(candidate);
         }
 
         // The cache resolves what it can, waiting on a concurrent send already embedding the same candidate, and the
         // remaining misses plus the query go out as ONE batch. The query is always re-embedded and never cached.
         var queryVector = ReadOnlyMemory<float>.Empty;
-        var candidateVectors = await _cache.GetOrAddManyAsync(keys, EmbedMissingCandidatesAsync, cancellationToken);
+        var candidateVectors = weightsUnknown
+            ? await EmbedMissingCandidatesAsync(keys, cancellationToken)
+            : await _cache.GetOrAddManyAsync(keys, EmbedMissingCandidatesAsync, cancellationToken);
 
         if (candidateVectors is null)
         {
@@ -191,7 +202,7 @@ public sealed class EmbeddingPlaybookRetrievalRanker : IPlaybookRetrievalRanker
         return candidate.TriggerCondition ?? candidate.Behavior;
     }
 
-    private readonly record struct EmbeddingCacheKey(Guid ActionId, int Version, string Model);
+    private readonly record struct EmbeddingCacheKey(Guid ActionId, int Version, string Model, long? PoolingType, string? Revision);
 
     private readonly record struct ScoredCandidate(PlaybookActionRecord Action, float Score);
 }

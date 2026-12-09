@@ -96,3 +96,7 @@ Once the operator approves it, move the entry to its topic file and delete it he
 
 **Rule:** Run the target preflight (`PrepareStartAsync`: readiness, entry, model lock, GPU start request, verification) before any drain or start; tokenize takes `TryAcquireReady`, which never starts or drains. **Prevents:** a refused request (not verified, busy, runtime not ready) stopping another model's idle server for nothing. **Authority:** `VllmServerCoordinator.AcquireAsync`, `VllmServerCoordinator.TryAcquireReady`; `VllmServerCoordinatorTests.ARefusalOfTheTargetsOwn_NeverDrainsAnotherModelsIdleServer`.
 
+
+### Shell timing reads Bash's clock, never `date +%N`
+
+**Rule:** Millisecond timing in shell scripts and their tests reads `$EPOCHREALTIME`; never `date +%s%3N` or any `%N` format. **Prevents:** an elapsed-time assertion failing at random where `date` is the Rust coreutils rewrite, whose `%3N` drops the leading zeros of `%N` (0.006 s prints as `632`), so a timer started in the first 100 ms of a second reads up to 0.9 s late. **Authority:** `scripts/tests/dev-aspire-helpers.test.sh` (`now_ms`).

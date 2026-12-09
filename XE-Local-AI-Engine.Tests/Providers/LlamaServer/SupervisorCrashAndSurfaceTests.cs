@@ -207,7 +207,7 @@ public sealed class SupervisorCrashAndSurfaceTests
     [Test]
     public async Task Construction_WithAnAttachedEmbeddingEndpoint_LogsTheProfilesUnverifiedPoolingOnce()
     {
-        // The node cannot see an attached endpoint's pooling, so it states what the stored vectors assume.
+        // The node cannot see an attached endpoint's pooling, so it states the name table's and that the operator must match the file's.
         var logger = new RecordingLogger<LlamaServerProcessSupervisor>();
         var external = new LlamaServerExternalEndpointOptions
         {
@@ -223,7 +223,8 @@ public sealed class SupervisorCrashAndSurfaceTests
         var line = logger.Entries.Single(static entry => entry.Message.Contains("Attached embedding endpoint", StringComparison.Ordinal));
         AssertEx.Equal(LogLevel.Information, line.Level);
         AssertEx.Contains(line.Message, "CompendiumLabs/bge-m3-gguf:F16", StringComparison.Ordinal);
-        AssertEx.Contains(line.Message, "expects cls pooling", StringComparison.Ordinal);
+        AssertEx.Contains(line.Message, "says cls pooling", StringComparison.Ordinal);
+        AssertEx.Contains(line.Message, "Launch the endpoint with that pooling", StringComparison.Ordinal);
     }
 
     [Test]

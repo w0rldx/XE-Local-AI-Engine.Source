@@ -4,23 +4,64 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Unicode;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Common;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.AgentHome.Implementation;
 
-internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPort
+internal sealed partial class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPort
 {
+    /// <summary>
+    ///     The operator settings re-pinned on the command line, with the words passed on; <see langword="null" /> means
+    ///     an absolute path. They decide whether a CRLF checkout reads as clean and what the status check calls untracked.
+    /// </summary>
+    private static readonly Dictionary<string, string[]?> OperatorConfigKeys = new(StringComparer.Ordinal)
+    {
+        ["core.autocrlf"] = ["input"],
+        ["core.eol"] = ["lf", "crlf", "native"],
+        ["core.safecrlf"] = ["warn"],
+        ["core.excludesFile"] = null
+    };
+
+    /// <summary>The keys that take any git boolean besides their own words; git itself converts the value.</summary>
+    private static readonly string[] BooleanConfigKeys = ["core.autocrlf", "core.safecrlf"];
+
+    /// <summary>The scopes git reads <c>safe.directory</c> from; a repository-local entry never grants trust.</summary>
+    private static readonly string[] ProtectedScopes = ["system", "global", "command"];
+
+    private static readonly IReadOnlyDictionary<string, string> NoEnvironment = new Dictionary<string, string>(StringComparer.Ordinal);
+
     private readonly IDevelopmentArtifactBlobStore _blobStore;
+    private readonly ILogger<TrustedDevelopmentHostApplyPort> _logger;
+    private readonly IReadOnlyDictionary<string, string> _operatorEnvironment;
     private readonly DevelopmentOptions _options;
 
     public TrustedDevelopmentHostApplyPort(IDevelopmentArtifactBlobStore blobStore,
-        IOptions<DevelopmentOptions> options)
+        IOptions<DevelopmentOptions> options,
+        ILogger<TrustedDevelopmentHostApplyPort> logger)
+        : this(blobStore, options, logger, NoEnvironment)
+    {
+    }
+
+    /// <summary>
+    ///     Test seam: <paramref name="operatorEnvironment" /> is layered over the inherited environment of every Git
+    ///     this port starts, standing in for the operator's own without touching the test host's process environment.
+    /// </summary>
+    internal TrustedDevelopmentHostApplyPort(IDevelopmentArtifactBlobStore blobStore,
+        IOptions<DevelopmentOptions> options,
+        ILogger<TrustedDevelopmentHostApplyPort> logger,
+        IReadOnlyDictionary<string, string> operatorEnvironment)
     {
         ArgumentNullException.ThrowIfNull(blobStore);
         _blobStore = blobStore;
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
+        ArgumentNullException.ThrowIfNull(operatorEnvironment);
+        _operatorEnvironment = operatorEnvironment;
     }
 
     public async Task<DevelopmentHostApplyState> InspectAsync(DevelopmentApprovedApplySubject subject,
@@ -44,6 +85,7 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
         }
 
         var apply = await RunGitAsync(before.RepositoryRoot,
+            before.OperatorConfig,
             ["apply", "--index", "--whitespace=error-all", "-"],
             before.Patch,
             cancellationToken);
@@ -73,7 +115,8 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
             {
                 State = DevelopmentHostApplyState.Ambiguous,
                 RepositoryRoot = canonicalRoot,
-                Patch = ReadOnlyMemory<byte>.Empty
+                Patch = ReadOnlyMemory<byte>.Empty,
+                OperatorConfig = []
             };
         }
 
@@ -90,31 +133,46 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
             subject.ManifestByteCount,
             cancellationToken);
 
-        var topLevel = await RunGitAsync(canonicalRoot, ["rev-parse", "--show-toplevel"], null, cancellationToken);
-        var branch = await RunGitAsync(canonicalRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"], null, cancellationToken);
-        var head = await RunGitAsync(canonicalRoot, ["rev-parse", "--verify", "HEAD^{commit}"], null, cancellationToken);
-        if (topLevel.ExitCode != 0
-            || branch.ExitCode != 0
-            || head.ExitCode != 0
-            || !PathEquals(canonicalRoot, topLevel.StandardOutputText.Trim())
-            || !string.Equals(branch.StandardOutputText.Trim(), subject.BaseBranch, StringComparison.Ordinal)
-            || !string.Equals(head.StandardOutputText.Trim(), subject.BaseCommit, StringComparison.OrdinalIgnoreCase))
+        if (await ReadOperatorConfigAsync(canonicalRoot, cancellationToken) is not { } config)
         {
             return new ResolvedApplyState
             {
                 State = DevelopmentHostApplyState.Ambiguous,
                 RepositoryRoot = canonicalRoot,
-                Patch = patch
+                Patch = patch,
+                OperatorConfig = []
             };
         }
 
-        var resultTree = await RunGitAsync(canonicalRoot, ["write-tree"], null, cancellationToken);
-        var unstaged = await RunGitAsync(canonicalRoot, ["diff", "--quiet", "--", "."], null, cancellationToken);
+        var topLevel = await RunGitAsync(canonicalRoot, config, ["rev-parse", "--show-toplevel"], null, cancellationToken);
+        var branch = await RunGitAsync(canonicalRoot, config, ["symbolic-ref", "--quiet", "--short", "HEAD"], null, cancellationToken);
+        var head = await RunGitAsync(canonicalRoot, config, ["rev-parse", "--verify", "HEAD^{commit}"], null, cancellationToken);
+        if (topLevel.ExitCode != 0
+            || branch.ExitCode != 0
+            || head.ExitCode != 0
+            || topLevel.StandardOutputText is not { } topLevelText
+            || !PathEquals(canonicalRoot, topLevelText.Trim())
+            || !string.Equals(branch.StandardOutputText?.Trim(), subject.BaseBranch, StringComparison.Ordinal)
+            || head.StandardOutputText is not { } headText
+            || !string.Equals(headText.Trim(), subject.BaseCommit, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ResolvedApplyState
+            {
+                State = DevelopmentHostApplyState.Ambiguous,
+                RepositoryRoot = canonicalRoot,
+                Patch = patch,
+                OperatorConfig = config
+            };
+        }
+
+        var resultTree = await RunGitAsync(canonicalRoot, config, ["write-tree"], null, cancellationToken);
+        var unstaged = await RunGitAsync(canonicalRoot, config, ["diff", "--quiet", "--", "."], null, cancellationToken);
         if (resultTree.ExitCode == 0
             && unstaged.ExitCode == 0
-            && string.Equals(resultTree.StandardOutputText.Trim(), subject.ExpectedResultHash, StringComparison.OrdinalIgnoreCase))
+            && string.Equals(resultTree.StandardOutputText?.Trim(), subject.ExpectedResultHash, StringComparison.OrdinalIgnoreCase))
         {
             var appliedPatch = await RunGitAsync(canonicalRoot,
+                config,
                 ["diff", "--cached", "--binary", "--full-index", "--no-ext-diff", "HEAD", "--", "."],
                 null,
                 cancellationToken);
@@ -125,23 +183,26 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
                 {
                     State = DevelopmentHostApplyState.ExactApprovedResultPresent,
                     RepositoryRoot = canonicalRoot,
-                    Patch = patch
+                    Patch = patch,
+                    OperatorConfig = config
                 };
             }
         }
 
-        var status = await RunGitAsync(canonicalRoot, ["status", "--porcelain=v1", "--untracked-files=all"], null, cancellationToken);
+        var status = await RunGitAsync(canonicalRoot, config, ["status", "--porcelain=v1", "--untracked-files=all"], null, cancellationToken);
         if (status.ExitCode != 0 || status.StandardOutput.Length != 0)
         {
             return new ResolvedApplyState
             {
                 State = DevelopmentHostApplyState.Ambiguous,
                 RepositoryRoot = canonicalRoot,
-                Patch = patch
+                Patch = patch,
+                OperatorConfig = config
             };
         }
 
         var check = await RunGitAsync(canonicalRoot,
+            config,
             ["apply", "--check", "--whitespace=error-all", "-"],
             patch,
             cancellationToken);
@@ -151,7 +212,8 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
                 ? DevelopmentHostApplyState.UnappliedBaseUnchanged
                 : DevelopmentHostApplyState.Ambiguous,
             RepositoryRoot = canonicalRoot,
-            Patch = patch
+            Patch = patch,
+            OperatorConfig = config
         };
     }
 
@@ -182,17 +244,121 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
     }
 
     /// <summary>
-    ///     Runs one Git command under the same hardened <c>-c</c> vector <c>DevelopmentPatchEvidenceService</c> uses.
+    ///     The operator's line-ending and ignore settings, read WITHOUT the hardening and returned as <c>-c</c> pairs, or
+    ///     <see langword="null" /> when a read failed and the repository state cannot be judged.
     /// </summary>
     /// <remarks>
-    ///     The approved <c>PatchHash</c> comes from <c>diff --cached --binary</c> taken with
-    ///     <c>core.attributesfile=/dev/null</c> and <c>core.quotePath=false</c>, and this port recomputes it, so a
-    ///     <c>.gitattributes</c> defining a clean filter or a text conversion makes the two disagree and the apply
-    ///     reports a result mismatch that has nothing to do with the patch. The pins also stop a repository-local
-    ///     <c>core.fsmonitor</c> executing on the index refresh <c>status</c> performs.
+    ///     The cut also drops these keys: Git for Windows sets <c>core.autocrlf=true</c> in its system file, and without
+    ///     it a clean CRLF checkout reads as modified and the approved LF patch stops applying. <c>git config --get</c>
+    ///     executes nothing, so this read reopens nothing. Exit 1 is "unset"; a value git or the allow-list rejects is
+    ///     logged, never passed, and a value that is not UTF-8 fails the read. The cut drops <c>safe.directory</c> too: the protected entries are replayed verbatim, in
+    ///     order, so the installed git decides ownership itself (wiki reference 04, §2.2).
     /// </remarks>
-    private async Task<GitBytesResult> RunGitAsync(string workingDirectory,
+    private async Task<IReadOnlyList<string>?> ReadOperatorConfigAsync(string repositoryRoot, CancellationToken cancellationToken)
+    {
+        var pins = new List<string>();
+        foreach (var (key, allowed) in OperatorConfigKeys)
+        {
+            var read = await StartGitAsync(repositoryRoot,
+                allowed is null ? ["config", "--get", "--type=path", key] : ["config", "--get", key],
+                NoEnvironment,
+                null,
+                cancellationToken);
+            if (read.ExitCode == 1)
+            {
+                continue;
+            }
+
+            if (read.ExitCode != 0 || read.StandardOutputText is not { } value)
+            {
+                return null;
+            }
+
+            var accepted = AcceptedValue(value.TrimEnd('\r', '\n'), allowed);
+            if (accepted is null && BooleanConfigKeys.Contains(key, StringComparer.Ordinal))
+            {
+                accepted = await ReadGitBooleanAsync(repositoryRoot, key, cancellationToken);
+            }
+
+            if (accepted is null)
+            {
+                LogOperatorConfigDropped(_logger, key);
+                continue;
+            }
+
+            pins.Add("-c");
+            pins.Add(string.Concat(key, "=", accepted));
+        }
+
+        var grants = await StartGitAsync(repositoryRoot,
+            ["config", "--null", "--show-scope", "--get-all", "safe.directory"],
+            NoEnvironment,
+            null,
+            cancellationToken);
+        if (grants.ExitCode is not (0 or 1) || grants.StandardOutputText is not { } grantText)
+        {
+            return null;
+        }
+
+        // Scope NUL value NUL, in git's order. No --type=path: it fails on a value-less reset; git expands ~ on replay.
+        // One argument per entry, so nothing escapes the -c value: git splits at the first '=' and a value holds no NUL.
+        var fields = grantText.Split('\0');
+        for (var index = 0; index + 1 < fields.Length; index += 2)
+        {
+            if (ProtectedScopes.Contains(fields[index], StringComparer.Ordinal))
+            {
+                pins.Add("-c");
+                pins.Add("safe.directory=" + fields[index + 1]);
+            }
+        }
+
+        return pins;
+    }
+
+    /// <summary>
+    ///     <c>true</c> or <c>false</c> as git converts the key's value, or <see langword="null" /> when git reads no
+    ///     boolean there: an implicit true and any nonzero integer are git's true.
+    /// </summary>
+    private async Task<string?> ReadGitBooleanAsync(string repositoryRoot, string key, CancellationToken cancellationToken)
+    {
+        var read = await StartGitAsync(repositoryRoot, ["config", "--get", "--type=bool", key], NoEnvironment, null, cancellationToken);
+        return read.ExitCode == 0 ? read.StandardOutputText?.Trim() : null;
+    }
+
+    /// <summary>The value as it is passed on, or <see langword="null" /> when it is outside the key's allow-list.</summary>
+    private static string? AcceptedValue(string value, string[]? allowed)
+    {
+        if (allowed is not null)
+        {
+            return Array.Find(allowed, candidate => string.Equals(candidate, value, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return Path.IsPathFullyQualified(value) && !value.Any(char.IsControl) ? value : null;
+    }
+
+    /// <summary>
+    ///     Runs one Git command under the same hardened <c>-c</c> vector and configuration cut the other host Git
+    ///     launchers use, with the operator's re-pinned settings from <see cref="ReadOperatorConfigAsync" />.
+    /// </summary>
+    /// <remarks>
+    ///     The pins keep the recomputed <c>PatchHash</c> equal to the evidence service's and stop a repository-local
+    ///     <c>core.fsmonitor</c>; <see cref="AgentHomeGitHardening.Environment" /> stops a filter or textconv driver
+    ///     DEFINED in the operator's global or system file. The re-pinned keys touch the worktree only, never the hash inputs.
+    /// </remarks>
+    private Task<GitBytesResult> RunGitAsync(string workingDirectory,
+        IReadOnlyList<string> operatorConfig,
         IReadOnlyList<string> arguments,
+        ReadOnlyMemory<byte>? standardInput,
+        CancellationToken cancellationToken) =>
+        StartGitAsync(workingDirectory,
+            AgentHomeGit.Arguments([.. operatorConfig, .. arguments]),
+            AgentHomeGitHardening.Environment,
+            standardInput,
+            cancellationToken);
+
+    private async Task<GitBytesResult> StartGitAsync(string workingDirectory,
+        IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string> hardening,
         ReadOnlyMemory<byte>? standardInput,
         CancellationToken cancellationToken)
     {
@@ -209,10 +375,20 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
             CreateNoWindow = true
         };
         // This port runs against repositoryRoot, the operator's registered repository, not the managed workspace, so
-        // the engine-side .git/config rewrite deliberately does not run here. See this method's remarks for the pins.
-        foreach (var argument in AgentHomeGit.Arguments([.. arguments]))
+        // the engine-side .git/config rewrite deliberately does not run here. See RunGitAsync's remarks for the pins.
+        foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
+        }
+
+        foreach (var (name, value) in _operatorEnvironment)
+        {
+            startInfo.Environment[name] = value;
+        }
+
+        foreach (var (name, value) in hardening)
+        {
+            startInfo.Environment[name] = value;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -294,6 +470,10 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
         }
     }
 
+    [LoggerMessage(EventId = 4840, Level = LogLevel.Warning,
+        Message = "The operator's git setting {Key} holds a value the trusted apply does not pass on; it is ignored for this apply.")]
+    private static partial void LogOperatorConfigDropped(ILogger logger, string key);
+
     private static string Hash(ReadOnlySpan<byte> content) =>
         Convert.ToHexString(SHA256.HashData(content));
 
@@ -309,6 +489,8 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
         public required string RepositoryRoot { get; init; }
 
         public required ReadOnlyMemory<byte> Patch { get; init; }
+
+        public required IReadOnlyList<string> OperatorConfig { get; init; }
     }
 
     private sealed record GitBytesResult
@@ -319,6 +501,10 @@ internal sealed class TrustedDevelopmentHostApplyPort : IDevelopmentHostApplyPor
 
         public required byte[] StandardError { get; init; }
 
-        public string StandardOutputText => Encoding.UTF8.GetString(StandardOutput);
+        /// <summary>
+        ///     The output as UTF-8, or <see langword="null" /> when it is not valid UTF-8: a lossy decode could replay a
+        ///     <c>safe.directory</c> entry or a path as another one, so every caller treats it as unjudgeable.
+        /// </summary>
+        public string? StandardOutputText => Utf8.IsValid(StandardOutput) ? Encoding.UTF8.GetString(StandardOutput) : null;
     }
 }

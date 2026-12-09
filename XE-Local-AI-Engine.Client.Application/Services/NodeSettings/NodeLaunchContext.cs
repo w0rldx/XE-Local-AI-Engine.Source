@@ -12,4 +12,10 @@ public sealed class NodeLaunchContext
 {
     /// <summary><see langword="true" /> for the desktop and MCP-only launches, which own a per-user local data directory.</summary>
     public required bool IsLocalMode { get; init; }
+
+    /// <summary>
+    ///     The data directory whose single-instance lease this process holds until it stops; <see langword="null" /> when
+    ///     it holds none (headless, Aspire and test hosts), so another live process may share its data directory.
+    /// </summary>
+    public string? LeasedDataDirectory { get; init; }
 }

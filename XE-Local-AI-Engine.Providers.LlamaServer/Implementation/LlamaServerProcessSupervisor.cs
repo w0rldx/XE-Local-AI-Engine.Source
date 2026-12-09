@@ -158,13 +158,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         _timeProvider = timeProvider;
         _logger = logger ?? NullLogger<LlamaServerProcessSupervisor>.Instance;
 
-        // The map is fixed at DI time, so this states once per start what an attached embedding endpoint must run.
-        foreach (var modelName in _externalEndpoints.EmbeddingEndpointsByModel.Keys)
-        {
-            var profile = EmbeddingModelProfile.For(modelName);
-            _logger.LogInformation("Attached embedding endpoint for {ModelName}: profile {ProfileId} expects {Pooling} pooling; the node cannot verify it.",
-                modelName, profile.Id, profile.Pooling);
-        }
+        LogAttachedEmbeddingPooling();
 
         _detachedSpawnScheduler = detachedSpawnScheduler ?? TaskScheduler.Default;
         _spawnReceipts = spawnReceipts ?? new ProcessSpawnReceiptStore(nodeDataRoot: null, "llama-server", _logger);
@@ -776,7 +770,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
 
     /// <summary>
     ///     Reuse decision for an already-registered, not-yet-exited process: hands back its endpoint when it is healthy
-    ///     enough, or returns <see langword="null" /> after tearing it down when it is wedged.
+    ///     enough, or returns <see langword="null" /> after tearing it down when it is wedged or pools off its file.
     /// </summary>
     /// <remarks>
     ///     Wedged means alive but unresponsive to
@@ -786,6 +780,11 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     /// </remarks>
     private async Task<LlamaServerEndpoint?> ReuseOrNullAsync(ProcessKey key, RunningProcess existing, ModelResidencyIntent intent, CancellationToken ct)
     {
+        if (await RetiredForChangedPoolingAsync(key, existing, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         var now = _timeProvider.GetUtcNow();
 
         // Rate limit: only the caller that wins the probe claim issues the HTTP probe this interval; every other caller
@@ -1135,7 +1134,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     }
 
     /// <summary>A live, registered process and its last-used timestamp (drives idle-TTL + LRU eviction).</summary>
-    internal sealed class RunningProcess
+    internal sealed partial class RunningProcess
     {
         // Process-wide source of eviction claim ids: always positive, negated by the claimant when it is profiling.
         // Only ever compared for equality, so wraparound is not a real concern; 0 means "no teardown owns this".
@@ -1184,6 +1183,9 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
 
         /// <summary>What this spawn actually launched. Benchmark spawns only; null for every other spawn.</summary>
         public LlamaServerLaunchReceipt? LaunchReceipt { get; init; }
+
+        /// <summary>The <c>--pooling</c> an embedding process launched with; null for every other role.</summary>
+        public string? EmbeddingPooling { get; init; }
 
         /// <summary>
         ///     <see langword="true" /> for the transient process an exclusive profiling run spawned for its own
@@ -1266,22 +1268,6 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         public void ReleaseLease()
         {
             Interlocked.Decrement(ref _activeLeases);
-        }
-
-        /// <summary>
-        ///     Marks the process evicting so new leases are refused while an eject drains the in-flight ones, and
-        ///     returns the claim that now owns the mark.
-        /// </summary>
-        /// <remarks>
-        ///     Unconditional, unlike <see cref="TryBeginEvict(bool, out long)" />: an operator eject proceeds even over
-        ///     a claim someone else holds, and taking OWNERSHIP is what stops that other claimant's rollback from
-        ///     clearing the mark this eject is draining behind.
-        /// </remarks>
-        public long MarkEvicting()
-        {
-            var claim = NextEvictionClaim(forProfiling: false);
-            Interlocked.Exchange(ref _evictionOwner, claim);
-            return claim;
         }
 
         /// <summary>

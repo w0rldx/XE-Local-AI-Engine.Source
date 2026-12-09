@@ -18,6 +18,7 @@ internal static class LlamaServerLaunchArgumentComposer
     ///     <paramref name="speculative" /> is the chat-role speculative-decoding config
     ///     (<see cref="LlamaServerSupervisorOptions.Speculative" />); disabled/default emits no <c>--spec-*</c> flags.
     /// </summary>
+    /// <remarks><paramref name="embeddingPooling" /> is the embedding role's resolved pooling (<see cref="EmbeddingModelProfile.For(string, long?)" />); absent, the name table decides.</remarks>
     internal static LlamaServerLaunchSpec BuildLaunchSpec(LlamaServerProcessSupervisor.ProcessKey key,
         string executablePath,
         string modelFilePath,
@@ -30,11 +31,13 @@ internal static class LlamaServerLaunchArgumentComposer
         int chatCacheRamMiB = 0,
         string? projectorFilePath = null,
         string? adapterFilePath = null,
-        string? modelAlias = null)
+        string? modelAlias = null,
+        string? embeddingPooling = null)
     {
         // Context, placement, KV-cache/flash-attention and CPU threads, all emitted from ONE projection of this spawn's launch shape so the vector that reaches the
         // process and the shape a receipt records can never drift apart. Precedence lives in the launch policy that produced the plan; the matrix is in wiki 03.
-        var projection = LlamaServerLaunchProjection.From(variant, resolved, plan, key.Role, chatCacheReuse, chatCacheRamMiB, EmbeddingModelProfile.For(key.ModelName).Pooling);
+        var projection = LlamaServerLaunchProjection.From(variant, resolved, plan, key.Role, chatCacheReuse, chatCacheRamMiB,
+            embeddingPooling ?? EmbeddingModelProfile.For(key.ModelName).Pooling);
 
         var args = new List<string>
         {
@@ -103,7 +106,7 @@ internal static class LlamaServerLaunchArgumentComposer
         }
         else if (key.Role == ModelRole.Embedding)
         {
-            // /v1/embeddings is exposed only with --embeddings + a non-`none` pooling type; the pooling is the model's profile, never the GGUF header.
+            // /v1/embeddings is exposed only with --embeddings + a non-`none` pooling type; the pooling is the model's profile pooling, resolved by the caller.
             args.Add(LlamaServerManagedFlags.Embeddings);
             args.Add(LlamaServerManagedFlags.Pooling);
             args.Add(projection.Pooling!);

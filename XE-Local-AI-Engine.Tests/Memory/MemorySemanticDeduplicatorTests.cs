@@ -184,6 +184,30 @@ public sealed class MemorySemanticDeduplicatorTests
     }
 
     [Test]
+    public async Task FindSemanticDuplicates_WhenTheModelsPoolingChanges_ReEmbedsExistingMemories()
+    {
+        var vectors = new VectorMap()
+                      .Set("existing helper lesson", 1f, 0f, 0f)
+                      .Set("some new candidate", 0f, 1f, 0f);
+        var embeddingResolver = new FakeEmbeddingModelResolver(isConfident: true)
+        {
+            PoolingType = 1
+        };
+        var deduplicator = Build(vectors, out var provider, embeddingResolver: embeddingResolver);
+        MemoryDedupExisting[] existing = [Existing("existing helper lesson", MemoryScope.Procedural)];
+        MemoryDedupCandidate[] candidates = [Candidate("some new candidate", MemoryScope.Procedural)];
+
+        await deduplicator.FindSemanticDuplicatesAsync(existing, candidates, CancellationToken.None);
+        var afterFirst = provider.TotalEmbeddedTexts;
+
+        // A same-name file replacement whose GGUF declares another pooling: the cached vector was pooled the old way.
+        embeddingResolver.PoolingType = 2;
+        await deduplicator.FindSemanticDuplicatesAsync(existing, candidates, CancellationToken.None);
+
+        AssertEx.Equal(afterFirst + 2, provider.TotalEmbeddedTexts, "A pooling change re-embeds the existing memory rather than serving its old-pooling vector.");
+    }
+
+    [Test]
     public async Task FindSemanticDuplicates_WhenTheOperatorVetoesACacheMissWithAWaiter_BothRunsDegradeToNotApplied()
     {
         var vectors = new VectorMap()
@@ -213,7 +237,8 @@ public sealed class MemorySemanticDeduplicatorTests
         out MapEmbeddingProvider provider,
         bool isConfident = true,
         double threshold = 0.92d,
-        ILogger<MemorySemanticDeduplicator>? logger = null)
+        ILogger<MemorySemanticDeduplicator>? logger = null,
+        FakeEmbeddingModelResolver? embeddingResolver = null)
     {
         provider = new MapEmbeddingProvider(vectors);
         var resolver = SingleProviderResolverFactory.Create(provider);
@@ -224,7 +249,7 @@ public sealed class MemorySemanticDeduplicatorTests
             SemanticDedupEmbeddingCacheMaxEntries = 512
         });
         return new MemorySemanticDeduplicator(resolver,
-            new FakeEmbeddingModelResolver(isConfident),
+            embeddingResolver ?? new FakeEmbeddingModelResolver(isConfident),
             options,
             logger ?? NullLogger<MemorySemanticDeduplicator>.Instance,
             TimeProvider.System);
@@ -416,13 +441,16 @@ public sealed class MemorySemanticDeduplicatorTests
             _isConfident = isConfident;
         }
 
+        public long? PoolingType { get; set; }
+
         public Task<EmbeddingModelResolution> ResolveAsync(ILocalModelProvider provider, CancellationToken cancellationToken)
         {
             return Task.FromResult(new EmbeddingModelResolution
             {
                 RoutingModelId = $"rt:llamacpp/{ResolvedModel}",
                 ArtifactKey = ResolvedModel,
-                IsConfident = _isConfident
+                IsConfident = _isConfident,
+                PoolingType = PoolingType
             });
         }
     }

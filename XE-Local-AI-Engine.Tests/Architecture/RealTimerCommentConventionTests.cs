@@ -7,7 +7,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 /// <summary>A test file that waits on a real timer says why, in a <c>// real-timer:</c> comment (AGENTS.md).</summary>
 /// <remarks>
 ///     A sleep that waits for, or rules out, an event is the flake this rule prevents; a real timer is allowed only
-///     with its reason written down. The scan reads comment- and literal-stripped source of the three TUnit test
+///     with its reason written down. The scan reads comment- and literal-stripped source of the solution's test
 ///     projects. An infinite delay waits for cancellation, not time, so it does not count. Files that predate the
 ///     rule sit in <c>Architecture/RealTimerAllowlist.txt</c>, shrink-only. Style: <c>docs/wiki/17-writing-tests.md</c>.
 /// </remarks>
@@ -24,12 +24,16 @@ public sealed partial class RealTimerCommentConventionTests
     private static readonly string AllowlistPath =
         RepositoryPaths.Combine("XE-Local-AI-Engine.Tests", "Architecture", "RealTimerAllowlist.txt");
 
-    private static readonly string[] TestProjects =
+    /// <summary>Every solution test project, as a path prefix, unless excluded here with its reason.</summary>
+    private static string[] TestProjects() =>
     [
-        "XE-Local-AI-Engine.Tests/",
-        "XE-Local-AI-Engine.AI.Agent.Tests/",
-        "XE-Local-AI-Engine.Cli.Tests/",
-        "XE-Local-AI-Engine.Client.Persistence.Tests/"
+        .. SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate: waiting on a real browser is what it does.",
+            ["XE-Local-AI-Engine.Client.Testing"] = "Shared support library: it declares no test that could wait.",
+            ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app, not a test: its delays stand in for a slow upstream.",
+            ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app, not a test: its delays stand in for a slow upstream."
+        }).Select(project => $"{project}/")
     ];
 
     private static readonly Lazy<TimerScan> Scan = new(ScanTree, isThreadSafe: true);
@@ -94,13 +98,14 @@ public sealed partial class RealTimerCommentConventionTests
 
     private static TimerScan ScanTree()
     {
+        var testProjects = TestProjects();
         var scanned = 0;
         var marked = 0;
         var unmarked = new List<string>();
 
         foreach (var (path, relative) in EnforcedSourceFiles.All())
         {
-            if (!TestProjects.Any(project => relative.StartsWith(project, StringComparison.Ordinal)))
+            if (!testProjects.Any(project => relative.StartsWith(project, StringComparison.Ordinal)))
             {
                 continue;
             }

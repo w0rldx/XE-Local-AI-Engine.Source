@@ -88,7 +88,10 @@ public sealed class TranscriptionService : ITranscriptionService
     }
 
     /// <summary>The engine-owned directory every uploaded file lives in for the length of one transcription.</summary>
-    private string TempDirectory => Path.Combine(_dataDirectory.Root, "tmp", "transcription");
+    private string TempDirectory => TempDirectoryFor(_dataDirectory.Root);
+
+    /// <summary>The temporary directory under <paramref name="dataRoot" />; the startup sweep reads the same path.</summary>
+    internal static string TempDirectoryFor(string dataRoot) => Path.Combine(dataRoot, "tmp", "transcription");
 
     public async Task<TranscriptionSessionDetailView> CreateSessionAsync(CreateTranscriptionSessionInput input, CancellationToken cancellationToken)
     {

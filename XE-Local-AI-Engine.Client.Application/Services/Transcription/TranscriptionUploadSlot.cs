@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Transcription;
 
 using System.Buffers;
+using System.Text.RegularExpressions;
 
 /// <summary>
 ///     The engine-owned temporary files one upload occupies, and the single thing that deletes them.
@@ -12,7 +13,7 @@ using System.Buffers;
 ///     owner could only produce a double delete or a leak. The transcode destination is registered through
 ///     <see cref="AddOwnedPath" /> BEFORE the converter starts, because a converter killed halfway leaves a partial audio file.
 /// </remarks>
-public sealed class TranscriptionUploadSlot : IAsyncDisposable
+public sealed partial class TranscriptionUploadSlot : IAsyncDisposable
 {
     private const int CopyBufferBytes = 64 * 1024;
 
@@ -89,6 +90,15 @@ public sealed class TranscriptionUploadSlot : IAsyncDisposable
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
+
+    /// <summary>
+    ///     Whether <paramref name="fileName" /> has the shape a slot mints: an N-format GUID, then nothing or a dot and one
+    ///     to fifteen ASCII letters or digits (<c>TranscriptionService.NormalizeExtension</c>, or the literal <c>.wav</c>).
+    /// </summary>
+    internal static bool IsMintedName(string fileName) => MintedName().IsMatch(fileName);
+
+    [GeneratedRegex(@"\A[0-9a-f]{32}(?:\.[A-Za-z0-9]{1,15})?\z", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex MintedName();
 
     /// <summary>Deletes every owned file. Idempotent, and never throws.</summary>
     public ValueTask DisposeAsync()

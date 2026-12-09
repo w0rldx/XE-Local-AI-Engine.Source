@@ -2,10 +2,12 @@ namespace XE_Local_AI_Engine.Client.Services.Transcription.Implementation;
 
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.NodeSettings;
+using XE_Local_AI_Engine.Providers.Abstractions;
 
 /// <summary>
-///     Startup fails every row a dead process left <see cref="TranscriptionSessionStatus.Transcribing" />; a graceful stop
-///     ends live sessions while their rows can still be written.
+///     Startup deletes the audio a dead process left and fails its <see cref="TranscriptionSessionStatus.Transcribing" />
+///     rows; a graceful stop ends live sessions while their rows can still be written.
 /// </summary>
 /// <remarks>
 ///     Mirrors <c>ImageJobStartupReconciler</c>: one pass, a literal content-free reason, never auto-resumed — the audio
@@ -24,11 +26,15 @@ public sealed class TranscriptionSessionLifecycleService : IHostedService
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILiveTranscriptionSessionRegistry _liveRegistry;
+    private readonly INodeDataDirectory _dataDirectory;
+    private readonly NodeLaunchContext _launchContext;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TranscriptionSessionLifecycleService> _logger;
 
     public TranscriptionSessionLifecycleService(IServiceScopeFactory scopeFactory,
         ILiveTranscriptionSessionRegistry liveRegistry,
+        INodeDataDirectory dataDirectory,
+        NodeLaunchContext launchContext,
         TimeProvider timeProvider,
         ILogger<TranscriptionSessionLifecycleService> logger)
     {
@@ -36,6 +42,10 @@ public sealed class TranscriptionSessionLifecycleService : IHostedService
         _scopeFactory = scopeFactory;
         ArgumentNullException.ThrowIfNull(liveRegistry);
         _liveRegistry = liveRegistry;
+        ArgumentNullException.ThrowIfNull(dataDirectory);
+        _dataDirectory = dataDirectory;
+        ArgumentNullException.ThrowIfNull(launchContext);
+        _launchContext = launchContext;
         ArgumentNullException.ThrowIfNull(timeProvider);
         _timeProvider = timeProvider;
         ArgumentNullException.ThrowIfNull(logger);
@@ -44,6 +54,8 @@ public sealed class TranscriptionSessionLifecycleService : IHostedService
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        DeleteOrphanedTempFiles();
+
         var reconciled = 0;
         try
         {
@@ -79,6 +91,64 @@ public sealed class TranscriptionSessionLifecycleService : IHostedService
         if (reconciled > 0)
         {
             _logger.LogWarning("Reconciled {Count} interrupted transcription session(s) to Failed at startup.", reconciled);
+        }
+    }
+
+    /// <summary>
+    ///     Deletes the files a killed process left in the transcription temp folder: top-level slot-minted names only,
+    ///     never through a link, never fatal.
+    /// </summary>
+    /// <remarks>
+    ///     The one exception to <see cref="TranscriptionUploadSlot" /> being the only deleter (ADR 0012). It runs before the
+    ///     server starts: the host appends its web host service after every hosted service and starts them one at a time, so
+    ///     no slot of this process can exist yet. Only the holder of the data directory's single-instance lease sweeps: any
+    ///     other host may share the directory with a live process whose slots own these files.
+    /// </remarks>
+    private void DeleteOrphanedTempFiles()
+    {
+        var root = _dataDirectory.Root;
+        if (_launchContext.LeasedDataDirectory is not { } leased || !PathContainment.PathsEqual(leased, root))
+        {
+            _logger.LogInformation("Skipped the temporary transcription sweep: this process does not hold the data directory's single-instance lease.");
+            return;
+        }
+
+        var directory = TranscriptionService.TempDirectoryFor(root);
+        if (PathContainment.HasLinkBelow(root, directory))
+        {
+            _logger.LogWarning("Skipped the temporary transcription sweep: a directory on the path to the transcription temp folder is a link.");
+            return;
+        }
+
+        if (!Directory.Exists(directory))
+        {
+            return;
+        }
+
+        var deleted = 0;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(directory).Where(static path => TranscriptionUploadSlot.IsMintedName(Path.GetFileName(path))))
+            {
+                try
+                {
+                    File.Delete(path);
+                    deleted++;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(exception, "Could not delete the orphaned temporary transcription file {FileName}.", Path.GetFileName(path));
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(exception, "Could not list the temporary transcription folder; orphaned audio stays until the next start.");
+        }
+
+        if (deleted > 0)
+        {
+            _logger.LogWarning("Deleted {Count} temporary transcription file(s) an interrupted run left behind.", deleted);
         }
     }
 

@@ -208,81 +208,78 @@ public sealed partial class LlamaServerProcessSupervisor
         }
 
         // Mark evicting: new inference leases are refused, so the active-lease count can only fall while we drain, and the process stays registered and reusable until
-        // we tear it down or give up. The claim is kept so every release below clears only THIS eject's mark, never one a later teardown took over.
-        var evictionClaim = target.MarkEvicting();
-        if (operatorRequested)
-        {
-            _logger.LogInformation("Operator eject requested for model {ModelName} role {Role} (force: {Force}); draining {ActiveLeases} in-flight request(s).",
-                key.ModelName, key.Role, force, target.ActiveLeases);
-        }
-        else
-        {
-            _logger.LogInformation("Eject requested for model {ModelName} role {Role} (force: {Force}); draining {ActiveLeases} in-flight request(s).",
-                key.ModelName, key.Role, force, target.ActiveLeases);
-        }
-
-        bool drained;
+        // we tear it down or give up. A concurrent eject shares this drain, so the mark is released only by the last one out, never under one still draining.
+        target.JoinDrain();
+        var toreDown = false;
         try
         {
-            drained = await DrainLeasesAsync(target, ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            // The drain itself was aborted (the eject request was cancelled mid-drain): no teardown happened, so the
-            // evicting mark must not outlive this call — left set, the process would refuse every future lease forever.
-            target.ReleaseEvictionClaim(evictionClaim);
-            throw;
-        }
-
-        if (drained)
-        {
-            await _reaper.RemoveProcessAsync(key, target).ConfigureAwait(false);
             if (operatorRequested)
             {
-                _logger.LogInformation("Operator eject completed for model {ModelName} role {Role}: drained and torn down.", key.ModelName, key.Role);
+                _logger.LogInformation("Operator eject requested for model {ModelName} role {Role} (force: {Force}); draining {ActiveLeases} in-flight request(s).",
+                    key.ModelName, key.Role, force, target.ActiveLeases);
             }
             else
             {
-                _logger.LogInformation("Eject completed for model {ModelName} role {Role}: drained and torn down.", key.ModelName, key.Role);
+                _logger.LogInformation("Eject requested for model {ModelName} role {Role} (force: {Force}); draining {ActiveLeases} in-flight request(s).",
+                    key.ModelName, key.Role, force, target.ActiveLeases);
             }
 
-            return LlamaServerEjectOutcome.Ejected;
-        }
+            if (await DrainLeasesAsync(target, ct).ConfigureAwait(false))
+            {
+                toreDown = true;
+                await _reaper.RemoveProcessAsync(key, target).ConfigureAwait(false);
+                if (operatorRequested)
+                {
+                    _logger.LogInformation("Operator eject completed for model {ModelName} role {Role}: drained and torn down.", key.ModelName, key.Role);
+                }
+                else
+                {
+                    _logger.LogInformation("Eject completed for model {ModelName} role {Role}: drained and torn down.", key.ModelName, key.Role);
+                }
 
-        if (force)
-        {
-            // Force: tear down despite in-flight work. Mark ejected FIRST so the interrupted request's leaseholder can
-            // classify the resulting connection failure as an operator eject rather than a generic provider drop. Counted first: the kill releases the interrupted leases.
-            var interrupted = target.ActiveLeases;
-            target.MarkEjected();
-            await _reaper.RemoveProcessAsync(key, target).ConfigureAwait(false);
+                return LlamaServerEjectOutcome.Ejected;
+            }
+
+            if (force)
+            {
+                // Force: tear down despite in-flight work. Mark ejected FIRST so the interrupted request's leaseholder can
+                // classify the resulting connection failure as an operator eject rather than a generic provider drop. Counted first: the kill releases the interrupted leases.
+                var interrupted = target.ActiveLeases;
+                toreDown = true;
+                target.MarkEjected();
+                await _reaper.RemoveProcessAsync(key, target).ConfigureAwait(false);
+                if (operatorRequested)
+                {
+                    _logger.LogWarning("Operator eject FORCED for model {ModelName} role {Role}: {ActiveLeases} in-flight request(s) interrupted.",
+                        key.ModelName, key.Role, interrupted);
+                }
+                else
+                {
+                    _logger.LogWarning("Eject FORCED for model {ModelName} role {Role}: {ActiveLeases} in-flight request(s) interrupted.",
+                        key.ModelName, key.Role, interrupted);
+                }
+
+                return LlamaServerEjectOutcome.ForcedWhileBusy;
+            }
+
+            // Busy and not forced: never kill silently. Leave the process running and usable, and report that the eject
+            // could not complete safely so the caller can decide (retry / force).
             if (operatorRequested)
             {
-                _logger.LogWarning("Operator eject FORCED for model {ModelName} role {Role}: {ActiveLeases} in-flight request(s) interrupted.",
-                    key.ModelName, key.Role, interrupted);
+                _logger.LogInformation("Operator eject for model {ModelName} role {Role} did not complete: still busy after the drain window; left running.", key.ModelName, key.Role);
             }
             else
             {
-                _logger.LogWarning("Eject FORCED for model {ModelName} role {Role}: {ActiveLeases} in-flight request(s) interrupted.",
-                    key.ModelName, key.Role, interrupted);
+                _logger.LogInformation("Eject for model {ModelName} role {Role} did not complete: still busy after the drain window; left running.", key.ModelName, key.Role);
             }
 
-            return LlamaServerEjectOutcome.ForcedWhileBusy;
+            return LlamaServerEjectOutcome.TimedOutStillBusy;
         }
-
-        // Busy and not forced: never kill silently. Leave the process running and usable, and report that the eject
-        // could not complete safely so the caller can decide (retry / force).
-        target.ReleaseEvictionClaim(evictionClaim);
-        if (operatorRequested)
+        finally
         {
-            _logger.LogInformation("Operator eject for model {ModelName} role {Role} did not complete: still busy after the drain window; left running.", key.ModelName, key.Role);
+            // A cancelled or timed-out drain did no teardown: left set, the mark would refuse every future lease forever.
+            target.LeaveDrain(toreDown);
         }
-        else
-        {
-            _logger.LogInformation("Eject for model {ModelName} role {Role} did not complete: still busy after the drain window; left running.", key.ModelName, key.Role);
-        }
-
-        return LlamaServerEjectOutcome.TimedOutStillBusy;
     }
 
     /// <inheritdoc />
@@ -389,6 +386,69 @@ public sealed partial class LlamaServerProcessSupervisor
 
     /// <summary>A process taken for profiling's eviction and the claim token it was taken with (0 for an exited one).</summary>
     private readonly record struct EvictionClaim(ProcessKey Key, RunningProcess Process, long Claim);
+
+    /// <summary>The eject half of <see cref="RunningProcess" />: the evicting mark an eject takes and the drain concurrent ejects share.</summary>
+    internal sealed partial class RunningProcess
+    {
+        // The one drain in flight: its claim and how many ejects share it, both under _drainLock. A leaf lock: nothing is
+        // awaited or locked inside it, so it cannot join a cycle with the per-key gate or the eject-mark lock.
+        private readonly Lock _drainLock = new();
+        private long _drainClaim;
+        private int _drainParticipants;
+
+        /// <summary>
+        ///     Marks the process evicting so new leases are refused while an eject drains the in-flight ones, and
+        ///     returns the claim that now owns the mark.
+        /// </summary>
+        /// <remarks>
+        ///     Unconditional, unlike <see cref="TryBeginEvict(bool, out long)" />: an operator eject proceeds even over
+        ///     a claim someone else holds, and taking OWNERSHIP is what stops that other claimant's rollback from
+        ///     clearing the mark this eject is draining behind.
+        /// </remarks>
+        public long MarkEvicting()
+        {
+            var claim = NextEvictionClaim(forProfiling: false);
+            Interlocked.Exchange(ref _evictionOwner, claim);
+            return claim;
+        }
+
+        /// <summary>
+        ///     Joins the drain in flight on this process, or starts it by taking the evicting mark (as
+        ///     <see cref="MarkEvicting" />): concurrent ejects share one claim, so none can reopen leasing under another.
+        /// </summary>
+        /// <remarks>Every join is paired with exactly one <see cref="LeaveDrain" />.</remarks>
+        public void JoinDrain()
+        {
+            lock (_drainLock)
+            {
+                if (_drainParticipants++ == 0)
+                {
+                    _drainClaim = MarkEvicting();
+                }
+            }
+        }
+
+        /// <summary>
+        ///     Leaves the shared drain. The last eject out releases the claim unless one of them tore the process down,
+        ///     so a cancelled or timed-out eject never reopens leasing while another still drains behind the mark.
+        /// </summary>
+        public void LeaveDrain(bool toreDown)
+        {
+            lock (_drainLock)
+            {
+                if (toreDown)
+                {
+                    _drainClaim = 0;
+                }
+
+                if (--_drainParticipants == 0)
+                {
+                    ReleaseEvictionClaim(_drainClaim);
+                    _drainClaim = 0;
+                }
+            }
+        }
+    }
 
     /// <summary>One shared runtime-gate entry plus its operation, released once.</summary>
     private sealed class RuntimeMutationSharedEntry : IDisposable

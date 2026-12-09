@@ -151,8 +151,8 @@ deliberately **not SQL-queryable**; the list view filters on `status`, which sta
 [Data & Persistence](08-data-and-persistence.md).
 
 `ITranscriptionSessionStore` is the only way application code reaches those tables. Three details of its contract
-matter to callers: `AppendSegmentsAsync` checks the session exists and returns `false` when it does not (the check
-turns what the foreign key would raise as an exception into the `false` the contract promises); `DeleteAsync` uses
+matter to callers: `AppendSegmentsAsync` returns `false` for a missing session rather than letting the foreign key
+throw; `DeleteAsync` uses
 `ExecuteDeleteAsync` inside one transaction rather than loading and decrypting the whole transcript; and both the
 summary and detail views carry `SegmentCount`, while `ErrorCode`/`ErrorMessage` are on the **detail** view only.
 
@@ -161,10 +161,11 @@ replaces its text, bumps the session's `UpdatedAtUtc` and saves, so the save int
 `transcript_segment_text` AAD; it answers `Updated`, `SessionNotFound` or `SegmentNotFound`. Seq, timing and channel
 are never rewritten. The service refuses the edit while the session is still producing rows (see the endpoint below).
 
-**Restart recovery.** `TranscriptionSessionLifecycleService` fails every row left `Transcribing` at startup with error
-code `interrupted` and a content-free reason; an interrupted session is never resumed, because its audio is gone. On a
-graceful stop it ends live sessions while their rows can still be written (they end `Cancelled`); a graceful stop
-also cancels an in-flight batch upload, so only a batch upload whose process died is failed on the next boot.
+**Restart recovery.** Before the server starts, `TranscriptionSessionLifecycleService` deletes slot-minted top-level
+files in `<dataRoot>/tmp/transcription`, refusing links below the data root. Only the holder of the data root's
+single-instance lease sweeps; headless, Aspire and test hosts take none and leave orphans. It then fails every
+`Transcribing` row with code `interrupted` and a content-free reason, never resumed. A graceful stop ends live sessions
+(`Cancelled`) and cancels in-flight batch uploads, so only one whose process died fails at the next boot.
 
 ## The batch upload path
 
@@ -720,7 +721,7 @@ They are deliberately not merged, and neither is redundant:
 
 | Number | Where | What it decides |
 |---|---|---|
-| **20348** | `ProcessAudioCaptureSupport.MinimumWindowsBuild`, read by `IsSupported` | The **capability policy**. Microsoft documents `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS` — the struct that actually carries the loopback mode — as Windows Server 2022 / build 20348. |
+| **20348** | `ProcessAudioCaptureSupport.MinimumWindowsBuild`, read by `IsSupported` | The **capability policy**. Microsoft documents `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS` — the struct that carries the loopback mode — as Windows Server 2022 / build 20348. |
 | **19041** | `OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)` inside `CaptureAsync` | The **analyzer guard**. NAudio annotates `WasapiRecorderBuilder.WithProcessLoopback` `[SupportedOSPlatform("windows10.0.19041.0")]`, and a class-level `"windows"` does not satisfy a versioned API. |
 
 20348 is the higher floor, so the analyzer guard is unreachable in practice — the analyzer cannot know that. The
@@ -813,7 +814,7 @@ operator is still making.
   before cleanup got to cancel. Not scheduling at all is the only ordering with no window, and it leaves `Capture` as
   a completed task, which every caller already tolerates. Teardown itself is one method, `CleanUpLocked`, which cancels,
   detaches and disposes **exactly once and in that order** — cancel always before dispose, one caller owning both,
-  so no stack ever sees a half-torn-down handle. A stop that arrives before anything is published simply drops the
+  so no stack ever sees a half-torn-down handle. A stop that arrives before anything is published drops the
   dictionary entry and leaves the teardown to `Attach`, which sees the recorded request under the same lock.
   Without this the capture could run **untracked** — absent from the dictionary, so no later stop, no `IsCapturing`
   and no `DisposeAsync` could reach it — while it kept pushing PCM into a session whose operator had been told

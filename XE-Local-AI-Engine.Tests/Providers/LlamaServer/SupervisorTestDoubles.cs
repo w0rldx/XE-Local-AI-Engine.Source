@@ -561,6 +561,7 @@ internal sealed class FakeModelStore : IGgufModelStore
 {
     private readonly string? _fixedPath;
     private readonly IReadOnlyList<string>? _installedModelNames;
+    private int _listCalls;
 
     public FakeModelStore(string? fixedPath = "/fake/models/model.gguf",
         IReadOnlyList<string>? installedModelNames = null)
@@ -582,8 +583,19 @@ internal sealed class FakeModelStore : IGgufModelStore
     // Overridable so a vision-launch test can assert --mmproj is emitted; null (default) means text-only, no projector.
     public string? ProjectorPath { get; init; }
 
+    /// <summary>Overrides the listing per call (the argument is the 1-based call number), for a header that turns readable between spawn attempts.</summary>
+    public Func<int, IReadOnlyList<LocalModelDescriptor>>? Listing { get; init; }
+
+    public int ListCalls => Volatile.Read(ref _listCalls);
+
     public Task<IReadOnlyList<LocalModelDescriptor>> ListInstalledModelsAsync(CancellationToken ct)
     {
+        var call = Interlocked.Increment(ref _listCalls);
+        if (Listing is not null)
+        {
+            return Task.FromResult(Listing(call));
+        }
+
         IReadOnlyList<LocalModelDescriptor> descriptors = (_installedModelNames ?? [])
                                                           .Select(name => new LocalModelDescriptor
                                                           {

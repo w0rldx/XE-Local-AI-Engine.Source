@@ -563,6 +563,15 @@ Work on `develop` since `v1.0.0-rc.2`. Nothing in this section is tagged or publ
 
 ### Changed
 
+- **An embedding model pools the way its GGUF says.** The embedding process launches with the GGUF's own
+  `<arch>.pooling_type` (mean, cls or last), and the knowledge base identifies its vectors by that same pooling; the
+  name table decides only when the file declares none. **A knowledge-base collection whose embedding model's effective
+  pooling changes is re-embedded once**, through the normal stale-index path; its old vectors are never reused. Every
+  catalog embedder declares the pooling it already had, so their collections stay as they are. **Migration:** a client
+  that keeps its own vector index from the local proxy's `/v1/embeddings` must rebuild that index when its model's
+  effective pooling changes; the node re-embeds only its own knowledge base. The local model proxy's
+  404 for another runtime's model id now says the proxy serves llama.cpp models only, instead of that the model does not
+  exist.
 - **Model Lab opens on a model's architecture, with one model for the page and the view in the URL.** `/model-lab`
   opens on the Architecture tab. One model picker above the tabs, listing every installed llama.cpp GGUF, drives
   Architecture, Next token and Inspect, which lose their own pickers; Same-prompt A/B and Trace and steer keep theirs.

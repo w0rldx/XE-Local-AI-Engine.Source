@@ -363,7 +363,8 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
             AttentionKeyLengthMla = own.AttentionKeyLengthMla ?? complete.AttentionKeyLengthMla,
             AttentionValueLengthMla = own.AttentionValueLengthMla ?? complete.AttentionValueLengthMla,
             FullAttentionInterval = own.FullAttentionInterval ?? complete.FullAttentionInterval,
-            DecisionType = own.DecisionType ?? complete.DecisionType
+            DecisionType = own.DecisionType ?? complete.DecisionType,
+            PoolingType = own.PoolingType ?? complete.PoolingType
         };
     }
 

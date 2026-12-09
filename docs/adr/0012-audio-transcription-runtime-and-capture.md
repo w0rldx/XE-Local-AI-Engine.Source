@@ -141,3 +141,11 @@ Stated honestly, including the ones that are costs.
   construction, and adding any of them means revisiting this record rather than adding a column.
 - **Revisiting is expected.** Linux per-application capture, tinydiarize turn markers, a widened VRAM ledger and a
   non-browser capture default are each a new operator decision, not an edit to this record.
+
+## Amendment 2026-12-09: crash recovery may delete orphaned temporary audio
+
+Decision 6's single deleter has one exception: at startup, before the server accepts a request, the startup sweep in
+`TranscriptionSessionLifecycleService` may delete the orphaned temporary files a killed process left in the engine-owned
+transcription temp folder, which no upload slot can own any more. It deletes only names a slot mints, never through a
+link below the data root, and only in a process holding the data directory's single-instance lease; a host without the
+lease (headless, Aspire) may share the folder with a live host, so it leaves orphans in place.

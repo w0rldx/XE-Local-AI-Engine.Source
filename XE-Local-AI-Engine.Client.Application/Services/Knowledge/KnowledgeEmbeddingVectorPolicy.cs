@@ -39,7 +39,7 @@ public static class KnowledgeEmbeddingVectorPolicy
             return new KnowledgeEmbeddingVector
             {
                 Values = native,
-                Identity = CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, NativeAlgorithm, native.Length)
+                Identity = CreateIdentity(resolution, NativeAlgorithm, native.Length)
             };
         }
 
@@ -87,7 +87,7 @@ public static class KnowledgeEmbeddingVectorPolicy
         return new KnowledgeEmbeddingVector
         {
             Values = transformed,
-            Identity = CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
+            Identity = CreateIdentity(resolution, MatryoshkaAlgorithm, MatryoshkaWidth)
         };
     }
 
@@ -106,7 +106,7 @@ public static class KnowledgeEmbeddingVectorPolicy
     {
         ArgumentNullException.ThrowIfNull(resolution);
         return ShouldApplyMatryoshka(resolution, mode)
-            ? CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
+            ? CreateIdentity(resolution, MatryoshkaAlgorithm, MatryoshkaWidth)
             : null;
     }
 
@@ -118,8 +118,8 @@ public static class KnowledgeEmbeddingVectorPolicy
     {
         ArgumentNullException.ThrowIfNull(resolution);
         return ShouldApplyMatryoshka(resolution, mode)
-            ? CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, MatryoshkaAlgorithm, MatryoshkaWidth)
-            : CreateIdentityStem(resolution.ArtifactKey, resolution.RevisionFingerprint, NativeAlgorithm);
+            ? CreateIdentity(resolution, MatryoshkaAlgorithm, MatryoshkaWidth)
+            : CreateIdentityStem(resolution, NativeAlgorithm);
     }
 
     /// <summary>Checks whether a persisted identity belongs to the currently resolved model and configured policy.</summary>
@@ -141,7 +141,7 @@ public static class KnowledgeEmbeddingVectorPolicy
         }
 
         return string.Equals(storedIdentity,
-            CreateIdentity(resolution.ArtifactKey, resolution.RevisionFingerprint, NativeAlgorithm, storedWidth),
+            CreateIdentity(resolution, NativeAlgorithm, storedWidth),
             StringComparison.Ordinal);
     }
 
@@ -158,18 +158,23 @@ public static class KnowledgeEmbeddingVectorPolicy
                && EmbeddingModelProfile.ModelSegment(resolvedModel).Contains("v1.5", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CreateIdentity(string resolvedModel, string revisionFingerprint, string algorithm, int width)
+    private static string CreateIdentity(EmbeddingModelResolution resolution, string algorithm, int width)
+    {
+        return string.Create(CultureInfo.InvariantCulture, $"{CreateIdentityStem(resolution, algorithm)}:{width}");
+    }
+
+    // The profile tag (prompt format + the pooling the supervisor launched, from the GGUF pooling_type) leads the algorithm,
+    // so a profile change stales only that model's vectors; nomic has no tag and keeps its pre-profile identity byte for byte.
+    private static string CreateIdentityStem(EmbeddingModelResolution resolution, string algorithm)
+    {
+        return CreateIdentityStem(resolution.ArtifactKey, resolution.RevisionFingerprint, resolution.PoolingType, algorithm);
+    }
+
+    private static string CreateIdentityStem(string resolvedModel, string revisionFingerprint, long? poolingType, string algorithm)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resolvedModel);
         ArgumentException.ThrowIfNullOrWhiteSpace(revisionFingerprint);
-        return string.Create(CultureInfo.InvariantCulture, $"{CreateIdentityStem(resolvedModel, revisionFingerprint, algorithm)}:{width}");
-    }
-
-    // The profile tag (prompt format + pooling) leads the algorithm, so a profile change stales only that model's vectors;
-    // nomic has no tag and keeps its pre-profile identity byte for byte.
-    private static string CreateIdentityStem(string resolvedModel, string revisionFingerprint, string algorithm)
-    {
-        var tag = EmbeddingModelProfile.For(resolvedModel).IdentityTag;
+        var tag = EmbeddingModelProfile.For(resolvedModel, poolingType).IdentityTag;
         return tag is null
             ? string.Create(CultureInfo.InvariantCulture, $"{resolvedModel}@{revisionFingerprint}::{algorithm}")
             : string.Create(CultureInfo.InvariantCulture, $"{resolvedModel}@{revisionFingerprint}::{tag}+{algorithm}");

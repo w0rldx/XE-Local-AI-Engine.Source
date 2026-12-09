@@ -28,9 +28,9 @@ replace fails on Windows). Frozen profiles bypass the fallback; capacity estimat
 **Prevents:** one bad model disabling the optimized launch for every node process. **Authority:**
 `LlamaServerLaunchFallbackStoreTests`, `LlamaServerLaunchPolicy`.
 
-### Embedding profile: chosen by name, part of the vector identity
+### Embedding profile: format by name, pooling by GGUF, both in the vector identity
 
-**Rule:** an embedding model's prompt format and pooling come from `EmbeddingModelProfile.For`, matched on the model segment of the resolved name (after the last `/`, cut at the first `:`), never from GGUF architecture or pooling metadata. The profile's identity tag is part of the stored vector identity, and any change to a profile's prefix or pooling bumps its tag version. **Prevents:** chat Qwen3 and Qwen3-Embedding sharing one profile (one architecture id); the launcher and the knowledge base disagreeing about one shared `(model, Embedding)` process; a format or pooling change mixing old and new vectors under one identity instead of staling only that profile's rows. **Authority:** `EmbeddingModelProfile`, `KnowledgeEmbeddingVectorPolicy`, `EmbeddingModelProfileTests.EveryTag_NamesItsPooling_SoAPoolingChangeCannotKeepItsTag`.
+**Rule:** prompt format comes from the model segment of the name (`EmbeddingModelProfile.For`), never GGUF architecture; pooling from the GGUF `pooling_type` over the name table, resolved once by `EmbeddingModelProfile.For(name, poolingType)` for both launch and vector identity (wiki 15, "Embedding profiles"). A prefix or pooling change bumps the tag. **Prevents:** chat Qwen3 and Qwen3-Embedding sharing one profile; launcher and knowledge base disagreeing about one `(model, Embedding)` process; old and new vectors mixing under one identity. **Authority:** `EmbeddingModelProfile`, `KnowledgeEmbeddingVectorPolicy`, `EmbeddingModelProfileTests.EveryTag_NamesItsPooling_SoAPoolingChangeCannotKeepItsTag`, `EmbeddingPoolingFromGgufMetadataTests`.
 
 ## Tool calling and inference seams
 

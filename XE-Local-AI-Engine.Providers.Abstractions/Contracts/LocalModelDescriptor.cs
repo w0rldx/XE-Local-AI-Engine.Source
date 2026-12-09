@@ -115,4 +115,22 @@ public sealed record LocalModelDescriptor
     ///     serves it through <c>/v1/systemone</c>, never chat), or null for every other model.
     /// </summary>
     public string? DecisionType { get; init; }
+
+    /// <summary>
+    ///     The GGUF's <c>&lt;arch&gt;.pooling_type</c> as written (llama.cpp's <c>llama_pooling_type</c>), or null when the
+    ///     header declares none. An embedding model launches with, and its vectors are identified by, the pooling it implies.
+    /// </summary>
+    public long? PoolingType { get; init; }
+
+    /// <summary>
+    ///     Whether the GGUF header could not be read on this listing (an I/O or access failure), so the header facts above are
+    ///     unknown rather than absent. A header that parses, malformed or not, is never unread; the next listing reads it again.
+    /// </summary>
+    public bool HeaderUnread { get; init; }
+
+    /// <summary>
+    ///     Whether the GGUF key-value section runs past the bounded header read, so a fact written after the read limit is
+    ///     unknown rather than absent: a null <see cref="PoolingType" /> then means "not reached", not "declares none".
+    /// </summary>
+    public bool HeaderTruncated { get; init; }
 }

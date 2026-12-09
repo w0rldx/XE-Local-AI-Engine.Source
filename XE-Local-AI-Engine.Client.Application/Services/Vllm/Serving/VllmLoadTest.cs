@@ -37,6 +37,8 @@ public sealed class VllmLoadTest : IDisposable
 
     private const string ModelLockBusy = "A download, verification or delete of this model is running.";
 
+    internal const string AlreadyRunning = "A verification of this model is already running.";
+
     internal const string OtherModelBusy = "The load test did not run: the vLLM server is serving another model for a turn. Verify again when it finishes.";
 
     // The host is never resolved: the connect callback dials the lease's generation.
@@ -104,49 +106,64 @@ public sealed class VllmLoadTest : IDisposable
             return Refused(VllmActionOutcome.Busy, OtherModelBusy);
         }
 
-        // The final admission: a delete that finished during the probes is a 404, one still running holds the lock, and a later
-        // one leaves the detached run to end at its own lookup.
-        using (var admission = await _models.AcquireModelLockOrNullAsync(modelId, TimeSpan.Zero, ct))
-        {
-            if (admission is null)
-            {
-                return Refused(VllmActionOutcome.Busy, ModelLockBusy);
-            }
-
-            if (_models.FindEntry(modelId) is null)
-            {
-                return Refused(VllmActionOutcome.NotFound, NoLongerAdded);
-            }
-        }
-
+        // Claimed before the admission: a second start's admission would hold the model lock the running test's start takes without
+        // waiting, and that run would end not run.
         if (!_inFlight.TryAdd(modelId, value: true))
         {
-            return Refused(VllmActionOutcome.Busy, "A verification of this model is already running.");
+            return Refused(VllmActionOutcome.Busy, AlreadyRunning);
         }
 
-        _ = Task.Run(async () =>
+        var started = false;
+        try
         {
-            try
+            // The final admission: a delete that finished during the probes is a 404, one still running holds the lock, and a later
+            // one leaves the detached run to end at its own lookup.
+            using (var admission = await _models.AcquireModelLockOrNullAsync(modelId, TimeSpan.Zero, ct))
             {
-                _ = await RunAsync(modelId, _shutdown.Token);
+                if (admission is null)
+                {
+                    return Refused(VllmActionOutcome.Busy, ModelLockBusy);
+                }
+
+                if (_models.FindEntry(modelId) is null)
+                {
+                    return Refused(VllmActionOutcome.NotFound, NoLongerAdded);
+                }
             }
-            catch (OperationCanceledException)
+
+            _ = Task.Run(async () =>
             {
-                // The host stopped; nothing is recorded for a test that did not finish.
-            }
-            catch (Exception exception)
+                try
+                {
+                    _ = await RunAsync(modelId, _shutdown.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // The host stopped; nothing is recorded for a test that did not finish.
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogError(exception, "The vLLM load test of {ModelId} failed unexpectedly.", modelId);
+                }
+                finally
+                {
+                    _ = _inFlight.TryRemove(modelId, out _);
+                }
+            }, CancellationToken.None);
+            started = true;
+            return new VllmActionResult
             {
-                _logger.LogError(exception, "The vLLM load test of {ModelId} failed unexpectedly.", modelId);
-            }
-            finally
+                Outcome = VllmActionOutcome.Started
+            };
+        }
+        finally
+        {
+            // A refused or failed admission gives the claim back; a started run gives it back when it ends.
+            if (!started)
             {
                 _ = _inFlight.TryRemove(modelId, out _);
             }
-        }, CancellationToken.None);
-        return new VllmActionResult
-        {
-            Outcome = VllmActionOutcome.Started
-        };
+        }
     }
 
     /// <summary>Runs the load test to its end and records the outcome; the result's message is the failed step for a failure.</summary>

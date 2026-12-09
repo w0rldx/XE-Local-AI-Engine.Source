@@ -18,7 +18,7 @@ It lists the supervisor's `EnsureRunningAsync` flow and spawn internals, spawn s
    SpawnWithRestartAsync (linear backoff up to MaxRestartAttempts).
 ```
 
-**Spawn internals.** `SpawnWithRestartAsync` → `SpawnOnceAsync` → `SpawnCoreAsync` → `BuildLaunchSpec`. `SpawnOnceAsync` (`LlamaServerProcessSupervisor.cs`) no longer builds args itself: it hands `SpawnCoreAsync` a resolver delegate `(variant, ct) => _profileResolver.ResolveAsync(model, role, variant, ct)` that returns the launch arguments for this `(model, role, backend)`. `SpawnCoreAsync` resolves the model file + variant + binary, awaits that delegate **before** taking the admission gate (so a slow profile read never stalls admission for other keys), then `AdmitAndAllocatePortAsync` takes the admission gate, prunes exited processes, enforces the loaded-cap (evict idle LRU via `TryEvictIdleLeastRecentlyUsed`, else throw `CapReached`), and allocates a port.
+**Spawn internals.** `SpawnWithRestartAsync` → `SpawnOnceAsync` → `SpawnCoreAsync` → `BuildLaunchSpec`. `SpawnOnceAsync` (`LlamaServerProcessSupervisor.cs`) hands `SpawnCoreAsync` a resolver delegate `(variant, ct) => _profileResolver.ResolveAsync(model, role, variant, ct)` that returns the launch arguments for this `(model, role, backend)`. `SpawnCoreAsync` resolves the model file + variant + binary, awaits that delegate **before** taking the admission gate (so a slow profile read never stalls admission for other keys), then `AdmitAndAllocatePortAsync` takes the admission gate, prunes exited processes, enforces the loaded-cap (evict idle LRU via `TryEvictIdleLeastRecentlyUsed`, else throw `CapReached`), and allocates a port.
 
 `BuildLaunchSpec(key, exe, modelFile, port, variant, resolved)` builds the exact ordered argv from the resolved arguments:
 
@@ -29,9 +29,11 @@ It lists the supervisor's `EnsureRunningAsync` flow and spawn internals, spawn s
   <context/placement/thread args>   # from the launch policy — see below; chat -c = window + background headroom
   --jinja                  # ModelRole.Chat
   --kv-unified --kv-unified-per-slot <window> --no-cache-idle-slots  # ModelRole.Chat
-  --embeddings --pooling <mean|cls>  # ModelRole.Embedding: EmbeddingModelProfile.For(model).Pooling
+  --embeddings --pooling <mean|cls|last>  # ModelRole.Embedding: GGUF pooling_type, else name table
   --rerank --pooling rank      # ModelRole.Reranker
 ```
+
+Embedding pooling precedence: [wiki 15](../15-knowledge-base.md).
 
 Two flags are pinned on **every** spawn:
 

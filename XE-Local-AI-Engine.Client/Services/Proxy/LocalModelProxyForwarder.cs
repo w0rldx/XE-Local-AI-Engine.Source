@@ -210,10 +210,16 @@ internal sealed class LocalModelProxyForwarder
         if (!RuntimeModelId.TryParse(model, out var runtimeId, out var artifactKey) || !string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal))
         {
             var suggestion = await FindInstalledKeyAsync(model, ct) is { } installedKey ? RuntimeModelId.Format(RuntimeIds.LlamaCpp, installedKey) : null;
-            await WriteErrorAsync(context, format, StatusCodes.Status404NotFound,
-                RuntimeModelId.HasRuntimeScheme(model)
-                    ? $"The model '{model}' does not exist as a local model on this node."
-                    : StaleModelReference.Describe("this request", model, suggestion), "invalid_request_error", ct);
+            var message = RuntimeModelId.HasRuntimeScheme(model)
+                ? $"The model '{model}' does not exist as a local model on this node."
+                : StaleModelReference.Describe("this request", model, suggestion);
+            if (runtimeId is not null)
+            {
+                // Another runtime's well-formed id may well be installed: the refusal is the proxy's scope (ADR 0027), not the model's absence.
+                message = $"The model '{model}' names a {runtimeId} runtime model; this local proxy serves llama.cpp models (rt:{RuntimeIds.LlamaCpp}/...) only.";
+            }
+
+            await WriteErrorAsync(context, format, StatusCodes.Status404NotFound, message, "invalid_request_error", ct);
             return;
         }
 

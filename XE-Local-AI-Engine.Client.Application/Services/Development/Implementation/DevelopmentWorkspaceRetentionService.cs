@@ -261,29 +261,9 @@ internal sealed partial class DevelopmentWorkspaceRetentionService : BackgroundS
     private static string PairPath(string root, TaskKey pair) =>
         Path.Combine(root, pair.ProjectId.ToString("N"), pair.TaskId.ToString("N"));
 
-    /// <summary>Whether any directory between the data root (exclusive) and <paramref name="path" /> (inclusive) is a link.</summary>
-    private bool HasLinkBelowDataRoot(string path)
-    {
-        var current = _dataDirectoryRoot;
-        foreach (var component in Path.GetRelativePath(_dataDirectoryRoot, path)
-                                      .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, component);
-            if (IsLink(current))
-            {
-                return true;
-            }
-        }
+    private bool HasLinkBelowDataRoot(string path) => PathContainment.HasLinkBelow(_dataDirectoryRoot, path);
 
-        return false;
-    }
-
-    private static bool IsLink(string path)
-    {
-        var info = new DirectoryInfo(path);
-        // A missing path reports every attribute bit set, so the reparse bit counts only for one that exists.
-        return info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint));
-    }
+    private static bool IsLink(string path) => PathContainment.IsLink(path);
 
     /// <summary>The gate in front of every delete; exposed to the tests because the sweep only ever composes paths that pass it.</summary>
     internal bool IsUnderDataRoot(string path) =>

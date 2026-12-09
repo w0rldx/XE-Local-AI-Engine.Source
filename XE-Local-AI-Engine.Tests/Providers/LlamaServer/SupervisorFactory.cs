@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
+using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
@@ -12,7 +13,7 @@ internal static class SupervisorFactory
 {
     public static LlamaServerProcessSupervisor Create(ILlamaServerProcessLauncher? launcher = null,
         ILlamaServerHealthProbe? healthProbe = null,
-        FakeModelStore? modelStore = null,
+        IGgufModelStore? modelStore = null,
         LlamaServerSupervisorOptions? options = null,
         LlamaServerExternalEndpointOptions? externalEndpoints = null,
         AdvanceableTimeProvider? timeProvider = null,

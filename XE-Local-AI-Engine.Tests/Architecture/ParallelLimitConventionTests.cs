@@ -11,7 +11,15 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed partial class ParallelLimitConventionTests
 {
-    private static readonly string[] CappedProjects = ["XE-Local-AI-Engine.Tests", "XE-Local-AI-Engine.Client.Persistence.Tests", "XE-Local-AI-Engine.Cli.Tests"];
+    /// <summary>Every solution test project is capped unless excluded here with its reason.</summary>
+    private static string[] CappedProjects() => SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["XE-Local-AI-Engine.AI.Agent.Tests"] = "Starts no in-process web host (it references only AI.Agent and Providers.Abstractions), so the default width costs no host RSS.",
+        ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate; its test bases carry their own class-level browser limiters by design.",
+        ["XE-Local-AI-Engine.Client.Testing"] = "Shared support library, not a test assembly: it runs no tests.",
+        ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app, not a test assembly: it runs no tests.",
+        ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app, not a test assembly: it runs no tests."
+    });
 
     [GeneratedRegex(@"\[assembly:\s*ParallelLimiter<[A-Za-z_.]*AssemblyParallelLimit>\]")]
     private static partial Regex AssemblyCap();
@@ -22,10 +30,10 @@ public sealed partial class ParallelLimitConventionTests
     [GeneratedRegex(@"ParallelLimiter(Attribute)?<")]
     private static partial Regex ClassOrMethodLimiter();
 
+    public static IEnumerable<Func<string>> CappedProjectNames() => CappedProjects().Select(project => (Func<string>)(() => project));
+
     [Test]
-    [Arguments("XE-Local-AI-Engine.Tests")]
-    [Arguments("XE-Local-AI-Engine.Client.Persistence.Tests")]
-    [Arguments("XE-Local-AI-Engine.Cli.Tests")]
+    [MethodDataSource(nameof(CappedProjectNames))]
     public void TheAssembly_CapsParallelTestsAtEight(string project)
     {
         var source = SourceCommentStripper.StripComments(File.ReadAllText(RepositoryPaths.Combine(project, "AssemblyParallelLimit.cs")));
@@ -39,7 +47,7 @@ public sealed partial class ParallelLimitConventionTests
     public void NoTest_OverridesTheAssemblyCap()
     {
         var offenders = new List<string>();
-        foreach (var project in CappedProjects)
+        foreach (var project in CappedProjects())
         {
             foreach (var file in Directory.EnumerateFiles(RepositoryPaths.Combine(project), "*.cs", SearchOption.AllDirectories))
             {

@@ -294,4 +294,39 @@ public sealed class SupervisorLifecycleTests
         var outcome = await supervisor.EjectAsync("model-a", ModelRole.Chat, force: false, CancellationToken.None);
         AssertEx.Equal(LlamaServerEjectOutcome.Ejected, outcome);
     }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Eject_OverlappingDrains_OneCancelled_LeasingStaysClosedUntilTheOtherTearsDown(bool cancelTheLaterEject)
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher, options: OptionsWithDrain(TimeSpan.FromSeconds(30)));
+        await supervisor.EnsureRunningAsync("model-a", ModelRole.Chat, CancellationToken.None);
+
+        var held = supervisor.TryAcquireInferenceLease("model-a", ModelRole.Chat).Lease;
+        AssertEx.NotNull(held);
+
+        using var cts = new CancellationTokenSource();
+        var earlier = supervisor.EjectAsync("model-a", ModelRole.Chat, force: false, cancelTheLaterEject ? CancellationToken.None : cts.Token);
+        var later = supervisor.EjectAsync("model-a", ModelRole.Chat, force: false, cancelTheLaterEject ? cts.Token : CancellationToken.None);
+        var cancelled = cancelTheLaterEject ? later : earlier;
+        var surviving = cancelTheLaterEject ? earlier : later;
+
+        await cts.CancelAsync();
+        await AssertEx.ThrowsAsync<OperationCanceledException>(() => cancelled);
+
+        // The surviving eject still drains: a lease granted now would be killed by its teardown.
+        var late = supervisor.TryAcquireInferenceLease("model-a", ModelRole.Chat);
+        late.Lease?.Dispose();
+        AssertEx.True(late.Lease is null, "No lease may be granted while another eject still drains the process.");
+        AssertEx.True(late.ProcessEvicting, "The refusal must report the drain still in progress.");
+
+        held!.Dispose();
+        AssertEx.Equal(LlamaServerEjectOutcome.Ejected, await surviving);
+        AssertEx.True(launcher.Handles.Single().WasTreeKilled, "The surviving eject tears the drained process down.");
+        var after = supervisor.TryAcquireInferenceLease("model-a", ModelRole.Chat);
+        AssertEx.True(after.Lease is null, "The torn-down process grants no lease.");
+        AssertEx.False(after.ProcessEvicting, "A completed eject leaves no evicting refusal behind.");
+    }
 }

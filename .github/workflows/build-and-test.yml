@@ -68,6 +68,41 @@ jobs:
       - name: Docs inventory guard
         run: python3 scripts/docs-inventory-check.py
 
+  # Shrink-only allowlists and baselines: a pull request may not widen one unless it adds a reviewed entry to
+  # scripts/ratchet-widen-reasons.txt. Only a pull request has a base; on every other event the step logs its skip.
+  # The default pull_request checkout is the merge commit: HEAD^1 is the base tip, HEAD^2 the pull request head.
+  ratchet-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history for the merge base; `&& 1 || 0`, since a 0 after && reads as false.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+
+      - name: Setup pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      # A pull request runs the base tip's checker, so a branch cannot change the checker and its own baseline
+      # together. It fails closed: a base copy the step cannot extract or call fails the job and never hands the
+      # check to the branch's copy. The skip is the step's own, so the base copy needs no --event.
+      - name: Shrink-only baseline ratchet
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "ratchet-baseline: skipped on a $EVENT_NAME event: only a pull request has a base to compare"
+            exit 0
+          fi
+          trusted="$(mktemp -d)"
+          git archive HEAD^1 scripts/ratchet-baseline-check.py scripts/lib | tar -x -C "$trusted"
+          python3 "$trusted/scripts/ratchet-baseline-check.py" 'HEAD^2' --base 'HEAD^1' --repo "$PWD"
+
   release-contracts:
     runs-on: ubuntu-latest
     # Expected about 5 min.
@@ -627,7 +662,7 @@ jobs:
   # string is the required status check configured on develop's branch protection, and a matrix job
   # reports as `backend-tests (siblings)` and friends, so no leg above can ever satisfy it.
   build-and-test:
-    needs: [backend-tests, windows-sandbox]
+    needs: [backend-tests, windows-sandbox, python-quality, ratchet-baseline]
     # always(), so a failed leg reaches the explicit result check below instead of leaving the
     # required check skipped — a skipped required check never resolves.
     if: always()
@@ -647,6 +682,18 @@ jobs:
         if: needs.windows-sandbox.result != 'success'
         run: |
           echo "ERROR: windows-sandbox finished as '${{ needs.windows-sandbox.result }}', not 'success'." >&2
+          exit 1
+
+      - name: Require the Python quality gate to have passed
+        if: needs.python-quality.result != 'success'
+        run: |
+          echo "ERROR: python-quality finished as '${{ needs.python-quality.result }}', not 'success'." >&2
+          exit 1
+
+      - name: Require the baseline ratchet to have passed
+        if: needs.ratchet-baseline.result != 'success'
+        run: |
+          echo "ERROR: ratchet-baseline finished as '${{ needs.ratchet-baseline.result }}', not 'success'." >&2
           exit 1
 
       - name: Checkout

@@ -105,7 +105,12 @@ namespace XE_Local_AI_Engine.Client
             }
 
             var hostBuild = Stopwatch.StartNew();
-            var registration = RegisterHostServices(builder, customization, parentLifetime, bindUrl, isLocalMode, stableRestartArgs);
+            var launchContext = new NodeLaunchContext
+            {
+                IsLocalMode = isLocalMode,
+                LeasedDataDirectory = instanceLease is null ? null : localData.DataDirectory
+            };
+            var registration = RegisterHostServices(builder, customization, parentLifetime, bindUrl, launchContext, stableRestartArgs);
             var bridgeEndpoint = registration.BridgeEndpoint;
 
             var app = builder.Build();
@@ -432,7 +437,7 @@ namespace XE_Local_AI_Engine.Client
             ProgramAppCustomization? customization,
             DesktopParentLifetime? parentLifetime,
             string? bindUrl,
-            bool isLocalMode,
+            NodeLaunchContext launchContext,
             IReadOnlyList<string> stableRestartArgs)
         {
             if (bindUrl is not null)
@@ -482,10 +487,6 @@ namespace XE_Local_AI_Engine.Client
             }
 
             // The launch mode resolved above, registered once so no service or endpoint re-reads the process arguments.
-            var launchContext = new NodeLaunchContext
-            {
-                IsLocalMode = isLocalMode
-            };
             builder.Services.AddSingleton(launchContext);
 
             builder.AddServices(builder.Configuration, startupSettings);

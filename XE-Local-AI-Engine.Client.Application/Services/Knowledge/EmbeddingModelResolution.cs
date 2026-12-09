@@ -1,5 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Knowledge;
 
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+
 /// <summary>The outcome of one <see cref="IEmbeddingModelResolver.ResolveAsync" /> call.</summary>
 /// <remarks>
 ///     <see cref="IsConfident" /> marks a REAL resolution (an installed model matched the pinned or configured name, or,
@@ -38,4 +40,7 @@ public sealed class EmbeddingModelResolution
 
     /// <summary>Content-free fingerprint of the matched immutable installed-inventory record.</summary>
     public string RevisionFingerprint { get; init; } = "unresolved";
+
+    /// <summary>The matched model's GGUF <c>pooling_type</c> (<see cref="LocalModelDescriptor.PoolingType" />), or null when it declares none.</summary>
+    public long? PoolingType { get; init; }
 }

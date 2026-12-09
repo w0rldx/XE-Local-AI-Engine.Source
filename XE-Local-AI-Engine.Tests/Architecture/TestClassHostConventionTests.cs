@@ -8,7 +8,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 /// <remarks>
 ///     A class named <c>*Tests</c> that declares a <c>[Test]</c> is a host when another file reads a member through
 ///     <c>NameTests.Member</c>. Reaching into it couples the other file to a test class's private layout and hides the
-///     helper from anyone looking for shared support. The four TUnit projects are scanned with comments and literals
+///     helper from anyone looking for shared support. The solution's test projects are scanned with comments and literals
 ///     blanked; today's edges sit in <c>Architecture/TestClassHostAllowlist.txt</c>, shrink-only.
 /// </remarks>
 [Category(TestCategories.Unit)]
@@ -20,12 +20,16 @@ public sealed partial class TestClassHostConventionTests
     private static readonly string AllowlistPath =
         RepositoryPaths.Combine("XE-Local-AI-Engine.Tests", "Architecture", "TestClassHostAllowlist.txt");
 
-    private static readonly string[] TestProjects =
+    /// <summary>Every solution test project, as a path prefix, unless excluded here with its reason.</summary>
+    private static string[] TestProjects() =>
     [
-        "XE-Local-AI-Engine.Tests/",
-        "XE-Local-AI-Engine.AI.Agent.Tests/",
-        "XE-Local-AI-Engine.Cli.Tests/",
-        "XE-Local-AI-Engine.Client.Persistence.Tests/"
+        .. SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate, with its own fixture layout.",
+            ["XE-Local-AI-Engine.Client.Testing"] = "Shared support library: it declares no test class to host anything.",
+            ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app, not a test: it declares no test class.",
+            ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app, not a test: it declares no test class."
+        }).Select(project => $"{project}/")
     ];
 
     private static readonly Lazy<HostScan> Scan = new(ScanTree, isThreadSafe: true);
@@ -95,8 +99,9 @@ public sealed partial class TestClassHostConventionTests
 
     private static HostScan ScanTree()
     {
+        var testProjects = TestProjects();
         var files = EnforcedSourceFiles.All()
-                                       .Where(file => TestProjects.Any(project => file.Relative.StartsWith(project,
+                                       .Where(file => testProjects.Any(project => file.Relative.StartsWith(project,
                                            StringComparison.Ordinal)))
                                        .Select(file => new ScannedFile
                                        {

@@ -68,8 +68,8 @@ every inventory must be non-empty. Its tests stay `unittest`: `scripts/run-relea
 ### Keep a job literally named `build-and-test`, however the backend gate is split
 
 **Rule:** branch protection requires `build-and-test` (shape: `docs/wiki/13-testing-and-validation.md`, "What
-`build-and-test.yml` and `e2e.yml` describe"). It keeps `needs: backend-tests` and `if: always()`, and its first step fails
-unless `needs.backend-tests.result == 'success'`. `TEST_SHARD` without `TEST_GROUPS` is refused by
+`build-and-test.yml` and `e2e.yml` describe"). It keeps `needs: [backend-tests, windows-sandbox, python-quality, ratchet-baseline]` and
+`if: always()`, and one first step per dependency fails unless that result is `success`. `TEST_SHARD` without `TEST_GROUPS` is refused by
 `scripts/run-tests-memory-safe.sh`. **Prevents:** a failed leg leaving the required check skipped, which never resolves.
 **Authority:** `.github/workflows/build-and-test.yml` (`build-and-test` job).
 

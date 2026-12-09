@@ -245,13 +245,29 @@ that legitimately stores CRLF — Development Mode derives that policy from the 
 `add -A` runs over an agent-written tree, so a driver defined in the system file or in a `HOME`'s `.gitconfig` would
 otherwise run when an in-tree `.gitattributes` names it. The stage also empties `core.excludesFile`, whose default is
 a file under the config home: a pattern a coder left in the task's `HOME` once hid an untracked file from the patch.
-`TrustedDevelopmentHostApplyPort` deliberately **inherits** the operator's environment and global and system
-configuration: it runs against the operator's own registered repository with a human-approved patch hash, and that
-configuration is what makes the apply correct there — commit identity, credential helpers, `safe.directory` for
-other-owner or mounted repositories, and `core.autocrlf` on Windows, where changing it would change the applied bytes
-against the approved `PatchHash`. Its closure is the `-c` exec-key pins alone, and it never rewrites that repository's
-`.git/config` (`TrustedDevelopmentHostApplyPortHardeningTests`). The residual is stated: an approved patch whose
-`.gitattributes` names a driver the operator's own configuration already defines.
+`TrustedDevelopmentHostApplyPort` runs against the operator's own registered repository with a human-approved patch
+hash, and since a driver defined in the operator's global or system file could otherwise run there, it applies the same
+environment on top of its `-c` pins; it never rewrites that repository's `.git/config`. The settings that make the
+apply correct there are read back once per resolve with a non-executing `git config --get` WITHOUT the cut and re-pinned
+as `-c`: `core.autocrlf` and `core.safecrlf` (`input` and `warn`, or whatever git itself reads as a boolean, converted
+by a second non-executing `git config --get --type=bool`: a bare key and any nonzero integer are true), `core.eol`, and `core.excludesFile` as an absolute path; any other value is logged and dropped, and a failed read
+resolves as Ambiguous, as does any read value that is not valid UTF-8: it is never decoded lossily and replayed. A mounted or other-owner repository needs the operator's `safe.directory` grant: the port reads
+the system, global and command-line entries (`--null --show-scope --get-all`, without `--type=path`, which fails on a
+value-less entry git reads as a reset) and replays each one unchanged and in order as `-c safe.directory=<entry>`,
+empty resets included. The installed git then makes its own ownership decision, `*`, `path/*`, `.`, `~` and link
+resolution included, so the port carries no matching rules that drift across git versions. Selecting a repository
+never grants trust and a repository-local entry never counts; a repository git refuses resolves as Ambiguous
+(`TrustedDevelopmentHostApplyPortHardeningTests`, whose expectation is plain git's decision under the same entries,
+or Ambiguous when a probe shows the installed git ignores a command-line grant). Git before 2.35.2 has no ownership
+check, so no grant is needed (the 2.30.3, 2.31.2, 2.32.1, 2.33.2 and 2.34.2 maintenance releases carry the 2.35.2
+CVE-2022-24765 fix and behave as 2.35.2). From 2.35.2 through 2.37.x git checks ownership but reads `safe.directory`
+from the system and global files only; its
+[`safe.txt`](https://raw.githubusercontent.com/git/git/v2.35.2/Documentation/config/safe.txt) says a `-c
+safe.directory=<path>` is ignored, so the replayed grants count for nothing: an other-owner repository granted only in
+the global or system file resolves as Ambiguous, which fails closed. From 2.38.0 git honours command-line grants: it
+reads the key from protected configuration (system, global and command scopes; git commit `6061601d9f1f`,
+"safe.directory: use git_protected_config()"). The workaround is to own the repository, or to upgrade git to 2.38 or later. The residual is stated: an approved patch
+whose `.gitattributes` names a driver the repository's own `.git/config` defines.
 
 **Development evidence and validation never read the task worktree's `.git` or `HOME`.** Every sandboxed command
 can write both, so `DevelopmentPatchEvidenceService` stages each export in a fresh repository whose objects come from

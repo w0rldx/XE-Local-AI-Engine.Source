@@ -1,12 +1,14 @@
 namespace XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
-///     The input format and pooling an embedding model was trained with, chosen from the model segment of its installed name.
+///     The input format and pooling an embedding model was trained with: the format from the model segment of its installed
+///     name, the pooling from its GGUF <c>pooling_type</c> when the header declares one and from the name otherwise.
 /// </summary>
 /// <remarks>
-///     One table for the launcher (pooling) and the knowledge base (prefixes, identity tag), so a shared
+///     One resolution for the launcher (pooling) and the knowledge base (prefixes, identity tag), so a shared
 ///     <c>(model, Embedding)</c> process and the vectors stored from it never disagree. A change to a profile's prefix or
-///     pooling bumps its <see cref="IdentityTag" /> version, which stales only that profile's stored vectors.
+///     pooling bumps its <see cref="IdentityTag" /> version, which stales only that profile's stored vectors; a header
+///     pooling that differs from the table gets its own tag the same way.
 /// </remarks>
 public sealed record EmbeddingModelProfile
 {
@@ -93,6 +95,35 @@ public sealed record EmbeddingModelProfile
         }
 
         return Plain;
+    }
+
+    /// <summary>
+    ///     The profile for an installed model whose GGUF declares <paramref name="ggufPoolingType" /> (llama.cpp's
+    ///     <c>llama_pooling_type</c>): that pooling wins over the name table, which decides only when the header declares
+    ///     none, or one <c>/v1/embeddings</c> cannot serve (none, rank).
+    /// </summary>
+    /// <remarks>Where the header agrees with the table the table profile is returned unchanged, so its stored identity is too.</remarks>
+    public static EmbeddingModelProfile For(string modelName, long? ggufPoolingType)
+    {
+        var profile = For(modelName);
+        var declared = ggufPoolingType switch
+        {
+            1 => "mean",
+            2 => "cls",
+            3 => "last",
+            _ => null
+        };
+        if (declared is null || string.Equals(declared, profile.Pooling, StringComparison.Ordinal))
+        {
+            return profile;
+        }
+
+        var prompt = profile.DocumentPrefix.Length == 0 && profile.QueryPrefix.Length == 0 ? "none" : profile.Id;
+        return profile with
+        {
+            Pooling = declared,
+            IdentityTag = $"prompt-{prompt}+pool-{declared}:v1"
+        };
     }
 
     /// <summary>The model part of an installed name: after the last <c>/</c>, cut at the first <c>:</c> (<c>org/repo:Q8_0</c> gives <c>repo</c>).</summary>

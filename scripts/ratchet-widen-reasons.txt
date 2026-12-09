@@ -1,0 +1,4 @@
+# Reviewed widenings of a shrink-only allowlist or baseline (scripts/ratchet-baseline-check.py).
+# One entry per widened file, added by the branch that widens it:
+#   <path the finding names> | <why the widening is right>
+# Only entries a branch adds over its merge base with develop count; entries already here covered earlier branches.

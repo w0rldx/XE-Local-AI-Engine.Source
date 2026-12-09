@@ -74,7 +74,7 @@ public sealed class EmbeddingModelResolver : IEmbeddingModelResolver
             string.Equals(descriptor.ModelName, effectiveName, StringComparison.OrdinalIgnoreCase));
         if (exactMatch is not null)
         {
-            return CreateConfidentResolution(exactMatch);
+            return ResolveInstalled(exactMatch);
         }
 
         // A pinned model that is not installed never falls back: another embedder would silently re-embed the corpus.
@@ -87,7 +87,7 @@ public sealed class EmbeddingModelResolver : IEmbeddingModelResolver
         var embeddingModel = RecommendedEmbeddingModel.PickInstalled(installed);
         if (embeddingModel is not null)
         {
-            return CreateConfidentResolution(embeddingModel);
+            return ResolveInstalled(embeddingModel);
         }
 
         // (3) Nothing installed matches → keep the configured name, NOT confident (graceful failure downstream).
@@ -116,6 +116,13 @@ public sealed class EmbeddingModelResolver : IEmbeddingModelResolver
             InventoryRead = inventoryRead
         };
 
+    // An unread header, or one cut before any pooling key, leaves the model's pooling, and so its vector identity, unknown:
+    // degrade as for an unread inventory (nothing stale, nothing reset) until a listing reads it.
+    private static EmbeddingModelResolution ResolveInstalled(LocalModelDescriptor descriptor) =>
+        descriptor is { HeaderUnread: true } or { HeaderTruncated: true, PoolingType: null }
+            ? Unresolved(descriptor.ModelName)
+            : CreateConfidentResolution(descriptor);
+
     private static EmbeddingModelResolution CreateConfidentResolution(LocalModelDescriptor descriptor)
     {
         // The identity material is the runtime id and the artifact key, the same bytes the pre-routing-id provider name and model name
@@ -139,7 +146,8 @@ public sealed class EmbeddingModelResolver : IEmbeddingModelResolver
             ArtifactKey = artifactKey,
             IsConfident = true,
             InventoryRead = true,
-            RevisionFingerprint = $"inventory-v1:{Convert.ToHexStringLower(digest)}"
+            RevisionFingerprint = $"inventory-v1:{Convert.ToHexStringLower(digest)}",
+            PoolingType = descriptor.PoolingType
         };
     }
 }

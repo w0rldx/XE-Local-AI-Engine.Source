@@ -22,17 +22,15 @@ public sealed class TestCategoryConventionTests
     private static readonly string[] CategoryValues =
         [TestCategories.Unit, TestCategories.Integration, TestCategories.ExternalInfra];
 
-    /// <summary>The test projects, then the test-support projects whose fixtures the closure walks through.</summary>
-    private static readonly string[] ScannedProjects =
-    [
-        "XE-Local-AI-Engine.Tests",
-        "XE-Local-AI-Engine.Client.Persistence.Tests",
-        "XE-Local-AI-Engine.AI.Agent.Tests",
-        "XE-Local-AI-Engine.Cli.Tests",
-        "XE-Local-AI-Engine.Client.Testing",
-        "XE-Local-AI-Engine.Testing.FakeDocker",
-        "XE-Local-AI-Engine.Testing.FakeOpenAiGateway"
-    ];
+    /// <summary>
+    ///     The test projects and the test-support projects whose fixtures the closure walks through: every solution
+    ///     test project unless excluded here with its reason.
+    /// </summary>
+    private static string[] ScannedProjects() => SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["XE-Local-AI-Engine.Tests.E2ETests"] =
+            "Opt-in Playwright suite outside the backend gate; its classes carry suite categories (Page, Smoke, ...), not Unit/Integration/ExternalInfra."
+    });
 
     /// <summary>
     ///     What "starts something real in-process" spells as. A name that also reads as a plain type reference is
@@ -261,7 +259,7 @@ public sealed class TestCategoryConventionTests
     {
         var spans = new List<TopLevelType>();
 
-        foreach (var project in ScannedProjects)
+        foreach (var project in ScannedProjects())
         {
             var root = RepositoryPaths.Combine(project);
             foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))

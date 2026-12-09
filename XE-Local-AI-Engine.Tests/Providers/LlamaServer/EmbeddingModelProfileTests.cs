@@ -45,16 +45,36 @@ public sealed class EmbeddingModelProfileTests
     [Test]
     public void EveryTag_NamesItsPooling_SoAPoolingChangeCannotKeepItsTag()
     {
-        foreach (var profile in OneNamePerProfile.Select(EmbeddingModelProfile.For).Where(static profile => profile.IdentityTag is not null))
+        foreach (var profile in OneNamePerProfile.Select(static name => EmbeddingModelProfile.For(name)).Where(static profile => profile.IdentityTag is not null))
         {
             AssertEx.Contains(profile.IdentityTag, $"pool-{profile.Pooling}", StringComparison.Ordinal, $"profile '{profile.Id}'");
         }
     }
 
     [Test]
+    // A header pooling that differs from the table keeps the prompt format and takes a tag naming the declared pooling.
+    [Arguments("nomic-ai/nomic-embed-text-v1.5-GGUF:F16", 2L, "nomic", "cls", "prompt-nomic+pool-cls:v1")]
+    [Arguments("Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0", 1L, "qwen3-embedding", "mean", "prompt-qwen3-embedding+pool-mean:v1")]
+    [Arguments("my-embed:Q8_0", 3L, "plain", "last", "prompt-none+pool-last:v1")]
+    // Agreement, absence and the unservable none (0) and rank (4) leave the table profile, tag included, as it is.
+    [Arguments("nomic-ai/nomic-embed-text-v1.5-GGUF:F16", 1L, "nomic", "mean", null)]
+    [Arguments("CompendiumLabs/bge-m3-gguf:F16", null, "bge-m3", "cls", "prompt-none+pool-cls:v1")]
+    [Arguments("CompendiumLabs/bge-m3-gguf:F16", 0L, "bge-m3", "cls", "prompt-none+pool-cls:v1")]
+    [Arguments("my-embed:Q8_0", 4L, "plain", "mean", "prompt-none+pool-mean:v1")]
+    public void For_WithTheGgufPoolingType_TheHeaderWinsAndOnlyAChangedPoolingChangesTheTag(string modelName, long? poolingType, string id, string pooling, string? tag)
+    {
+        var profile = EmbeddingModelProfile.For(modelName, poolingType);
+
+        AssertEx.Equal(id, profile.Id);
+        AssertEx.Equal(EmbeddingModelProfile.For(modelName).DocumentPrefix, profile.DocumentPrefix, "the header decides pooling, never the prompt format.");
+        AssertEx.Equal(pooling, profile.Pooling);
+        AssertEx.Equal<string?>(tag, profile.IdentityTag);
+    }
+
+    [Test]
     public void EveryDocumentPrefix_FitsTheChunkerReserve()
     {
-        foreach (var profile in OneNamePerProfile.Select(EmbeddingModelProfile.For))
+        foreach (var profile in OneNamePerProfile.Select(static name => EmbeddingModelProfile.For(name)))
         {
             AssertEx.True(ChunkTokenApproximation.EstimateTokens(profile.DocumentPrefix) <= 16,
                 $"profile '{profile.Id}' document prefix outgrows the chunker's embedding window reserve.");

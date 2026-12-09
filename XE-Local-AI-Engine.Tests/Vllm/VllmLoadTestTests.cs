@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Vllm;
 
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Vllm;
 using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
@@ -451,6 +452,63 @@ public sealed class VllmLoadTestTests
         AssertEx.True(row.Verified, row.LastFailure);
     }
 
+    /// <summary>
+    ///     A second start of a model under test is refused before the model lock: its admission holding that lock would make the running
+    ///     test's own start find the model busy.
+    /// </summary>
+    [Test]
+    public async Task StartAsync_OfAModelWhoseTestIsRunning_IsRefusedBeforeTheModelLock_AndTheRunPasses()
+    {
+        using var hold = new ManualResetEventSlim(initialState: false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None, real => HeldStatus(real, entered, hold));
+
+        var first = await rig.LoadTest.StartAsync(rig.Entry.Id, CancellationToken.None);
+        await entered.Task.WaitAsync(TestBudgets.Contended);
+
+        // The run waits in its start's preflight, before the model lock; the lock held here stands for the second start's admission.
+        VllmActionResult second;
+        using (var admission = await rig.Vllm.Store.AcquireModelLockOrNullAsync(rig.Entry.Id, TimeSpan.Zero, CancellationToken.None))
+        {
+            _ = AssertEx.NotNull(admission, "The model lock was not free before the run's start.");
+            second = await rig.LoadTest.StartAsync(rig.Entry.Id, CancellationToken.None);
+        }
+
+        hold.Set();
+        await AssertEx.EventuallyAsync(() => rig.LoadTest.Verifying.Count == 0, TestBudgets.Contended, "The detached run never ended.");
+
+        AssertEx.Equal(VllmActionOutcome.Started, first.Outcome, first.Message);
+        AssertEx.Equal(VllmActionOutcome.Busy, second.Outcome, second.Message);
+        AssertEx.Equal(VllmLoadTest.AlreadyRunning, second.Message);
+        var row = rig.Vllm.Store.GetStatus().Rows.Single();
+        AssertEx.True(row.Verified, row.LastFailure);
+    }
+
+    /// <summary>A start refused at its admission, the model lock held, gives its claim back: the next start runs.</summary>
+    [Test]
+    public async Task StartAsync_RefusedAtTheModelLock_GivesTheClaimBack_AndTheNextStartRuns()
+    {
+        await using var rig = await Rig.CreateAsync(VllmModelCapabilities.None);
+
+        VllmActionResult refused;
+        using (var held = await rig.Vllm.Store.AcquireModelLockOrNullAsync(rig.Entry.Id, TimeSpan.Zero, CancellationToken.None))
+        {
+            _ = AssertEx.NotNull(held, "The model lock was not free before the first start.");
+            refused = await rig.LoadTest.StartAsync(rig.Entry.Id, CancellationToken.None);
+        }
+
+        AssertEx.Equal(VllmActionOutcome.Busy, refused.Outcome, refused.Message);
+        AssertEx.Contains(refused.Message, "verification or delete");
+        AssertEx.Empty(rig.LoadTest.Verifying);
+
+        var next = await rig.LoadTest.StartAsync(rig.Entry.Id, CancellationToken.None);
+
+        AssertEx.Equal(VllmActionOutcome.Started, next.Outcome, next.Message);
+        await AssertEx.EventuallyAsync(() => rig.LoadTest.Verifying.Count == 0, TestBudgets.Contended, "The detached run never ended.");
+        var row = rig.Vllm.Store.GetStatus().Rows.Single();
+        AssertEx.True(row.Verified, row.LastFailure);
+    }
+
     /// <summary>A detached run whose model was deleted after its admission ends at its first lookup, with nothing started or thrown.</summary>
     [Test]
     public async Task RunAsync_OfAModelDeletedAfterTheAdmission_EndsNotFound_AndStartsNothing()
@@ -547,6 +605,20 @@ public sealed class VllmLoadTestTests
         return definition;
     }
 
+    /// <summary>The coordinator's runtime view with its status read held at <paramref name="hold" /> once <paramref name="entered" /> is signalled: a start's preflight in flight.</summary>
+    private static IVllmRuntimeService HeldStatus(IVllmRuntimeService real, TaskCompletionSource entered, ManualResetEventSlim hold)
+    {
+        var runtime = Substitute.For<IVllmRuntimeService>();
+        runtime.AcquireUseLockOrNull().Returns(_ => real.AcquireUseLockOrNull());
+        runtime.GetStatus().Returns(_ =>
+        {
+            entered.TrySetResult();
+            hold.Wait(TestBudgets.Contended);
+            return real.GetStatus();
+        });
+        return runtime;
+    }
+
     /// <summary>The fake gateway on a Unix socket under a short root, the coordinator harness reporting that socket, and the load test over both.</summary>
     private sealed class Rig : IAsyncDisposable
     {
@@ -569,7 +641,7 @@ public sealed class VllmLoadTestTests
 
         public VllmLoadTest LoadTest { get; }
 
-        public static async Task<Rig> CreateAsync(VllmModelCapabilities capabilities)
+        public static async Task<Rig> CreateAsync(VllmModelCapabilities capabilities, Func<IVllmRuntimeService, IVllmRuntimeService>? coordinatorRuntime = null)
         {
             // Under /tmp itself: sun_path holds 107 bytes.
             var socketRoot = new TempDirectory("xvl", root: "/tmp");
@@ -583,7 +655,7 @@ public sealed class VllmLoadTestTests
             {
                 Capabilities = capabilities
             };
-            var vllm = await VllmCoordinatorHarness.CreateAsync(catalog: [entry], socketPath: socket, verified: false);
+            var vllm = await VllmCoordinatorHarness.CreateAsync(catalog: [entry], socketPath: socket, verified: false, coordinatorRuntime: coordinatorRuntime);
             return new Rig(socketRoot, gateway, vllm, entry);
         }
 

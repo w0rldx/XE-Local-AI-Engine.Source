@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fail when a branch widens a shrink-only allowlist or baseline against its merge base with develop.
+"""Fail when a branch widens a shrink-only allowlist or baseline against its merge base with develop, unless it adds
+a reason to scripts/ratchet-widen-reasons.txt.
 
-Usage: scripts/ratchet-baseline-check.py <branch> [--repo <path>] [--base <ref>]
+Usage: scripts/ratchet-baseline-check.py <branch> [--repo <path>] [--base <ref>] [--event <GitHub event name>]
 
 Each guard reads its allowlist from the tree it checks, so a change that adds an exception together with its row,
 or raises a ceiling, passes that guard. This compares every shrink-only data file below at the tip of <branch>
@@ -23,11 +24,18 @@ it, so a landed guard's list cannot pass unread. One only the branch adds is a n
 (unparsed by this checker): squash-guard.sh runs the develop copy of this script, which cannot know the parser entry the
 same branch adds. Reads git objects only.
 
-XE_RATCHET_WIDEN_REASON=<text>, set by the operator running scripts/squash-guard.sh, accepts the printed widening:
-every finding and the reason are still printed, then exit 0.
+A reviewed widening is accepted per file by an entry `<path> | <reason>` that the branch adds to
+scripts/ratchet-widen-reasons.txt, <path> being the file a finding names: an entry already at the merge base covered an
+earlier branch and covers nothing here. XE_RATCHET_WIDEN_REASON=<text>, set by the operator running
+scripts/squash-guard.sh, accepts every printed widening. Either way every finding and its reason are printed, then
+exit 0.
+
+--event names the GitHub event of a CI run: on any event but pull_request the check prints why it skipped and exits 0,
+since only a pull request has a base to compare with.
 
 Exit codes: 0 nothing widened (or the widening was accepted), 1 a baseline widened, 2 the comparison could not run
-(no merge base, a missing branch, an unknown allowlist at the merge base, a malformed row, a python3 older than 3.13).
+(no merge base, a missing branch, an unknown allowlist at the merge base, a malformed row or reason entry, a python3
+older than 3.13).
 """
 
 from __future__ import annotations
@@ -86,6 +94,7 @@ COVERAGE = "covers|"
 # A covered include's maxLines: raising it widens, a new include is new coverage.
 MAX_LINES = "maxLines|"
 OVERRIDE_VARIABLE = "XE_RATCHET_WIDEN_REASON"
+REASON_FILE = "scripts/ratchet-widen-reasons.txt"
 # selected() matches Biome's includes with PurePosixPath.full_match (Python 3.13), the floor every scripts/** file
 # targets on the host python3 (root pyproject.toml, per-file-target-version).
 MIN_PYTHON = (3, 13)
@@ -398,6 +407,33 @@ def baselines_at(repo: Path, commit: str) -> tuple[dict[str, Counter[str]], list
     return baselines, unknown
 
 
+def added_reasons(repo: Path, merge_base: str, tip: str) -> dict[str, str]:
+    """Path -> reason for every entry of REASON_FILE at the tip that the merge base lacks (a line added again with the
+    same text counts too); comment and blank lines are no entries."""
+    base, current = (
+        Counter(
+            line.strip()
+            for line in git(repo, "show", f"{commit}:{REASON_FILE}").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        )
+        if paths(repo, "ls-tree", "-z", "--name-only", commit, "--", REASON_FILE)
+        else Counter()
+        for commit in (merge_base, tip)
+    )
+    reasons = {}
+    for entry in sorted(current - base):
+        path, _, reason = (part.strip() for part in entry.partition("|"))
+        if not path or not reason:
+            raise CheckError(f"{REASON_FILE}: {entry!r} is not '<path> | <reason>'")
+        reasons[path] = reason
+    return reasons
+
+
+def finding_path(finding: str) -> str:
+    """The file a finding names: ``KIND <path>: <detail>``; a path holding ": " matches no entry (fails closed)."""
+    return finding.split(" ", 1)[1].split(": ", 1)[0]
+
+
 def widenings(base: dict[str, Counter[str]], tip: dict[str, Counter[str]]) -> list[str]:
     findings = []
     for path, limits in sorted(tip.items()):
@@ -424,7 +460,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("branch")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--base", default="develop")
+    parser.add_argument("--event", help="the GitHub event of a CI run; any but pull_request skips the check")
     args = parser.parse_args(argv)
+    if args.event not in (None, "pull_request"):
+        print(f"ratchet-baseline-check: skipped on a {args.event} event: only a pull request has a base to compare")
+        return 0
     if tuple(sys.version_info[:2]) < MIN_PYTHON:
         found = ".".join(map(str, sys.version_info[:3]))
         print(f"ratchet-baseline-check: ERROR needs Python 3.13 or newer, {sys.executable} is {found}", file=sys.stderr)
@@ -446,16 +486,23 @@ def main(argv: list[str] | None = None) -> int:
             + git_ignored_sources(args.repo, tip)
             + [f"NEW (unparsed by this checker) {path}: a new baseline, allowed once" for path in branch_unknown]
         )
+        reasons = added_reasons(args.repo, merge_base, tip)
     except CheckError as error:
         print(f"ratchet-baseline-check: ERROR {error}", file=sys.stderr)
         return 2
 
     for finding in findings:
         print(finding)
-    widened = sum(not finding.startswith("NEW ") for finding in findings)
-    print(f"ratchet-baseline-check: {args.branch} @ {tip[:12]} vs merge base {merge_base[:12]}: {widened} widened")
-    if not widened:
+    widenings_found = [finding for finding in findings if not finding.startswith("NEW ")]
+    summary = f"{args.branch} @ {tip[:12]} vs merge base {merge_base[:12]}: {len(widenings_found)} widened"
+    print(f"ratchet-baseline-check: {summary}")
+    widened = sorted({finding_path(finding) for finding in widenings_found})
+    for path in (path for path in widened if path in reasons):
+        print(f"ratchet-baseline-check: {path} accepted by {REASON_FILE}: {reasons[path]}")
+    unreasoned = [path for path in widened if path not in reasons]
+    if not unreasoned:
         return 0
+    print(f"ratchet-baseline-check: widened without an entry the branch adds to {REASON_FILE}: {', '.join(unreasoned)}")
     reason = os.environ.get(OVERRIDE_VARIABLE, "").strip()
     if reason:
         print(f"ratchet-baseline-check: widening accepted by {OVERRIDE_VARIABLE}: {reason}")

@@ -164,6 +164,26 @@ public sealed class WhisperModelDownloadCoordinatorTests
     }
 
     [Test]
+    public async Task Cancel_AfterTheTerminalPhaseIsPublished_ButBeforeCleanup_ReportsFalse()
+    {
+        // The run publishes Completed before its finally removes the in-flight source. The terminal push runs
+        // synchronously inside that publication, so cancelling from it lands exactly in that window.
+        var store = new FakeWhisperWeightFileStore();
+        using var fixture = new Fixture(store);
+        bool? cancelInWindow = null;
+        fixture.Publisher
+               .When(static publisher => publisher.PublishModelDownloadAsync(Arg.Is<WhisperModelDownloadStatus>(static status => status.Phase == WhisperModelDownloadPhase.Completed),
+                   Arg.Any<CancellationToken>()))
+               .Do(_ => cancelInWindow = fixture.Coordinator.Cancel("base"));
+
+        fixture.Coordinator.Start("base");
+        await AssertEx.EventuallyAsync(() => cancelInWindow is not null, TestBudgets.Contended);
+
+        AssertEx.Equal(false, cancelInWindow, "A cancel after the download finished must not claim to have stopped it.");
+        AssertEx.Equal(WhisperModelDownloadPhase.Completed, fixture.Phase("base"));
+    }
+
+    [Test]
     public async Task Progress_AfterTerminal_DoesNotResurrectRunning()
     {
         // Progress marshals through the captured context, so a tick queued just before completion can be delivered

@@ -22,6 +22,10 @@ internal sealed class GgufHeaderReader
 {
     internal const uint GgufMagic = 0x4655_4747; // "GGUF" little-endian (0x47 0x47 0x55 0x46).
 
+    // tokenizer.chat_template typically sits AFTER the large tokenizer.ggml.tokens vocab array, so it can land several MiB into the header. The local grow loop doubles up to this
+    // ceiling to capture it; it is a local file read, so the larger ceiling costs only a one-time read of an already-installed file.
+    internal const long DefaultLocalReadCapBytes = 64L * 1024 * 1024;
+
     // One advisor run reads more than 256 file headers across the catalog, and early and complete reads are separate keys.
     private const int HeaderCacheMaxEntries = 1024;
 
@@ -45,6 +49,9 @@ internal sealed class GgufHeaderReader
         _logger = logger;
         _headerCache = new TtlCache<GgufHeaderMetadata>(timeProvider, HeaderCacheMaxEntries);
     }
+
+    /// <summary>The doubling ceiling of a local header read; a test lowers it to put a key past the limit without a huge fixture.</summary>
+    internal long LocalReadCapBytes { get; init; } = DefaultLocalReadCapBytes;
 
     /// <summary>
     ///     Range-reads the GGUF header from <paramref name="repoId" />/<paramref name="fileName" /> at
@@ -163,10 +170,8 @@ internal sealed class GgufHeaderReader
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
-        const long initialProbe = 1L * 1024 * 1024; // 1 MiB — context_length lives near the start of the header.
-        // tokenizer.chat_template typically sits AFTER the large tokenizer.ggml.tokens vocab array, so it can land several MiB into the header. The grow loop doubles up to this ceiling to capture it
-        // for capability detection; it is a local file read, so the larger ceiling costs only a one-time read of an already-installed file.
-        const long hardCap = 64L * 1024 * 1024; // doubling ceiling for the local read.
+        var hardCap = LocalReadCapBytes;
+        var initialProbe = Math.Min(1L * 1024 * 1024, hardCap); // 1 MiB — context_length lives near the start of the header.
 
         try
         {
@@ -195,7 +200,8 @@ internal sealed class GgufHeaderReader
     ///     Doubles the probe up to <paramref name="hardCap" /> while parsing reports it ran out of bytes mid-block,
     ///     stopping early when the source returns fewer bytes than requested (the whole short file was read) or when
     ///     <paramref name="isSufficient" /> accepts the truncated parse, which is then flagged
-    ///     <see cref="GgufHeaderMetadata.IsPartial" />.
+    ///     <see cref="GgufHeaderMetadata.IsPartial" />. A parse still cut at the cap is flagged
+    ///     <see cref="GgufHeaderMetadata.IsTruncated" />.
     /// </remarks>
     private static async Task<GgufHeaderMetadata> ReadGrowingAsync(Func<long, CancellationToken, Task<byte[]?>> fetch,
         long initialProbe,
@@ -213,10 +219,19 @@ internal sealed class GgufHeaderReader
             }
 
             var parsed = TryParse(bytes);
-            if (!parsed.Truncated || requested >= hardCap || bytes.Length < requested)
+            if (!parsed.Truncated || bytes.Length < requested)
             {
-                // Parsed fully, hit the cap, or the source returned the whole (short) file — accept what we have.
+                // Parsed fully, or the source returned the whole (short) file — accept what we have.
                 return parsed.Metadata;
+            }
+
+            if (requested >= hardCap)
+            {
+                // The key-value section runs past the cap: a key after it is unread, which a caller must not take for absent.
+                return parsed.Metadata with
+                {
+                    IsTruncated = true
+                };
             }
 
             if (isSufficient(parsed))
@@ -454,7 +469,8 @@ internal sealed class GgufHeaderReader
             FullAttentionInterval = fullAttentionInterval,
 
             // llama-server switches a model to the /v1/systemone decision lane on this key; a blank value counts as absent.
-            DecisionType = string.IsNullOrWhiteSpace(decisionType) ? null : decisionType.Trim()
+            DecisionType = string.IsNullOrWhiteSpace(decisionType) ? null : decisionType.Trim(),
+            PoolingType = GetLongOrNull(values, Arch("pooling_type"))
         };
     }
 

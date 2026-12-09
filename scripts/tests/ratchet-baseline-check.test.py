@@ -6,7 +6,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,12 +18,17 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ratchet-baseline-check.py"
+WORKFLOW = SCRIPT.parents[1] / ".github" / "workflows" / "build-and-test.yml"
+CHECKER = "scripts/ratchet-baseline-check.py"
+GIT_ENV_FILE = "scripts/lib/git_env.py"
 ARCH = "XE-Local-AI-Engine.Tests/Architecture/"
 TUPLES = ARCH + "TupleAllowlist.txt"
 RECORDS = ARCH + "PositionalRecordAllowlist.txt"
 KNIP = "XE-Local-AI-Engine.Client.React/config/knip-baseline.json"
 REACT = "XE-Local-AI-Engine.Client.React/"
 BIOME = REACT + "biome.json"
+REASONS = "scripts/ratchet-widen-reasons.txt"
+REASONS_HEADER = "# <path> | <reason>\n"
 
 
 def biome(maxlines: int, *off: str) -> str:
@@ -81,10 +88,10 @@ class RatchetBaselineCheckTests(unittest.TestCase):
         self.write(dict(BASE))
         self.git("switch", "-q", "-c", "feature")
 
-    def run_check(self, *extra: str, reason: str = "") -> subprocess.CompletedProcess[str]:
+    def run_check(self, *extra: str, reason: str = "", branch: str = "feature") -> subprocess.CompletedProcess[str]:
         env = {**ENV, "XE_RATCHET_WIDEN_REASON": reason} if reason else ENV
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "feature", "--repo", str(self.repo), *extra],
+            [sys.executable, str(SCRIPT), branch, "--repo", str(self.repo), *extra],
             env=env,
             capture_output=True,
             text=True,
@@ -712,6 +719,161 @@ class RatchetBaselineCheckTests(unittest.TestCase):
         self.assert_exit(0, result)
         self.assertIn(f"ADDED {TUPLES}: c.cs", result.stdout)
         self.assertIn("accepted by XE_RATCHET_WIDEN_REASON: file moved under the same count", result.stdout)
+
+    def test_a_reason_file_entry_the_branch_adds_accepts_only_the_file_it_names(self) -> None:
+        widened = {TUPLES: BASE[TUPLES] + "c.cs|1\n"}
+        for name, develop, branch, want in (
+            ("no entry", "", "", 1),
+            ("an entry for another file", "", f"{RECORDS} | reviewed\n", 1),
+            ("an entry already on develop", f"{TUPLES} | an earlier branch's widening\n", "", 1),
+            ("a matching entry", "", f"{TUPLES} | c.cs split from a.cs\n", 0),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.git("switch", "-q", "develop")
+                self.write({REASONS: REASONS_HEADER + develop})
+                self.git("switch", "-q", "-C", "feature")
+                self.write({**widened, REASONS: REASONS_HEADER + develop + branch})
+                result = self.run_check()
+                self.assert_exit(want, result)
+                self.assertIn(f"ADDED {TUPLES}: c.cs", result.stdout)
+                if want:
+                    self.assertIn(f"without an entry the branch adds to {REASONS}: {TUPLES}", result.stdout)
+                else:
+                    self.assertIn(f"{TUPLES} accepted by {REASONS}: c.cs split from a.cs", result.stdout)
+
+        # Two widened files and one entry: the other still fails.
+        self.setUp()
+        self.write({**widened, KNIP: json.dumps(["k1", "k2"]), REASONS: f"{KNIP} | knip false positive, see the PR\n"})
+        result = self.run_check()
+        self.assert_exit(1, result)
+        self.assertIn(f"{KNIP} accepted by {REASONS}", result.stdout)
+        self.assertIn(f"without an entry the branch adds to {REASONS}: {TUPLES}", result.stdout)
+
+    def test_a_reason_entry_without_a_reason_stops_the_check(self) -> None:
+        for entry in (f"{TUPLES}\n", f"{TUPLES} |   \n", " | a reason without a path\n"):
+            with self.subTest(entry):
+                self.setUp()
+                self.write({TUPLES: BASE[TUPLES] + "c.cs|1\n", REASONS: entry})
+                result = self.run_check()
+                self.assert_exit(2, result)
+                self.assertIn(f"ratchet-baseline-check: ERROR {REASONS}:", result.stderr)
+
+    def test_a_ci_run_outside_a_pull_request_skips_with_a_logged_reason(self) -> None:
+        self.write({TUPLES: BASE[TUPLES] + "c.cs|1\n"})
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event):
+                # A push checkout has no PR head to name: the skip must come before any git call.
+                result = self.run_check("--event", event, branch="HEAD^2")
+                self.assert_exit(0, result)
+                self.assertIn(f"ratchet-baseline-check: skipped on a {event} event", result.stdout)
+        result = self.run_check("--event", "pull_request")
+        self.assert_exit(1, result)
+        self.assertIn(f"ADDED {TUPLES}: c.cs", result.stdout)
+
+    def run_workflow_step(self, event: str) -> subprocess.CompletedProcess[str]:
+        """The ratchet-baseline job's run body, as CI runs it from the checkout root, ``python3`` being this one."""
+        source = WORKFLOW.read_text(encoding="utf-8")
+        step = re.search(
+            r"- name: Shrink-only baseline ratchet\n(?:(?!\s*- name:).*\n)*?\s+run: \|\n(?P<body>(?:\s{10}.*\n|\n)+)",
+            source,
+        )
+        self.assertIsNotNone(step, "the ratchet-baseline step has no run: | body")
+        assert step is not None
+        shim = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, shim)
+        (shim / "python3").symlink_to(sys.executable)
+        env = {**ENV, "EVENT_NAME": event, "PATH": f"{shim}{os.pathsep}{ENV.get('PATH', '')}"}
+        return subprocess.run(
+            ["bash", "-c", step["body"]], cwd=self.repo, env=env, capture_output=True, text=True, check=False
+        )
+
+    def pull_request_merge(self, base_checker: str | None, branch_files: dict[str, str]) -> None:
+        """develop holding ``base_checker`` (``None``: no checker at all), a feature branch adding ``branch_files``,
+        and HEAD the pull_request merge checkout: HEAD^1 the base tip, HEAD^2 the branch head."""
+        self.git("switch", "-q", "develop")
+        base = {GIT_ENV_FILE: (SCRIPT.parent / "lib" / "git_env.py").read_text("utf-8")}
+        if base_checker is not None:
+            base[CHECKER] = base_checker
+        self.write(base)
+        self.git("switch", "-q", "-C", "feature")
+        self.write(branch_files)
+        self.git("switch", "-q", "--detach", "develop")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "feature")
+
+    @staticmethod
+    def loosened_checker() -> str:
+        """This checker with its failing exit turned into a pass, as a branch could try to ship it."""
+        checker = SCRIPT.read_text(encoding="utf-8")
+        tampered = checker.replace("        return 0\n    return 1\n", "        return 0\n    return 0\n")
+        assert checker != tampered, "the checker's exit shape changed; update the loosening"
+        return tampered
+
+    def test_ci_runs_the_base_checker_so_a_branch_cannot_change_it_with_its_baseline(self) -> None:
+        tampered = self.loosened_checker()
+        self.pull_request_merge(
+            SCRIPT.read_text(encoding="utf-8"), {TUPLES: BASE[TUPLES] + "c.cs|1\n", CHECKER: tampered}
+        )
+        # The branch's own copy passes its widening; the job must not run it.
+        branch_copy = self.repo / CHECKER
+        self.assert_exit(
+            0,
+            subprocess.run(
+                [sys.executable, str(branch_copy), "HEAD^2", "--base", "HEAD^1"],
+                env=ENV,
+                capture_output=True,
+                text=True,
+                check=False,
+            ),
+        )
+        result = self.run_workflow_step("pull_request")
+        self.assert_exit(1, result)
+        self.assertIn(f"ADDED {TUPLES}: c.cs", result.stdout)
+
+    def test_ci_never_falls_back_to_the_branch_checker(self) -> None:
+        """A base copy CI cannot run fails the job: no shape of the base tip hands the check to the branch's copy."""
+        checker = SCRIPT.read_text(encoding="utf-8")
+        # The shape before --event landed: neither the option nor its skip.
+        without_event = re.sub(
+            r"\n    parser\.add_argument\(\"--event\".*\)\n(    args = .*\n)"
+            r"    if args\.event .*\n.*\n        return 0\n",
+            r"\n\1",
+            checker,
+        )
+        without_repo = re.sub(r"\n    parser\.add_argument\(\"--repo\".*\)\n", "\n", checker)
+        self.assertNotIn("args.event", without_event)
+        self.assertNotIn('"--repo"', without_repo)
+        # A base without --event predates only the skip, which the step does itself: the base copy runs and refuses.
+        # A base the step cannot extract or call must fail the job, never run the branch's loosened copy.
+        cases: list[tuple[str, str | None, int, str]] = [
+            ("base lacks --event", without_event, 1, f"ADDED {TUPLES}: c.cs"),
+            ("base lacks --repo", without_repo, 2, "unrecognized arguments: --repo"),
+            ("base has no checker", None, -1, ""),
+        ]
+        for name, base_checker, want, said in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.pull_request_merge(
+                    base_checker, {TUPLES: BASE[TUPLES] + "c.cs|1\n", CHECKER: self.loosened_checker()}
+                )
+                result = self.run_workflow_step("pull_request")
+                if want < 0:
+                    self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                else:
+                    self.assert_exit(want, result)
+                self.assertIn(said, result.stdout + result.stderr)
+
+    def test_ci_on_a_push_logs_the_skip(self) -> None:
+        self.write(
+            {
+                TUPLES: BASE[TUPLES] + "c.cs|1\n",
+                CHECKER: SCRIPT.read_text("utf-8"),
+                GIT_ENV_FILE: (SCRIPT.parent / "lib" / "git_env.py").read_text("utf-8"),
+            }
+        )
+        result = self.run_workflow_step("push")
+        self.assert_exit(0, result)
+        self.assertIn("ratchet-baseline: skipped on a push event", result.stdout)
 
 
 if __name__ == "__main__":

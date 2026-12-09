@@ -135,6 +135,26 @@ public sealed class LocalModelProxyForwarderTests
     }
 
     [Test]
+    public async Task ForwardChatCompletions_WithAnInstalledVllmId_Returns404SayingTheProxyServesLlamaCppOnly()
+    {
+        // ADR 0027 keeps the proxy llama-only: the refusal stands, but it must not claim an installed vLLM model does not exist.
+        using var upstream = Idle();
+        var forwarder = CreateForwarder(out _, out var supervisor, upstream);
+        var context = BuildContext("{\"model\":\"rt:vllm/test-model\",\"messages\":[]}", out var responseBody);
+
+        await forwarder.ForwardChatCompletionsAsync(context);
+
+        AssertEx.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
+        using var document = JsonDocument.Parse(responseBody.ToArray());
+        var error = document.RootElement.GetProperty("error");
+        AssertEx.Equal("The model 'rt:vllm/test-model' names a vllm runtime model; this local proxy serves llama.cpp models (rt:llamacpp/...) only.",
+            error.GetProperty("message").GetString());
+        AssertEx.Equal("invalid_request_error", error.GetProperty("type").GetString());
+        AssertEx.Null(upstream.LastRequest);
+        _ = supervisor.DidNotReceive().EnsureRunningAsync(Arg.Any<string>(), Arg.Any<ModelRole>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     [Arguments("rt:vllm/test-model")]
     [Arguments("rt:llamacpp/other-model")]
     public async Task ForwardChatCompletions_WithAnotherRuntimesIdOrAnUninstalledKey_Returns404AndNeverProvisionsOrForwards(string model)

@@ -28,7 +28,7 @@ Stopping a dev host safely: [README-dev-stop.md](README-dev-stop.md).
 - [`openapi-breaking-check.py`](openapi-breaking-check.py) — Fail when the committed OpenAPI contract loses something a client could depend on, unless acknowledged.
 - [`openapi-live-check.sh`](openapi-live-check.sh) — Compare the committed frontend client with a freshly started desktop backend.
 - [`python-validation.sh`](python-validation.sh) — repo Python quality gate (ruff / pyrefly / pytest / bandit)
-- [`ratchet-baseline-check.py`](ratchet-baseline-check.py) — Fail when a branch widens a shrink-only allowlist or baseline against its merge base with develop.
+- [`ratchet-baseline-check.py`](ratchet-baseline-check.py) — Fail when a branch widens a shrink-only allowlist or baseline against its merge base with develop, unless it adds a reason to scripts/ratchet-widen-reasons.txt.
 - [`read-release-version.py`](read-release-version.py) — Read and validate the application version from the canonical release manifest.
 - [`regen-after-merge.sh`](regen-after-merge.sh) — regenerate and stage the generated and sorted frontend files after a merge.
 - [`run-backend-tests.sh`](run-backend-tests.sh) — THE local backend gate: one build, then every enrolled test project.

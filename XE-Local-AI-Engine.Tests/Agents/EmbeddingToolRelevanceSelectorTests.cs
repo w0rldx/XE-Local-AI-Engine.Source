@@ -104,6 +104,116 @@ public sealed class EmbeddingToolRelevanceSelectorTests
     }
 
     [Test]
+    public async Task SelectAsync_WhenTheModelsPoolingChanges_ReEmbedsEveryTool()
+    {
+        var provider = new FakeEmbeddingProvider
+        {
+            PoolingType = 1
+        };
+        var (selector, _) = BuildSelector(provider);
+        var candidates = SampleCandidates();
+        var rankable = candidates.Count(static candidate => !candidate.IsCore);
+
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        var afterFirst = provider.TotalEmbeddedTexts;
+
+        // A same-name file replacement whose GGUF declares another pooling: the cached vectors were pooled the old way.
+        provider.PoolingType = 2;
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+
+        AssertEx.Equal(afterFirst + rankable + 1, provider.TotalEmbeddedTexts, "A pooling change re-embeds every rankable tool rather than serving vectors pooled the old way.");
+    }
+
+    /// <summary>
+    ///     A header the listing could not read, or cut before any pooling key, leaves the pooling unknown, which the key
+    ///     cannot tell from "declares none": such a selection neither reads nor writes the cache.
+    /// </summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task SelectAsync_WhenTheListedPoolingIsUnknown_NeitherReadsNorWritesTheCache(bool headerUnread, bool headerTruncated)
+    {
+        var provider = new FakeEmbeddingProvider
+        {
+            HeaderUnread = headerUnread,
+            HeaderTruncated = headerTruncated
+        };
+        var (selector, _) = BuildSelector(provider);
+        var candidates = SampleCandidates();
+        var rankable = candidates.Count(static candidate => !candidate.IsCore);
+
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        var afterUnknown = provider.TotalEmbeddedTexts;
+
+        provider.HeaderUnread = false;
+        provider.HeaderTruncated = false;
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        AssertEx.Equal(afterUnknown + rankable + 1, provider.TotalEmbeddedTexts,
+            "A selection under unknown pooling cached its vectors as if the header declared none.");
+
+        provider.HeaderUnread = headerUnread;
+        provider.HeaderTruncated = headerTruncated;
+        var afterDeclaredNone = provider.TotalEmbeddedTexts;
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        AssertEx.Equal(afterDeclaredNone + rankable + 1, provider.TotalEmbeddedTexts,
+            "A selection under unknown pooling served vectors cached for a header that declares none.");
+    }
+
+    [Test]
+    public async Task SelectAsync_WhenTheModelsRevisionChanges_ReEmbedsEveryTool()
+    {
+        var provider = new FakeEmbeddingProvider();
+        var (selector, _) = BuildSelector(provider);
+        var candidates = SampleCandidates();
+        var rankable = candidates.Count(static candidate => !candidate.IsCore);
+
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        var afterFirst = provider.TotalEmbeddedTexts;
+
+        // Other weights reinstalled under the same name and pooling: the cached vectors came from the old weights.
+        provider.RevisionFingerprint = "revision-2";
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+
+        AssertEx.Equal(afterFirst + rankable + 1, provider.TotalEmbeddedTexts, "A revision change re-embeds every rankable tool rather than serving vectors from the old weights.");
+    }
+
+    /// <summary>
+    ///     A listing that leaves the model out, as one whose runtime failed to list does, or a descriptor with no revision
+    ///     cannot tell these weights from others under the same name: such a ranking neither reads nor writes the cache.
+    /// </summary>
+    [Test]
+    [Arguments(false, "revision-1")]
+    [Arguments(true, null)]
+    [Arguments(true, " ")]
+    public async Task SelectAsync_WhenTheListingCannotIdentifyTheWeights_NeitherReadsNorWritesTheCache(bool listed, string? revision)
+    {
+        var provider = new FakeEmbeddingProvider
+        {
+            Listed = listed,
+            RevisionFingerprint = revision
+        };
+        var (selector, _) = BuildSelector(provider);
+        var candidates = SampleCandidates();
+        var rankable = candidates.Count(static candidate => !candidate.IsCore);
+
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        var afterUnknown = provider.TotalEmbeddedTexts;
+
+        provider.Listed = true;
+        provider.RevisionFingerprint = "revision-1";
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        AssertEx.Equal(afterUnknown + rankable + 1, provider.TotalEmbeddedTexts,
+            "A ranking of unidentified weights cached its vectors under the model name.");
+
+        provider.Listed = listed;
+        provider.RevisionFingerprint = revision;
+        var afterIdentified = provider.TotalEmbeddedTexts;
+        _ = await selector.SelectAsync(Query, candidates, Threshold, CancellationToken.None);
+        AssertEx.Equal(afterIdentified + rankable + 1, provider.TotalEmbeddedTexts,
+            "A ranking of unidentified weights served vectors cached for identified ones.");
+    }
+
+    [Test]
     public async Task SelectAsync_WhenAToolDescriptionChanges_ReEmbedsThatTool()
     {
         var provider = new FakeEmbeddingProvider();
@@ -549,6 +659,21 @@ public sealed class EmbeddingToolRelevanceSelectorTests
 
         public int TotalEmbeddedTexts => EmbeddedTexts.Count;
 
+        /// <summary>The GGUF pooling the listing declares for the embedding model.</summary>
+        public long? PoolingType { get; set; }
+
+        /// <summary>Whether the listing could not read the embedding model's GGUF header.</summary>
+        public bool HeaderUnread { get; set; }
+
+        /// <summary>Whether the listing's bounded read stopped inside the embedding model's GGUF header.</summary>
+        public bool HeaderTruncated { get; set; }
+
+        /// <summary>The installed-weight revision the listing carries for the embedding model.</summary>
+        public string? RevisionFingerprint { get; set; } = "revision-1";
+
+        /// <summary>Whether the listing names the embedding model at all; a runtime that failed to list leaves it out.</summary>
+        public bool Listed { get; set; } = true;
+
         public string ProviderName => ProviderKey;
 
         public IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(LocalModelSelection selection)
@@ -574,7 +699,24 @@ public sealed class EmbeddingToolRelevanceSelectorTests
 
         public Task<IReadOnlyList<LocalModelDescriptor>> ListModelsAsync(CancellationToken ct)
         {
-            throw new NotSupportedException();
+            return Task.FromResult<IReadOnlyList<LocalModelDescriptor>>(Listed
+                ?
+                [
+                    new LocalModelDescriptor
+                    {
+                        ModelName = EmbeddingModel,
+                        ProviderName = ProviderKey,
+                        IsAvailable = true,
+                        SizeBytes = null,
+                        ModifiedAt = null,
+                        MaxContextTokens = null,
+                        RevisionFingerprint = RevisionFingerprint,
+                        PoolingType = PoolingType,
+                        HeaderUnread = HeaderUnread,
+                        HeaderTruncated = HeaderTruncated
+                    }
+                ]
+                : []);
         }
 
         public Task PullModelAsync(string modelName, IProgress<PullProgress>? progress, CancellationToken ct)

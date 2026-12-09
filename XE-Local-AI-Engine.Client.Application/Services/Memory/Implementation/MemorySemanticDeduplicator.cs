@@ -21,8 +21,8 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 /// </remarks>
 internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
 {
-    // RAM-only cache keyed by memory id, version and embedding model: the version invalidates an edited memory and the
-    // model name stops a stale-dimension vector being cosined against a new model's candidate. Eviction is coldest-first.
+    // RAM-only, keyed by memory id, version and the knowledge side's vector identity (model, file revision, pooling), so neither an
+    // edited memory nor another model's or pooling's vector meets a fresh candidate. Eviction is coldest-first.
     private readonly ByteBudgetedCache<EmbeddingCacheKey, ReadOnlyMemory<float>> _cache;
     private readonly IEmbeddingModelResolver _embeddingModelResolver;
     private readonly ILogger<MemorySemanticDeduplicator> _logger;
@@ -47,7 +47,7 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
         _logger = logger;
         _cache = new ByteBudgetedCache<EmbeddingCacheKey, ReadOnlyMemory<float>>(EmbeddingVectorCacheBudget.MaxBytes,
             _options.SemanticDedupEmbeddingCacheMaxEntries,
-            static (key, vector) => (vector.Length * sizeof(float)) + (key.Model.Length * sizeof(char)) + EmbeddingVectorCacheBudget.EntryOverheadBytes,
+            static (key, vector) => (vector.Length * sizeof(float)) + (key.VectorIdentity.Length * sizeof(char)) + EmbeddingVectorCacheBudget.EntryOverheadBytes,
             timeProvider);
     }
 
@@ -110,6 +110,7 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
         }
 
         var model = resolution.RoutingModelId;
+        var vectorIdentity = KnowledgeEmbeddingVectorPolicy.CreateCacheFamilyIdentity(resolution, KnowledgeEmbeddingVectorMode.Native);
 
         using var generator = provider.CreateEmbeddingGenerator(new LocalModelSelection
         {
@@ -124,7 +125,7 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
         var textByKey = new Dictionary<EmbeddingCacheKey, string>(existing.Count);
         for (var index = 0; index < existing.Count; index++)
         {
-            keys[index] = new EmbeddingCacheKey(existing[index].Id, existing[index].Version, model);
+            keys[index] = new EmbeddingCacheKey(existing[index].Id, existing[index].Version, vectorIdentity);
             textByKey[keys[index]] = existing[index].Behavior;
         }
 
@@ -265,5 +266,5 @@ internal sealed class MemorySemanticDeduplicator : IMemorySemanticDeduplicator
         return false;
     }
 
-    private readonly record struct EmbeddingCacheKey(Guid MemoryId, int Version, string Model);
+    private readonly record struct EmbeddingCacheKey(Guid MemoryId, int Version, string VectorIdentity);
 }

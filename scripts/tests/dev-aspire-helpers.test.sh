@@ -302,7 +302,9 @@ link_survivor() {
   ln -s "/proc/${pid}/stat" "${XE_ASPIRE_PROC_ROOT}/${pid}/stat"
   ln -s "/proc/${pid}/cmdline" "${XE_ASPIRE_PROC_ROOT}/${pid}/cmdline"
 }
-now_ms() { date +%s%3N; }
+# Bash's own clock: uutils `date +%s%3N` drops the leading zeros of %N, so in the first 100 ms of a second it reads up
+# to 0.9 s late, and a start stamped there shrinks a 1.5 s run below 1000 ms.
+now_ms() { echo "$(( ${EPOCHREALTIME//[!0-9]/} / 1000 ))"; }
 
 # A scoped process that exits on its own inside the settle budget (DCP after `aspire stop`) is never signalled,
 # and its exit ends the wait early. The zero-padded budget is read as base 10, not as an invalid octal number.
@@ -326,7 +328,8 @@ link_survivor "${draining_pid}"
 started_ms="$(now_ms)"
 grace_output="$(XE_DEV_STOP_SETTLE_SECONDS=01 XE_DEV_STOP_GRACE_SECONDS=09 "${SCRIPT_DIR}/dev-stop.sh")"
 elapsed_ms=$(( $(now_ms) - started_ms ))
-[[ "${grace_output}" == *"Still alive after a 1s settle: SIGTERM scoped survivors: ${draining_pid}"* ]]
+[[ "${grace_output}" == *"Still alive after a 1s settle: SIGTERM scoped survivors: ${draining_pid}"* ]] \
+  || { echo "FAIL: survivor ${draining_pid} was not SIGTERMed after the settle: ${grace_output}" >&2; exit 1; }
 assert_not_contains "${grace_output}" "SIGKILL"
 # SIGTERM comes only after the settle budget, and a survivor that exits on it ends the grace wait early, well
 # inside the 9 s budget.
@@ -341,7 +344,8 @@ link_survivor "${stubborn_pid}"
 started_ms="$(now_ms)"
 grace_output="$(XE_DEV_STOP_SETTLE_SECONDS=0 XE_DEV_STOP_GRACE_SECONDS=1 "${SCRIPT_DIR}/dev-stop.sh")"
 elapsed_ms=$(( $(now_ms) - started_ms ))
-[[ "${grace_output}" == *"Grace period of 1s elapsed; SIGKILL scoped survivors: ${stubborn_pid}"* ]]
+[[ "${grace_output}" == *"Grace period of 1s elapsed; SIGKILL scoped survivors: ${stubborn_pid}"* ]] \
+  || { echo "FAIL: survivor ${stubborn_pid} was not SIGKILLed after the grace: ${grace_output}" >&2; exit 1; }
 (( elapsed_ms >= 1000 )) || { echo "FAIL: SIGKILL came before the grace budget (${elapsed_ms} ms)" >&2; exit 1; }
 assert_process_gone "${stubborn_pid}"
 rm -rf -- "${XE_ASPIRE_PROC_ROOT:?}/${stubborn_pid}" "${XE_ASPIRE_PROC_ROOT:?}/$$"

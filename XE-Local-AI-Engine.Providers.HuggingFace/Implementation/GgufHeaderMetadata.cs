@@ -12,6 +12,9 @@ internal sealed record GgufHeaderMetadata
     /// </summary>
     public bool IsPartial { get; init; }
 
+    /// <summary>True when the key-value section ran past the read's hard cap: keys written after it were not read.</summary>
+    public bool IsTruncated { get; init; }
+
     public required string? Architecture { get; init; }
 
     public required string? QuantType { get; init; }
@@ -56,6 +59,12 @@ internal sealed record GgufHeaderMetadata
     ///     <c>kev</c>, …), or null when the header declares none. A family, not a question type.
     /// </summary>
     public string? DecisionType { get; init; }
+
+    /// <summary>
+    ///     The <c>&lt;general.architecture&gt;.pooling_type</c> value as written (llama.cpp's <c>llama_pooling_type</c>:
+    ///     1 mean, 2 cls, 3 last), or null when the header declares none.
+    /// </summary>
+    public long? PoolingType { get; init; }
 
     public static GgufHeaderMetadata Empty { get; } = new()
     {

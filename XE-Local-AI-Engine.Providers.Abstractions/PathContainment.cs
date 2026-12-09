@@ -69,4 +69,33 @@ public static class PathContainment
         string.Equals(Path.GetFullPath(left),
             Path.GetFullPath(right),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    /// <summary>
+    ///     <see langword="true" /> when any directory between <paramref name="root" /> (exclusive) and
+    ///     <paramref name="path" /> (inclusive) is a link or junction: the guard a sweep needs before it deletes under
+    ///     a path that <see cref="IsUnderRoot" /> only judged lexically.
+    /// </summary>
+    public static bool HasLinkBelow(string root, string path)
+    {
+        var current = root;
+        foreach (var component in Path.GetRelativePath(root, path)
+                                      .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, component);
+            if (IsLink(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary><see langword="true" /> when <paramref name="path" /> is a symbolic link, junction or other reparse point.</summary>
+    public static bool IsLink(string path)
+    {
+        var info = new DirectoryInfo(path);
+        // A missing path reports every attribute bit set, so the reparse bit counts only for one that exists.
+        return info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint));
+    }
 }

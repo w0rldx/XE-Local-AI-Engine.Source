@@ -584,6 +584,9 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             Family = facts.Family,
             ParameterSize = facts.ParameterSize,
             DecisionType = facts.DecisionType,
+            PoolingType = facts.PoolingType,
+            HeaderUnread = facts.HeaderUnread,
+            HeaderTruncated = facts.HeaderTruncated,
             QuantizationLevel = string.IsNullOrWhiteSpace(entry.Quant) ? null : GgufDraftModel.StripQuantPrefix(entry.Quant)
         };
     }
@@ -609,7 +612,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             // Unread now (held open exclusively, say) is not "no template": answered empty but not cached, so the next list reads again.
             if (await _headerReader.FindHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false) is not { } metadata)
             {
-                return GgufHeaderFacts.Empty;
+                return GgufHeaderFacts.Unread;
             }
 
             var capabilities = GgufCapabilityDetector.Detect(metadata.ChatTemplate);
@@ -621,13 +624,15 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
                 capabilities.ReasoningBudgetEnforceable,
                 metadata.Architecture,
                 metadata.SizeLabel,
-                metadata.DecisionType);
+                metadata.DecisionType,
+                metadata.PoolingType,
+                HeaderTruncated: metadata.IsTruncated);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Defense in depth — the reader is already tolerant, but never let one model's header sink the list.
             _logger.LogDebug(ex, "Failed to read GGUF header for an installed model; reporting unknown context window and no extra capabilities.");
-            return GgufHeaderFacts.Empty;
+            return GgufHeaderFacts.Unread;
         }
 
         _headerFactsCache[key] = resolved;
@@ -776,7 +781,10 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         bool ReasoningBudgetEnforceable = true,
         string? Family = null,
         string? ParameterSize = null,
-        string? DecisionType = null)
+        string? DecisionType = null,
+        long? PoolingType = null,
+        bool HeaderUnread = false,
+        bool HeaderTruncated = false)
     {
         // An unreadable header keeps the reasoning-budget flag at its inert TRUE default: the model is also reported
         // non-reasoning here, so nothing reads it, and a false would be a silent instruction to drop the cap.
@@ -786,6 +794,12 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             IsNativeReasoningCapable: false,
             [],
             ReasoningBudgetEnforceable: true);
+
+        // The header could not be read now (I/O or access): the same empty facts, flagged so pooling reads as unknown, not absent.
+        public static GgufHeaderFacts Unread { get; } = Empty with
+        {
+            HeaderUnread = true
+        };
     }
 
     // The per-file GGUF header inputs the memory-fit estimator consumes (weights param count + KV-cache dimensions),

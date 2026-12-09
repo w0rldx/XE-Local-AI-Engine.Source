@@ -24,14 +24,13 @@ public sealed class SqliteFileProbeConnectionStringGuardTests
     // This file carries the rule and its exceptions as data, so scanning it would report itself.
     private const string GuardFileName = "SqliteFileProbeConnectionStringGuardTests.cs";
 
-    private static readonly string[] ScannedProjects =
-    [
-        "XE-Local-AI-Engine.Tests",
-        "XE-Local-AI-Engine.Client.Persistence.Tests",
-        "XE-Local-AI-Engine.AI.Agent.Tests",
-        "XE-Local-AI-Engine.Cli.Tests",
-        "XE-Local-AI-Engine.Client.Testing"
-    ];
+    /// <summary>Every solution test project unless excluded here with its reason.</summary>
+    private static string[] ScannedProjects() => SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate; no SqliteFileProbe exists there to reach.",
+        ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app that opens no SQLite database.",
+        ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app that opens no SQLite database."
+    });
 
     /// <summary>
     ///     Every decorated connection string the test projects legitimately build, keyed by the file that builds
@@ -197,7 +196,7 @@ public sealed class SqliteFileProbeConnectionStringGuardTests
         var files = new List<string>();
         var literals = new List<(string File, string Tail, bool NamesProbe)>();
 
-        foreach (var project in ScannedProjects)
+        foreach (var project in ScannedProjects())
         {
             foreach (var path in Directory.EnumerateFiles(RepositoryPaths.Combine(project), "*.cs", SearchOption.AllDirectories)
                                           .Order(StringComparer.Ordinal))

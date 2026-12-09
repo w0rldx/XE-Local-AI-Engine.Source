@@ -492,7 +492,12 @@ fi
 # namespace that took >= 10s is listed, descending; the trailing comment is that measurement.
 # Weights are the mean of THREE green CI runs on develop (2026-10-13/14, runs 38394862353, 38468328160,
 # 38643238144; coverage ON, JOBS=4, in-process width 1, the TEST_GROUPS=16 pack split across four shards):
-# `scripts/test-durations.py --heavy --runs 3` over their tests-0..3 TRX artifacts. The 2026-09-25 single-run
+# `scripts/test-durations.py --heavy --runs 3` over their tests-0..3 TRX artifacts. Exception: ModelLab,
+# Endpoints.ModelLab, Endpoints.Runtimes.V1, Integration, Proxy, Providers.Vllm, Vllm, Memory,
+# Providers.HuggingFace, Endpoints.Integrations.V1 and Endpoints.Vllm.V1 grew past 10s after that table and
+# were added 2026-12-09 with the same recipe over green develop runs 46968154704, 46793279300, 46311783285;
+# the other entries were not re-weighted. Unlisted, ModelLab (130s locally) launched 125th of 137 and
+# ended the local JOBS=12 lane ~90s late. The 2026-09-25 single-run
 # table had drifted past the 2x bar (NodeSettings 158s -> 325s, Hosting 73s -> 197s, both in one bin), so that
 # bin ran 635-749s against <= 405s for every bin of shard 2. Scored on held-out run 38323666969 by replaying
 # this pack on its measured seconds: slowest bin per shard 521/674/394/607s before, 474/465/451/460s after.
@@ -530,6 +535,7 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.GraphWorkflows              # 314s
   XE_Local_AI_Engine.Tests.Endpoints.Benchmarks.V1     # 290s
   XE_Local_AI_Engine.Tests.Auth                        # 262s
+  XE_Local_AI_Engine.Tests.ModelLab                    # 209s
   XE_Local_AI_Engine.Tests.Endpoints.WorkSessions.V1   # 206s
   XE_Local_AI_Engine.Tests.Hosting                     # 197s
   XE_Local_AI_Engine.Tests.Endpoints.ModelFit.V1       # 176s
@@ -542,6 +548,7 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.Endpoints.Training.V1       # 150s
   XE_Local_AI_Engine.Tests.Endpoints.AgentHome.V1      # 140s
   XE_Local_AI_Engine.Tests.Endpoints.Knowledge         # 133s
+  XE_Local_AI_Engine.Tests.Endpoints.ModelLab          # 124s
   XE_Local_AI_Engine.Tests.Development                 # 122s
   XE_Local_AI_Engine.Tests.Endpoints.GraphWorkflows.V1 # 121s
   XE_Local_AI_Engine.Tests.Endpoints.Agents            # 112s
@@ -554,6 +561,8 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.Architecture                # 78s
   XE_Local_AI_Engine.Tests.Mcp                         # 72s
   XE_Local_AI_Engine.Tests.Endpoints.Drafting          # 68s
+  XE_Local_AI_Engine.Tests.Endpoints.Runtimes.V1       # 67s
+  XE_Local_AI_Engine.Tests.Integration                 # 63s
   XE_Local_AI_Engine.Tests.Integrations                # 60s
   XE_Local_AI_Engine.Tests.Agents                      # 59s
   XE_Local_AI_Engine.Tests.Providers.LlamaServer       # 52s
@@ -564,6 +573,7 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.ExternalApps                # 25s
   XE_Local_AI_Engine.Tests.Sandbox                     # 24s
   XE_Local_AI_Engine.Tests.Benchmarks                  # 22s
+  XE_Local_AI_Engine.Tests.Proxy                       # 22s
   XE_Local_AI_Engine.Tests.Endpoints.Workspaces        # 21s
   XE_Local_AI_Engine.Tests.Endpoints.CustomTools.V1    # 21s
   XE_Local_AI_Engine.Tests.Endpoints.Proxy.V1          # 20s
@@ -571,13 +581,19 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.Endpoints.Diagnostics.V1    # 18s
   XE_Local_AI_Engine.Tests.Coder                       # 17s
   XE_Local_AI_Engine.Tests.Endpoints.TutorialState     # 17s
+  XE_Local_AI_Engine.Tests.Providers.Vllm              # 17s
   XE_Local_AI_Engine.Tests.Invocation                  # 16s
   XE_Local_AI_Engine.Tests.Endpoints.NodeBackups.V1    # 15s
+  XE_Local_AI_Engine.Tests.Vllm                        # 15s
   XE_Local_AI_Engine.Tests.AgentHome                   # 13s
   XE_Local_AI_Engine.Tests.Hubs                        # 13s
   XE_Local_AI_Engine.Tests.BackgroundServices          # 13s
   XE_Local_AI_Engine.Tests.RateLimiting                # 12s
   XE_Local_AI_Engine.Tests.ExternalProviders           # 11s
+  XE_Local_AI_Engine.Tests.Memory                      # 11s
+  XE_Local_AI_Engine.Tests.Providers.HuggingFace       # 11s
+  XE_Local_AI_Engine.Tests.Endpoints.Integrations.V1   # 10s
+  XE_Local_AI_Engine.Tests.Endpoints.Vllm.V1           # 10s
 )
 declare -A IS_HEAVY=()
 ORDERED=()

@@ -6,7 +6,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>A test uses the shared double instead of declaring a private copy of it.</summary>
 /// <remarks>
-///     The scan reads comment- and literal-stripped source of the four TUnit projects and flags a class that implements
+///     The scan reads comment- and literal-stripped source of the solution's test projects and flags a class that implements
 ///     <c>INodeSqliteKeyHolder</c> or <c>IAgentHomeIdentityProvider</c>, a class named after a shared clock, or a
 ///     disposable temp-directory class. Copies the shared double cannot replace sit in
 ///     <c>Architecture/SharedTestDoubleAllowlist.txt</c>, shrink-only, each with its reason.
@@ -20,12 +20,16 @@ public sealed partial class SharedTestDoubleConventionTests
     private static readonly string AllowlistPath =
         RepositoryPaths.Combine("XE-Local-AI-Engine.Tests", "Architecture", "SharedTestDoubleAllowlist.txt");
 
-    private static readonly string[] TestProjects =
+    /// <summary>Every solution test project, as a path prefix, unless excluded here with its reason.</summary>
+    private static string[] TestProjects() =>
     [
-        "XE-Local-AI-Engine.Tests/",
-        "XE-Local-AI-Engine.AI.Agent.Tests/",
-        "XE-Local-AI-Engine.Cli.Tests/",
-        "XE-Local-AI-Engine.Client.Persistence.Tests/"
+        .. SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate, which this convention was written for.",
+            ["XE-Local-AI-Engine.Client.Testing"] = "Home of the shared doubles this rule points to.",
+            ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app, not a test: it declares no test double.",
+            ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app, not a test: it declares no test double."
+        }).Select(project => $"{project}/")
     ];
 
     /// <summary>The shared doubles that live inside a scanned project; every other shared double is in Client.Testing.</summary>
@@ -130,12 +134,13 @@ public sealed partial class SharedTestDoubleConventionTests
 
     private static CopyScan ScanTree()
     {
+        var testProjects = TestProjects();
         var scanned = 0;
         var copies = new List<string>();
 
         foreach (var (path, relative) in EnforcedSourceFiles.All())
         {
-            if (!TestProjects.Any(project => relative.StartsWith(project, StringComparison.Ordinal)))
+            if (!testProjects.Any(project => relative.StartsWith(project, StringComparison.Ordinal)))
             {
                 continue;
             }

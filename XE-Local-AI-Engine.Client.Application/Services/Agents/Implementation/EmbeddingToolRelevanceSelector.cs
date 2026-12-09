@@ -26,8 +26,8 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 /// </remarks>
 public sealed class EmbeddingToolRelevanceSelector : IToolRelevanceSelector
 {
-    // RAM-only, keyed by tool name, description and embedding model. The description stands in for the playbook
-    // cache's Version, so an edited one cannot score a stale vector; the model name guards the dimension.
+    // RAM-only, keyed by tool name, description, model, its declared pooling and its weights' revision. The description stands in for
+    // the playbook cache's Version; the model guards the dimension, the pooling and revision a vector from other weights under the same name.
     private readonly ByteBudgetedCache<EmbeddingCacheKey, ReadOnlyMemory<float>> _cache;
     private readonly LexicalToolRelevanceSelector _lexical;
     private readonly ILogger<EmbeddingToolRelevanceSelector> _logger;
@@ -53,7 +53,7 @@ public sealed class EmbeddingToolRelevanceSelector : IToolRelevanceSelector
         _cache = new ByteBudgetedCache<EmbeddingCacheKey, ReadOnlyMemory<float>>(EmbeddingVectorCacheBudget.MaxBytes,
             _options.EmbeddingCacheMaxEntries,
             static (key, vector) => (vector.Length * sizeof(float))
-                                    + ((key.Model.Length + key.ToolName.Length + (key.Description?.Length ?? 0)) * sizeof(char))
+                                    + ((key.Model.Length + key.ToolName.Length + (key.Description?.Length ?? 0) + (key.Revision?.Length ?? 0)) * sizeof(char))
                                     + EmbeddingVectorCacheBudget.EntryOverheadBytes,
             timeProvider);
     }
@@ -171,19 +171,30 @@ public sealed class EmbeddingToolRelevanceSelector : IToolRelevanceSelector
             return ToolRelevanceSelection.Compose(candidates, rankable.ToHashSet());
         }
 
+        // The pooling the model's GGUF declares, which with the model name fixes how its vectors are pooled: a same-name
+        // file replacement can change it, and a vector cached under the old pooling must not meet a fresh query.
+        var listed = (await provider.ListModelsAsync(cancellationToken)).FirstOrDefault(descriptor => string.Equals(descriptor.ModelName, model, StringComparison.OrdinalIgnoreCase));
+        var pooling = listed?.PoolingType;
+        var revision = listed?.RevisionFingerprint;
+
+        // A model the listing left out, weights with no revision, or a header unread or cut before any pooling key cannot be
+        // told from other weights under the same name: that ranking embeds everything and neither reads nor writes the cache.
+        var weightsUnknown = listed is null or { HeaderUnread: true } or { HeaderTruncated: true, PoolingType: null } || string.IsNullOrWhiteSpace(revision);
         var keys = new EmbeddingCacheKey[rankable.Count];
         var textByKey = new Dictionary<EmbeddingCacheKey, string>(rankable.Count);
         for (var position = 0; position < rankable.Count; position++)
         {
             var candidate = candidates[rankable[position]];
-            keys[position] = new EmbeddingCacheKey(candidate.Name, candidate.Description, model);
+            keys[position] = new EmbeddingCacheKey(candidate.Name, candidate.Description, model, pooling, revision);
             textByKey[keys[position]] = CandidateText(candidate);
         }
 
         // The cache resolves what it can, waiting on a concurrent turn already embedding the same tool, and the
         // remaining misses plus the query go out as ONE batch. The query is always re-embedded and never cached.
         var queryVector = ReadOnlyMemory<float>.Empty;
-        var candidateVectors = await _cache.GetOrAddManyAsync(keys, EmbedMissingCandidatesAsync, cancellationToken);
+        var candidateVectors = weightsUnknown
+            ? await EmbedMissingCandidatesAsync(keys, cancellationToken)
+            : await _cache.GetOrAddManyAsync(keys, EmbedMissingCandidatesAsync, cancellationToken);
 
         if (candidateVectors is null)
         {
@@ -235,5 +246,5 @@ public sealed class EmbeddingToolRelevanceSelector : IToolRelevanceSelector
         }
     }
 
-    private readonly record struct EmbeddingCacheKey(string ToolName, string? Description, string Model);
+    private readonly record struct EmbeddingCacheKey(string ToolName, string? Description, string Model, long? PoolingType, string? Revision);
 }
