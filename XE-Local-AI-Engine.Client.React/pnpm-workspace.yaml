@@ -5,8 +5,12 @@ trustPolicy: no-downgrade
 overrides:
   # Security patches for vulnerable transitive copies pulled by Hey API and Monaco Editor.
   'js-yaml@<4.3.2': '4.3.2'
-  # dompurify GHSA-cg2g-xh64-v4q7 (critical) and GHSA-mrv2-3pqr-j5jr (high) cover <=3.4.16; 3.4.17 is the fixed patch.
-  'dompurify@<3.4.17': '3.4.17'
+  # dompurify (prod, via monaco-editor, whose 0.58.0 still pins 3.4.17): GHSA-cg2g-xh64-v4q7 (critical) and
+  # GHSA-mrv2-3pqr-j5jr (high) cover <=3.4.16, GHSA-qm7q-q8h9-jg8q (moderate) <3.4.18 and GHSA-hrxw-jjj6-2g2j (high)
+  # <3.5.0; 3.5.1 is the newest fixed release past the release-age hold.
+  # Monaco also ships a vendored copy this override cannot reach: patchedDependencies below points its import at this
+  # package, and scripts/CheckBundleBudget.mjs reads this floor and fails a build that still ships an older DOMPurify.
+  'dompurify@<3.5.1': '3.5.1'
   # source-map-js (via postcss) GHSA-68fv-2mgg-jv7q covers >=1.0.0 <1.2.2; 1.2.2 is the fixed patch.
   'source-map-js@>=1.0.0 <1.2.2': '1.2.2'
   # minimatch (dev-only, via eslint under react-doctor) GHSA-g3hv-75wg-m249 covers >=7.0.0 <11.0.1, and GHSA-cf2h-pxjq-68xw,
@@ -41,3 +45,10 @@ minimumReleaseAgeExclude:
   - 'follow-redirects@1.16.2'
   # Security patch for the cross-spawn advisory above; published inside the 7-day hold.
   - 'cross-spawn@7.1.2'
+
+patchedDependencies:
+  # Monaco's vs/base/browser/domSanitize.js imports its vendored DOMPurify (3.4.15 in 0.57.0) by a relative path that
+  # neither the dompurify override nor a bundler alias reaches in both the dev optimizer and the production build. The
+  # patch imports the declared dompurify dependency instead (same default export; Monaco's addHook, removeAllHooks and
+  # sanitize calls exist unchanged). Pinned to the exact version, so a Monaco bump fails install until it is re-checked.
+  monaco-editor@0.57.0: patches/monaco-editor@0.57.0.patch

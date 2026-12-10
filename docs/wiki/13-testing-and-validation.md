@@ -28,7 +28,7 @@ Repository tests and scripts are evidence that controls can be exercised; their 
 that a particular deployment or release ran them, passed them, retained the output, or made that output
 available to an auditor. Operational evidence must be identified separately rather than inferred.
 
-Test stack at a glance: **TUnit** on **Microsoft.Testing.Platform (MTP)** for the three unit-test projects, **NSubstitute** for mocks, **Microsoft.Playwright + TUnit.Playwright** for browser E2E, and **Vitest (v8 coverage)** for the React client. `global.json` pins `10.0.403` with `rollForward: latestPatch` (only the patch digit may move, so the SDK stays inside the `10.0.4xx` feature band; CI's `actions/setup-dotnet` reads the same file and honours `rollForward`, so local and CI resolve the same band) and `"test": { "runner": "Microsoft.Testing.Platform" }`, so the whole repo runs under MTP, not VSTest.
+Test stack at a glance: **TUnit** on **Microsoft.Testing.Platform (MTP)** for the three unit-test projects, **NSubstitute** for mocks, **Microsoft.Playwright + TUnit.Playwright** for browser E2E, and **Vitest (v8 coverage)** for the React client. `global.json` pins `10.0.405` with `rollForward: latestPatch` (only the patch digit may move, so the SDK stays inside the `10.0.4xx` feature band; CI's `actions/setup-dotnet` reads the same file and honours `rollForward`, so local and CI resolve the same band) and `"test": { "runner": "Microsoft.Testing.Platform" }`, so the whole repo runs under MTP, not VSTest.
 
 ## Test topology
 

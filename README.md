@@ -111,7 +111,7 @@ cd XE-Local-AI-Engine.Client.React
 
 ## Publishing and releases
 
-Linux ships a self-contained AppImage and Windows a framework-dependent `Portable.zip` that needs ASP.NET Core 10.0.15+.
+Linux ships a self-contained AppImage and Windows a framework-dependent `Portable.zip` that needs ASP.NET Core 10.0.16+.
 Both open the native desktop shell by default, without a console; the engine log is in `<data dir>/logs`. `--debug`
 keeps a console streaming that log, and CLI modes (`--browser`, `--headless`, `--mcp-only`, `--status`, `--setup`, …)
 keep theirs ([wiki 11 §5](docs/wiki/11-hosting-and-deployment.md)). Run one instance per user-data directory — a second

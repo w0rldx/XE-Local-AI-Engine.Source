@@ -671,7 +671,7 @@ builds behind sees the newer versions' notes but not its own. The repo-root `CHA
 
 **OS-native installers (MSI / DEB / RPM) are deferred.** Official binaries are Velopack-managed portable applications:
 Windows `Portable.zip` produced with `--noInst` (no `Setup.exe`) and a Linux AppImage. Both self-update. Windows requires
-the separately installed x64 ASP.NET Core Runtime 10.0.15+; Linux bundles .NET. The application still self-provisions
+the separately installed x64 ASP.NET Core Runtime 10.0.16+; Linux bundles .NET. The application still self-provisions
 its llama.cpp binary and GGUF models into the per-user data directory.
 
 ### Legacy manual-bundle cleanup scripts

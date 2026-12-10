@@ -2,7 +2,9 @@ import {
 	checkBundleBudget,
 	evaluateBundleBudget,
 	findEagerlyLoadedLazyAssets,
+	findStaleDomPurifyCopies,
 	measureJavaScriptAssets,
+	readDomPurifyFloor,
 } from "./CheckBundleBudget.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -140,4 +142,51 @@ test("fails on a budget key that nothing measures, instead of never enforcing it
 	);
 
 	assert.throws(() => checkBundleBudget(build), /budgets lazyEditorJavascriptBytes, which this check does not measure/);
+});
+
+test("flags a shipped DOMPurify below the override floor, compared numerically", () => {
+	const stamp = (version) => `t.version=\`${version}\`,t.removed=[],e.x=1`;
+	assert.deepEqual(
+		findStaleDomPurifyCopies(
+			[
+				{ name: "monaco-editor-A.js", source: `a;${stamp("3.4.15")};b` },
+				{ name: "other-B.js", source: stamp("3.10.0") },
+				{ name: "exact-C.js", source: stamp("3.5.1") },
+			],
+			"3.5.1",
+		),
+		[{ name: "monaco-editor-A.js", version: "3.4.15" }],
+	);
+});
+
+test("finds a stale DOMPurify in the separate-statement form beside a patched copy in the minified form", () => {
+	// Shapes as emitted: the production chunk's minified comma form and Monaco's vendored copy as the dev prebundle keeps it.
+	const minified = "if(t.version=`3.5.1`,t.removed=[],!e||!e.document)return t;";
+	const statements =
+		'const DOMPurify = (root) => createDOMPurify(root);\n\tDOMPurify.version = "3.4.15";\n\tDOMPurify.removed = [];';
+	assert.deepEqual(
+		findStaleDomPurifyCopies(
+			[
+				{ name: "monaco-editor-A.js", source: minified },
+				{ name: "worker-B.js", source: statements },
+				{ name: "worker-C.js", source: "$p.version = '3.4.17' ; $p.removed=[]" },
+			],
+			"3.5.1",
+		),
+		[
+			{ name: "worker-B.js", version: "3.4.15" },
+			{ name: "worker-C.js", version: "3.4.17" },
+		],
+	);
+});
+
+test("fails when no DOMPurify stamp is found, so a changed signature cannot pass silently", () => {
+	assert.deepEqual(findStaleDomPurifyCopies([{ name: "index-A.js", source: "const version='1.0.0';" }], "3.5.1"), [
+		{ name: "(no asset)", version: "none found" },
+	]);
+});
+
+test("reads the DOMPurify floor from the pnpm override", () => {
+	assert.equal(readDomPurifyFloor("overrides:\n  'dompurify@<3.5.1': '3.5.1'\n"), "3.5.1");
+	assert.throws(() => readDomPurifyFloor("overrides: {}\n"), /no 'dompurify@<x.y.z' override/);
 });

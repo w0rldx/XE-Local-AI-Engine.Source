@@ -7,11 +7,8 @@ trustPolicyExclude:
   - 'webpack-dev-middleware@7.4.6'
 
 minimumReleaseAgeExclude:
-  # Security patches wanted fresh, exempt from the 7-day hold; removable once past it (websocket-driver
-  # 2026-12-03, cross-spawn 2026-12-06). websocket-driver: GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr,
-  # GHSA-c4gv-fww2-jp3r, GHSA-7487-9gcw-9w8w, GHSA-v674-7268-hvqh. cross-spawn: GHSA-ghv9-86vm-4v8m (7.1.1/7.1.2
-  # fix the Windows regressions of 7.1.0).
-  - 'websocket-driver@0.8.1'
+  # Security patch wanted fresh, exempt from the 7-day hold; removable once past it (2026-12-06).
+  # cross-spawn: GHSA-ghv9-86vm-4v8m (7.1.1/7.1.2 fix the Windows regressions of 7.1.0).
   - 'cross-spawn@7.1.2'
 
 # Deny-by-default install scripts; each entry is a reviewed decision.
@@ -27,5 +24,6 @@ overrides:
   # sockjs (dev server only) pins uuid 8; only v4() is called, the advisory is v3/v5/v6 bounds checks
   'uuid@<11.1.1': '11.1.1'
   # sockjs (dev server only) asks websocket-driver ^0.7.4, which excludes the fix for
-  # GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr, GHSA-c4gv-fww2-jp3r, GHSA-7487-9gcw-9w8w and GHSA-v674-7268-hvqh
-  'websocket-driver@<0.8.1': '0.8.1'
+  # GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr, GHSA-c4gv-fww2-jp3r, GHSA-7487-9gcw-9w8w and GHSA-v674-7268-hvqh (<0.8.1),
+  # GHSA-j7r2-xppq-m353 (<0.8.2) and GHSA-mxfr-rg9v-vp3c and GHSA-pgmr-8h6h-x8vv (<0.8.3)
+  'websocket-driver@<0.8.3': '0.8.3'

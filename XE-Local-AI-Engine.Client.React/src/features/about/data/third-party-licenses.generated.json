@@ -1090,9 +1090,9 @@
 			"source": "frontend"
 		},
 		{
-			"id": "frontend:dompurify@3.4.17",
+			"id": "frontend:dompurify@3.5.1",
 			"name": "dompurify",
-			"version": "3.4.17",
+			"version": "3.5.1",
 			"license": "(MPL-2.0 OR Apache-2.0)",
 			"homepageUrl": "https://github.com/cure53/DOMPurify",
 			"source": "frontend"
@@ -2121,89 +2121,89 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Authentication.JwtBearer@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Authentication.JwtBearer@10.0.16",
 			"name": "Microsoft.AspNetCore.Authentication.JwtBearer",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Connections.Abstractions@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Connections.Abstractions@10.0.16",
 			"name": "Microsoft.AspNetCore.Connections.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Cryptography.Internal@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Cryptography.Internal@10.0.16",
 			"name": "Microsoft.AspNetCore.Cryptography.Internal",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Cryptography.KeyDerivation@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Cryptography.KeyDerivation@10.0.16",
 			"name": "Microsoft.AspNetCore.Cryptography.KeyDerivation",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Http.Connections.Client@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Http.Connections.Client@10.0.16",
 			"name": "Microsoft.AspNetCore.Http.Connections.Client",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Http.Connections.Common@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Http.Connections.Common@10.0.16",
 			"name": "Microsoft.AspNetCore.Http.Connections.Common",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.Identity.EntityFrameworkCore@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.Identity.EntityFrameworkCore@10.0.16",
 			"name": "Microsoft.AspNetCore.Identity.EntityFrameworkCore",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.SignalR.Client@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.SignalR.Client@10.0.16",
 			"name": "Microsoft.AspNetCore.SignalR.Client",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.SignalR.Client.Core@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.SignalR.Client.Core@10.0.16",
 			"name": "Microsoft.AspNetCore.SignalR.Client.Core",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.SignalR.Common@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.SignalR.Common@10.0.16",
 			"name": "Microsoft.AspNetCore.SignalR.Common",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.AspNetCore.SignalR.Protocols.Json@10.0.15",
+			"id": "backend:Microsoft.AspNetCore.SignalR.Protocols.Json@10.0.16",
 			"name": "Microsoft.AspNetCore.SignalR.Protocols.Json",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
@@ -2225,9 +2225,9 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Bcl.Cryptography@10.0.2",
+			"id": "backend:Microsoft.Bcl.Cryptography@10.0.16",
 			"name": "Microsoft.Bcl.Cryptography",
-			"version": "10.0.2",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2289,73 +2289,73 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Data.Sqlite.Core@10.0.15",
+			"id": "backend:Microsoft.Data.Sqlite.Core@10.0.16",
 			"name": "Microsoft.Data.Sqlite.Core",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/dotnet/standard/data/sqlite/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Abstractions@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Abstractions@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Analyzers@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Analyzers@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Analyzers",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Design@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Design@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Design",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Relational@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Relational@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Relational",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Sqlite@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Sqlite@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Sqlite",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Sqlite.Core@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Sqlite.Core@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Sqlite.Core",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.EntityFrameworkCore.Tools@10.0.15",
+			"id": "backend:Microsoft.EntityFrameworkCore.Tools@10.0.16",
 			"name": "Microsoft.EntityFrameworkCore.Tools",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://docs.microsoft.com/ef/core/",
 			"source": "backend"
@@ -2409,17 +2409,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Caching.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.Caching.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.Caching.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Caching.Memory@10.0.15",
+			"id": "backend:Microsoft.Extensions.Caching.Memory@10.0.16",
 			"name": "Microsoft.Extensions.Caching.Memory",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2441,25 +2441,25 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Configuration@10.0.15",
+			"id": "backend:Microsoft.Extensions.Configuration@10.0.16",
 			"name": "Microsoft.Extensions.Configuration",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Configuration.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.Configuration.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.Configuration.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Configuration.Binder@10.0.15",
+			"id": "backend:Microsoft.Extensions.Configuration.Binder@10.0.16",
 			"name": "Microsoft.Extensions.Configuration.Binder",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2481,17 +2481,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.DependencyInjection@10.0.15",
+			"id": "backend:Microsoft.Extensions.DependencyInjection@10.0.16",
 			"name": "Microsoft.Extensions.DependencyInjection",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.DependencyInjection.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.DependencyInjection.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.DependencyInjection.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2513,9 +2513,9 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.DependencyModel@10.0.15",
+			"id": "backend:Microsoft.Extensions.DependencyModel@10.0.16",
 			"name": "Microsoft.Extensions.DependencyModel",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2529,17 +2529,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Diagnostics@10.0.15",
+			"id": "backend:Microsoft.Extensions.Diagnostics@10.0.16",
 			"name": "Microsoft.Extensions.Diagnostics",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Diagnostics.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.Diagnostics.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.Diagnostics.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2577,17 +2577,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Features@10.0.15",
+			"id": "backend:Microsoft.Extensions.Features@10.0.16",
 			"name": "Microsoft.Extensions.Features",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.FileProviders.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.FileProviders.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.FileProviders.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2601,9 +2601,9 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Hosting.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.Hosting.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.Hosting.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2633,17 +2633,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Identity.Core@10.0.15",
+			"id": "backend:Microsoft.Extensions.Identity.Core@10.0.16",
 			"name": "Microsoft.Extensions.Identity.Core",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Identity.Stores@10.0.15",
+			"id": "backend:Microsoft.Extensions.Identity.Stores@10.0.16",
 			"name": "Microsoft.Extensions.Identity.Stores",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://asp.net/",
 			"source": "backend"
@@ -2657,17 +2657,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Logging@10.0.15",
+			"id": "backend:Microsoft.Extensions.Logging@10.0.16",
 			"name": "Microsoft.Extensions.Logging",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Logging.Abstractions@10.0.15",
+			"id": "backend:Microsoft.Extensions.Logging.Abstractions@10.0.16",
 			"name": "Microsoft.Extensions.Logging.Abstractions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -2697,33 +2697,33 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Options@10.0.15",
+			"id": "backend:Microsoft.Extensions.Options@10.0.16",
 			"name": "Microsoft.Extensions.Options",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Options.ConfigurationExtensions@10.0.15",
+			"id": "backend:Microsoft.Extensions.Options.ConfigurationExtensions@10.0.16",
 			"name": "Microsoft.Extensions.Options.ConfigurationExtensions",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Options.DataAnnotations@10.0.15",
+			"id": "backend:Microsoft.Extensions.Options.DataAnnotations@10.0.16",
 			"name": "Microsoft.Extensions.Options.DataAnnotations",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:Microsoft.Extensions.Primitives@10.0.15",
+			"id": "backend:Microsoft.Extensions.Primitives@10.0.16",
 			"name": "Microsoft.Extensions.Primitives",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
@@ -3817,33 +3817,33 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:SQLitePCLRaw.bundle_e_sqlite3@2.1.13",
+			"id": "backend:SQLitePCLRaw.bundle_e_sqlite3@2.1.14",
 			"name": "SQLitePCLRaw.bundle_e_sqlite3",
-			"version": "2.1.13",
+			"version": "2.1.14",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://licenses.nuget.org/Apache-2.0",
 			"source": "backend"
 		},
 		{
-			"id": "backend:SQLitePCLRaw.core@2.1.13",
+			"id": "backend:SQLitePCLRaw.core@2.1.14",
 			"name": "SQLitePCLRaw.core",
-			"version": "2.1.13",
+			"version": "2.1.14",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://licenses.nuget.org/Apache-2.0",
 			"source": "backend"
 		},
 		{
-			"id": "backend:SQLitePCLRaw.lib.e_sqlite3@2.1.13",
+			"id": "backend:SQLitePCLRaw.lib.e_sqlite3@2.1.14",
 			"name": "SQLitePCLRaw.lib.e_sqlite3",
-			"version": "2.1.13",
+			"version": "2.1.14",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://licenses.nuget.org/Apache-2.0",
 			"source": "backend"
 		},
 		{
-			"id": "backend:SQLitePCLRaw.provider.e_sqlite3@2.1.13",
+			"id": "backend:SQLitePCLRaw.provider.e_sqlite3@2.1.14",
 			"name": "SQLitePCLRaw.provider.e_sqlite3",
-			"version": "2.1.13",
+			"version": "2.1.14",
 			"license": "Apache-2.0",
 			"homepageUrl": "https://licenses.nuget.org/Apache-2.0",
 			"source": "backend"
@@ -3985,17 +3985,17 @@
 			"source": "backend"
 		},
 		{
-			"id": "backend:System.Numerics.Tensors@10.0.15",
+			"id": "backend:System.Numerics.Tensors@10.0.16",
 			"name": "System.Numerics.Tensors",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"
 		},
 		{
-			"id": "backend:System.Security.Cryptography.ProtectedData@10.0.15",
+			"id": "backend:System.Security.Cryptography.ProtectedData@10.0.16",
 			"name": "System.Security.Cryptography.ProtectedData",
-			"version": "10.0.15",
+			"version": "10.0.16",
 			"license": "MIT",
 			"homepageUrl": "https://dot.net/",
 			"source": "backend"

@@ -73,9 +73,39 @@ export function findEagerlyLoadedLazyAssets(indexHtml) {
 	);
 }
 
+// Monaco vendors its own DOMPurify, which the pnpm override cannot reach; patches/ points its import at the package.
+// DOMPurify stamps `<x>.version = "a.b.c"; <x>.removed = [];`, which a minifier folds to `<x>.version="a.b.c",<x>.removed=[]`;
+// both forms are matched, so one patched copy cannot hide another. A shipped copy older than the
+// override's floor (pnpm-workspace.yaml `dompurify@<floor`) fails here. No stamp at all fails too: the signature changed.
+const domPurifyVersionPattern = /\.version\s*=\s*["'`](\d+)\.(\d+)\.(\d+)["'`]\s*[,;]\s*[\w$]+\.removed\s*=\s*\[\]/g;
+
+export function findStaleDomPurifyCopies(assetSources, floor) {
+	const floorParts = floor.split(".").map(Number);
+	const isBelowFloor = (parts) => {
+		const index = parts.findIndex((part, position) => part !== floorParts[position]);
+		return index !== -1 && parts[index] < floorParts[index];
+	};
+	const copies = assetSources.flatMap(({ name, source }) =>
+		[...source.matchAll(domPurifyVersionPattern)].map((match) => ({ name, parts: match.slice(1, 4).map(Number) })),
+	);
+	if (copies.length === 0) {
+		return [{ name: "(no asset)", version: "none found" }];
+	}
+	return copies.filter((copy) => isBelowFloor(copy.parts)).map(({ name, parts }) => ({ name, version: parts.join(".") }));
+}
+
+export function readDomPurifyFloor(workspaceYaml) {
+	const match = /'dompurify@<(\d+\.\d+\.\d+)'/.exec(workspaceYaml);
+	if (!match) {
+		throw new Error("pnpm-workspace.yaml has no 'dompurify@<x.y.z' override to read the DOMPurify floor from.");
+	}
+	return match[1];
+}
+
 export function checkBundleBudget({
 	distDirectory = resolve(process.cwd(), "dist"),
 	budgetPath = resolve(process.cwd(), "config/bundle-budget.json"),
+	workspacePath = resolve(process.cwd(), "pnpm-workspace.yaml"),
 } = {}) {
 	// headroomPercent is the margin a budget update adds to the measured value, printed as the suggested limit.
 	const { headroomPercent = 0, ...budget } = JSON.parse(readFileSync(budgetPath, "utf8"));
@@ -95,13 +125,20 @@ export function checkBundleBudget({
 		headroomPercent,
 		violations: evaluateBundleBudget(measurements, budget),
 		eagerLazyAssets: findEagerlyLoadedLazyAssets(indexHtml),
+		staleDomPurify: findStaleDomPurifyCopies(
+			collectJavaScriptAssets(distDirectory).map(({ name }) => ({
+				name,
+				source: readFileSync(join(distDirectory, name), "utf8"),
+			})),
+			readDomPurifyFloor(readFileSync(workspacePath, "utf8")),
+		),
 	};
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {
 	try {
-		const { measurements, violations, budget, headroomPercent, eagerLazyAssets } = checkBundleBudget();
+		const { measurements, violations, budget, headroomPercent, eagerLazyAssets, staleDomPurify } = checkBundleBudget();
 		for (const [name, limit] of Object.entries(budget)) {
 			const actual = measurements[name];
 			process.stdout.write(`${name}: ${actual} of ${limit} (${(((limit - actual) / actual) * 100).toFixed(1)}% headroom)\n`);
@@ -124,6 +161,13 @@ if (isMain) {
 			process.stderr.write(
 				`dist/index.html loads lazy assets on every page: ${eagerLazyAssets.join(", ")}. ` +
 					"A codeSplitting group in vite.config.ts has captured a module the app shell imports (e.g. Vite's preload helper).\n",
+			);
+			process.exitCode = 1;
+		}
+		if (staleDomPurify.length > 0) {
+			process.stderr.write(
+				`DOMPurify below the pnpm-workspace.yaml override ships: ${staleDomPurify.map((copy) => `${copy.name} ${copy.version}`).join(", ")}. ` +
+					"Check the monaco-editor patch under patches/ still rewrites Monaco's vendored import.\n",
 			);
 			process.exitCode = 1;
 		}
