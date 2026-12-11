@@ -278,12 +278,17 @@ internal static class VaultUnlockHost
 
     private static async Task DelayFailureAsync(long started, CancellationToken cancellationToken)
     {
-        var remaining = MinimumFailureLatency - Stopwatch.GetElapsedTime(started);
-        if (remaining > TimeSpan.Zero)
+        // Loops because the runtime timer counts the coarse tick clock and can wake a tick before the Stopwatch agrees.
+        TimeSpan remaining;
+        while ((remaining = RemainingFailureDelay(Stopwatch.GetElapsedTime(started))) > TimeSpan.Zero)
         {
             await Task.Delay(remaining, cancellationToken);
         }
     }
+
+    /// <summary>The wait still owed after <paramref name="elapsed" />, rounded up to whole milliseconds because Task.Delay drops the fraction.</summary>
+    internal static TimeSpan RemainingFailureDelay(TimeSpan elapsed) =>
+        elapsed >= MinimumFailureLatency ? TimeSpan.Zero : TimeSpan.FromMilliseconds(Math.Ceiling((MinimumFailureLatency - elapsed).TotalMilliseconds));
 
     private static IResult TooManyAttempts() =>
         Results.Json(new NodeAuthErrorResponse
