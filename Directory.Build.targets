@@ -34,4 +34,29 @@
     <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
   </PropertyGroup>
 
+  <!--
+    Analyzer-wall evidence: the analyzers, additional files and policy properties the compiler actually got, read by
+    XE-Local-AI-Engine.Tests/Architecture/AnalyzerWallResolutionTests.cs. AfterTargets runs even when CoreCompile is
+    up to date, so the file is never older than the assembly it describes.
+  -->
+  <Target Name="XeAnalyzerWallEvidence" AfterTargets="CoreCompile"
+          Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_XeAnalyzerWall Include="@(IntermediateAssembly->'assembly|%(Filename)%(Extension)')" />
+      <_XeAnalyzerWall Include="property|TreatWarningsAsErrors=$([MSBuild]::Escape('$(TreatWarningsAsErrors)'))" />
+      <_XeAnalyzerWall Include="property|AnalysisMode=$([MSBuild]::Escape('$(AnalysisMode)'))" />
+      <_XeAnalyzerWall Include="property|AnalysisLevel=$([MSBuild]::Escape('$(AnalysisLevel)'))" />
+      <_XeAnalyzerWall Include="property|EnforceCodeStyleInBuild=$([MSBuild]::Escape('$(EnforceCodeStyleInBuild)'))" />
+      <_XeAnalyzerWall Include="property|EnableNETAnalyzers=$([MSBuild]::Escape('$(EnableNETAnalyzers)'))" />
+      <_XeAnalyzerWall Include="property|RunAnalyzers=$([MSBuild]::Escape('$(RunAnalyzers)'))" />
+      <_XeAnalyzerWall Include="property|RunAnalyzersDuringBuild=$([MSBuild]::Escape('$(RunAnalyzersDuringBuild)'))" />
+      <_XeAnalyzerWall Include="property|WarningsNotAsErrors=$([MSBuild]::Escape('$(WarningsNotAsErrors)'))" />
+      <_XeAnalyzerWall Include="property|NoWarn=$([MSBuild]::Escape('$(NoWarn)'))" />
+      <_XeAnalyzerWall Include="@(Analyzer->'analyzer|%(Filename)')" />
+      <_XeAnalyzerWall Include="@(AdditionalFiles->'additional|%(FullPath)')" />
+      <FileWrites Include="$(IntermediateOutputPath)xe-analyzer-wall.txt" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)xe-analyzer-wall.txt" Lines="@(_XeAnalyzerWall)" Overwrite="true" />
+  </Target>
+
 </Project>

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,33 @@ BASE = {
     ARCH + "TryOutParameterNullOnSuccessAllowlist.txt": "N.T.TryGet(value)  # absent: true with no value\n",
     KNIP: json.dumps(["k1"]),
     BIOME: biome(500, "src/Long.ts"),
+}
+EDITORCONFIG = ".editorconfig"
+COVERAGE_FLOOR = "scripts/backend-coverage-baseline.txt"
+GLOBAL_JSON = "global.json"
+POLICY = {
+    EDITORCONFIG: """root = true
+
+[*.cs]
+dotnet_diagnostic.CA1000.severity = error
+dotnet_diagnostic.CA2000.severity = warning  # reason
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA3000.severity = none
+dotnet_style_qualification_for_field = false:error
+dotnet_naming_rule.types.severity = suggestion
+
+[**/Tests/*.cs]
+dotnet_diagnostic.CA1707.severity = suggestion
+
+[**/Migrations/*.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none
+
+[**/Relaxed/*.cs]
+dotnet_diagnostic.CA1000.severity = none
+""",
+    COVERAGE_FLOOR: "90.50\n",
+    GLOBAL_JSON: json.dumps({"sdk": {"version": "10.0.405", "rollForward": "latestPatch", "allowPrerelease": False}}),
 }
 GIT_ENV_SPEC = importlib.util.spec_from_file_location("git_env", SCRIPT.parent / "lib" / "git_env.py")
 if GIT_ENV_SPEC is None or GIT_ENV_SPEC.loader is None:
@@ -749,6 +777,151 @@ class RatchetBaselineCheckTests(unittest.TestCase):
         self.assert_exit(1, result)
         self.assertIn(f"{KNIP} accepted by {REASONS}", result.stdout)
         self.assertIn(f"without an entry the branch adds to {REASONS}: {TUPLES}", result.stdout)
+
+    def test_a_reason_for_a_directory_never_covers_a_path_holding_a_colon_space(self) -> None:
+        """A finding names its file before ": ", and a path may hold ": " itself: an entry naming the directory part
+        before it accepts nothing, only the exact path does."""
+        real = (SCRIPT.parents[1] / BIOME).read_text(encoding="utf-8")
+        page = f"{REACT}src/features/a: b/X.tsx"
+        finding = f"ADDED {page}: a source comment suppresses noExcessiveLinesPerFile"
+        suppressed = "// biome-ignore-all lint/style/noExcessiveLinesPerFile: reason\nexport const a = 1;\n"
+        for name, entry, want in (
+            ("the directory before the colon", f"{REACT}src/features/a | reviewed", 1),
+            ("the exact path", f"{page} | reviewed", 0),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.git("switch", "-q", "develop")
+                self.write({BIOME: real, REASONS: REASONS_HEADER})
+                self.git("switch", "-q", "-C", "feature")
+                self.write({page: suppressed, REASONS: REASONS_HEADER + entry + "\n"})
+                result = self.run_check()
+                self.assert_exit(want, result)
+                self.assertIn(finding + "\n", result.stdout)
+
+    def policy_change(self, files: Mapping[str, str | None], *, base: dict[str, str] | None = None) -> str:
+        """develop holding the policy fixtures (or ``base``), the branch writing ``files`` (``None`` deletes one), and
+        the check's stdout without its summary lines; the exit code is left in ``self.exit``."""
+        self.git("switch", "-q", "develop")
+        self.write(base or dict(POLICY))
+        self.git("switch", "-q", "-C", "feature")
+        for relative in (path for path, text in files.items() if text is None):
+            self.git("rm", "-q", relative)
+        self.write({path: text for path, text in files.items() if text is not None})
+        result = self.run_check()
+        self.exit = result.returncode
+        self.assertNotIn("ERROR", result.stderr, result.stderr)
+        return "\n".join(line for line in result.stdout.splitlines() if not line.startswith("ratchet-baseline-check:"))
+
+    def test_an_editorconfig_severity_ratchets_by_rank(self) -> None:
+        """Ordered values only: error, warning, suggestion, silent, none; keyed by (section, key)."""
+        ec = POLICY[EDITORCONFIG]
+        cases: tuple[tuple[str, str | None, int, str], ...] = (
+            ("a new error passes", ec + "[**/Api/*.cs]\ndotnet_diagnostic.CA4000.severity = error\n", 0, ""),
+            (
+                "a new warning override under an inherited error fails",
+                ec + "[**/Api/*.cs]\ndotnet_diagnostic.CA1000.severity = warning\n",
+                1,
+                f"ADDED {EDITORCONFIG}: [**/Api/*.cs] dotnet_diagnostic.ca1000.severity = warning",
+            ),
+            (
+                "a raised rank fails",
+                ec.replace("CA1000.severity = error", "CA1000.severity = warning"),
+                1,
+                f"RAISED {EDITORCONFIG}: [*.cs] dotnet_diagnostic.ca1000.severity error -> warning",
+            ),
+            (
+                "a raised inline code-style severity fails",
+                ec.replace("false:error", "false:suggestion"),
+                1,
+                f"RAISED {EDITORCONFIG}: [*.cs] dotnet_style_qualification_for_field error -> suggestion",
+            ),
+            (
+                "a lost stricter override fails",
+                ec.replace("dotnet_diagnostic.CA2000.severity = warning  # reason\n", ""),
+                1,
+                f"NARROWED {EDITORCONFIG}: covers|[*.cs] dotnet_diagnostic.ca2000.severity = warning",
+            ),
+            ("a removed relaxation passes", ec.replace("dotnet_diagnostic.CA3000.severity = none\n", ""), 0, ""),
+            ("a removed relaxed section passes", ec.split("[**/Relaxed/*.cs]")[0], 0, ""),
+            ("a reworded reason passes", ec.replace("# reason", "# another reason"), 0, ""),
+            (
+                "a widened bulk suppression fails",
+                ec.replace("[**/Migrations/*.cs]", "[**/*.cs]"),
+                1,
+                f"ADDED {EDITORCONFIG}: [**/*.cs] dotnet_analyzer_diagnostic.severity = none",
+            ),
+            (
+                "generated_code added fails",
+                ec + "[**/Api/*.cs]\ngenerated_code = true\n",
+                1,
+                f"ADDED {EDITORCONFIG}: [**/Api/*.cs] generated_code = true",
+            ),
+            (
+                "deleting a suggestion override of a key another section sets to none fails",
+                ec.replace("[**/Tests/*.cs]\ndotnet_diagnostic.CA1707.severity = suggestion\n", ""),
+                1,
+                f"NARROWED {EDITORCONFIG}: covers|[**/Tests/*.cs] dotnet_diagnostic.ca1707.severity = suggestion",
+            ),
+            (
+                "a whole-file deletion fails",
+                None,
+                1,
+                f"NARROWED {EDITORCONFIG}: covers|[*.cs] dotnet_diagnostic.ca1000.severity = error",
+            ),
+        )
+        for name, text, want, finding in cases:
+            with self.subTest(name):
+                self.setUp()
+                out = self.policy_change({EDITORCONFIG: text})
+                self.assertEqual(want, self.exit, out)
+                self.assertIn(finding, out)
+                if not want:
+                    self.assertEqual("", out)
+
+        # A section glob change is a removal plus an addition: narrowing a relaxed glob needs a reason entry.
+        narrowed = ec.replace("[**/Relaxed/*.cs]", "[**/Relaxed/Old/*.cs]")
+        finding = f"ADDED {EDITORCONFIG}: [**/Relaxed/Old/*.cs] dotnet_diagnostic.ca1000.severity = none"
+        for reason, want in (("", 1), (f"{EDITORCONFIG} | the relaxation now covers only Old/\n", 0)):
+            with self.subTest("a narrowed relaxed glob", reason=bool(reason)):
+                self.setUp()
+                out = self.policy_change({EDITORCONFIG: narrowed, REASONS: REASONS_HEADER + reason})
+                self.assertEqual(want, self.exit, out)
+                self.assertEqual(finding, out)
+
+    def test_the_coverage_floor_and_sdk_pin_ratchet(self) -> None:
+        sdk = json.loads(POLICY[GLOBAL_JSON])
+
+        def pinned(**changes: object) -> str:
+            return json.dumps({**sdk, "sdk": {**sdk["sdk"], **changes}})
+
+        for name, files, want, finding in (
+            ("a lowered coverage floor", {COVERAGE_FLOOR: "90.00\n"}, 1, f"LOWERED {COVERAGE_FLOOR}: 90.50 -> 90.00"),
+            ("a raised coverage floor", {COVERAGE_FLOOR: "91.25\n"}, 0, ""),
+            ("a deleted coverage floor", {COVERAGE_FLOOR: None}, 1, f"NARROWED {COVERAGE_FLOOR}: "),
+            ("prerelease SDKs allowed", {GLOBAL_JSON: pinned(allowPrerelease=True)}, 1, "allowPrerelease"),
+            ("a lower SDK version", {GLOBAL_JSON: pinned(version="10.0.400")}, 1, "version 10.0.405 -> 10.0.400"),
+            (
+                "a wider rollForward",
+                {GLOBAL_JSON: pinned(rollForward="latestFeature")},
+                1,
+                "rollForward latestPatch -> latestFeature",
+            ),
+            ("a tightened pin", {GLOBAL_JSON: pinned(version="10.0.406", rollForward="disable")}, 0, ""),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                out = self.policy_change(files)
+                self.assertEqual(want, self.exit, out)
+                self.assertIn(finding, out)
+                if not want:
+                    self.assertEqual("", out)
+
+    def test_the_real_policy_files_parse_and_compare_clean_with_themselves(self) -> None:
+        real = {path: (SCRIPT.parents[1] / path).read_text(encoding="utf-8") for path in POLICY}
+        out = self.policy_change({"README.md": "docs\n"}, base=real)
+        self.assertEqual(0, self.exit, out)
+        self.assertEqual("", out)
 
     def test_a_reason_entry_without_a_reason_stops_the_check(self) -> None:
         for entry in (f"{TUPLES}\n", f"{TUPLES} |   \n", " | a reason without a path\n"):
