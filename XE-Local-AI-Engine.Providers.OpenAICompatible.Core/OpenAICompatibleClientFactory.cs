@@ -97,9 +97,7 @@ public static class OpenAICompatibleClientFactory
     ///     Exposed so a test can assert the assembled pipeline, and the resulting wire headers, directly rather than
     ///     inferring them — see the pipeline-behavior lesson in <c>docs/agent-knowledge.md</c> §4.
     /// </remarks>
-    // OPENAI001: OpenAIClient(AuthenticationPolicy, OpenAIClientOptions) is experimental, but it is the ONLY ctor that
-    // puts a caller policy in the SDK's FIXED authentication slot, which is what makes "send no header" expressible.
-#pragma warning disable OPENAI001
+#pragma warning disable OPENAI001 // Experimental, but the ONLY OpenAIClient ctor that puts a caller policy in the SDK's fixed authentication slot, so "send no header" is expressible.
     public static OpenAIClient CreateClient(Uri baseAddress, string? apiKey, TimeSpan networkTimeout, PipelineTransport? transport = null)
     {
         ArgumentNullException.ThrowIfNull(baseAddress);

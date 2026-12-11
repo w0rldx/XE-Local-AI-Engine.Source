@@ -379,10 +379,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
             var efficiencyRecord = new InvocationEfficiencyRecord
             {
                 InvocationId = package.InvocationId,
-                // With the try body in ExecuteTurnAsync the analyzer can see every path assigns it, so CA1508 flags the defensive fallback.
-#pragma warning disable CA1508
                 Outcome = invocationOutcome ?? "failed",
-#pragma warning restore CA1508
                 Provider = turn.Stream?.ProviderTag ?? "unknown",
                 Orchestration = package.OrchestrationSpec is not null,
                 TotalDurationMs = Stopwatch.GetElapsedTime(harnessStartedTimestamp).TotalMilliseconds,

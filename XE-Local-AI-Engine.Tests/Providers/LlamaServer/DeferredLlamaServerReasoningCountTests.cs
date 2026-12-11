@@ -357,8 +357,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
         return native;
     }
 
-    // The tokenize response owns the message it wraps, and the client under test disposes it.
-#pragma warning disable CA2000
+#pragma warning disable CA2000 // The tokenize response owns the message it wraps, and the client under test disposes it.
     private static LlamaServerTokenizeResponse Tokenized(HttpStatusCode status, string body) =>
         new(new HttpResponseMessage(status)
         {

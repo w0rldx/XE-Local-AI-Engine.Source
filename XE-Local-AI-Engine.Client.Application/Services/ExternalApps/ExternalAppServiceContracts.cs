@@ -227,8 +227,7 @@ public sealed record InstallCommand(
     bool AcceptPermissions)
 {
     // Variables carry the application's admin password and its API keys, so the generated printer would put them into any log line that formats a command.
-    // Same shape and suppressions as the persistence carriers: on a sealed record the compiler expects exactly this signature, and every analyzer fix breaks it.
-#pragma warning disable CA1822, S2325, S1172, IDE0060
+#pragma warning disable CA1822, S2325, S1172, IDE0060 // The compiler binds only this private instance signature; every analyzer fix restores the generated ToString().
     private bool PrintMembers(StringBuilder builder)
     {
         return false;

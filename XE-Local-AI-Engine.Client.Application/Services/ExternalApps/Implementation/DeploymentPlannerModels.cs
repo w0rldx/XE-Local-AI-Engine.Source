@@ -8,7 +8,7 @@ internal sealed record DeploymentPlan(string NetworkName, IReadOnlyList<ServiceD
 {
     // The services carry environments holding values decrypted from the instance's variables, so a structured log of
     // a plan would write an admin password to the node log. Why these four analyzers: ContainerSpecification.PrintMembers.
-#pragma warning disable CA1822, S2325, S1172, IDE0060
+#pragma warning disable CA1822, S2325, S1172, IDE0060 // The compiler binds only this private instance signature; every analyzer fix restores the generated ToString().
     private bool PrintMembers(StringBuilder builder)
     {
         return false;

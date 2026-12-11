@@ -116,7 +116,7 @@ public sealed record ContainerSpecification
     ///     <c>object</c> the compiler recognizes only <c>private bool PrintMembers(StringBuilder)</c>, never
     ///     <c>protected override</c> — hence CA1822, S2325, S1172 and IDE0060: every fix restores that printer.
     /// </remarks>
-#pragma warning disable CA1822, S2325, S1172, IDE0060
+#pragma warning disable CA1822, S2325, S1172, IDE0060 // The compiler binds only this private instance signature; every analyzer fix restores the generated ToString().
     private bool PrintMembers(StringBuilder builder)
     {
         return false;

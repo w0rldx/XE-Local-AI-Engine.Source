@@ -120,9 +120,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
                 return new InnerTarget(current.Client, registration.Model);
             }
 
-            // The built stack is transferred into _resolved, which owns it until it is replaced (the previous one is
-            // disposed just below) or this client is disposed. CA2000 cannot follow that ownership transfer.
-#pragma warning disable CA2000
+#pragma warning disable CA2000 // The stack moves into _resolved, which owns it until replaced (the old one is disposed below) or this client is disposed.
             var built = Build(registration, transportBinding.ApiKey, identity);
 #pragma warning restore CA2000
             Volatile.Write(ref _resolved, built);
@@ -189,9 +187,8 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         return OpenAICompatibleResponsesRequest.Stateless(responses, model.SupportsReasoning, effort, parallelToolCalls: null);
     }
 
-    // Assembles the per-connection stack: hardened transport, endpoint guard, echo guard, then the adapter for the
-    // model's API surface. Every disposable transfers into the returned ResolvedEndpoint, an ownership CA2000 cannot follow.
-#pragma warning disable CA2000
+    // Assembles the per-connection stack: hardened transport, endpoint guard, echo guard, then the adapter for the model's API surface.
+#pragma warning disable CA2000 // Every disposable moves into the returned ResolvedEndpoint, which owns them.
     private ResolvedEndpoint Build(ExternalProviderModelRegistration registration,
         string? apiKey,
         EndpointIdentity identity)

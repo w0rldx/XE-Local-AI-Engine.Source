@@ -1845,9 +1845,7 @@ public sealed class McpServerConnectionManagerTests
         private readonly Task<ClientCompletionDetails>? _completion;
         private int _disposeCount;
 
-        // The SDK marks McpClient's protected constructor experimental; this test-only fake is the one way to gate a real session's
-        // dispose, and an SDK change to it fails this test build, never a product path.
-#pragma warning disable MCPEXP002
+#pragma warning disable MCPEXP002 // McpClient's protected ctor is experimental; this test-only fake is the one way to gate a real session's dispose.
         public GatedDisposeClient(McpClient inner, Task gate, Task<ClientCompletionDetails>? completion = null)
 #pragma warning restore MCPEXP002
         {
