@@ -787,6 +787,39 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 )
                 self.assertEqual(want, run.returncode, run.stdout + run.stderr)
 
+    def test_build_and_test_enrols_windows_written_solution_paths_by_file_name(self) -> None:
+        block = re.search(
+            r"(?ms)^          mapfile -t test_projects < <\(.*?is not enrolled from the solution\..*?\n          fi\n",
+            self.build_source,
+        )
+        self.assertIsNotNone(block)
+        slnx = (
+            "<Solution>\n"
+            '  <Project Path="XE-Local-AI-Engine.Tests\\XE-Local-AI-Engine.Tests.csproj"/>\n'
+            '  <Project Path="XE-Local-AI-Engine.Cli.Tests\\XE-Local-AI-Engine.Cli.Tests.csproj"/>\n'
+            "</Solution>\n"
+        )
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "XE-Local-AI-Engine.slnx").write_text(slnx, encoding="utf-8")
+            script = textwrap.dedent(block.group(0)) + "printf '%s\\n' \"${test_projects[@]}\"\n"
+            run = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", script],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+        # basename then names each module, so the sibling TRX lookup goes to <leg>/<module>.
+        self.assertEqual(
+            [
+                "XE-Local-AI-Engine.Cli.Tests/XE-Local-AI-Engine.Cli.Tests.csproj",
+                "XE-Local-AI-Engine.Tests/XE-Local-AI-Engine.Tests.csproj",
+            ],
+            run.stdout.splitlines(),
+        )
+
     def test_vpk_version_pin_is_consistent_across_every_release_surface(self) -> None:
         pins = [
             re.search(r'VPK_VERSION: "([^"]+)"', self.source),

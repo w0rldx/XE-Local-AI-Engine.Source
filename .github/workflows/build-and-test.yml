@@ -730,10 +730,11 @@ jobs:
         run: |
           set -euo pipefail
           # Re-derived from the solution rather than hard-coded, the same way the test step enrolls
-          # them, so adding a test project cannot leave this count silently stale.
+          # them, so adding a test project cannot leave this count silently stale. Separators normalized to "/"
+          # as scripts/run-backend-tests.sh does, so a Windows-written path still names its module.
           mapfile -t test_projects < <(
             grep -oE 'Project Path="[^"]*"' XE-Local-AI-Engine.slnx \
-              | sed -E 's/Project Path="([^"]*)"/\1/' \
+              | sed -E 's/Project Path="([^"]*)"/\1/; s#\\#/#g' \
               | grep -E '\.Tests(\.[A-Za-z0-9]+)*\.csproj$' \
               | grep -v 'E2ETests' \
               | sort)

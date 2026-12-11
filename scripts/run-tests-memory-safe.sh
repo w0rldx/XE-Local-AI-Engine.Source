@@ -162,7 +162,7 @@
 #   shims"). On the PATH the gate already fixed it changes nothing and prints nothing.
 #
 # Usage:
-#   scripts/run-tests-memory-safe.sh                # build (Release) + run every namespace batch
+#   scripts/run-tests-memory-safe.sh                # build the solution (Release) + run every namespace batch
 #   XE_TEST_PROFILE=low-memory scripts/run-tests-memory-safe.sh # JOBS=1, PAR=1 unless overridden
 #   NO_BUILD=1 scripts/run-tests-memory-safe.sh     # skip the build (bin must be current)
 #   JOBS=1 PAR=1 scripts/run-tests-memory-safe.sh   # old behavior: batches and tests fully serialized
@@ -219,7 +219,8 @@
 #                   <TRX_DIR>/<unit>/<unit>.trx beside its sidecar (see "Reports"). The
 #                   backend gate sets it to .tmp/backend-test-results/XE-Local-AI-Engine.Tests so the
 #                   per-test durations survive the run. Its only verdict is trx-mismatch ("Reports").
-#   NO_BUILD        when set, skip the Release build
+#                   <TRX_DIR>/units.txt lists the units scheduled, as under COVERAGE_DIR.
+#   NO_BUILD        when set, skip the Release solution build
 #   NO_BUILD_LOCK   when set, do NOT take the cross-process build lock (escape hatch; you are then
 #                   relying on the contamination DETECTION alone)
 #   NO_GUARD        when set, skip the contamination snapshot/verify. Do not use this to make a
@@ -309,9 +310,12 @@ fi
 # the conflicting classes (DesktopBootstrapTests in .Hosting vs the Playbook ones in .Agents) in separate processes.
 unset XE_NODE_SQLITE_KEY
 
+# The solution, not the test project: a project-only build rewrites each built project's analyzer-wall evidence
+# without the solution build's id (Directory.Build.targets, XeAnalyzerWallEvidence), and AnalyzerWallResolutionTests
+# reads that as stale.
 if [[ -z "${NO_BUILD:-}" ]]; then
-  echo ">> Building $PROJ (Release)…"
-  dotnet build "$PROJ/XE-Local-AI-Engine.Tests.csproj" -c Release -v q || { echo "BUILD FAILED"; exit 1; }
+  echo ">> Building $REPO/XE-Local-AI-Engine.slnx (Release)…"
+  dotnet build "$REPO/XE-Local-AI-Engine.slnx" -c Release -v q || { echo "BUILD FAILED"; exit 1; }
 fi
 [[ -x "$EXE" ]] || { echo "test host not found at $EXE (build first)"; exit 1; }
 
@@ -777,10 +781,11 @@ if [[ ${#UNITS[@]} -eq 0 ]]; then
 fi
 
 # The unit list is the authoritative count for anything downstream that has to check "one report
-# per unit" — the workflow cannot infer it from nproc, since a group can be dropped when empty.
-if [[ -n "${COVERAGE_DIR:-}" ]]; then
-  mkdir -p "$COVERAGE_DIR"
-  printf '%s\n' "${UNITS[@]%%$'\t'*}" >"$COVERAGE_DIR/units.txt"
+# per unit" — the workflow cannot infer it from nproc, since a group can be dropped when empty — and for the gate's
+# unitsec, which needs a dur= line from every unit listed.
+if [[ -n "${COVERAGE_DIR:-${TRX_DIR:-}}" ]]; then
+  mkdir -p "${COVERAGE_DIR:-$TRX_DIR}"
+  printf '%s\n' "${UNITS[@]%%$'\t'*}" >"${COVERAGE_DIR:-$TRX_DIR}/units.txt"
 fi
 
 # Backpressure (header, "Backpressure"): room for one more batch is one batch allowance plus the kill floor.
