@@ -38,9 +38,10 @@ EOF
 cat >"$BIN/XE-Local-AI-Engine.Tests" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-max="" filter="" results="" coverage="" trxname=""
+max="" filter="" results="" coverage="" trxname="" ansi=""
 while (($#)); do
   case "$1" in
+    --ansi) ansi="$2"; shift 2 ;;
     --maximum-parallel-tests) max="$2"; shift 2 ;;
     --treenode-filter) filter="$2"; shift 2 ;;
     --results-directory) results="$2"; shift 2 ;;
@@ -157,8 +158,13 @@ if [[ -n "${FAKE_RESULT:-}" ]]; then
   ns="${filter#/\*/}"; ns="${ns%%/*}"
   for dir in "$TMPDIR"/*/; do printf '%b' "$FAKE_RESULT" >"$dir$ns.result"; chmod 444 "$dir$ns.result"; done
 fi
+# In CI (GITHUB_ACTIONS=true) MTP 2.5 colours its summary even into a file unless told --ansi off: these are its bytes.
 case "$summary" in
-  passed)  printf 'Test run summary: Passed!\n  total: 1\n  failed: 0\n  succeeded: 1\n  skipped: 0\n' ;;
+  passed) if [[ "${GITHUB_ACTIONS:-}" == true && "$ansi" != off ]]; then
+            printf '\e[32mTest run summary: Passed!\e[90m - \e[m/fake/XE-Local-AI-Engine.Tests.dll (net10.0|x64)\n'
+            printf '\e[m  total: 1\n  failed: 0\n\e[32m  succeeded: 1\n\e[m  skipped: 0\n'
+          else printf 'Test run summary: Passed!\n  total: 1\n  failed: 0\n  succeeded: 1\n  skipped: 0\n'
+          fi ;;
   failed|failed-once)
            printf 'failed SomeTest (12ms)\n  Assertion failed: Expected: 5, actual: 4\n    at Some.Frame()\n\n'
            printf 'Test run summary: Failed!\n  total: 3\n  failed: 2\n  succeeded: 1\n  skipped: 0\n'
@@ -220,6 +226,10 @@ grep -Fqx 'max=3 html=1 filter=/*/XE_Local_AI_Engine.Tests.GraphWorkflows/*/*' "
 write_namespaces XE_Local_AI_Engine.Tests.Ordinary
 run_case ordinary env
 grep -Fqx 'max=1 html=1 filter=/*/XE_Local_AI_Engine.Tests.Ordinary/*/*' "$TMP/ordinary.log"
+
+# CI's environment: a host left on --ansi auto prints a coloured summary no count parser reads (incomplete-summary).
+run_case ci-ansi env GITHUB_ACTIONS=true
+grep -Fq 'pass=1 ' <<<"$output"
 
 output="$(FAKE_LOG="$TMP/profile.log" NO_BUILD=1 XE_TEST_PROFILE=low-memory \
   "$FAKE/scripts/run-tests-memory-safe.sh")"

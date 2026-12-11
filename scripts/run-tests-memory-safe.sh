@@ -443,8 +443,10 @@ SETTINGS
   local peak=0
   for attempt in 1 2; do
     [[ -n "${COVERAGE_DIR:-}" ]] && mkdir -p "$COVERAGE_DIR/$ns/coverage-logs"
+    # --ansi off: in CI (GITHUB_ACTIONS=true) MTP colours the summary even into a file ("\e[m  total: 6"), which
+    # the anchored count and failure-header parsers below cannot read; plain text everywhere keeps them honest.
     env -u TUNIT_DISABLE_HTML_REPORTER -u TUNIT_DISABLE_JSON_REPORT "${report_env[@]}" \
-      "$exe" --treenode-filter "$filter" --maximum-parallel-tests "$PAR" "${report_args[@]}" >"$out" 2>&1 &
+      "$exe" --treenode-filter "$filter" --maximum-parallel-tests "$PAR" --ansi off "${report_args[@]}" >"$out" 2>&1 &
     local pid=$!
     while kill -0 "$pid" 2>/dev/null; do
       local rss avail tree
