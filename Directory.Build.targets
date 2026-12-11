@@ -37,12 +37,17 @@
   <!--
     Analyzer-wall evidence: the analyzers, additional files and policy properties the compiler actually got, read by
     XE-Local-AI-Engine.Tests/Architecture/AnalyzerWallResolutionTests.cs. AfterTargets runs even when CoreCompile is
-    up to date, so the file is never older than the assembly it describes.
+    up to date. A solution build stamps the id Directory.Solution.targets wrote for it; a project-only build or publish
+    stamps none, so the test can tell this solution build's evidence from a skipped project's or a RID publish's.
   -->
   <Target Name="XeAnalyzerWallEvidence" AfterTargets="CoreCompile"
           Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(DesignTimeBuild)' != 'true'">
+    <ReadLinesFromFile File="$(MSBuildThisFileDirectory)obj/$(Configuration)/xe-solution-build.txt"
+                       Condition="'$(BuildingSolutionFile)' == 'true'">
+      <Output TaskParameter="Lines" PropertyName="_XeSolutionBuildId" />
+    </ReadLinesFromFile>
     <ItemGroup>
-      <_XeAnalyzerWall Include="@(IntermediateAssembly->'assembly|%(Filename)%(Extension)')" />
+      <_XeAnalyzerWall Include="build|$(_XeSolutionBuildId)" />
       <_XeAnalyzerWall Include="property|TreatWarningsAsErrors=$([MSBuild]::Escape('$(TreatWarningsAsErrors)'))" />
       <_XeAnalyzerWall Include="property|AnalysisMode=$([MSBuild]::Escape('$(AnalysisMode)'))" />
       <_XeAnalyzerWall Include="property|AnalysisLevel=$([MSBuild]::Escape('$(AnalysisLevel)'))" />
