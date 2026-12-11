@@ -75,9 +75,11 @@
 #   (tracker_<guid>.log: FileNotFoundException on /tmp/CodeCoverage.<guid>). The lock is fixed; the check
 #   stays as the net under it. lost_sentinels checks each grouped unit's report for
 #   three packages every group of a pack of at most 16 executes (COVERAGE_SENTINELS; a finer pack can
-#   isolate a namespace that never touches one). If one is absent or at zero, run_ns re-clones
-#   the slot, deletes the unit's report and TRX, and runs the unit once more. A second loss is FAILED as
-#   <unit>(coverage-lost), and the final summary names every retried unit. Two logs land in
+#   isolate a namespace that never touches one). If one is absent or at zero on an attempt whose own
+#   summary passed outright and whose TRX agrees with it ("Reports"), run_ns re-clones the slot, deletes the
+#   unit's reports, and runs the unit once more; an attempt that failed a test is never retried and keeps its
+#   TRX. A second loss is FAILED as <unit>(coverage-lost), and the final summary names every retried unit. Two
+#   logs land in
 #   <COVERAGE_DIR>/<unit>/coverage-logs/, and a lost attempt's are kept as coverage-logs-attempt1/. The
 #   platform's --diagnostic file at Information holds one StaticInstrumenter line per assembly. A
 #   --coverage-settings file sets ManagedVanguardLogLevel + CoverageFileLogPath. Those two keys never log
@@ -85,6 +87,20 @@
 #   tracker_<guid>.log only when it fails to set up its hit buffer, so a healthy unit leaves none.
 #   The file restates the static-instrumentation defaults explicitly. Measured 2026-10-22, it yields the
 #   same packages as the default, unlike the dynamic attempt below.
+#
+# Reports
+#   With COVERAGE_DIR or TRX_DIR set, each unit's directory is cleared before it runs and then holds one TRX and
+#   one TUnit JSON sidecar (XE-Local-AI-Engine.Tests-<os>-<tfm>.tunit-report.json). The sidecar is written only
+#   while TUnit's HTML reporter is on, so report mode leaves it on (and deletes the HTML afterwards); it carries
+#   each test's raw ID, the `uid` discovery lists, which scripts/lib/trx_identities.py `check` compares with
+#   discovery. TUNIT_AGGREGATE_REPORTS=off and TUNIT_DISABLE_ARTIFACT_UPLOAD=1 keep TUnit from merging or
+#   uploading reports on a CI runner. Measured 2026-12-11 on a 16-vCPU host, whole module, TRX_DIR, JOBS=12:
+#   258 s wall without the sidecar, 259 s with it, all green; the sidecars add ~70 MB (two thirds trace spans)
+#   to ~42 MB of TRX.
+#   Every attempt's TRX and sidecar are reconciled with its own console summary before any retry or deletion: one
+#   of each, the TRX with as many distinct test IDs as the summary's total, both with its total and pass/fail/skip
+#   (scripts/lib/trx_identities.py `tally`). Any difference is FAILED as
+#   <unit>(trx-mismatch,exit=<rc>), never retried, and its reports stay where the attempt wrote them.
 #
 # In UNGROUPED coverage mode a namespace that touches no product assembly reports FAILED
 #   The per-unit verdict below demands a Cobertura report with content. A batch whose tests exercise
@@ -153,6 +169,15 @@
 #   PAR=4 scripts/run-tests-memory-safe.sh          # allow N parallel tests per batch (faster, may reintroduce flakes)
 #   COVERAGE_DIR=/tmp/cov scripts/run-tests-memory-safe.sh   # also emit per-batch Cobertura + TRX
 #   TEST_GROUPS=16 TEST_SHARD=2/4 scripts/run-tests-memory-safe.sh   # run only groups 2, 6, 10, 14
+#   scripts/run-tests-memory-safe.sh --exclude-namespace <ns>   # leave <ns> to the caller (repeatable)
+#
+# Arguments:
+#   --exclude-namespace <ns>  drop the test namespace <ns> right after enumeration, because the caller runs it
+#                   itself (the backend gate's Architecture pre-lane). Each must be one this runner enumerated, or
+#                   it exits 1 before running anything: a stale name would let the caller count a namespace that
+#                   nothing ran, or one twice. An argument and never the environment: an exclusion exported by
+#                   some caller (the former XE_EXCLUDE_NAMESPACES knob, now ignored) would silently drop real tests
+#                   from every run that inherits it, a full gate run or a CI shard included.
 #
 # Env knobs:
 #   XE_TEST_PROFILE low-memory defaults JOBS and PAR to 1; explicit JOBS/PAR still win. Unset uses
@@ -191,9 +216,9 @@
 #                   COSTS DISK: see "Coverage instrumentation is in-place" below — coverage mode
 #                   clones the ~240 MB test output tree once per concurrent job.
 #   TRX_DIR         when set (and COVERAGE_DIR is not), every unit writes a TRX report, no coverage, to
-#                   <TRX_DIR>/<unit>/<unit>.trx; a unit's directory is cleared before it runs. The
+#                   <TRX_DIR>/<unit>/<unit>.trx beside its sidecar (see "Reports"). The
 #                   backend gate sets it to .tmp/backend-test-results/XE-Local-AI-Engine.Tests so the
-#                   per-test durations survive the run. It changes no verdict.
+#                   per-test durations survive the run. Its only verdict is trx-mismatch ("Reports").
 #   NO_BUILD        when set, skip the Release build
 #   NO_BUILD_LOCK   when set, do NOT take the cross-process build lock (escape hatch; you are then
 #                   relying on the contamination DETECTION alone)
@@ -203,11 +228,24 @@
 # Exit codes:
 #   0   — every namespace batch green
 #   1   — one or more batches had failures, no summary, or nothing succeeded (HOLLOW: all skipped)
+#   2   — usage error; nothing was run
 #   69  — could not acquire the build lock (from scripts/with-build-lock.sh); nothing was run
 #   75  — CONTAMINATED: the build output changed mid-run; the result is void, re-run it
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Parsed before the lock, so a usage error never waits for it; the lock re-exec below passes them on unchanged.
+EXCLUDE_NAMESPACES=()
+args=("$@")
+while (( ${#args[@]} )); do
+  case "${args[0]}" in
+    --exclude-namespace)
+      [[ -n "${args[1]:-}" ]] || { echo "ERROR: --exclude-namespace needs a namespace." >&2; exit 2; }
+      EXCLUDE_NAMESPACES+=("${args[1]}"); args=("${args[@]:2}") ;;
+    *) echo "ERROR: unknown argument '${args[0]}' (see the header of $0)." >&2; exit 2 ;;
+  esac
+done
 
 # Serialize against any other build/test that goes through the wrapper. Re-exec rather than lock
 # inline: the wrapper closes the lock fd in this child, so the MSBuild daemons the build below
@@ -278,8 +316,18 @@ fi
 [[ -x "$EXE" ]] || { echo "test host not found at $EXE (build first)"; exit 1; }
 
 echo ">> Enumerating test namespaces…"
-mapfile -t NAMESPACES < <(grep -rlE '\[Test' "$PROJ" 2>/dev/null | grep -v '/bin/\|/obj/' | grep '\.cs$' \
-  | xargs grep -h '^namespace ' 2>/dev/null | sed 's/namespace //; s/;.*//' | sort -u)
+# A UTF-8 BOM may precede `namespace` (a file with one once hid its whole namespace); the name stops at `;`, `{`, CR.
+# Paths travel NUL-separated: a source path holding a space or newline is still one file.
+mapfile -t NAMESPACES < <(grep -rlZE '\[Test' "$PROJ" 2>/dev/null | grep -zv '/bin/\|/obj/' | grep -z '\.cs$' \
+  | xargs -0 -r sed -nE $'s/^(\xEF\xBB\xBF)?namespace +([A-Za-z_][A-Za-z0-9_.]*).*/\\2/p' 2>/dev/null | sort -u)
+for ex in ${EXCLUDE_NAMESPACES[@]+"${EXCLUDE_NAMESPACES[@]}"}; do
+  kept=()
+  for ns in "${NAMESPACES[@]}"; do [[ "$ns" == "$ex" ]] || kept+=("$ns"); done
+  (( ${#kept[@]} < ${#NAMESPACES[@]} )) \
+    || { echo "ERROR: --exclude-namespace names $ex, which no test file of $PROJ declares." >&2; exit 1; }
+  NAMESPACES=(${kept[@]+"${kept[@]}"})
+  echo "   excluded $ex (--exclude-namespace: the caller runs it)"
+done
 echo "   ${#NAMESPACES[@]} namespaces; PAR=$PAR"
 [[ -z "$SIZING_LINE" ]] || echo "$SIZING_LINE"
 
@@ -345,12 +393,23 @@ mem_available_mb() {
   awk '/^MemAvailable:/ { print int($2 / 1024); exit }' "${XE_SIZING_MEMINFO:-/proc/meminfo}" 2>/dev/null
 }
 
+# One count of an MTP run summary ("  failed: 2"): the last such line in the log, empty when there is none.
+summary_count() { sed -nE "s/^[[:space:]]*$1: *([0-9]+)[[:space:]]*\$/\\1/p" "$2" | tail -1; }
+
 run_ns() {
   local ns="$1" filter="$2" out; out="$(mktemp)"; local t0=$EPOCHSECONDS
   # Coverage/TRX is opt-in: one results directory per batch, because MTP resolves --coverage-output
   # relative to --results-directory and batches sharing one would overwrite each other's report.
-  local exe="$EXE" slot="" lost="" attempt rc
-  local -a report_args=()
+  local exe="$EXE" slot="" lost="" attempt rc verdict red_verdict total p f s sum rdir="" tally side
+  # With reports on, TUnit's HTML reporter stays on: its JSON sidecar beside the TRX carries each test's raw ID
+  # (header, "Reports"). Inherited switches that would drop it are cleared; aggregation and upload stay off.
+  local -a report_args=() report_env=(TUNIT_DISABLE_HTML_REPORTER=1) trx=() sidecar=()
+  if [[ -n "${COVERAGE_DIR:-}" || -n "${TRX_DIR:-}" ]]; then
+    rdir="${COVERAGE_DIR:-$TRX_DIR}/$ns"
+    # Cleared, so every report in it is this run's: a retained tree's older TRX or sidecar cannot stand in.
+    rm -rf "${rdir:?}"
+    report_env=(TUNIT_AGGREGATE_REPORTS=off TUNIT_DISABLE_ARTIFACT_UPLOAD=1)
+  fi
   if [[ -n "${COVERAGE_DIR:-}" ]]; then
     # Per unit, so both logs land beside this unit's report (header, "Coverage hits can be lost"). The settings
     # file's two log keys are baked into every instrumented module's runtime tracker, which writes
@@ -378,15 +437,14 @@ SETTINGS
       slot="$(acquire_slot)"; exe="$SLOT_ROOT/$slot/$(basename "$EXE")"
     fi
   elif [[ -n "${TRX_DIR:-}" ]]; then
-    # TRX only (per-test durations), one directory per unit as in coverage mode; cleared so a rerun overwrites.
-    rm -rf "${TRX_DIR:?}/$ns"
+    # TRX only (per-test durations), one directory per unit as in coverage mode.
     report_args=(--report-trx --report-trx-filename "$ns.trx" --results-directory "$TRX_DIR/$ns")
   fi
   local peak=0
   for attempt in 1 2; do
     [[ -n "${COVERAGE_DIR:-}" ]] && mkdir -p "$COVERAGE_DIR/$ns/coverage-logs"
-    TUNIT_DISABLE_HTML_REPORTER=1 "$exe" --treenode-filter "$filter" --maximum-parallel-tests "$PAR" \
-      "${report_args[@]}" >"$out" 2>&1 &
+    env -u TUNIT_DISABLE_HTML_REPORTER -u TUNIT_DISABLE_JSON_REPORT "${report_env[@]}" \
+      "$exe" --treenode-filter "$filter" --maximum-parallel-tests "$PAR" "${report_args[@]}" >"$out" 2>&1 &
     local pid=$!
     while kill -0 "$pid" 2>/dev/null; do
       local rss avail tree
@@ -406,13 +464,49 @@ SETTINGS
       sleep 1
     done
     wait "$pid"; rc=$?
-    # Only a clean exit with a non-empty report is checked for lost hits: a red unit stays red on its own
-    # verdict (a retry could hide a flaky failure), and an empty report keeps its no-coverage-report verdict.
+    # This attempt's verdict, read before any retry decision. Hollow-gate guard, same semantics as the CI loop:
+    # MTP always prints a "Passed!"/"Failed!" run summary for a batch that actually ran. A batch that enrolled
+    # nothing — or died before the summary — prints none (sum=0), and must never be counted as green just
+    # because pass=0 fail=0. A summary missing any of its four counts is incomplete; one whose verdict
+    # disagrees with its failure count, or whose total is not succeeded + failed + skipped, is a mismatch.
+    # It fires per UNIT, so under TEST_GROUPS that is per group and not per namespace. An all-SKIPPED
+    # unit does print "Passed!", so the verdict below separately requires succeeded > 0 (HOLLOW).
+    verdict="$(grep -oE 'Test run summary: (Passed|Failed)!' "$out" | tail -1)"
+    total="$(summary_count total "$out")"; p="$(summary_count succeeded "$out")"
+    f="$(summary_count failed "$out")"; s="$(summary_count skipped "$out")"
+    red_verdict=0; [[ "$verdict" == *Failed! ]] && red_verdict=1
+    if [[ -z "$verdict" ]]; then sum=0
+    elif [[ -z "$total" || -z "$p" || -z "$f" || -z "$s" ]]; then sum=incomplete-summary
+    elif (( total != p + f + s || red_verdict != (f > 0) )); then sum=summary-mismatch
+    else sum=1
+    fi
+    # The attempt's own TRX and sidecar must say what its summary says, before anything is retried or deleted: one
+    # of each, the TRX one result per distinct ID, both the summary's total, passes, failures and skips (a sidecar
+    # may repeat an ID discovery lists twice). A disagreement (a Failed or NotExecuted row the summary counted as
+    # passed, say) is red as trx-mismatch, runs no retry, and keeps its reports.
+    if [[ -n "$rdir" && "$sum" == 1 ]]; then
+      mapfile -t trx < <(find "$rdir" -mindepth 1 -maxdepth 1 -name '*.trx')
+      mapfile -t sidecar < <(find "$rdir" -mindepth 1 -maxdepth 1 -name '*.tunit-report.json')
+      tally="" side=""
+      if (( ${#trx[@]} != 1 || ${#sidecar[@]} != 1 )) \
+          || ! tally="$(python3 -I -B "$REPO/scripts/lib/trx_identities.py" tally "${trx[0]}")" \
+          || ! side="$(python3 -I -B "$REPO/scripts/lib/trx_identities.py" tally "${sidecar[0]}")" \
+          || [[ "$tally" != "$total $total $p $f $s" || "${side%% *} ${side#* * }" != "$total $p $f $s" ]]; then
+        echo "   !! $ns: ${#trx[@]} TRX and ${#sidecar[@]} sidecar (results/distinct/passed/failed/skipped:" \
+             "${tally:-unread} and ${side:-unread}) disagree with the summary's total $total, $p/$f/$s" \
+             "pass/fail/skip; kept in $rdir"
+        sum="trx-mismatch"
+      fi
+    fi
+    # Only an attempt that passed outright (clean exit, complete summary, succeeded > 0, nothing failed) with a
+    # non-empty report is checked for lost hits: a red attempt runs once and stays red on its own verdict and
+    # evidence (a passing retry would erase a failure), and an empty report keeps its no-coverage-report verdict.
     # Packs of at most 16 groups only: every group of the 16-group CI pack executes all three sentinels
     # (verified on 48 CI reports), but a finer pack can isolate a namespace that touches no persistence code
     # (Caching, say), and that healthy report would be rejected as coverage-lost.
     lost=""
-    if [[ -n "${COVERAGE_DIR:-}" && -n "${TEST_GROUPS:-}" ]] && (( TEST_GROUPS <= 16 && rc == 0 )) \
+    if [[ -n "${COVERAGE_DIR:-}" && -n "${TEST_GROUPS:-}" && "$sum" == 1 ]] \
+        && (( TEST_GROUPS <= 16 && rc == 0 && p > 0 && f == 0 )) \
         && grep -q '<class' "$COVERAGE_DIR/$ns/coverage.cobertura.xml" 2>/dev/null; then
       lost="$(lost_sentinels "$COVERAGE_DIR/$ns/coverage.cobertura.xml")"
     fi
@@ -426,16 +520,8 @@ SETTINGS
     find "$COVERAGE_DIR/$ns" -mindepth 1 -maxdepth 1 ! -name 'coverage-logs*' -exec rm -rf {} +
     mv "$COVERAGE_DIR/$ns/coverage-logs" "$COVERAGE_DIR/$ns/coverage-logs-attempt1"
   done
-  local p f s
-  p="$(grep -oE 'succeeded: *[0-9]+' "$out" | grep -oE '[0-9]+' | tail -1)"; p="${p:-0}"
-  f="$(grep -oE 'failed: *[0-9]+' "$out" | grep -oE '[0-9]+' | tail -1)"; f="${f:-0}"
-  s="$(grep -oE 'skipped: *[0-9]+' "$out" | grep -oE '[0-9]+' | tail -1)"; s="${s:-0}"
-  # Hollow-gate guard, same semantics as the CI loop: MTP always prints a "Passed!"/"Failed!" run
-  # summary for a batch that actually ran. A batch that enrolled nothing — or died before the
-  # summary — prints none, and must never be counted as green just because pass=0 fail=0.
-  # It fires per UNIT, so under TEST_GROUPS that is per group and not per namespace. An all-SKIPPED
-  # unit does print "Passed!", so the verdict below separately requires succeeded > 0 (HOLLOW).
-  local sum=0; grep -qE 'Test run summary: (Passed|Failed)!' "$out" && sum=1
+  # An absent count is 0 for the totals only: sum already holds this unit red.
+  p="${p:-0}" f="${f:-0}" s="${s:-0}"
   printf "   %-52s pass=%-4s fail=%-3s skip=%-3s peakRSS=%sMB exit=%s dur=%ss\n" "$ns" "$p" "$f" "$s" "$((peak/1024))" "$rc" "$((EPOCHSECONDS-t0))"
   if [[ "$f" -gt 0 ]]; then
     # Each "failed <Test> (<ms>)" header keeps its exact line plus the block under it (the assertion line and the first
@@ -462,6 +548,8 @@ SETTINGS
     # once).
     rm -f "$COVERAGE_DIR/$ns"/_*/In/*/coverage.cobertura.xml
   fi
+  # The HTML report only came along for its sidecar; it and its attachment copy go.
+  [[ -z "$rdir" ]] || rm -f "$rdir"/*-report.html "$rdir"/_*/In/*/*-report.html
   echo "$p $f $peak $rc $((EPOCHSECONDS-t0)) $sum $cov $s" >"$RESULTS_DIR/$ns.result"
   release_slot "$slot"
 }
@@ -496,8 +584,8 @@ fi
 # Endpoints.ModelLab, Endpoints.Runtimes.V1, Integration, Proxy, Providers.Vllm, Vllm, Memory,
 # Providers.HuggingFace, Endpoints.Integrations.V1 and Endpoints.Vllm.V1 grew past 10s after that table and
 # were added 2026-12-09 with the same recipe over green develop runs 46968154704, 46793279300, 46311783285;
-# the other entries were not re-weighted. Unlisted, ModelLab (130s locally) launched 125th of 137 and
-# ended the local JOBS=12 lane ~90s late. The 2026-09-25 single-run
+# the other entries were not re-weighted unless their own comment names a source. Unlisted, ModelLab
+# (130s locally) launched 125th of 137 and ended the local JOBS=12 lane ~90s late. The 2026-09-25 single-run
 # table had drifted past the 2x bar (NodeSettings 158s -> 325s, Hosting 73s -> 197s, both in one bin), so that
 # bin ran 635-749s against <= 405s for every bin of shard 2. Scored on held-out run 38323666969 by replaying
 # this pack on its measured seconds: slowest bin per shard 521/674/394/607s before, 474/465/451/460s after.
@@ -531,13 +619,13 @@ fi
 # does not.
 HEAVY=(
   XE_Local_AI_Engine.Tests.Endpoints.ExternalApps.V1   # 357s
+  XE_Local_AI_Engine.Tests.Hosting.EngineCliProcess    # 346s, its class seconds in the 2026-12-09 runs, split out of Hosting
   XE_Local_AI_Engine.Tests.NodeSettings                # 325s
   XE_Local_AI_Engine.Tests.GraphWorkflows              # 314s
   XE_Local_AI_Engine.Tests.Endpoints.Benchmarks.V1     # 290s
   XE_Local_AI_Engine.Tests.Auth                        # 262s
   XE_Local_AI_Engine.Tests.ModelLab                    # 209s
   XE_Local_AI_Engine.Tests.Endpoints.WorkSessions.V1   # 206s
-  XE_Local_AI_Engine.Tests.Hosting                     # 197s
   XE_Local_AI_Engine.Tests.Endpoints.ModelFit.V1       # 176s
   XE_Local_AI_Engine.Tests.Endpoints.Transcription     # 172s
   XE_Local_AI_Engine.Tests.ApiFoundation               # 166s
@@ -570,6 +658,7 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.Automation                  # 52s
   XE_Local_AI_Engine.Tests.Auth.Integration            # 41s
   XE_Local_AI_Engine.Tests.Providers.StableDiffusionCpp # 38s
+  XE_Local_AI_Engine.Tests.Hosting                     # 32s, its classes minus EngineCliProcess in the 2026-12-09 runs
   XE_Local_AI_Engine.Tests.ExternalApps                # 25s
   XE_Local_AI_Engine.Tests.Sandbox                     # 24s
   XE_Local_AI_Engine.Tests.Benchmarks                  # 22s
@@ -595,6 +684,12 @@ HEAVY=(
   XE_Local_AI_Engine.Tests.Endpoints.Integrations.V1   # 10s
   XE_Local_AI_Engine.Tests.Endpoints.Vllm.V1           # 10s
 )
+# A namespace listed twice would be scheduled, and run, twice.
+dup_heavy="$(printf '%s\n' "${HEAVY[@]}" | sort | uniq -d | paste -sd' ' -)"
+if [[ -n "$dup_heavy" ]]; then
+  echo "ERROR: HEAVY lists $dup_heavy more than once; each namespace must run once." >&2
+  exit 1
+fi
 declare -A IS_HEAVY=()
 ORDERED=()
 for h in "${HEAVY[@]}"; do
@@ -708,7 +803,11 @@ for unit in "${UNITS[@]}"; do
   ns="${unit%%$'\t'*}"
   rfile="$RESULTS_DIR/$ns.result"
   if [[ ! -f "$rfile" ]]; then FAILED+=("$ns(no-result)"); continue; fi
-  read -r p f peak rc _dur sum cov s <"$rfile"
+  # All eight fields run_ns writes and the newline, or the unit is red: a cut-short line totals nothing as zero.
+  if ! read -r p f peak rc _dur sum cov s <"$rfile" \
+      || ! [[ "$p $f $peak $rc $_dur $sum $cov $s" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ ([0-9]+|oom)\ [0-9]+\ [a-z0-9-]+\ (0|1|lost)\ [0-9]+$ ]]; then
+    FAILED+=("$ns(result-unreadable)"); continue
+  fi
   TOTAL_PASS=$((TOTAL_PASS+p)); TOTAL_FAIL=$((TOTAL_FAIL+f)); TOTAL_SKIP=$((TOTAL_SKIP+s))
   [[ "$peak" -gt "$PEAK_ALL" ]] && PEAK_ALL="$peak"
   if [[ "$rc" == "oom" ]]; then
@@ -716,9 +815,12 @@ for unit in "${UNITS[@]}"; do
   elif [[ "$f" -gt 0 ]]; then
     FAILED+=("$ns")
     [[ -f "$RESULTS_DIR/$ns.fails" ]] && sed "s/^/   [$ns] /" "$RESULTS_DIR/$ns.fails"
-  elif [[ "$sum" != 1 ]]; then
+  elif [[ "$sum" == 0 ]]; then
     # No MTP run summary: the batch enrolled nothing or died before reporting. Never green.
     FAILED+=("$ns(no-summary,exit=$rc)")
+  elif [[ "$sum" != 1 ]]; then
+    # A summary missing a count, or one whose verdict and counts disagree (run_ns). Never green.
+    FAILED+=("$ns($sum,exit=$rc)")
   elif [[ "$rc" != 0 ]]; then
     # A reporter/process error after partial successes must not read as green.
     FAILED+=("$ns(exit=$rc)")
@@ -745,7 +847,7 @@ fi
 
 echo "======================================================================"
 echo "TOTAL: pass=$TOTAL_PASS fail=$TOTAL_FAIL skip=$TOTAL_SKIP  peakRSS(any batch)=$((PEAK_ALL/1024))MB"
-echo "(pass may exceed the ~4.9k unique tests: a few tests live in a parent namespace also matched by a child batch.)"
+(( ${#EXCLUDE_NAMESPACES[@]} == 0 )) || echo "(excluded, run by the caller: ${EXCLUDE_NAMESPACES[*]})"
 # Printed on green runs too: how often the coverage loss strikes is the input for fixing it.
 [[ ${#RETRIED[@]} -eq 0 ]] || echo "Coverage retried (lost hits on the first attempt): ${RETRIED[*]}"
 if [[ ${#FAILED[@]} -gt 0 ]]; then echo "FAILED namespaces: ${FAILED[*]}"; exit 1; fi

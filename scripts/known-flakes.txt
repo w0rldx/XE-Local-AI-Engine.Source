@@ -12,3 +12,5 @@ Validation_UnderTheDotnetCsprojProfile_IgnoresAnMSBuildImportTheCoderPlantedInIt
 Validation_UnderTheDotnetCsprojProfile_WhenPatchCompilesAndPasses_ReachesInReviewWithEveryCommandRecorded|2026-11-26|red then green on clean tip 26b7d30c9 (2026-11-23)
 Validation_UnderTheDotnetCsprojProfile_WhenPatchFailsATest_DoesNotReachInReview|2026-11-26|red then green on clean tip 26b7d30c9 (2026-11-23)
 NodeRestart_IsRefusedWithoutAShell_AndAShellOwnedEngineExitsWithTheRestartCode|2026-11-26|red on clean tip 90cb35939 (owned --desktop engine printed no ready line within its read; EngineCliProcessTests) then 18/18 green three times unchanged
+Start_WhenTheReceiptCannotBeWritten_KillsTheChildAndFails|2026-12-09|VllmServerSupervisorTests: red then green on clean tip eb1bd18f2 (2026-11-30), red again on 26d9da249 (2026-12-02; ObjectDisposedException on Process instead of VllmServerStartException)
+StartAsync_RunsDetached_AndRefusesASecondRunOfTheSameModel|2026-12-09|VllmLoadTestTests: red between two greens on clean tip 83e103f39 (2026-12-09), red on 55d02448b (2026-12-02; "A download, verification or delete of this model is running")

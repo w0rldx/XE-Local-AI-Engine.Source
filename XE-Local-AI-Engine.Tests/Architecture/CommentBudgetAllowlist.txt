@@ -563,7 +563,6 @@ XE-Local-AI-Engine.Tests/Endpoints/Development/V1/SandboxIsolationSummaryTests.c
 XE-Local-AI-Engine.Tests/Endpoints/Drafting/DraftEndpointTests.cs|run|1
 XE-Local-AI-Engine.Tests/Endpoints/Drafting/DraftEndpointTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Endpoints/Drafting/GenerationProvenanceSaveTests.cs|block|1
-XE-Local-AI-Engine.Tests/Endpoints/Drafting/GenerationProvenanceSaveTests.cs|run|1
 XE-Local-AI-Engine.Tests/Endpoints/Drafting/GenerationProvenanceSaveTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Endpoints/ExternalApps/V1/ExternalAppCatalogEndpointTests.cs|summary|8
 XE-Local-AI-Engine.Tests/Endpoints/ExternalApps/V1/ExternalAppEndpointPayloads.cs|summary|2
@@ -1067,8 +1066,7 @@ XE-Local-AI-Engine.Tests/Testing/PlatformSkipTests.cs|block|1
 XE-Local-AI-Engine.Tests/Testing/PlatformSkipTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Testing/SeparateMountScratch.cs|block|1
 XE-Local-AI-Engine.Tests/Testing/SeparateMountScratch.cs|summary|1
-XE-Local-AI-Engine.Tests/Testing/SqliteFileProbe.cs|block|1
-XE-Local-AI-Engine.Tests/Testing/SqliteFileProbe.cs|summary|2
+XE-Local-AI-Engine.Tests/Testing/SqliteFileProbe.cs|summary|1
 XE-Local-AI-Engine.Tests/Testing/SymlinkSupport.cs|block|1
 XE-Local-AI-Engine.Tests/Testing/SymlinkSupport.cs|summary|1
 XE-Local-AI-Engine.Tests/Testing/TestBudgets.cs|block|1

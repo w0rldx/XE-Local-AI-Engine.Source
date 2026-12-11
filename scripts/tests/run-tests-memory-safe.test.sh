@@ -16,7 +16,8 @@ PROJ="$FAKE/XE-Local-AI-Engine.Tests"
 BIN="$PROJ/bin/Release/net10.0"
 mkdir -p "$FAKE/scripts/lib" "$PROJ/Cases" "$BIN"
 cp "$ROOT/scripts/run-tests-memory-safe.sh" "$FAKE/scripts/"
-cp "$ROOT/scripts/lib/test-sizing.sh" "$ROOT/scripts/lib/proc-tree.sh" "$ROOT/scripts/lib/mise-path.sh" "$FAKE/scripts/lib/"
+cp "$ROOT/scripts/lib/test-sizing.sh" "$ROOT/scripts/lib/proc-tree.sh" "$ROOT/scripts/lib/mise-path.sh" \
+  "$ROOT/scripts/lib/trx_identities.py" "$FAKE/scripts/lib/"
 printf 'MemAvailable:    6291456 kB\n' >"$TMP/meminfo-6g"
 
 cat >"$FAKE/scripts/with-build-lock.sh" <<'EOF'
@@ -69,13 +70,10 @@ if [[ -n "$coverage" ]]; then
         "$rate" "$pkg"
     done
     printf '</packages></coverage>\n'; } >"$results/$coverage"
-  : >"$results/fake.trx"
+  trxname="${trxname:-fake.trx}"
 fi
-# A named TRX is written whatever the verdict, as MTP does; the log line proves no coverage rode along.
-if [[ -n "$trxname" ]]; then
-  mkdir -p "$results" && : >"$results/$trxname"
-  printf 'trx=%s/%s coverage=%s\n' "$results" "$trxname" "$coverage" >>"$FAKE_LOG"
-fi
+# The log line proves no coverage rode along with a named TRX.
+[[ -z "$trxname" || -n "$coverage" ]] || printf 'trx=%s/%s coverage=%s\n' "$results" "$trxname" "$coverage" >>"$FAKE_LOG"
 # FAKE_BLOCK_NS: the batch whose filter names it holds still until, in this order, FAKE_AWAIT_HOLD (the runner's
 # output) shows a held launch, FAKE_FREE_MEMINFO rewrites MemAvailable to 64 GB, and FAKE_LOG shows a batch started
 # whose filter begins with FAKE_AWAIT_START. Each step is optional; one that never comes fails the batch.
@@ -103,13 +101,72 @@ if [[ -n "${FAKE_SPAWN:-}" ]]; then
   printf 'MemAvailable:     102400 kB\n' >"$XE_SIZING_MEMINFO"
   wait
 fi
-# FAKE_SUMMARY picks the MTP summary: passed (default), failed, skipped (all skipped), none.
-case "${FAKE_SUMMARY:-passed}" in
+# FAKE_SUMMARY picks the MTP summary: passed (default), failed, failed-once (failed on a filter's first call, passed
+# after), skipped (all skipped), none, and three malformed ones: no-failed-count, failed-verdict-zero (a Failed!
+# verdict over zero failures) and unreconciled (total is not succeeded + failed + skipped). A failed summary exits
+# FAKE_FAILED_EXIT (default 2, MTP's own; 0 is a host whose failure exit was ignored).
+summary="${FAKE_SUMMARY:-passed}"
+attempt="$(grep -cF "filter=$filter" "$FAKE_LOG")"
+[[ "$summary" == failed-once && "$attempt" -gt 1 ]] && summary=passed
+# The template pre-warm is setup, not a unit: it always passes.
+[[ "$filter" == */TestServerWebAppFactoryTemplateSweepTests/* ]] && summary=passed
+# Reports, written whatever the verdict as MTP does: the TRX with one result per test of the summary below, and with
+# the HTML reporter on, TUnit's HTML report, its attachment copy and the JSON sidecar (naming the attempt, one test
+# per TRX result with its status). FAKE_TRX=<outcome>[-<attempt>] records the first result with that outcome where the
+# summary passed it, on every attempt or only the one named (first, second); FAKE_SIDECAR=<status>[-<attempt>] does
+# the same for the sidecar's first test alone.
+case "$summary" in
+  failed|failed-once) outcomes=(Passed Failed Failed) ;;
+  skipped) outcomes=(NotExecuted NotExecuted NotExecuted NotExecuted) ;;
+  *) outcomes=(Passed) ;;
+esac
+case "${FAKE_TRX:-}" in
+  *-first) [[ "$attempt" -eq 1 ]] && outcomes[0]="${FAKE_TRX%-*}" ;;
+  *-second) [[ "$attempt" -eq 2 ]] && outcomes[0]="${FAKE_TRX%-*}" ;;
+  ?*) outcomes[0]="$FAKE_TRX" ;;
+esac
+if [[ -n "$trxname" ]]; then
+  mkdir -p "$results"
+  { printf '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions>'
+    for i in "${!outcomes[@]}"; do printf '<UnitTest id="id%s"><TestMethod className="Fake.Tests" name="T%s" /></UnitTest>' "$i" "$i"; done
+    printf '</TestDefinitions><Results>'
+    for i in "${!outcomes[@]}"; do printf '<UnitTestResult testId="id%s" testName="T%s" outcome="%s" />' "$i" "$i" "${outcomes[i]}"; done
+    printf '</Results></TestRun>\n'; } >"$results/$trxname"
+fi
+if [[ -n "$results" && -z "${TUNIT_DISABLE_HTML_REPORTER:-}" ]]; then
+  mkdir -p "$results/_host_1/In/host"
+  statuses=()
+  for outcome in "${outcomes[@]}"; do
+    case "$outcome" in Passed) statuses+=(passed) ;; NotExecuted) statuses+=(skipped) ;; *) statuses+=(failed) ;; esac
+  done
+  case "${FAKE_SIDECAR:-}" in
+    *-first) [[ "$attempt" -eq 1 ]] && statuses[0]="${FAKE_SIDECAR%-*}" ;;
+    *-second) [[ "$attempt" -eq 2 ]] && statuses[0]="${FAKE_SIDECAR%-*}" ;;
+    ?*) statuses[0]="$FAKE_SIDECAR" ;;
+  esac
+  { printf '{"attempt": %s, "groups": [{"tests": [' "$attempt"
+    sep=""
+    for i in "${!statuses[@]}"; do printf '%s{"id": "uid%s", "status": "%s"}' "$sep" "$i" "${statuses[i]}"; sep=", "; done
+    printf ']}]}\n'; } >"$results/XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json"
+  : >"$results/XE-Local-AI-Engine.Tests-linux-net10.0-report.html"
+  : >"$results/_host_1/In/host/XE-Local-AI-Engine.Tests-linux-net10.0-report.html"
+fi
+# FAKE_RESULT: the unit's result file as these bytes (printf %b), read-only before the runner writes it, so its
+# aggregation reads what a crash mid-write would leave. TMPDIR holds the runner's results directory, its only one.
+if [[ -n "${FAKE_RESULT:-}" ]]; then
+  ns="${filter#/\*/}"; ns="${ns%%/*}"
+  for dir in "$TMPDIR"/*/; do printf '%b' "$FAKE_RESULT" >"$dir$ns.result"; chmod 444 "$dir$ns.result"; done
+fi
+case "$summary" in
   passed)  printf 'Test run summary: Passed!\n  total: 1\n  failed: 0\n  succeeded: 1\n  skipped: 0\n' ;;
-  failed)  printf 'failed SomeTest (12ms)\n  Assertion failed: Expected: 5, actual: 4\n    at Some.Frame()\n\n'
+  failed|failed-once)
+           printf 'failed SomeTest (12ms)\n  Assertion failed: Expected: 5, actual: 4\n    at Some.Frame()\n\n'
            printf 'Test run summary: Failed!\n  total: 3\n  failed: 2\n  succeeded: 1\n  skipped: 0\n'
-           exit 2 ;;
+           exit "${FAKE_FAILED_EXIT:-2}" ;;
   skipped) printf 'Test run summary: Passed!\n  total: 4\n  failed: 0\n  succeeded: 0\n  skipped: 4\n' ;;
+  no-failed-count)     printf 'Test run summary: Passed!\n  total: 1\n  succeeded: 1\n  skipped: 0\n' ;;
+  failed-verdict-zero) printf 'Test run summary: Failed!\n  total: 1\n  failed: 0\n  succeeded: 1\n  skipped: 0\n' ;;
+  unreconciled)        printf 'Test run summary: Passed!\n  total: 3\n  failed: 0\n  succeeded: 1\n  skipped: 0\n' ;;
   none)    exit 0 ;;
 esac
 exit "${FAKE_EXIT_AFTER_SUMMARY:-0}"
@@ -139,10 +196,13 @@ write_namespaces() {
   done
 }
 
+# RUNNER_ARGS: the runner's own arguments (--exclude-namespace).
+RUNNER_ARGS=()
 run_case() {
   local name="$1"; shift
   : >"$TMP/$name.log"
-  output="$(FAKE_LOG="$TMP/$name.log" NO_BUILD=1 JOBS=1 "$@" "$FAKE/scripts/run-tests-memory-safe.sh")"
+  output="$(FAKE_LOG="$TMP/$name.log" NO_BUILD=1 JOBS=1 "$@" "$FAKE/scripts/run-tests-memory-safe.sh" \
+    ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"})"
   grep -Fq 'ALL NAMESPACE BATCHES GREEN' <<<"$output"
   grep -Fq 'TOTAL: pass=' <<<"$output"
   grep -Fq 'fail=0' <<<"$output"
@@ -197,8 +257,10 @@ grep -Fqx 'max=1 html=1 filter=/*/(XE_Local_AI_Engine.Tests.GraphWorkflows|XE_Lo
 # Coverage mode pre-warms the migrated template once, by name, before the slot clones; a run that leaves no
 # template behind fails loudly instead of letting every slot process build its own.
 write_namespaces XE_Local_AI_Engine.Tests.GraphWorkflows
-run_case coverage env COVERAGE_DIR="$TMP/coverage"
-grep -Fqx 'max=1 html=1 filter=/*/XE_Local_AI_Engine.Tests.GraphWorkflows/*/*' "$TMP/coverage.log"
+run_case coverage env COVERAGE_DIR="$TMP/coverage" TUNIT_DISABLE_HTML_REPORTER=1 TUNIT_DISABLE_JSON_REPORT=1
+# Report mode keeps the HTML reporter on, even against an inherited switch: its sidecar carries the test IDs.
+grep -Fqx 'max=1 html= filter=/*/XE_Local_AI_Engine.Tests.GraphWorkflows/*/*' "$TMP/coverage.log"
+[[ -f "$TMP/coverage/XE_Local_AI_Engine.Tests.GraphWorkflows/XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json" ]]
 grep -q '<class' "$TMP/coverage/XE_Local_AI_Engine.Tests.GraphWorkflows/coverage.cobertura.xml"
 [[ "$(grep -c 'TestServerWebAppFactoryTemplateSweepTests' "$TMP/coverage.log")" -eq 1 ]]
 [[ "$(head -n 1 "$TMP/coverage.log")" == *TestServerWebAppFactoryTemplateSweepTests* ]]
@@ -221,6 +283,9 @@ grep -Fq 'Coverage retried (lost hits on the first attempt): group0[GraphWorkflo
 [[ "$(find "$unit_dir" -name coverage.cobertura.xml | wc -l)" -eq 1 ]]
 [[ "$(find "$unit_dir" -name '*.trx' | wc -l)" -eq 1 ]]
 grep -Fq 'line-rate="0.5"' "$unit_dir/coverage.cobertura.xml"
+# The retry's sidecar replaced the first attempt's, its one test passed as the summary says.
+[[ "$(find "$unit_dir" -name '*.tunit-report.json' -exec cat {} +)" == '{"attempt": 2, "groups": [{"tests": [{"id": "uid0", "status": "passed"}]}]}' ]] \
+  || { echo "coverage-lossy-once sidecars:" >&2; find "$unit_dir" -name '*.tunit-report.json' >&2; exit 1; }
 [[ -d "$unit_dir/coverage-logs-attempt1" ]]
 [[ "$(grep -c 'GraphWorkflows)/' "$TMP/coverage-lossy-once.log")" -eq 2 ]]
 
@@ -238,13 +303,15 @@ run_red() {
   local name="$1"; shift
   : >"$TMP/$name.log"
   set +e
-  output="$(FAKE_LOG="$TMP/$name.log" NO_BUILD=1 JOBS=1 "$@" "$FAKE/scripts/run-tests-memory-safe.sh" 2>&1)"
+  output="$(FAKE_LOG="$TMP/$name.log" NO_BUILD=1 JOBS=1 "$@" "$FAKE/scripts/run-tests-memory-safe.sh" \
+    ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} 2>&1)"
   status=$?
   set -e
   if grep -Fq 'ALL NAMESPACE BATCHES GREEN' <<<"$output"; then
     echo "$name: red case printed GREEN" >&2; printf '%s\n' "$output" >&2; exit 1
   fi
 }
+refute() { if grep -Fq "$@"; then echo "unexpected: grep -F $*" >&2; exit 1; fi; }
 
 # --- red paths: failed tests, no summary, all skipped (HOLLOW), contamination ---
 run_red failed env FAKE_SUMMARY=failed
@@ -264,6 +331,85 @@ run_red hollow env FAKE_SUMMARY=skipped
 grep -Fq 'HOLLOW: all 4 tests skipped in XE_Local_AI_Engine.Tests.Ordinary' <<<"$output"
 grep -Fq 'FAILED namespaces: XE_Local_AI_Engine.Tests.Ordinary(hollow)' <<<"$output"
 grep -Fq 'TOTAL: pass=0 fail=0 skip=4' <<<"$output"
+
+# A summary is complete only with its verdict and all four counts, and they must agree: a missing failure count,
+# a Failed! verdict over zero failures and a total the counts do not add up to are red, never green.
+run_red no-failed-count env FAKE_SUMMARY=no-failed-count
+[[ "$status" -eq 1 ]] || { echo "no-failed-count case exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'FAILED namespaces: XE_Local_AI_Engine.Tests.Ordinary(incomplete-summary,exit=0)' <<<"$output"
+for malformed in failed-verdict-zero unreconciled; do
+  run_red "$malformed" env FAKE_SUMMARY="$malformed"
+  [[ "$status" -eq 1 ]] || { echo "$malformed case exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  grep -Fq 'FAILED namespaces: XE_Local_AI_Engine.Tests.Ordinary(summary-mismatch,exit=0)' <<<"$output" \
+    || { echo "$malformed:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+done
+
+# A unit result cut short is red as result-unreadable, never totalled with its missing counts as zero: seven of its
+# eight fields (the skips lost after the coverage flag), all eight without the newline, or a ninth field.
+if (( EUID == 0 )); then
+  echo "SKIP truncated-result cases: root writes through the read-only result file" >&2
+else
+  for result in '1 0 0 0 0 1 1\n' '1 0 0 0 0 1 1 7' '1 0 0 0 0 1 1 7 7\n'; do
+    run_red truncated-result env TMPDIR="$(mktemp -d "$TMP/truncated.XXXXXX")" FAKE_RESULT="$result"
+    [[ "$status" -eq 1 ]] || { echo "truncated-result '$result' exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+    grep -Fq 'FAILED namespaces: XE_Local_AI_Engine.Tests.Ordinary(result-unreadable)' <<<"$output" \
+      || { echo "truncated-result '$result':" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  done
+fi
+
+# A grouped coverage unit whose first attempt fails a test AND loses its coverage is never retried, whatever the
+# host's exit (0: a failure exit that was ignored): one execution, red on its own failures, and its TRX and
+# coverage logs stay where that attempt wrote them. A passing retry would otherwise erase the failure.
+for failed_exit in 0 2; do
+  rm -rf "$TMP/cov-failed-lossy"
+  run_red "coverage-failed-lossy-$failed_exit" env COVERAGE_DIR="$TMP/cov-failed-lossy" TEST_GROUPS=1 \
+    FAKE_COVERAGE=lossy-once FAKE_SUMMARY=failed-once FAKE_FAILED_EXIT="$failed_exit"
+  [[ "$status" -eq 1 ]] || { echo "coverage-failed-lossy-$failed_exit exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  [[ "$(grep -c 'Ordinary)/' "$TMP/coverage-failed-lossy-$failed_exit.log")" -eq 1 ]] \
+    || { echo "coverage-failed-lossy-$failed_exit did not run the unit exactly once" >&2; cat "$TMP/coverage-failed-lossy-$failed_exit.log" >&2; exit 1; }
+  refute 'coverage lost' <<<"$output"
+  grep -Fq 'FAILED namespaces: group0[Ordinary+0]' <<<"$output"
+  grep -Fq 'TOTAL: pass=1 fail=2 skip=0' <<<"$output"
+  grep -Fq 'Expected: 5, actual: 4' <<<"$output"
+  [[ -f "$TMP/cov-failed-lossy/group0[Ordinary+0]/fake.trx" && -d "$TMP/cov-failed-lossy/group0[Ordinary+0]/coverage-logs" ]] \
+    || { echo "coverage-failed-lossy-$failed_exit lost its evidence" >&2; find "$TMP/cov-failed-lossy" >&2; exit 1; }
+done
+
+# Each attempt's TRX must say what its own summary says before anything is retried or deleted. A first attempt
+# whose console passed but whose TRX records a Failed (or NotExecuted) row is red as trx-mismatch: no retry, even
+# with its coverage lost, and its reports stay. The same check holds the final attempt: a retry whose TRX skipped a
+# test its summary passed is red too.
+for outcome in Failed NotExecuted; do
+  rm -rf "$TMP/cov-trx-first"
+  run_red "trx-first-$outcome" env COVERAGE_DIR="$TMP/cov-trx-first" TEST_GROUPS=1 FAKE_COVERAGE=lossy-once \
+    FAKE_TRX="$outcome-first"
+  [[ "$status" -eq 1 ]] || { echo "trx-first-$outcome exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  grep -Fq 'FAILED namespaces: group0[Ordinary+0](trx-mismatch,exit=0)' <<<"$output" \
+    || { echo "trx-first-$outcome:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  grep -Fq 'disagree with the summary'"'"'s total 1, 1/0/0 pass/fail/skip' <<<"$output"
+  refute 'coverage lost' <<<"$output"
+  [[ "$(grep -c 'Ordinary)/' "$TMP/trx-first-$outcome.log")" -eq 1 ]]
+  grep -Fq "outcome=\"$outcome\"" "$TMP/cov-trx-first/group0[Ordinary+0]/fake.trx" \
+    || { echo "trx-first-$outcome lost its TRX" >&2; find "$TMP/cov-trx-first" >&2; exit 1; }
+  [[ -d "$TMP/cov-trx-first/group0[Ordinary+0]/coverage-logs" ]]
+done
+# A failure only the first attempt's sidecar records is red the same way: no retry, and that sidecar stays.
+rm -rf "$TMP/cov-trx-first"
+run_red sidecar-first env COVERAGE_DIR="$TMP/cov-trx-first" TEST_GROUPS=1 FAKE_COVERAGE=lossy-once FAKE_SIDECAR=failed-first
+grep -Fq 'FAILED namespaces: group0[Ordinary+0](trx-mismatch,exit=0)' <<<"$output" \
+  || { echo "sidecar-first:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute 'coverage lost' <<<"$output"
+[[ "$(grep -c 'Ordinary)/' "$TMP/sidecar-first.log")" -eq 1 ]]
+grep -Fq '"status": "failed"' "$TMP/cov-trx-first/group0[Ordinary+0]/XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json"
+run_red trx-final env COVERAGE_DIR="$TMP/cov-trx-final" TEST_GROUPS=1 FAKE_COVERAGE=lossy-once FAKE_TRX=NotExecuted-second
+[[ "$status" -eq 1 ]] || { echo "trx-final exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'FAILED namespaces: group0[Ordinary+0](trx-mismatch,exit=0)' <<<"$output" \
+  || { echo "trx-final:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+[[ "$(grep -c 'Ordinary)/' "$TMP/trx-final.log")" -eq 2 ]]
+# TRX_DIR reconciles its one attempt the same way.
+run_red trx-dir-mismatch env TRX_DIR="$TMP/trx-dir-mismatch" FAKE_TRX=Failed
+grep -Fq 'FAILED namespaces: XE_Local_AI_Engine.Tests.Ordinary(trx-mismatch,exit=0)' <<<"$output" \
+  || { echo "trx-dir-mismatch:" >&2; printf '%s\n' "$output" >&2; exit 1; }
 
 # A loss that survives the one retry is red, and the host ran exactly twice for the unit.
 write_namespaces XE_Local_AI_Engine.Tests.Ordinary
@@ -290,7 +436,8 @@ run_case trx env TRX_DIR="$TMP/trx"
 for ns in GraphWorkflows Ordinary; do
   unit="XE_Local_AI_Engine.Tests.$ns"
   grep -Fqx "trx=$TMP/trx/$unit/$unit.trx coverage=" "$TMP/trx.log"
-  [[ "$(find "$TMP/trx/$unit" -type f)" == "$TMP/trx/$unit/$unit.trx" ]] \
+  # The stale report is gone, and the HTML report and its attachment copy with it: the TRX and the sidecar stay.
+  [[ "$(cd "$TMP/trx/$unit" && find . -type f | LC_ALL=C sort | paste -sd' ' -)" == "./XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json ./$unit.trx" ]] \
     || { echo "trx: $unit holds $(find "$TMP/trx/$unit" -type f)" >&2; exit 1; }
 done
 # Grouped units are named after the group, which is what the summary's FAILED line names too.
@@ -307,6 +454,73 @@ grep -Fq 'TOTAL: pass=1 fail=2 skip=0' <<<"$output"
 run_case trx-coverage env TRX_DIR="$TMP/trx-cov" COVERAGE_DIR="$TMP/cov-trx"
 [[ ! -e "$TMP/trx-cov" ]] || { echo "TRX_DIR used beside COVERAGE_DIR" >&2; exit 1; }
 [[ -f "$TMP/cov-trx/XE_Local_AI_Engine.Tests.Ordinary/fake.trx" ]]
+
+# --- --exclude-namespace: the caller runs those namespaces itself; each must be one this runner enumerated ---
+write_namespaces XE_Local_AI_Engine.Tests.Architecture XE_Local_AI_Engine.Tests.Ordinary
+RUNNER_ARGS=(--exclude-namespace XE_Local_AI_Engine.Tests.Architecture)
+run_case exclude env
+[[ "$(cat "$TMP/exclude.log")" == 'max=1 html=1 filter=/*/XE_Local_AI_Engine.Tests.Ordinary/*/*' ]] \
+  || { echo "exclude ran:" >&2; cat "$TMP/exclude.log" >&2; exit 1; }
+grep -Fq 'excluded XE_Local_AI_Engine.Tests.Architecture (--exclude-namespace: the caller runs it)' <<<"$output"
+grep -Fq 'TOTAL: pass=1 fail=0 skip=0' <<<"$output"
+grep -Fxq '(excluded, run by the caller: XE_Local_AI_Engine.Tests.Architecture)' <<<"$output"
+# Grouped packing never sees it either.
+run_case exclude-grouped env TEST_GROUPS=4
+[[ "$(cat "$TMP/exclude-grouped.log")" == 'max=1 html=1 filter=/*/(XE_Local_AI_Engine.Tests.Ordinary)/*/*' ]] \
+  || { echo "exclude-grouped ran:" >&2; cat "$TMP/exclude-grouped.log" >&2; exit 1; }
+# A name the runner did not enumerate would make the caller count tests nothing ran: exit 1, nothing runs.
+RUNNER_ARGS=(--exclude-namespace XE_Local_AI_Engine.Tests.Gone)
+run_red exclude-unknown env
+[[ "$status" -eq 1 && ! -s "$TMP/exclude-unknown.log" ]] || { echo "exclude-unknown: $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq -- '--exclude-namespace names XE_Local_AI_Engine.Tests.Gone, which no test file' <<<"$output"
+# A usage error runs nothing either.
+for bad in "--exclude-namespace" "--bogus"; do
+  read -r -a RUNNER_ARGS <<<"$bad"
+  run_red "usage${bad//-/_}" env
+  [[ "$status" -eq 2 && ! -s "$TMP/usage${bad//-/_}.log" ]] || { echo "usage $bad: $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+done
+RUNNER_ARGS=()
+# Without it every namespace runs, and the footer names no exclusion.
+run_case exclude-none env
+[[ "$(wc -l <"$TMP/exclude-none.log")" -eq 2 ]]
+if grep -Fq 'excluded' <<<"$output"; then echo "exclude-none printed an exclusion" >&2; exit 1; fi
+# The former environment knob excludes nothing: a direct CI-style call (TEST_GROUPS + TEST_SHARD, no arguments)
+# that inherits it still runs every namespace across its shards.
+: >"$TMP/exclude-env-all.log"
+for i in 0 1; do
+  run_case "exclude-env-$i" env XE_EXCLUDE_NAMESPACES=XE_Local_AI_Engine.Tests.Architecture TEST_GROUPS=2 TEST_SHARD="$i/2"
+  cat "$TMP/exclude-env-$i.log" >>"$TMP/exclude-env-all.log"
+  if grep -Fq 'excluded' <<<"$output"; then echo "exclude-env-$i honoured XE_EXCLUDE_NAMESPACES" >&2; exit 1; fi
+done
+for ns in Architecture Ordinary; do
+  [[ "$(grep -c "XE_Local_AI_Engine.Tests.$ns)" "$TMP/exclude-env-all.log")" -eq 1 ]] \
+    || { echo "$ns did not run exactly once with XE_EXCLUDE_NAMESPACES exported:" >&2; cat "$TMP/exclude-env-all.log" >&2; exit 1; }
+done
+
+# --- Enumeration: a file that alone declares its namespace is a batch, whatever its encoding or namespace form ---
+# A UTF-8 BOM before `namespace` once hid such a file from `^namespace `: its tests never ran.
+write_namespaces XE_Local_AI_Engine.Tests.Ordinary
+printf '\xEF\xBB\xBFnamespace XE_Local_AI_Engine.Tests.Bom;\n[Test]\n' >"$PROJ/Cases/Bom.cs"
+printf 'namespace XE_Local_AI_Engine.Tests.Block\r\n{\r\n[Test]\r\n}\r\n' >"$PROJ/Cases/Block.cs"
+printf 'namespace XE_Local_AI_Engine.Tests.Braced {\n[Test]\n}\n' >"$PROJ/Cases/Braced.cs"
+# A path holding a space is one file, not two words.
+printf 'namespace XE_Local_AI_Engine.Tests.Spaced;\n[Test]\n' >"$PROJ/Cases/With Space.cs"
+run_case enumerate env
+[[ "$(sort "$TMP/enumerate.log")" == "$(printf 'max=1 html=1 filter=/*/XE_Local_AI_Engine.Tests.%s/*/*\n' \
+  Block Bom Braced Ordinary Spaced)" ]] || { echo "enumerate ran:" >&2; cat "$TMP/enumerate.log" >&2; exit 1; }
+
+# --- HEAVY: a namespace listed twice would run twice; the runner refuses before any batch ---
+sed '/^  XE_Local_AI_Engine\.Tests\.Memory  /p' "$FAKE/scripts/run-tests-memory-safe.sh" >"$FAKE/scripts/heavy-dup.sh"
+chmod +x "$FAKE/scripts/heavy-dup.sh"
+write_namespaces XE_Local_AI_Engine.Tests.Memory
+set +e
+output="$(FAKE_LOG="$TMP/heavy-dup.log" NO_BUILD=1 JOBS=1 "$FAKE/scripts/heavy-dup.sh" 2>&1)"
+status=$?
+set -e
+if [[ "$status" -ne 1 ]] || ! grep -Fq 'ERROR: HEAVY lists XE_Local_AI_Engine.Tests.Memory more than once' <<<"$output"; then
+  echo "heavy-dup exited $status:" >&2; printf '%s\n' "$output" >&2; exit 1
+fi
+[[ ! -s "$TMP/heavy-dup.log" ]] || { echo "heavy-dup ran a batch:" >&2; cat "$TMP/heavy-dup.log" >&2; exit 1; }
 
 # --- TEST_SHARD strides the groups by modulo: four shards of four groups partition the module ---
 write_namespaces XE_Local_AI_Engine.Tests.ShardA XE_Local_AI_Engine.Tests.ShardB \
@@ -338,7 +552,6 @@ run_to_file() {
   fi
 }
 line_of() { grep -nF -- "$1" "$2" | head -1 | cut -d: -f1; }
-refute() { if grep -Fq "$@"; then echo "unexpected: grep -F $*" >&2; exit 1; fi; }
 write_namespaces XE_Local_AI_Engine.Tests.HoldA XE_Local_AI_Engine.Tests.HoldB
 printf 'MemAvailable:    1048576 kB\n' >"$TMP/meminfo-1g"
 printf 'MemAvailable:   67108864 kB\n' >"$TMP/meminfo-64g"

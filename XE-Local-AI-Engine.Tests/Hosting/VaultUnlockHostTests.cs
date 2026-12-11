@@ -15,7 +15,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 /// <summary>
 ///     The locked pre-host in process on a real loopback socket: its wire contract, rate limit and stop paths. The
 ///     vault file uses the minimum PBKDF2 count so each unwrap is fast; the real-process flow is in
-///     <see cref="EngineCliProcessTests" />.
+///     <see cref="EngineCliProcess.EngineCliProcessTests" />.
 /// </summary>
 [Category(TestCategories.Integration)]
 public sealed class VaultUnlockHostTests : IDisposable

@@ -317,14 +317,26 @@ public sealed class TrustedDevelopmentHostApplyPortHardeningTests : IDisposable
             ["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
         };
 
-        // The reference: plain git, from the root the port runs in, with the same entries and the same refused ownership.
-        var grantedGlobally = await RawGitExitCodeAsync(root, environment, "rev-parse", "--show-toplevel") == 0;
-
-        // The port's grants reach git only as -c: probe whether this git honours one, with no global grant at all.
         var noGrants = new Dictionary<string, string>(environment, StringComparer.Ordinal)
         {
             ["GIT_CONFIG_GLOBAL"] = await WriteConfigAsync("empty.gitconfig", string.Empty)
         };
+
+        // The negative control: with no entry anywhere git must refuse the simulated owner, or no case can tell a grant from none.
+        if (await RawGitExitCodeAsync(root, noGrants, "rev-parse", "--show-toplevel") == 0)
+        {
+            throw new SkipTestException("SKIPPED — this git accepts the repository with no safe.directory entry under GIT_TEST_ASSUME_DIFFERENT_OWNER, "
+                                        + "so it cannot refuse ownership and no grant can be told from none.");
+        }
+
+        AssertEx.Equal(DevelopmentHostApplyState.Ambiguous,
+            await CreatePort(approved.BlobStore, noGrants).InspectAsync(approved.Subject, repository),
+            "git refuses the repository with no safe.directory entry, but the apply judged it anyway.");
+
+        // The reference: plain git, from the root the port runs in, with the same entries and the same refused ownership.
+        var grantedGlobally = await RawGitExitCodeAsync(root, environment, "rev-parse", "--show-toplevel") == 0;
+
+        // The port's grants reach git only as -c: probe whether this git honours one, with no global grant at all.
         var commandLineHonoured = await RawGitExitCodeAsync(root, noGrants, "-c", $"safe.directory={root}", "rev-parse", "--show-toplevel") == 0;
         var granted = grantedGlobally && commandLineHonoured;
         var port = CreatePort(approved.BlobStore, environment);

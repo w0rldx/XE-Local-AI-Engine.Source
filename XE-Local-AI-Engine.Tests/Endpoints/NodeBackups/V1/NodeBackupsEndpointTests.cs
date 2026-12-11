@@ -16,6 +16,10 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class NodeBackupsEndpointTests
 {
+    // Shared by the refusals only: the other tests take snapshots or stage a restore, so each keeps its own host.
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string BackupsPath = "/api/local/v1/node/backups";
 
     [Test]
@@ -24,7 +28,7 @@ public sealed class NodeBackupsEndpointTests
     [Arguments("POST", BackupsPath + "/node-chat-20260101T000000000Z.sqlite/restore")]
     public async Task WithoutOperatorToken_ReturnsUnauthorized(string method, string path)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         request.Headers.Add("Origin", "http://localhost");
@@ -64,7 +68,7 @@ public sealed class NodeBackupsEndpointTests
     [Arguments("node-chat-..%5Cnode.sqlite")]
     public async Task Restore_WithAnInvalidName_Returns400(string name)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var response = await SendAsync(factory, client, HttpMethod.Post, $"{BackupsPath}/{name}/restore");
@@ -75,7 +79,7 @@ public sealed class NodeBackupsEndpointTests
     [Test]
     public async Task Restore_OfAnUnlistedSnapshot_Returns404()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var response = await SendAsync(factory, client, HttpMethod.Post, $"{BackupsPath}/node-chat-20260101T000000000Z.sqlite/restore");
@@ -115,23 +119,37 @@ public sealed class NodeBackupsEndpointTests
     [Test]
     public async Task Restore_OfASnapshotFromANewerBuild_Returns409_AndStagesNothing()
     {
-        await using var factory = LocalModeFactory();
-        using var client = factory.CreateClient();
-        var name = await CreateSnapshotAsync(factory, client);
-        await using (var connection = new SqliteConnection($"Data Source={Path.Combine(factory.NodeDataDirectoryPath, "backups", name)}"))
+        var factory = LocalModeFactory();
+        string snapshotPath;
+        try
         {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = """INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion") VALUES ('20991231000000_FromANewerBuild', '10.0.0');""";
-            await command.ExecuteNonQueryAsync();
+            using var client = factory.CreateClient();
+            var name = await CreateSnapshotAsync(factory, client);
+            snapshotPath = Path.Combine(factory.NodeDataDirectoryPath, "backups", name);
+            // Unpooled: the host clears only its own database's pools, and disposal must close this handle even when the INSERT throws.
+            var unpooled = new SqliteConnectionStringBuilder { DataSource = snapshotPath, Pooling = false };
+            await using (var connection = new SqliteConnection(unpooled.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion") VALUES ('20991231000000_FromANewerBuild', '10.0.0');""";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            using var response = await SendAsync(factory, client, HttpMethod.Post, $"{BackupsPath}/{name}/restore");
+            var body = await response.Content.ReadAsStringAsync();
+
+            AssertEx.Equal(HttpStatusCode.Conflict, response.StatusCode, body);
+            AssertEx.True(body.Contains("20991231000000_FromANewerBuild", StringComparison.Ordinal), body);
+            AssertEx.False(File.Exists(MarkerPath(factory)), "A snapshot this binary cannot migrate is never staged.");
+        }
+        finally
+        {
+            await factory.DisposeAsync();
         }
 
-        using var response = await SendAsync(factory, client, HttpMethod.Post, $"{BackupsPath}/{name}/restore");
-        var body = await response.Content.ReadAsStringAsync();
-
-        AssertEx.Equal(HttpStatusCode.Conflict, response.StatusCode, body);
-        AssertEx.True(body.Contains("20991231000000_FromANewerBuild", StringComparison.Ordinal), body);
-        AssertEx.False(File.Exists(MarkerPath(factory)), "A snapshot this binary cannot migrate is never staged.");
+        AssertEx.Empty(ProcessFileHandles.OpenTo(snapshotPath), "Disposing the host must leave no handle open on the snapshot the test edited.");
+        AssertEx.False(File.Exists(snapshotPath), "The disposed host's data directory, snapshot included, must be deletable.");
     }
 
     [Test]

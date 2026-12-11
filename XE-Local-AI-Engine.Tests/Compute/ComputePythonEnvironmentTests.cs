@@ -1,4 +1,4 @@
-﻿namespace XE_Local_AI_Engine.Tests.Compute;
+namespace XE_Local_AI_Engine.Tests.Compute;
 
 using System.Runtime.Versioning;
 using Microsoft.Extensions.Logging;

@@ -9,6 +9,9 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class ModelLabPyTorchEndpointTests
 {
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string IndexRoute = "/api/local/v1/model-lab/architecture/org%2FTiny-GGUF%3AQ4_K_M/pytorch";
     private const string SourceRoute = "/api/local/v1/model-lab/pytorch-source?index=abc&file=activations.py";
 
@@ -18,7 +21,7 @@ public sealed class ModelLabPyTorchEndpointTests
     [Arguments("source")]
     public async Task Anonymous_Is401(string route)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = Request(route);
         request.Headers.Add("Origin", "http://localhost");
@@ -34,7 +37,7 @@ public sealed class ModelLabPyTorchEndpointTests
     [Arguments("source")]
     public async Task ANonOperator_Is403(string route)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = Request(route);
         factory.AddNonOperatorBearerToken(request);
@@ -53,7 +56,7 @@ public sealed class ModelLabPyTorchEndpointTests
     [Arguments("""{"source":"huggingface","repoId":"not-a-repo"}""")]
     public async Task AMalformedBuild_Is400(string body)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, IndexRoute)
         {
@@ -72,7 +75,7 @@ public sealed class ModelLabPyTorchEndpointTests
     [Arguments("/api/local/v1/model-lab/pytorch-source?file=activations.py")]
     public async Task ASourceReadWithoutBothNames_Is400(string route)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, route);
         factory.AddNodeBearerToken(request);

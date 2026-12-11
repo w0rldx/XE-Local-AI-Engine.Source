@@ -22,6 +22,10 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class LocalModelNameValidationContractTests
 {
+    // Shared by the refusals the validator answers; the two tests that swap the administration service keep their own.
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string InvalidModelIdentifier = "Invalid model identifier";
 
     /// <summary>A name that binds from a route segment and fails the validator's path-traversal guard once decoded.</summary>
@@ -34,7 +38,7 @@ public sealed class LocalModelNameValidationContractTests
     [Arguments("DELETE", "/api/local/v1/models/" + UnsafeRouteName + "/kind")]
     public async Task RouteBoundModelName_WhenItFailsTheNameGrammar_AnswersOneGeneralError(string method, string route)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, new HttpMethod(method), route);
@@ -46,7 +50,7 @@ public sealed class LocalModelNameValidationContractTests
     [Test]
     public async Task SetModelKind_WhenTheNameFailsTheGrammar_AnswersTheNameErrorAndNeverTheKindError()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         // Both checks would fail: the name is unsafe AND the kind is not a defined ModelKind. The name check runs
@@ -64,7 +68,7 @@ public sealed class LocalModelNameValidationContractTests
     [Test]
     public async Task SetModelKind_WhenOnlyTheKindIsUndefined_AnswersTheKindErrorAsAGeneralError()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, HttpMethod.Put, "/api/local/v1/models/llama3:8b/kind");
@@ -80,7 +84,7 @@ public sealed class LocalModelNameValidationContractTests
     [Test]
     public async Task SelectLocalModel_WhenTheBodyNameFailsTheGrammar_AnswersOneGeneralError()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, HttpMethod.Post, "/api/local/v1/models/select");
@@ -179,7 +183,7 @@ public sealed class LocalModelNameValidationContractTests
     [Test]
     public async Task DeleteLocalModel_WhenTheNameIsOverTheLengthRule_AnswersOnlyThePropertyKeyedLengthError()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, HttpMethod.Delete, "/api/local/v1/models/" + new string('a', count: 200));

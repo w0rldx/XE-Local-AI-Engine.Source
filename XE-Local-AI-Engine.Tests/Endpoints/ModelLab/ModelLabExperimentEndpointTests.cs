@@ -24,6 +24,11 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class ModelLabExperimentEndpointTests
 {
+    // Shared by the refusals only: the other tests save experiments, set the platform probe or swap services, so each
+    // keeps its own host.
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string Experiments = "/api/local/v1/model-lab/experiments";
 
     [Test]
@@ -40,7 +45,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Arguments("PUT", "/00000000-0000-0000-0000-000000000001/pin")]
     public async Task Anonymous_Is401(string method, string suffix)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), Experiments + suffix);
         request.Headers.Add("Origin", "http://localhost");
@@ -64,7 +69,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Arguments("PUT", "/00000000-0000-0000-0000-000000000001/pin")]
     public async Task ANonOperator_Is403(string method, string suffix)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), Experiments + suffix);
         factory.AddNonOperatorBearerToken(request);
@@ -78,7 +83,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Test]
     public async Task ANonOperator_CannotStartACheckpointDownload()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/local/v1/model-lab/checkpoint-download")
         {
@@ -100,7 +105,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Test]
     public async Task ANonOperator_CannotReachTheHubAnExperimentIsSubscribedOn()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, LocalApiRoutes.Training.RunHub + "/negotiate");
         factory.AddNonOperatorBearerToken(request);
@@ -153,7 +158,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Arguments("org/Some-GGUF:Q4_K_M", "   ")]
     public async Task AMalformedStart_Is400(string installedModelName, string prompt)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, HttpMethod.Post, Experiments, new
@@ -171,7 +176,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Test]
     public async Task APromptOverTheLimit_Is400()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, HttpMethod.Post, Experiments, new
@@ -193,7 +198,7 @@ public sealed class ModelLabExperimentEndpointTests
     [Arguments("DELETE", "")]
     public async Task AnUnknownExperiment_Is404(string method, string suffix)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = Authorized(factory, new HttpMethod(method), $"{Experiments}/{Guid.NewGuid()}{suffix}");

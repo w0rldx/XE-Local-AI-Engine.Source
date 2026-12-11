@@ -4,7 +4,8 @@
 # Layers, top to bottom (each is a section below):
 #   lock          re-runs itself through with-build-lock.sh unless the lock is already held
 #   build         one Release build of the solution (skipped by NO_BUILD=1)
-#   fail-fast     the Architecture namespace is listed here; its run starts with the lanes below
+#   fail-fast     the Architecture namespace is listed here; its run starts with the lanes below, and the
+#                 batched lane leaves that namespace to it
 #   sizing        lib/test-sizing.sh turns free RAM into JOBS for the batched lane
 #   lanes         concurrent: the Architecture run (red stops the other lanes and exits 1)
 #                 | XE-Local-AI-Engine.Tests via run-tests-memory-safe.sh (which sources
@@ -59,19 +60,72 @@
 #   "FAIL-FAST: Architecture conventions red; long lanes stopped", the lanes are stopped as a cancel
 #   stops them (see "Cancellation"), their results are discarded so the history row has empty lanes as
 #   before, and the gate exits 1. Under XE_TEST_PROFILE=low-memory the run stays serial, before any
-#   lane ("long lanes not run"). The pre-lane is not a row of the summary table or of the history
-#   line; the batched lane still runs that namespace as one of its batches, because
-#   run-tests-memory-safe.sh has no exclusion knob (one short batch among the module's ~100). Skipped
-#   with --siblings-only (no batched module) and with XE_GATE_FAIL_FAST=0.
+#   lane ("long lanes not run"). Each test runs once: the batched lane gets the runner argument
+#   `--exclude-namespace <Architecture namespace>` (run-tests-memory-safe.sh drops it, and exits 1 if it
+#   enumerated no such namespace). That argument is the only exclusion: an XE_EXCLUDE_NAMESPACES a caller
+#   exported is removed from the lane's environment, and the runner ignores it anyway. The pre-lane writes its
+#   TRX where the batched lane's per-namespace TRX of that namespace went, <results>/XE-Local-AI-Engine.Tests/
+#   <ns>/<ns>.trx, and its green pass/fail/skip are added to that lane's totals (the summary row and Tests=)
+#   only when that TRX parses as a complete document whose results (each test once) match the run's passes and
+#   skips with no failure, so the module's count and its per-test reports are the same as when the batched lane
+#   ran the namespace itself. A run that counts a failure is red even when its host exited 0. They are added only to a lane that printed
+#   its runner's own TOTAL line and is not a green lane with nothing passed (that one stays HOLLOW); a green
+#   lane that gets no counts is red as Tests(no-architecture-counts) (EXIT 92). The pre-lane is not a row of
+#   its own. Skipped with --siblings-only (no batched module), with XE_GATE_FAIL_FAST=0, with COVERAGE_DIR (the
+#   instrumented runner owns the namespace, so it runs once and its coverage counts) and with TEST_SHARD (the
+#   namespace stays in the runner's partition, so the shards together run it once); the batched lane then
+#   runs the namespace as one of its batches.
+#
+# Count guard: every discovered test of the batched module ran
+#   Before the lanes, the batched module's test host lists every test row it discovers (`--list-tests json`, no
+#   filter, about a second) into a fresh <results root>/discovery.json.XXXXXX (mktemp; the progress line names it); a
+#   listing that exits non-zero or holds no readable rows, each with its own UID, fails the gate there.
+#   After the lanes, a batched lane that exited 0 with tests passed must have run pass+fail+skip == <n>, the
+#   Architecture pre-lane's counts included. Any other total turns the lane red as Tests(count=<ran>/<n>) (EXIT
+#   91): a test file whose namespace the runner did not enumerate, or a namespace --exclude-namespace dropped,
+#   would otherwise pass unrun. Equal totals are then checked ID by ID against this run's reports (each unit's
+#   <unit>/*.trx and TUnit sidecar <unit>/*.tunit-report.json under the lane's results directory, written after the
+#   lanes started, the pre-lane's included) by scripts/lib/trx_identities.py `check`, the reader CI's shard check
+#   uses: the sidecars' raw test IDs must equal discovery's UIDs as a multiset, the TRX must hold as many results
+#   under distinct IDs with the sidecars' pass/fail/skip, and those must equal the summary's with no failed or unknown
+#   outcome. Otherwise the lane is red (EXIT 94) as Tests(trx=<rows matched>/<n>), or Tests(trx-outcomes=<p>/<f>/<s>)
+#   when every row matched: one test run in another's place (twice, or a row of the same method with an ID never
+#   discovered), a result without an ID, a failed result under a green summary, or a unit without its TRX or
+#   sidecar would otherwise keep the total. A lane that exits 0 without its runner's TOTAL line and green verdict is red as
+#   Tests(no-summary) (EXIT 90) before any of this; one whose summary counts a failed test is red as
+#   Tests(failed=<f>) (EXIT 93), as is a sibling whose summary does (or says Failed!), whatever the host exited.
+#   The runner's per-namespace filters partition the module exactly (no namespace filter matches a parent's or a
+#   child's tests), so a surplus is a defect too. The listing and both checks are skipped with --siblings-only (no
+#   batched module runs, nor Architecture anywhere) and under TEST_SHARD (a slice of the module by design; each CI
+#   shard runs its Architecture share in the runner, uncounted against discovery).
+#
+# Shadow selector
+#   When scripts/select-affected-tests.py exists and XE_GATE_SELECTOR_SHADOW is not 0, the instance that runs
+#   the lanes calls it (`python3 -I -B`, so it writes no bytecode) once with --pre after the build, before any
+#   test runs, with --repo, --state <this run's lane directory>/selector-shadow.json (a path no earlier run can
+#   have left) and --run-id <pid>-<start epoch>. Only when that call exits 0 and the state exists does it call
+#   --post after the history line, with the same --repo, --state and --run-id plus --results-root <results root>
+#   --failed <every distinct failing test name the gate printed as <lane>:<name> (the lane without its
+#   XE-Local-AI-Engine. prefix, or architecture for the pre-lane), comma-joined, the TRX-only ones included (see
+#   "Known flakes"); failed= keeps only three, without the lane>, --incomplete <the lanes whose TRX hold fewer failed rows than their
+#   summary counts, or none readable, or that left no summary count, or that a red Architecture pre-lane stopped or
+#   discarded, comma-joined; omitted when none> and --gate-exit
+#   <exit code>.
+#   Both calls append to one fresh regular file, <results root>/selector-shadow.log.XXXXXX made by mktemp (none:
+#   no shadow observation this run), opened inside `timeout -k 5 30`, so neither a planted FIFO or link nor a
+#   hang can hold the gate. It only observes: a missing, failing or hanging selector changes neither the exit
+#   code nor the history line.
 #
 # Gate history
 #   Every run that got past argument parsing appends ONE tab-separated line to the MAIN checkout's
 #   .tmp/gate-history.log (resolved like the build lock, so all worktrees share one file; never truncated):
 #     <ISO time> <worktree real path or -> <tip> Tests=p/f/s Persistence=p/f/s Agent=p/f/s Cli=p/f/s
 #     Contracts=p/f/s|skipped scope=<scope> wall=<seconds> reason=<reason> skips=<slug:n,...> unreported=<n>
-#     failed=<name,...|-> flakes=<name,...|-> ratchets=<Name:n,...> lanes=<lane:s,...> exit=<code>
-#   Eighteen fields, exit= always last (scripts/squash-guard.sh keys on it; it reads the others by name, f[0..2]
-#   by position). Rows before 2026-11-26 have seventeen: no lanes=. Rows before 2026-10-28 have sixteen: no Cli=.
+#     failed=<name,...|-> flakes=<name,...|-> ratchets=<Name:n,...> lanes=<lane:s,...> red=<entry,...|->
+#     lockwait=<seconds|-> exit=<code>
+#   Twenty fields, exit= always last (scripts/squash-guard.sh keys on it; it reads the others by name, f[0..2]
+#   by position). Rows before 2026-12-09 have eighteen: no red= or lockwait=. Rows before 2026-11-26 have
+#   seventeen: no lanes=. Rows before 2026-10-28 have sixteen: no Cli=.
 #   Rows before 2026-10-23 have twelve: no
 #   unreported=, failed=, flakes= or ratchets=, and skips= carried the unreported count as "unreported:<n>". reason is ok on exit 0;
 #   otherwise lock-timeout (69), contaminated (75), killed (130/143), build (Release build red), fail-fast
@@ -85,7 +139,21 @@
 #   the entries of the five shrink-only XE-Local-AI-Engine.Tests/Architecture allowlists (DbContextUser,
 #   PositionalRecord, Tuple, FilePlacement, CommentBudget; "-" for a missing file) in the tree at exit.
 #   lanes holds the wall seconds of every lane that finished (the module name without its XE-Local-AI-Engine.
-#   prefix, release-contract-tests, and architecture for the concurrent pre-lane), sorted by name; empty when none.
+#   prefix, release-contract-tests, and architecture for the pre-lane), sorted by name; empty when none.
+#   red names where a reason=tests run went red: every red lane as the FAILED lines name it, without the
+#   XE-Local-AI-Engine. prefix and sorted (Tests(exit=1), Cli.Tests(no-summary), AI.Agent.Tests(hollow),
+#   ...(no-result)), then the batched lane's flagged units from its runner's "FAILED namespaces:" line as
+#   Tests/<namespace without XE_Local_AI_Engine.Tests.>, their own commas turned into "+" (Tests/Hosting(oom),
+#   Tests/Ordinary(no-summary+exit=0)); at most six entries, then "+<n>" for the rest; "-" otherwise. The count
+#   guard's reds are Tests(count=<ran>/<discovered>), Tests(trx=<matched>/<discovered>) and
+#   Tests(trx-outcomes=<p>/<f>/<s>); a failure under a zero
+#   exit is <lane>(failed=<f>). A sibling that exits 0 is green only on a summary with all four counts adding up and
+#   one TRX of this run with the same pass/fail/skip under distinct test IDs; else it is red (EXIT 96) as
+#   <lane>(incomplete-summary), (summary-mismatch), (trx-reports=<n>), (trx-outcomes=<p>/<f>/<s>) or
+#   (trx-ids=<distinct>/<results>).
+#   lockwait is the whole seconds between this gate's start and the build lock being held ("-" with
+#   NO_BUILD_LOCK or when the lock-holding instance was not started by this script); a run that never got the
+#   lock (69, a cancel while waiting) records all its time there.
 #   tip is HEAD when the lock was taken, before the build ("-" outside git), suffixed "+dirty" when the
 #   tree had changes (untracked included) then and "+moved" when HEAD differed at exit; a suffixed tip
 #   certifies nothing. scope is full only when this invocation built and ran every lane unsharded;
@@ -108,7 +176,10 @@
 #   For every failing test name a red lane printed ("failed <name> (<duration>)"), the gate prints
 #   "FAILED TEST: <name>", plus " [KNOWN FLAKE: <note>]" when scripts/known-flakes.txt lists it
 #   (`name|date|note`, parameters ignored). The verdict is unchanged: nothing is skipped or retried.
-#   The batched lane's log carries at most three failure lines per namespace (the runner's own cut).
+#   The batched lane's log carries at most three failure lines per namespace (the runner's own cut), and a host may
+#   print a header for only some failures, so every failed result in the red lane's TRX of this run (a sibling's
+#   one report, the batched lane's per unit, the pre-lane's) whose method no console line named adds a
+#   "FAILED TEST: <method>" line too.
 #
 # Locking — ONE lock for the whole gate, taken here
 #   scripts/with-build-lock.sh cannot subdivide a critical section (see its "Re-entrancy" note), and
@@ -135,8 +206,8 @@
 #   contamination detection than the plain gate. The build lock still covers every cooperating shell,
 #   and the batched module's lane keeps its own guard.
 #   The Architecture pre-lane guards only the batched module's own bin (`--root`, the tree the runner
-#   snapshots for itself): it runs beside the siblings, and in coverage mode their instrumentation
-#   would void a --test-bins guard every time. That bin is never instrumented (the runner copies it).
+#   snapshots for itself): it runs beside the siblings, which a --test-bins guard would also watch. It never
+#   runs in coverage mode.
 #
 # Cancellation
 #   In a terminal, Ctrl-C just works: the signal goes to the whole foreground process group, which is
@@ -205,6 +276,8 @@
 #   XE_GATE_CONTRACT_TESTS  run: always run the release contract tests; skip: never run them (one line
 #                     says so; history records scope=contracts-skipped when the diff needed them); unset or auto: decide from the diff against develop, skip when GITHUB_ACTIONS=true.
 #   XE_GATE_FAIL_FAST  0: skip the Architecture pre-lane (see "Fail-fast"); unset or anything else runs it.
+#   XE_GATE_SELECTOR_SHADOW  0: never call the shadow selector (see "Shadow selector"); otherwise it is called
+#                     when the script exists.
 #   XE_GATE_CANCEL_GRACE  seconds a lane may take to wind down after TERM before it is killed
 #                     outright (default 15; a whole number, 0 to skip straight to KILL)
 #   XE_TEST_WIDTH_DEFAULT             --maximum-parallel-tests for a sibling (default 8)
@@ -218,8 +291,9 @@
 #
 # Exit codes:
 #   0    — every project green
-#   1    — one or more projects failed, produced no MTP run summary, or succeeded nothing (HOLLOW: all skipped),
-#          or the Architecture pre-lane was red (FAIL-FAST) or matched nothing
+#   1    — one or more projects failed (by exit code or by a failed count), produced no MTP run summary, or
+#          succeeded nothing (HOLLOW: all skipped), the batched lane failed its count guard, or the Architecture
+#          pre-lane was red (FAIL-FAST) or matched nothing
 #   2    — usage error / nothing enrolled
 #   69   — could not acquire the build lock (from with-build-lock.sh); nothing was run
 #   75   — CONTAMINATED: assemblies changed under a run; the result is void, re-run it. Never a
@@ -270,6 +344,18 @@ CONTRACT_BYPASSED=""
 # Failing test method names, and the known-flakes entries they matched (print_failed_tests).
 GATE_FAILED=()
 GATE_FLAKES=()
+# The same names as <lane>:<name>, so the shadow selector places each among its own lane's tests.
+GATE_FAILED_AT=()
+# The lanes whose failure names may be incomplete (print_failed_tests), for the shadow selector only.
+GATE_INCOMPLETE=()
+# The red lanes as the summary names them, plus the batched lane's flagged units (red=; see "Gate history").
+GATE_RED=()
+# Seconds this run waited for the build lock; "-" when it took none or cannot tell (lockwait=).
+GATE_LOCKWAIT=-
+# The shadow selector's state file once THIS run's --pre published it, and its fresh log (see "Shadow selector").
+SELECTOR_STATE=""
+SELECTOR_LOG=""
+SELECTOR_RUN_ID="$$-$GATE_T0"
 # "p/f/s" of a finished lane, empty when it did not run. CONTRACT_* exist only once the locked instance
 # has reached them, hence the defaults.
 history_lane() {
@@ -296,10 +382,10 @@ history_unreported() {
   done
   echo "$n"
 }
-# Up to three distinct names from the arguments, comma-joined; "-" when there are none.
+# Up to <max> (0: every one) distinct names from the other arguments, comma-joined; "-" when there are none.
 history_names() {
-  local names
-  names="$(printf '%s\n' "$@" | tr '\t' ' ' | awk 'NF && !seen[$0]++' | head -3 | paste -sd, -)"
+  local max="$1" names; shift
+  names="$(printf '%s\n' "$@" | tr '\t,' '  ' | awk -v max="$max" 'NF && !seen[$0]++ && (!max || ++n <= max)' | paste -sd, -)"
   echo "${names:--}"
 }
 # "<Name>:<entries>,..." for the shrink-only Architecture allowlists: non-blank lines not starting with "#",
@@ -327,10 +413,25 @@ history_walls() {
   [[ -f "$LANE_DIR/architecture.wall" ]] && out+="${out:+,}architecture:$(<"$LANE_DIR/architecture.wall")"
   printf '%s' "$out" | tr ',' '\n' | LC_ALL=C sort | paste -sd, -
 }
+# Up to six red= entries, comma-joined, then "+<n>" for the rest; "-" when there are none.
+history_red() {
+  local out
+  (( $# )) || { echo -; return 0; }
+  out="$(printf '%s\n' "${@:1:6}" | tr '\t,' ' +' | paste -sd, -)"
+  (( $# <= 6 )) || out+=",+$(( $# - 6 ))"
+  echo "$out"
+}
+# Best effort and silent: its output goes to SELECTOR_LOG, opened inside the timed process so not even the open can
+# outlast the 30 s; a hang is killed. The caller decides what its status means; it never reaches the exit or the row.
+selector_shadow() {
+  # shellcheck disable=SC2016 # expanded by the inner bash, which opens the log
+  timeout -k 5 30 bash -c 'exec >>"$1" 2>&1 </dev/null || exit 3; shift; exec "$@"' selector-shadow "$SELECTOR_LOG" \
+    python3 -I -B "$REPO/scripts/select-affected-tests.py" --repo "$REPO" "$@"
+}
 # Set just before the exits that a bare exit code cannot tell apart (all three are 1); see "Gate history".
 GATE_REASON=""
 gate_history_on_exit() {
-  local rc=$? file sha now contracts scope reason worktree="$REPO"
+  local rc=$? file sha now contracts scope reason failed lockwait="$GATE_LOCKWAIT" worktree="$REPO"
   # The unlocked instance owns the line unless the locked one appended its token (see "Gate history").
   if [[ -n "$GATE_ACK" ]] && ! grep -q '^owned ' "$GATE_ACK" 2>/dev/null; then GATE_HISTORY_OWNER=1; fi
   if [[ -n "$GATE_HISTORY_OWNER" ]]; then
@@ -357,14 +458,23 @@ gate_history_on_exit() {
       130|143) reason=killed ;;
       *)       reason="${GATE_REASON:-setup}" ;;
     esac
-    mkdir -p "$(dirname "$file")" && printf '%s\t%s\t%s\tTests=%s\tPersistence=%s\tAgent=%s\tCli=%s\tContracts=%s\tscope=%s\twall=%s\treason=%s\tskips=%s\tunreported=%s\tfailed=%s\tflakes=%s\tratchets=%s\tlanes=%s\texit=%s\n' \
+    # The unlocked instance writes only for a run the locked one never started: all its time went to the lock.
+    [[ -z "$GATE_ACK" ]] || lockwait=$((EPOCHSECONDS - GATE_T0))
+    failed="$(history_names 3 ${GATE_FAILED[@]+"${GATE_FAILED[@]}"})"
+    mkdir -p "$(dirname "$file")" && printf '%s\t%s\t%s\tTests=%s\tPersistence=%s\tAgent=%s\tCli=%s\tContracts=%s\tscope=%s\twall=%s\treason=%s\tskips=%s\tunreported=%s\tfailed=%s\tflakes=%s\tratchets=%s\tlanes=%s\tred=%s\tlockwait=%s\texit=%s\n' \
       "$(date -Iseconds)" "$worktree" "$sha" "$(history_lane XE-Local-AI-Engine.Tests)" \
       "$(history_lane XE-Local-AI-Engine.Client.Persistence.Tests)" "$(history_lane XE-Local-AI-Engine.AI.Agent.Tests)" \
       "$(history_lane XE-Local-AI-Engine.Cli.Tests)" "$contracts" "$scope" "$((EPOCHSECONDS - GATE_T0))" "$reason" "$(history_skips)" "$(history_unreported)" \
-      "$(history_names ${GATE_FAILED[@]+"${GATE_FAILED[@]}"})" "$(history_names ${GATE_FLAKES[@]+"${GATE_FLAKES[@]}"})" \
-      "$(history_ratchets)" "$(history_walls)" "$rc" >>"$file" \
+      "$failed" "$(history_names 3 ${GATE_FLAKES[@]+"${GATE_FLAKES[@]}"})" \
+      "$(history_ratchets)" "$(history_walls)" "$(history_red ${GATE_RED[@]+"${GATE_RED[@]}"})" "$lockwait" "$rc" >>"$file" \
       || echo "WARN: could not append to $file" >&2
   fi
+  # Every failing name, not the row's three: the hook judges coverage from all of them.
+  [[ -z "$SELECTOR_STATE" ]] \
+    || selector_shadow --post --state "$SELECTOR_STATE" --run-id "$SELECTOR_RUN_ID" --results-root "$RESULTS_ROOT" \
+      --failed "$(history_names 0 ${GATE_FAILED_AT[@]+"${GATE_FAILED_AT[@]}"})" \
+      ${GATE_INCOMPLETE[@]+--incomplete "$(printf '%s\n' "${GATE_INCOMPLETE[@]}" | LC_ALL=C sort -u | paste -sd, -)"} \
+      --gate-exit "$rc" || true
   [[ -z "$LANE_DIR" ]] || rm -rf "$LANE_DIR"
   [[ -z "$GATE_ACK" ]] || rm -f "$GATE_ACK"
 }
@@ -384,6 +494,12 @@ if [[ -n "${XE_BACKEND_GATE_LOCKED:-}" && -n "${XE_GATE_HISTORY_ACK:-}" ]]; then
   fi
 fi
 unset XE_GATE_HISTORY_ACK
+# The unlocked instance's start, so the locked one can record how long the lock took (lockwait=).
+if [[ -n "${XE_BACKEND_GATE_LOCKED:-}" && "${XE_GATE_LOCK_REQUESTED:-}" =~ ^[0-9]+$ ]] \
+  && (( XE_GATE_LOCK_REQUESTED <= GATE_T0 )); then
+  GATE_LOCKWAIT=$((GATE_T0 - XE_GATE_LOCK_REQUESTED))
+fi
+unset XE_GATE_LOCK_REQUESTED
 
 # Resolve a caller-relative COVERAGE_DIR while the caller's directory is still current, then work
 # from THIS checkout: `dotnet test` is handed a solution-relative project path and assembly-guard
@@ -418,7 +534,7 @@ esac
 # setup error), which it knows from the acknowledgment file still being there.
 if [[ -z "${XE_BACKEND_GATE_LOCKED:-}" && -z "${NO_BUILD_LOCK:-}" ]]; then
   GATE_ACK="$(mktemp)" || { echo "ERROR: cannot create the gate-history acknowledgment file." >&2; exit 2; }
-  export XE_BACKEND_GATE_LOCKED=1 XE_GATE_HISTORY_ACK="$GATE_ACK"
+  export XE_BACKEND_GATE_LOCKED=1 XE_GATE_HISTORY_ACK="$GATE_ACK" XE_GATE_LOCK_REQUESTED="$GATE_T0"
   GATE_HISTORY_OWNER=""
   "$REPO/scripts/with-build-lock.sh" -- "$SELF" ${SIBLINGS_ONLY:+--siblings-only}
   exit
@@ -535,7 +651,7 @@ CONTRACT_LANE=""
 CONTRACT_LANE_SCRUB=(
   JOBS PAR AVAIL_FLOOR TEST_GROUPS TEST_SHARD XE_TEST_PROFILE NO_BUILD NO_BUILD_LOCK NO_GUARD COVERAGE_DIR TRX_DIR
   BUILD_LOCK_TIMEOUT XE_GATE_CANCEL_GRACE XE_GATE_CONTRACT_TESTS XE_GATE_FAIL_FAST XE_BACKEND_GATE_LOCKED
-  XE_OPENAPI_LIVE_LOCKED
+  XE_OPENAPI_LIVE_LOCKED XE_GATE_SELECTOR_SHADOW
 )
 CONTRACT_LANE_SCRUB_PREFIXES=(XE_TEST_WIDTH_ XE_SIZING_ OPENAPI_LIVE_)
 # Reads THIS checkout: the repository-selection variables were dropped at the top, and the gate has
@@ -610,11 +726,36 @@ fi
 # "FAILED TEST: <name>" per MTP failure line in <log>, annotated from scripts/known-flakes.txt. Report
 # only: the caller's verdict stands. The method names land in GATE_FAILED / GATE_FLAKES for failed= and flakes=.
 FLAKES_FILE="$REPO/scripts/known-flakes.txt"
+# Then every failed method in the lane's TRX files (the further arguments) that no console line named: the console
+# prints a header for only some failures (the runner keeps three per namespace). Arguments: <lane> <log> <the lane's
+# failed count, "?" when no summary gave one> [TRX...]. A lane whose TRX hold fewer failed ROWS than that count (none,
+# or none readable), or whose count is unknown, has failures nobody can name: it lands in GATE_INCOMPLETE, so the
+# shadow selector never credits the names it did get.
 print_failed_tests() {
-  local name line entry note
+  local lane="$1" log="$2" want="$3" name line entry note names trx_names="" tally="" tf=""
+  shift 3
+  names="$(sed -nE 's/^(.*\] )?[[:space:]]*failed (.+) \([0-9][^()]*\)[[:space:]]*$/\2/p' "$log" | sort -u)"
+  if (( $# )) && ! trx_names="$(trx_identities failed "$@")"; then
+    echo "WARN: could not read the failed tests from $*; FAILED TEST lines come from the console alone." >&2
+  fi
+  # Rows, not the names above: two failed data rows of one method are two failures.
+  (( $# )) && tally="$(trx_identities tally "$@" 2>/dev/null)" && read -r _ _ _ tf _ <<<"$tally"
+  # The contract lane counts script files, which no TRX records and the selector does not place.
+  if [[ "$lane" != "${CONTRACT_LANE:-}" ]] && { [[ "$want" == "?" ]] || (( want > ${tf:-0} )); }; then
+    echo "WARN: $lane counts $want failed test(s), its TRX ${tf:-no readable} failed row(s): names may be missing." >&2
+    GATE_INCOMPLETE+=("${lane#XE-Local-AI-Engine.}")
+  fi
+  # The console's methods, parameters dropped, one per line between newlines, so a TRX name matches whole.
+  local named=$'\n'
+  while IFS= read -r name; do named+="${name%%(*}"$'\n'; done <<<"$names"
   while IFS= read -r name; do
+    [[ -z "$name" || "$named" == *$'\n'"$name"$'\n'* ]] || names+="${names:+$'\n'}$name"
+  done <<<"$trx_names"
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
     line="FAILED TEST: $name"
     GATE_FAILED+=("${name%%(*}")
+    GATE_FAILED_AT+=("${lane#XE-Local-AI-Engine.}:${name%%(*}")
     if [[ -r "$FLAKES_FILE" ]]; then
       while IFS='|' read -r entry _ note; do
         [[ -n "$entry" && "$entry" != \#* && "${name%%(*}" == "$entry" ]] || continue
@@ -624,7 +765,7 @@ print_failed_tests() {
       done <"$FLAKES_FILE"
     fi
     echo "$line" >&2
-  done < <(sed -nE 's/^(.*\] )?[[:space:]]*failed (.+) \([0-9][^()]*\)[[:space:]]*$/\2/p' "$1" | sort -u)
+  done <<<"$names"
 }
 
 # The rule a failing Architecture test enforces: the first sentence of the `/// <summary>` above <method>'s
@@ -655,9 +796,12 @@ summary_rule() {
 
 # The Architecture pre-lane — see "Fail-fast" in the header. The filter is the batched runner's own
 # per-namespace form, so it selects exactly the tests of that namespace's batch.
-ARCH_FILTER="/*/XE_Local_AI_Engine.Tests.Architecture/*/*"
+ARCH_NS="XE_Local_AI_Engine.Tests.Architecture"
+ARCH_FILTER="/*/$ARCH_NS/*/*"
 ARCH_EXE="$REPO/$BATCHED_MODULE/bin/Release/net10.0/$BATCHED_MODULE"
 ARCH_LOG="$RESULTS_ROOT/architecture-fail-fast.log"
+# Where the batched lane's per-namespace TRX of this namespace went (TRX_DIR/<unit>/<unit>.trx; see "Fail-fast").
+ARCH_TRX_DIR="$RESULTS_ROOT/$BATCHED_MODULE/$ARCH_NS"
 list_architecture() {
   local rc
   progress ">> Fail-fast: Architecture conventions ($ARCH_FILTER; XE_GATE_FAIL_FAST=0 skips)"
@@ -675,30 +819,66 @@ list_architecture() {
 # Guarded by the batched module's own bin only: see "Contamination guard" in the header.
 run_architecture() {
   local rc t0=$EPOCHSECONDS
-  env -u XE_BUILD_LOCK_HELD TUNIT_DISABLE_HTML_REPORTER=1 "$REPO/scripts/assembly-guard.sh" guard \
+  # The HTML reporter stays on for its JSON sidecar, the count guard's test IDs (run-tests-memory-safe.sh, "Reports").
+  env -u XE_BUILD_LOCK_HELD -u TUNIT_DISABLE_HTML_REPORTER -u TUNIT_DISABLE_JSON_REPORT TUNIT_AGGREGATE_REPORTS=off \
+    TUNIT_DISABLE_ARTIFACT_UPLOAD=1 "$REPO/scripts/assembly-guard.sh" guard \
     --root "$(dirname "$ARCH_EXE")" -- "$ARCH_EXE" --treenode-filter "$ARCH_FILTER" \
-    --maximum-parallel-tests "${PAR:-1}" >>"$ARCH_LOG" 2>&1
+    --maximum-parallel-tests "${PAR:-1}" --report-trx --report-trx-filename "$ARCH_NS.trx" \
+    --results-directory "$ARCH_TRX_DIR" >>"$ARCH_LOG" 2>&1
   rc=$?
-  # Concurrent run only: finish_cancel reads it, so a void that lands before the verdict outranks a cancel.
-  [[ -z "$LANE_DIR" ]] || { echo "$rc" >"$LANE_DIR/architecture.rc"; echo "$((EPOCHSECONDS - t0))" >"$LANE_DIR/architecture.wall"; }
+  # finish_cancel reads the rc, so a void that lands before the verdict outranks a cancel.
+  echo "$rc" >"$LANE_DIR/architecture.rc"; echo "$((EPOCHSECONDS - t0))" >"$LANE_DIR/architecture.wall"
   return "$rc"
+}
+# The one TRX reader the gate and CI share (scripts/lib/trx_identities.py, its header): tally, failed, check, discovered.
+trx_identities() { python3 -I -B "$REPO/scripts/lib/trx_identities.py" "$@"; }
+# This run's TRX of <module> (or its reports named <glob>, the batched lane's TUnit sidecars), one per line: a
+# sibling's in its results directory, the batched lane's one per unit a level deeper. Written no earlier than the lanes'
+# marker, since a COVERAGE_DIR tree is never cleared; a stale report that slipped through adds a row discovery does
+# not expect, which the count guard turns red.
+lane_trx() {
+  local depth=1
+  [[ "$1" != "$BATCHED_MODULE" ]] || depth=2
+  find "$RESULTS_ROOT/$1" -mindepth "$depth" -maxdepth "$depth" -name "${2:-*.trx}" 2>/dev/null \
+    | not_older_than "$LANE_DIR/trx.t0" | LC_ALL=C sort
+}
+# The paths on stdin whose mtime is not before <marker>'s. Not `find -newer`, which is strict: the file clock is coarse
+# (a timestamp tick spans milliseconds), so a report written in the marker's own tick carries its mtime exactly.
+not_older_than() {
+  local path
+  while IFS= read -r path; do [[ "$1" -nt "$path" ]] || printf '%s\n' "$path"; done
 }
 # Judges the run that exited <rc>: 0 green, 75 void, 1 red (with FAILED TEST, FAILED CLASS and RULE lines).
 # <lanes> ends the FAIL-FAST line: "not run" or "stopped".
 architecture_verdict() {
-  local rc="$1" lanes="$2" p name class
+  local rc="$1" lanes="$2" p f s name class tally n u tp tf ts
   if (( rc == 75 )); then
     sed 's/^/[architecture] /' "$ARCH_LOG" >&2
     echo "RESULT VOID: assemblies changed under the Architecture pre-lane (assembly-guard exit 75). Re-run the gate." >&2
     return 75
   fi
   p="$(grep -oE 'succeeded: *[0-9]+' "$ARCH_LOG" | grep -oE '[0-9]+' | tail -1)"
-  if (( rc == 0 && ${p:-0} > 0 )) && grep -qE 'Passed!' "$ARCH_LOG"; then
+  f="$(grep -oE 'failed: *[0-9]+' "$ARCH_LOG" | grep -oE '[0-9]+' | tail -1)"
+  s="$(grep -oE 'skipped: *[0-9]+' "$ARCH_LOG" | grep -oE '[0-9]+' | tail -1)"
+  # A failed test is red whatever the host exited (MTP can be told to ignore failures).
+  if (( rc == 0 && ${p:-0} > 0 && ${f:-0} == 0 )) && grep -qE 'Passed!' "$ARCH_LOG" && ! grep -qE 'Failed!' "$ARCH_LOG"; then
     progress ">> Fail-fast: Architecture green ($p passed)"
+    # The batched lane excluded this namespace: its totals take these (see "Fail-fast"), but only when its parsed
+    # per-test report agrees: complete, each test once, the same passes and skips, no failure. Without them the
+    # batched lane is red as Tests(no-architecture-counts).
+    if tally="$(trx_identities tally "$ARCH_TRX_DIR/$ARCH_NS.trx")" && read -r n u tp tf ts <<<"$tally" \
+      && (( n == u && tp == p && tf == 0 && ts == ${s:-0} )); then
+      echo "$p 0 ${s:-0}" >"$LANE_DIR/architecture.counts"
+    else
+      echo "ERROR: the Architecture TRX $ARCH_TRX_DIR/$ARCH_NS.trx does not reconcile with the run's $p/0/${s:-0}" \
+           "pass/fail/skip (TRX results/distinct/passed/failed/skipped: ${tally:-unreadable}); its counts are not folded." >&2
+    fi
     return 0
   fi
   sed 's/^/[architecture] /' "$ARCH_LOG" >&2
-  print_failed_tests "$ARCH_LOG"
+  local -a arch_trx=()
+  [[ ! -f "$ARCH_TRX_DIR/$ARCH_NS.trx" ]] || arch_trx=("$ARCH_TRX_DIR/$ARCH_NS.trx")
+  print_failed_tests architecture "$ARCH_LOG" "${f:-?}" ${arch_trx[@]+"${arch_trx[@]}"}
   while IFS= read -r name; do
     class="$(grep -rlw -- "${name%%(*}" "$REPO/$BATCHED_MODULE/Architecture" --include='*.cs' 2>/dev/null | head -1)"
     if [[ -n "$class" ]]; then echo "FAILED CLASS: $(basename "$class" .cs)" >&2
@@ -709,8 +889,50 @@ architecture_verdict() {
   GATE_REASON=fail-fast
   return 1
 }
+# The count guard's denominator — see "Count guard" in the header. Empty when the guard does not apply.
+DISCOVERED=""
+DISCOVERY_JSON=""
+list_discovered() {
+  local rc
+  [[ -x "$ARCH_EXE" ]] || { echo "ERROR: test host not found at $ARCH_EXE (build first)." >&2; exit 1; }
+  # This run's own file (mktemp creates it exclusively): a FIFO or link left at a fixed name in a retained
+  # COVERAGE_DIR can neither block the listing nor redirect it.
+  DISCOVERY_JSON="$(mktemp "$RESULTS_ROOT/discovery.json.XXXXXX")" \
+    || { echo "ERROR: cannot create the discovery listing under $RESULTS_ROOT." >&2; exit 1; }
+  TUNIT_DISABLE_HTML_REPORTER=1 "$ARCH_EXE" --list-tests json >"$DISCOVERY_JSON"
+  rc=$?
+  if (( rc != 0 )) || ! DISCOVERED="$(trx_identities discovered "$DISCOVERY_JSON")"; then
+    DISCOVERED=""
+    echo "ERROR: --list-tests json of $BATCHED_MODULE exited $rc or listed no readable test rows; the count guard has" \
+         "no total. Listing: $DISCOVERY_JSON" >&2
+    exit 1
+  fi
+  progress ">> $BATCHED_MODULE discovers $DISCOVERED tests (count guard; listing: $DISCOVERY_JSON)"
+}
+[[ -n "$SIBLINGS_ONLY" || -n "${TEST_SHARD:-}" ]] || list_discovered
+
+# Lanes are background processes, so results travel through files, not shell globals. Removed by
+# gate_history_on_exit, after the history line has read the results. Made before the pre-lane, whose wall and
+# counts land here too.
+LANE_DIR="$(mktemp -d)"
+# Only a TRX written at or after this is this run's (the count guard; a COVERAGE_DIR tree is never cleared).
+: >"$LANE_DIR/trx.t0"
+
+# Before any test runs: the shadow selector freezes its selection against this diff ("Shadow selector"). Its state
+# lives in this run's LANE_DIR, so no earlier run's can be posted; no fresh log file means no observation.
+if [[ -f "$REPO/scripts/select-affected-tests.py" && "${XE_GATE_SELECTOR_SHADOW:-1}" != 0 ]] \
+  && SELECTOR_LOG="$(mktemp "$RESULTS_ROOT/selector-shadow.log.XXXXXX" 2>/dev/null)"; then
+  selector_shadow --pre --state "$LANE_DIR/selector-shadow.json" --run-id "$SELECTOR_RUN_ID" \
+    && [[ -f "$LANE_DIR/selector-shadow.json" ]] \
+    && SELECTOR_STATE="$LANE_DIR/selector-shadow.json"
+fi
+
 ARCH_CONCURRENT=""
-if [[ -z "$SIBLINGS_ONLY" && "${XE_GATE_FAIL_FAST:-1}" != 0 ]]; then
+# The namespace the batched lane leaves to the pre-lane, as the runner's --exclude-namespace argument; empty
+# when the pre-lane does not run. Coverage mode and a shard leave the namespace to the runner (see "Fail-fast").
+ARCH_EXCLUDE=""
+if [[ -z "$SIBLINGS_ONLY" && "${XE_GATE_FAIL_FAST:-1}" != 0 && -z "${COVERAGE_DIR:-}" && -z "${TEST_SHARD:-}" ]]; then
+  ARCH_EXCLUDE="$ARCH_NS"
   list_architecture
   # low-memory runs every lane alone, so the pre-lane keeps its serial place before them.
   if [[ -n "$LOW_MEMORY" ]]; then
@@ -721,9 +943,6 @@ if [[ -z "$SIBLINGS_ONLY" && "${XE_GATE_FAIL_FAST:-1}" != 0 ]]; then
   fi
 fi
 
-# Lanes are background processes, so results travel through files, not shell globals. Removed by
-# gate_history_on_exit, after the history line has read the results.
-LANE_DIR="$(mktemp -d)"
 declare -A LANE_PIDS=()
 LANES=()
 # Non-zero once a signal has asked for cancellation; 1 while a lane launch is mid-flight.
@@ -782,8 +1001,12 @@ finish_cancel() {
     [[ "$rc" == 75 ]] && status=75
   done
   [[ -f "$LANE_DIR/architecture.rc" && "$(<"$LANE_DIR/architecture.rc")" == 75 ]] && status=75
-  # 1 is only ever the fail-fast stop: its row records no lane, as when fail-fast ran before the lanes.
-  (( status != 1 )) || rm -f "${LANE_DIR:?}"/*.result "${LANE_DIR:?}"/*.skips
+  # 1 is only ever the fail-fast stop: its row records no lane, as when fail-fast ran before the lanes. Every
+  # launched lane was cancelled or has its result discarded here, so the shadow selector credits none of them.
+  if (( status == 1 )); then
+    rm -f "${LANE_DIR:?}"/*.result "${LANE_DIR:?}"/*.skips
+    for module in "${LANES[@]}"; do GATE_INCOMPLETE+=("${module#XE-Local-AI-Engine.}"); done
+  fi
   exit "$status"
 }
 
@@ -802,7 +1025,7 @@ request_cancel() {
 trap 'request_cancel 130' INT
 trap 'request_cancel 143' TERM HUP
 
-# "<pass> <fail> <exit> <seconds>" per lane. exit 75 = contaminated, 90 = no MTP run summary.
+# "<pass> <fail> <exit> <seconds>" per lane. exit 75 = contaminated, 90 = no MTP run summary, 96 = unreconciled.
 run_sibling() {
   local module="$1" project="$2" width="$3"
   local log="$RESULTS_ROOT/$module/gate.log" t0=$EPOCHSECONDS
@@ -814,17 +1037,18 @@ run_sibling() {
     guard=()  # static instrumentation rewrites this project's own bin — see the header.
   fi
   mkdir -p "$RESULTS_ROOT/$module"
-  # Only a TRX written after this marker is this run's: a COVERAGE_DIR tree is never cleared.
+  # Only a TRX written at or after this marker is this run's: a COVERAGE_DIR tree is never cleared.
   : >"$LANE_DIR/$module.t0"
   # env -u: the lock marker is for the nested memory-safe runner, which must not re-take the lock we
   # already hold. A leaf `dotnet test` has no such re-entry to suppress, and leaving the marker in
   # its environment would let anything it spawns believe it holds a lock that it does not.
   env -u XE_BUILD_LOCK_HELD "${guard[@]}" dotnet test "$project" --configuration Release --no-build \
     --maximum-parallel-tests "$width" "${report_args[@]}" >"$log" 2>&1
-  local rc=$? p f s
-  p="$(grep -oE 'succeeded: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"; p="${p:-0}"
-  f="$(grep -oE 'failed: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"; f="${f:-0}"
-  s="$(grep -oE 'skipped: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"; s="${s:-0}"
+  local rc=$? n p f s tally tn tu tp tf ts verdict=""
+  n="$(grep -oE 'total: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"
+  p="$(grep -oE 'succeeded: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"
+  f="$(grep -oE 'failed: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"
+  s="$(grep -oE 'skipped: *[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"
   # Hollow-gate guard: MTP always prints a "Passed!"/"Failed!" run summary for a suite that actually
   # ran. A suite that enrolled nothing prints none and still exits 0 — never count that as green.
   if [[ "$rc" != 75 ]] && ! grep -qE 'Passed!|Failed!' "$log"; then
@@ -832,14 +1056,36 @@ run_sibling() {
          "Check project names or IsTestingPlatformApplication." >&2
     rc=90
   fi
+  # A failed test is red whatever the host exited (MTP can be told to ignore failures): 93.
+  if (( rc == 0 )) && { (( ${f:-0} > 0 )) || grep -q 'Failed!' "$log"; }; then rc=93; fi
+  local -a trx=()
+  mapfile -t trx < <(find "$RESULTS_ROOT/$module" -maxdepth 1 -name '*.trx' 2>/dev/null | not_older_than "$LANE_DIR/$module.t0")
+  # A green lane is certified by its complete summary and by the one TRX this run wrote agreeing with it, outcome by
+  # outcome under distinct test IDs (96, the verdict in <module>.verdict): a missing count is unknown, never zero. A
+  # hollow lane is red as is. <module>.summary marks a known failed count (print_failed_tests).
+  [[ -z "$f" ]] || : >"$LANE_DIR/$module.summary"
+  if (( rc == 0 )); then
+    if [[ -z "$n" || -z "$p" || -z "$f" || -z "$s" ]]; then verdict=incomplete-summary
+    elif (( n != p + f + s )); then verdict=summary-mismatch
+    elif (( p == 0 )); then :
+    elif (( ${#trx[@]} != 1 )); then verdict="trx-reports=${#trx[@]}"
+    elif ! tally="$(trx_identities tally "${trx[0]}")" || ! read -r tn tu tp tf ts <<<"$tally" \
+      || [[ "$tp/$tf/$ts" != "$p/$f/$s" ]]; then verdict="trx-outcomes=${tp:-?}/${tf:-?}/${ts:-?}"
+    elif (( tn != tu )); then verdict="trx-ids=$tu/$tn"
+    fi
+    if [[ -n "$verdict" ]]; then
+      echo "ERROR: $module's evidence does not reconcile ($verdict): its summary counts ${n:-?} total," \
+           "${p:-?}/${f:-?}/${s:-?} pass/fail/skip; this run's TRX: ${trx[*]:-none}." >&2
+      echo "$verdict" >"$LANE_DIR/$module.verdict"
+      rc=96
+    fi
+  fi
   # One slug per skipped test for the history's skips= field: TUnit writes "Skipped: <reason>" as the
   # result's DebugTrace in the TRX. Lowercased, non-alphanumerics folded to "-", cut to 24 characters.
-  local trx
-  trx="$(find "$RESULTS_ROOT/$module" -maxdepth 1 -name '*.trx' -newer "$LANE_DIR/$module.t0" 2>/dev/null | head -1)"
-  [[ -z "$trx" ]] || grep -oE '<DebugTrace>Skipped: [^<]*' "$trx" \
+  (( ${#trx[@]} == 0 )) || grep -oE '<DebugTrace>Skipped: [^<]*' "${trx[0]}" \
     | sed -E 's/^<DebugTrace>Skipped: //' | tr '[:upper:]' '[:lower:]' \
     | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/^(.{24}).*/\1/; s/-+$//; s/^$/no-reason/' >"$LANE_DIR/$module.skips"
-  echo "$p $f $rc $((EPOCHSECONDS-t0)) $s" >"$LANE_DIR/$module.result"
+  echo "${p:-0} ${f:-0} $rc $((EPOCHSECONDS-t0)) ${s:-0}" >"$LANE_DIR/$module.result"
 }
 
 run_batched_module() {
@@ -847,17 +1093,29 @@ run_batched_module() {
   mkdir -p "$RESULTS_ROOT/$module"
   # NO_BUILD: this script already built. The runner self-locks (pass-through here) and self-guards,
   # so it must not be wrapped in an outer guard.
-  local -a lane_env=(NO_BUILD=1)
+  local -a lane_env=(NO_BUILD=1) lane_args=()
+  [[ -z "$ARCH_EXCLUDE" ]] || lane_args=(--exclude-namespace "$ARCH_EXCLUDE")
   if [[ -n "${COVERAGE_DIR:-}" ]]; then
     lane_env+=("COVERAGE_DIR=$COVERAGE_DIR/$module")
   else
     lane_env+=("TRX_DIR=$RESULTS_ROOT/$module")
   fi
-  env "${lane_env[@]}" "$REPO/scripts/run-tests-memory-safe.sh" >"$log" 2>&1
-  local rc=$? p f s
-  p="$(grep -oE 'TOTAL: pass=[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"; p="${p:-0}"
-  f="$(grep -oE 'fail=[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"; f="${f:-0}"
-  s="$(grep -oE 'skip=[0-9]+' "$log" | grep -oE '[0-9]+' | tail -1)"; s="${s:-0}"
+  # -u: the runner ignores the former exclusion knob; a caller's export must not reach anything it starts either.
+  env -u XE_EXCLUDE_NAMESPACES "${lane_env[@]}" "$REPO/scripts/run-tests-memory-safe.sh" \
+    ${lane_args[@]+"${lane_args[@]}"} >"$log" 2>&1
+  local rc=$? p=0 f=0 s=0 total
+  # The runner's own complete summary line, never a batch line's numbers.
+  total="$(grep -E '^TOTAL: pass=[0-9]+ fail=[0-9]+ skip=[0-9]+( |$)' "$log" | tail -1)"
+  if [[ -n "$total" ]]; then
+    read -r p f s < <(sed -E 's/^TOTAL: pass=([0-9]+) fail=([0-9]+) skip=([0-9]+).*/\1 \2 \3/' <<<"$total")
+    : >"$LANE_DIR/$module.summary"
+  fi
+  # A green exit needs that summary and the runner's green verdict; otherwise nothing it ran can be counted.
+  if (( rc == 0 )) && { [[ -z "$total" ]] || ! grep -Fxq 'ALL NAMESPACE BATCHES GREEN' "$log"; }; then
+    echo "ERROR: $module exited 0 without its runner's TOTAL line and green verdict — nothing it ran is counted." >&2
+    rc=90
+  fi
+  (( rc != 0 || f == 0 )) || rc=93
   echo "$p $f $rc $((EPOCHSECONDS-t0)) $s" >"$LANE_DIR/$module.result"
 }
 
@@ -965,6 +1223,54 @@ fi
 
 for module in "${LANES[@]}"; do wait "${LANE_PIDS[$module]}"; done
 
+# The batched lane skipped the Architecture namespace, which the pre-lane ran green: one count per test. Only a
+# lane with its runner's own TOTAL line takes them, and never a hollow green one (exit 0, nothing passed): a
+# summary-less or hollow lane keeps its own numbers, so the pre-lane's passes can never make it look green. A red
+# lane keeps its exit code. A green one without the pre-lane's counts did not run that namespace: red.
+# "p f rc dur s" of a lane's result file into those variables; false unless all five are counts. A crash can truncate
+# the file, and its missing failed count is unknown, never zero: such a file is neither rewritten nor credited. Every
+# writer ends the line, so a line without its newline is cut too.
+read_result() { read -r p f rc dur s <"$1" && [[ "$p $f $rc $dur $s" =~ ^[0-9]+( [0-9]+){4}$ ]]; }
+if [[ -n "$ARCH_EXCLUDE" && -f "$LANE_DIR/$BATCHED_MODULE.result" && -f "$LANE_DIR/$BATCHED_MODULE.summary" ]] \
+  && read_result "$LANE_DIR/$BATCHED_MODULE.result"; then
+  if (( rc != 0 || p > 0 )) && [[ -f "$LANE_DIR/architecture.counts" ]]; then
+    read -r ap af as <"$LANE_DIR/architecture.counts"
+    echo "$((p + ap)) $((f + af)) $rc $dur $((s + as))" >"$LANE_DIR/$BATCHED_MODULE.result"
+    progress ">> $BATCHED_MODULE totals include the Architecture pre-lane ($ap/$af/$as pass/fail/skip)"
+  elif (( rc == 0 && p > 0 )); then
+    echo "ERROR: the Architecture pre-lane left no counts to fold; $BATCHED_MODULE did not run that namespace." >&2
+    echo "$p $f 92 $dur $s" >"$LANE_DIR/$BATCHED_MODULE.result"
+  fi
+fi
+# Count guard: a green batched lane ran every discovered test exactly once (see "Count guard").
+if [[ -n "$DISCOVERED" && -f "$LANE_DIR/$BATCHED_MODULE.result" ]] && read_result "$LANE_DIR/$BATCHED_MODULE.result"; then
+  if (( rc == 0 && p > 0 && p + f + s != DISCOVERED )); then
+    echo "COUNT GUARD: $BATCHED_MODULE ran $((p + f + s)) tests, its host discovers $DISCOVERED." \
+         "A test file whose namespace scripts/run-tests-memory-safe.sh did not enumerate, or one" \
+         "--exclude-namespace dropped, ran nothing. Discovery: $DISCOVERY_JSON" >&2
+    echo "$p $f 91 $dur $s" >"$LANE_DIR/$BATCHED_MODULE.result"
+  elif (( rc == 0 && p > 0 )); then
+    # Equal totals can hide one test run in place of another: this run's sidecars must hold discovery's test IDs, and
+    # its TRX one result per ID with the summary's outcomes.
+    mapfile -t trx_files < <(lane_trx "$BATCHED_MODULE")
+    mapfile -t sidecars < <(lane_trx "$BATCHED_MODULE" '*.tunit-report.json')
+    tally="$(trx_identities check "$DISCOVERY_JSON" ${trx_files[@]+"${trx_files[@]}"} ${sidecars[@]+"${sidecars[@]}"})"
+    check_rc=$?
+    read -r trx_n trx_matched tp tf ts <<<"${tally%%$'\n'*}"
+    if (( check_rc == 0 )) && [[ "$trx_n $trx_matched $tp $tf $ts" == "$DISCOVERED $DISCOVERED $p 0 $s" ]]; then
+      progress ">> Count guard: $BATCHED_MODULE ran all $DISCOVERED discovered tests, each once in this run's reports"
+    else
+      TRX_VERDICT="trx=${trx_matched:-0}/$DISCOVERED"
+      [[ "${trx_matched:-}" != "$DISCOVERED" ]] || TRX_VERDICT="trx-outcomes=${tp:-?}/${tf:-?}/${ts:-?}"
+      echo "COUNT GUARD: the ${#trx_files[@]} TRX and ${#sidecars[@]} sidecar(s) of this run hold ${trx_n:-?} results," \
+           "${trx_matched:-?} of the $DISCOVERED discovered test IDs matched, ${tp:-?}/${tf:-?}/${ts:-?} pass/fail/skip" \
+           "against the summary's $p/$f/$s. A test ran in another's place, a result has no ID, failed, or a unit wrote" \
+           "no complete report." >&2
+      echo "$p $f 94 $dur $s" >"$LANE_DIR/$BATCHED_MODULE.result"
+    fi
+  fi
+fi
+
 CONTAMINATED=0
 FAILED=()
 TOTAL_SKIP=0
@@ -977,7 +1283,11 @@ for module in "${LANES[@]}"; do
     FAILED+=("$module(no-result)")
     continue
   fi
-  read -r p f rc dur s <"$rfile"
+  if ! read_result "$rfile"; then
+    printf '%-46s %7s %7s %7s %8s %6s\n' "$module" "?" "?" "?" "?" "unreadable"
+    FAILED+=("$module(result-unreadable)")
+    continue
+  fi
   TOTAL_SKIP=$((TOTAL_SKIP+s))
   printf '%-46s %7s %7s %7s %7ss %6s\n' "$module" "$p" "$f" "$s" "$dur" "$rc"
   case "$rc" in
@@ -987,7 +1297,12 @@ for module in "${LANES[@]}"; do
           FAILED+=("$module(hollow)")
         fi ;;
     75) CONTAMINATED=1 ;;
+    96) FAILED+=("$module($(<"$LANE_DIR/$module.verdict"))") ;;
     90) FAILED+=("$module(no-summary)") ;;
+    91) FAILED+=("$module(count=$((p + f + s))/$DISCOVERED)") ;;
+    92) FAILED+=("$module(no-architecture-counts)") ;;
+    93) FAILED+=("$module(failed=$f)") ;;
+    94) FAILED+=("$module($TRX_VERDICT)") ;;
     *)  FAILED+=("$module(exit=$rc)") ;;
   esac
 done
@@ -1001,6 +1316,13 @@ if [[ "$CONTAMINATED" == 1 ]]; then
   exit 75
 fi
 if [[ "${#FAILED[@]}" -gt 0 ]]; then
+  # red=: the red lanes as named above, sorted, then the batched lane's flagged units from its runner's
+  # "FAILED namespaces:" line, so a red with no failed test name still says where it went red.
+  mapfile -t GATE_RED < <(printf '%s\n' "${FAILED[@]#XE-Local-AI-Engine.}" | LC_ALL=C sort)
+  if [[ " ${FAILED[*]} " == *" $BATCHED_MODULE("* ]]; then
+    read -r -a units < <(sed -n 's/^FAILED namespaces: //p' "$RESULTS_ROOT/$BATCHED_MODULE/gate.log" 2>/dev/null | tail -1)
+    for unit in ${units[@]+"${units[@]}"}; do GATE_RED+=("Tests/${unit#XE_Local_AI_Engine.Tests.}"); done
+  fi
   # The whole log, not a tail: a lane's output is the only evidence of WHICH test failed, and it is
   # buffered rather than streamed because two lanes writing to one terminal interleave unreadably.
   for module in "${FAILED[@]}"; do
@@ -1009,8 +1331,14 @@ if [[ "${#FAILED[@]}" -gt 0 ]]; then
     [[ -f "$lane_log" ]] && sed "s/^/[${module%%(*}] /" "$lane_log" >&2
   done
   for module in "${FAILED[@]}"; do
-    lane_log="$RESULTS_ROOT/${module%%(*}/gate.log"
-    [[ -f "$lane_log" ]] && print_failed_tests "$lane_log"
+    # A lane that died before its summary (or its result) has an unknown failed count, never zero.
+    lane="${module%%(*}" lane_failed="?"
+    lane_log="$RESULTS_ROOT/$lane/gate.log"
+    [[ -f "$lane_log" ]] || lane_log=/dev/null
+    mapfile -t lane_reports < <(lane_trx "$lane")
+    [[ ! -f "$LANE_DIR/$lane.result" || ! -f "$LANE_DIR/$lane.summary" ]] || ! read_result "$LANE_DIR/$lane.result" \
+      || lane_failed="$f"
+    print_failed_tests "$lane" "$lane_log" "$lane_failed" ${lane_reports[@]+"${lane_reports[@]}"}
   done
   GATE_REASON=tests
   exit 1

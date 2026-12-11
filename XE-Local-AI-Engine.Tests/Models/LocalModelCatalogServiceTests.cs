@@ -1,4 +1,4 @@
-﻿namespace XE_Local_AI_Engine.Tests.Models;
+namespace XE_Local_AI_Engine.Tests.Models;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;

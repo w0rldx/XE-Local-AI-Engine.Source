@@ -14,13 +14,16 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class AgentTemplateEndpointsTests
 {
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string ListRoute = "/api/local/v1/agents/templates";
     private const string ImportRoute = "/api/local/v1/agents/templates/import";
 
     [Test]
     public async Task ListTemplates_WhenNoBearerToken_ReturnsUnauthorized()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = new HttpRequestMessage(HttpMethod.Get, ListRoute);
@@ -32,7 +35,7 @@ public sealed class AgentTemplateEndpointsTests
     [Test]
     public async Task ImportTemplates_WhenNoBearerToken_ReturnsUnauthorized()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = new HttpRequestMessage(HttpMethod.Post, ImportRoute)
@@ -50,7 +53,7 @@ public sealed class AgentTemplateEndpointsTests
     [Test]
     public async Task ListTemplates_WhenOperator_ReturnsCatalogWithProvenanceFlags()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         var firstSlug = factory.Services.GetRequiredService<IAgentTemplateCatalog>().List()[0].Slug;
@@ -79,6 +82,7 @@ public sealed class AgentTemplateEndpointsTests
     [Test]
     public async Task ImportTemplates_WhenOperator_ImportsCatalogSlugsAndReportsBuckets()
     {
+        // Its own host: importing flips alreadyImported, which the list test asserts is false on its host.
         await using var factory = new TestServerWebAppFactory();
         using var client = factory.CreateClient();
 

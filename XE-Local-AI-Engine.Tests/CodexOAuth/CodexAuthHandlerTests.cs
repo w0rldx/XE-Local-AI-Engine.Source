@@ -1,4 +1,4 @@
-﻿namespace XE_Local_AI_Engine.Tests.CodexOAuth;
+namespace XE_Local_AI_Engine.Tests.CodexOAuth;
 
 using System.Net;
 using System.Text;

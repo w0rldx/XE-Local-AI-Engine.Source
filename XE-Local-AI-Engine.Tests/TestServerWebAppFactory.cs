@@ -18,6 +18,7 @@ using XE_Local_AI_Engine.Client;
 using XE_Local_AI_Engine.Client.Hosting;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
+using XE_Local_AI_Engine.Client.Persistence.Sqlite;
 using XE_Local_AI_Engine.Client.Services.Auth;
 using XE_Local_AI_Engine.Client.Services.Auth.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -74,6 +75,7 @@ public sealed class TestServerWebAppFactory : IAsyncInitializer, IAsyncDisposabl
 
     private readonly Lock _appGate = new();
     private WebApplication? _app;
+    private string? _nodeConnectionString;
     private bool _disposed;
 
     public TestServerWebAppFactory()
@@ -260,11 +262,12 @@ public sealed class TestServerWebAppFactory : IAsyncInitializer, IAsyncDisposabl
             {
                 _offlineRuntimeHttpClient.Dispose();
 
-                // Microsoft.Data.Sqlite keeps a STATIC pool group per connection string; this host's unique temp DB
-                // path would otherwise leave an immortal pool (open connection + prune timer) behind. Clearing all
-                // pools (public API) is safe here: batch runs are single-threaded, and a concurrent host merely
-                // reopens its pooled connection.
-                SqliteConnection.ClearAllPools();
+                // Microsoft.Data.Sqlite keeps a STATIC pool per connection string, holding the file open with its own
+                // prune timer; this host's unique temp DB path would otherwise leave that behind for the process lifetime.
+                // Closing the pooled handles also checkpoints the WAL into the main file, which the template publish and
+                // the at-rest raw-byte scans read, and lets Windows delete the file. Scoped to this host's keys, never
+                // ClearAllPools: that closes every concurrent host's pooled connections too.
+                ClearNodeDatabasePools(_nodeConnectionString);
 
                 TryDeleteDirectory(_fixtureWebRoot);
                 TryDeleteDirectory(_nodeDataDirectory);
@@ -307,6 +310,8 @@ public sealed class TestServerWebAppFactory : IAsyncInitializer, IAsyncDisposabl
                     configuration[entry.Key] = entry.Value;
                 }
             }
+
+            _nodeConnectionString = configuration[NodeSqliteConnectionStringKey];
 
             // Seed the database before the host opens it. Deliberately outside HostStartupLock: building the template
             // builds a host, which takes that lock itself.
@@ -371,7 +376,7 @@ public sealed class TestServerWebAppFactory : IAsyncInitializer, IAsyncDisposabl
 
     // Migrates a scratch database through the product's own startup path — one ordinary fixture host with the template
     // turned off — then publishes the file under its build-keyed name. The host is fully disposed first, which closes
-    // every pooled connection (ClearAllPools) and so folds any WAL content back into the main file: copying that single
+    // its pooled connections (ClearNodeDatabasePools) and so folds any WAL content back into the main file: copying that single
     // file is enough, no -wal/-shm sidecar. The publish is a same-filesystem rename, i.e. atomic, and a losing racer
     // (another test process on the same build) simply keeps the winner's equivalent template.
     private static string BuildMigratedTemplate()
@@ -541,6 +546,28 @@ public sealed class TestServerWebAppFactory : IAsyncInitializer, IAsyncDisposabl
         catch (UnauthorizedAccessException)
         {
             // Best-effort temp cleanup; ignore.
+        }
+    }
+
+    // The pool keys this host's product code opens: the node string as AddNodeModelRuntime rewrites it (WithPrivateCache) and the
+    // read-only variant KnowledgeDowngradeSafetyService.CreateReadOnlyConnection builds from it; Pooling=False opens leave none.
+    private static void ClearNodeDatabasePools(string? configuredConnectionString)
+    {
+        if (configuredConnectionString is null)
+        {
+            return;
+        }
+
+        var nodeConnectionString = NodeSqlitePragmas.WithPrivateCache(configuredConnectionString);
+        var readOnlyConnectionString = new SqliteConnectionStringBuilder(nodeConnectionString)
+        {
+            Mode = SqliteOpenMode.ReadOnly
+        }.ToString();
+        // Read-only first: SQLite checkpoints and removes the WAL only when the last connection to close can write.
+        foreach (var poolKey in new[] { readOnlyConnectionString, nodeConnectionString })
+        {
+            using var connection = new SqliteConnection(poolKey);
+            SqliteConnection.ClearPool(connection);
         }
     }
 

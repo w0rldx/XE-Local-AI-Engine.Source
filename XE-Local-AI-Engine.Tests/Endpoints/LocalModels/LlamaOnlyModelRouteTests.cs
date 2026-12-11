@@ -12,6 +12,9 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class LlamaOnlyModelRouteTests
 {
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     [Test]
     [Arguments("GET", "/api/local/v1/models/{0}/gguf-inspection")]
     [Arguments("PUT", "/api/local/v1/models/{0}/kind")]
@@ -21,7 +24,7 @@ public sealed class LlamaOnlyModelRouteTests
     [Arguments("GET", "/api/local/v1/model-fit/gguf/downloads/{0}")]
     public async Task AnotherRuntimesId_IsAnUnsupportedConflict_AndAMalformedReservedIdIsStale(string method, string routeFormat)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         AssertEx.Equal("ModelOperationNotSupportedByProvider", await ConflictTypeAsync(factory, client, method, routeFormat.Replace("{0}", "rt:vllm%2Forg%2Fmodel", StringComparison.Ordinal)));
@@ -34,7 +37,7 @@ public sealed class LlamaOnlyModelRouteTests
     [Arguments("RT:llamacpp%2Fx", "is not a model id this node can route")]
     public async Task PyTorchIndexBuild_OfAnotherRuntimeOrAMalformedReservedId_AnswersTheDeclaredBlockedBody(string routeModelName, string messagePart)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/local/v1/model-lab/architecture/{routeModelName}/pytorch");
         factory.AddNodeBearerToken(request);
@@ -57,7 +60,7 @@ public sealed class LlamaOnlyModelRouteTests
     [Test]
     public async Task Unload_OfAMalformedReservedId_IsStale()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         AssertEx.Equal("ModelStaleReference", await ConflictTypeAsync(factory, client, "POST", "/api/local/v1/models/RT:llamacpp%2Fx/unload"));

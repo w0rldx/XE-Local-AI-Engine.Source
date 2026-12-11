@@ -1,4 +1,4 @@
-namespace XE_Local_AI_Engine.Tests.Hosting;
+namespace XE_Local_AI_Engine.Tests.Hosting.EngineCliProcess;
 
 using System.Diagnostics;
 using System.Globalization;

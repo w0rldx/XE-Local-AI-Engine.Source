@@ -30,6 +30,8 @@ cp "$ROOT"/scripts/lib/*.sh "$MAIN/scripts/lib/"
 cat >"$MAIN/scripts/with-build-lock.sh" <<'STUB'
 #!/usr/bin/env bash
 printf 'lock %s\n' "$*" >>"$FAKE_LOG"
+# FAKE_LOCK_SLEEP: seconds spent "waiting for the lock" before it is held (or refused).
+[[ -z "${FAKE_LOCK_SLEEP:-}" ]] || sleep "$FAKE_LOCK_SLEEP"
 [[ -z "${FAKE_LOCK_EXIT:-}" ]] || exit "$FAKE_LOCK_EXIT"
 [[ "$1" == -- ]] && shift
 export XE_BUILD_LOCK_HELD="$0.lock"
@@ -75,12 +77,13 @@ expect() {
   [[ "$status" -eq "$2" ]] || fail "$1: exit $status, wanted $2"
   [[ "$(rows)" -eq "$3" ]] || fail "$1: $(rows) history rows, wanted $3"
 }
-# <name> <worktree> <tip> <lane> <lane-exit>: the newest row, field by field (time and wall by shape).
+# <name> <worktree> <tip> <lane> <lane-exit>: the newest row, field by field (time, wall and lockwait by shape).
 expect_row() {
   local -a f
   IFS=$'\t' read -r -a f < <(tail -1 "$HISTORY")
-  [[ "${#f[@]}" -eq 6 && "${f[0]}" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T && "${f[1]}" == "$2" && "${f[2]}" == "$3" \
-    && "${f[3]}" == "lane=$4" && "${f[4]}" =~ ^wall=[0-9]+$ && "${f[5]}" == "lane-exit=$5" ]] \
+  [[ "${#f[@]}" -eq 7 && "${f[0]}" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T && "${f[1]}" == "$2" && "${f[2]}" == "$3" \
+    && "${f[3]}" == "lane=$4" && "${f[4]}" =~ ^wall=[0-9]+$ && "${f[5]}" =~ ^lockwait=[0-9]+$ \
+    && "${f[6]}" == "lane-exit=$5" ]] \
     || fail "$1: row '$(tail -1 "$HISTORY")', wanted $2 $3 lane=$4 lane-exit=$5"
   # Never an exit= field: a reader taking the newest row ending exit=0 as the backend row must skip it.
   [[ "$(tail -1 "$HISTORY")" != *$'\t'exit=* ]] || fail "$1: lane row carries an exit= field"
@@ -143,21 +146,32 @@ expect "lock timeout" 69 6
 expect_row "lock timeout" "$MAIN" "$TIP" frontend 69
 grep -q '^lane ' "$LOG" && fail "lock timeout: the lane ran"
 
+# lockwait= is the time until the lock was held, outside wall=; a run that never held it records the wait in both.
+run_lane "$MAIN" FAKE_LOCK_SLEEP=2 -- frontend
+expect "lock wait" 0 7
+expect_row "lock wait" "$MAIN" "$TIP" frontend 0
+[[ "$(tail -1 "$HISTORY")" =~ $'\t'wall=([0-9]+)$'\t'lockwait=([0-9]+)$'\t' ]] \
+  && (( BASH_REMATCH[2] >= 2 && BASH_REMATCH[1] < 2 )) || fail "lock wait: row '$(tail -1 "$HISTORY")', wanted lockwait>=2 wall<2"
+run_lane "$MAIN" FAKE_LOCK_SLEEP=2 FAKE_LOCK_EXIT=69 -- frontend
+expect "lock wait timeout" 69 8
+[[ "$(tail -1 "$HISTORY")" =~ $'\t'wall=([0-9]+)$'\t'lockwait=([0-9]+)$'\t' ]] \
+  && (( BASH_REMATCH[2] >= 2 && BASH_REMATCH[1] >= 2 )) || fail "lock wait timeout: row '$(tail -1 "$HISTORY")', wanted both >=2"
+
 # From a linked worktree the row names that worktree and goes to the MAIN checkout's history.
 WT_TIP="$(fg -C "$WT" rev-parse HEAD)"
 run_lane "$WT" -- frontend
-expect "linked worktree" 0 7
+expect "linked worktree" 0 9
 expect_row "linked worktree" "$WT" "$WT_TIP" frontend 0
 [[ ! -e "$WT/.tmp/gate-history.log" ]] || fail "linked worktree: a history file in the worktree"
 
 # A state variable inherited from outside a locked run never runs the lane without the lock.
 run_lane "$MAIN" XE_GATE_LANE_STATE="$TMP/foreign-state" -- frontend
-expect "inherited state" 2 7
+expect "inherited state" 2 9
 grep -q '^lane ' "$LOG" && fail "inherited state: the lane ran"
 
 # A tree the lane left dirty suffixes the tip too.
 run_lane "$MAIN" FAKE_DIRTY="$MAIN/left-behind.txt" -- frontend
-expect "dirty at exit" 0 8
+expect "dirty at exit" 0 10
 expect_row "dirty at exit" "$MAIN" "$TIP+dirty" frontend 0
 rm -f "$MAIN/left-behind.txt"
 

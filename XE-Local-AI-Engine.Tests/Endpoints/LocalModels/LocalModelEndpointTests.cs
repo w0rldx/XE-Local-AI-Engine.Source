@@ -1,4 +1,4 @@
-﻿namespace XE_Local_AI_Engine.Tests.Endpoints.LocalModels;
+namespace XE_Local_AI_Engine.Tests.Endpoints.LocalModels;
 
 using System.Net;
 using System.Net.Http.Json;

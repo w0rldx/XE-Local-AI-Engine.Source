@@ -18,13 +18,17 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class ModelLabArchitectureEndpointTests
 {
+    // Shared by the two refusals; the other tests register a model file and keep their own host.
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string RegisteredModel = "org/Tiny-GGUF:Q4_K_M";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [Test]
     public async Task Anonymous_Is401()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, Route(Uri.EscapeDataString(RegisteredModel)));
         request.Headers.Add("Origin", "http://localhost");
@@ -37,7 +41,7 @@ public sealed class ModelLabArchitectureEndpointTests
     [Test]
     public async Task ANonOperator_Is403()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, Route(Uri.EscapeDataString(RegisteredModel)));
         factory.AddNonOperatorBearerToken(request);

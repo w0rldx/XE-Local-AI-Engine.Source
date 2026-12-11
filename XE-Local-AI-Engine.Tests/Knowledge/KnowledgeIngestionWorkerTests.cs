@@ -700,6 +700,8 @@ public sealed class KnowledgeIngestionWorkerTests
         await using var provider = BuildProvider(ingestion, NoRecovery());
         using var worker = CreateWorker(provider, dispatcher, timeProvider: time);
         await worker.StartAsync(CancellationToken.None);
+        // The wake loop arms its timer on a thread-pool continuation, which can land after both runs on a loaded box.
+        await AssertEx.EventuallyAsync(() => time.ArmedTimerCount == 1, PollTimeout, "the startup wake is armed");
 
         _ = await dispatcher.EnqueueAsync(waiting, CancellationToken.None);
         await AssertEx.EventuallyAsync(() => ingestion.Completed.Contains(waiting), PollTimeout, "the first run deferred");

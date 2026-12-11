@@ -31,12 +31,17 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class GenerationProvenanceSaveTests
 {
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string AgentsRoute = "/api/local/v1/agents";
     private const string SkillsRoute = "/api/local/v1/skills";
 
     private const string SkillBody = "# Terraform reviewer\n\nRead the plan, then flag destructive changes.";
     private const string SkillDescription = "Reviews Terraform plans before apply.";
-    private const string SkillName = "terraform-reviewer";
+
+    // Skill names are unique per node and the host is shared, so every test saves under its own name.
+    private readonly string _skillName = $"terraform-reviewer-{Guid.NewGuid():N}";
 
     private static object BuildMetadata(string draftContentHash, string brief = "An assistant for reviewing Terraform plans.")
     {
@@ -91,7 +96,7 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task CreateSkill_GeneratedTrue_LandsImportedAndDisabled()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var created = await SendAsync(factory,
@@ -100,11 +105,11 @@ public sealed class GenerationProvenanceSaveTests
             SkillsRoute,
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody,
                 generated = true,
-                generationMetadata = BuildMetadata(DraftContentHash.Compute(SkillName, SkillDescription, SkillBody))
+                generationMetadata = BuildMetadata(DraftContentHash.Compute(_skillName, SkillDescription, SkillBody))
             },
             HttpStatusCode.Created);
 
@@ -123,7 +128,7 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task UpdateSkill_GeneratedTrue_FromLocalEnabled_DemotesToImportedDisabled()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         // Start from the state the demotion has to survive: an ordinary operator-authored skill, Local and enabled.
@@ -133,7 +138,7 @@ public sealed class GenerationProvenanceSaveTests
             SkillsRoute,
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody
             },
@@ -153,12 +158,12 @@ public sealed class GenerationProvenanceSaveTests
             $"{SkillsRoute}/{skillId}",
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = ImprovedBody,
                 enabled = true,
                 generated = true,
-                generationMetadata = BuildMetadata(DraftContentHash.Compute(SkillName, SkillDescription, ImprovedBody))
+                generationMetadata = BuildMetadata(DraftContentHash.Compute(_skillName, SkillDescription, ImprovedBody))
             },
             HttpStatusCode.OK);
 
@@ -171,7 +176,7 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task UpdateSkill_NonAiEdit_PreservesEnabledAndStoredMetadataWhenOmitted()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var created = await SendAsync(factory,
@@ -180,11 +185,11 @@ public sealed class GenerationProvenanceSaveTests
             SkillsRoute,
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody,
                 generated = true,
-                generationMetadata = BuildMetadata(DraftContentHash.Compute(SkillName, SkillDescription, SkillBody),
+                generationMetadata = BuildMetadata(DraftContentHash.Compute(_skillName, SkillDescription, SkillBody),
                     "the original brief")
             },
             HttpStatusCode.Created);
@@ -199,7 +204,7 @@ public sealed class GenerationProvenanceSaveTests
             $"{SkillsRoute}/{skillId}",
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody + "\n\nReviewed by the operator.",
                 enabled = true
@@ -217,11 +222,11 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task CreateSkill_WhenContentEditedAfterDraft_MarksWasEditedTrue()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         // The hash is over what the model drafted; the operator then rewrote the body before saving.
-        var draftHash = DraftContentHash.Compute(SkillName, SkillDescription, SkillBody);
+        var draftHash = DraftContentHash.Compute(_skillName, SkillDescription, SkillBody);
 
         using var created = await SendAsync(factory,
             client,
@@ -229,7 +234,7 @@ public sealed class GenerationProvenanceSaveTests
             SkillsRoute,
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody + "\n\nAlso check for drifted state.",
                 generated = true,
@@ -244,11 +249,11 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task CreateSkill_WhenBrowserReturnsDraftWithCrlfLineEndings_WasEditedStaysFalse()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         // A textarea round-trips LF content back as CRLF. That is not an operator edit, and the canonical hash folds it.
-        var draftHash = DraftContentHash.Compute(SkillName, SkillDescription, SkillBody);
+        var draftHash = DraftContentHash.Compute(_skillName, SkillDescription, SkillBody);
 
         using var created = await SendAsync(factory,
             client,
@@ -256,7 +261,7 @@ public sealed class GenerationProvenanceSaveTests
             SkillsRoute,
             new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody.Replace("\n", "\r\n", StringComparison.Ordinal),
                 generated = true,
@@ -271,14 +276,14 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task CreateSkill_WhenEchoedMetadataBreachesACap_Returns400()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         using var request = new HttpRequestMessage(HttpMethod.Post, SkillsRoute)
         {
             Content = JsonContent.Create(new
             {
-                name = SkillName,
+                name = _skillName,
                 description = SkillDescription,
                 body = SkillBody,
                 generationMetadata = new
@@ -300,7 +305,7 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task CreateAgent_WithGenerationMetadata_PersistsEncryptedAndSingleItemReadsCarryIt()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         const string AgentName = "Terraform Reviewer";
@@ -342,7 +347,7 @@ public sealed class GenerationProvenanceSaveTests
 
         // At rest the column is ciphertext: the brief quotes the operator, so it lives on the encrypted surface with the
         // instructions it was drafted from. Read as a raw scalar, which never passes the materialization interceptor.
-        var stored = await ReadRawStoredProvenanceAsync(factory);
+        var stored = await ReadRawStoredProvenanceAsync(factory, agentId);
         AssertEx.NotNull(stored, "The column should hold a payload.");
         AssertEx.False(Encoding.UTF8.GetString(stored!).Contains(BriefSentinel, StringComparison.Ordinal),
             "The stored provenance must be encrypted at rest, not readable plaintext JSON.");
@@ -351,7 +356,7 @@ public sealed class GenerationProvenanceSaveTests
     [Test]
     public async Task UpdateAgent_WithGenerationMetadata_PersistsAndOmittingItPreservesTheStoredBlock()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
 
         const string AgentName = "Terraform Reviewer";
@@ -406,10 +411,9 @@ public sealed class GenerationProvenanceSaveTests
             "An omitted provenance block preserves the stored one.");
     }
 
-    // Reads the raw generation_metadata_json bytes straight out of SQLite — the only agent row in this test host that
-    // has one. Going through the DbContext's entity materialization would hand back the DECRYPTED payload (the
-    // interceptor runs on load), which is exactly what this assertion must not see.
-    private static async Task<byte[]?> ReadRawStoredProvenanceAsync(TestServerWebAppFactory factory)
+    // Reads this agent's raw generation_metadata_json bytes straight out of SQLite. Going through the DbContext's entity
+    // materialization would hand back the DECRYPTED payload (the interceptor runs on load), which this assertion must not see.
+    private static async Task<byte[]?> ReadRawStoredProvenanceAsync(TestServerWebAppFactory factory, Guid agentId)
     {
         using var scope = factory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
@@ -420,7 +424,11 @@ public sealed class GenerationProvenanceSaveTests
         try
         {
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT generation_metadata_json FROM agent_definitions WHERE generation_metadata_json IS NOT NULL";
+            command.CommandText = "SELECT generation_metadata_json FROM agent_definitions WHERE id = $id";
+            var id = command.CreateParameter();
+            id.ParameterName = "$id";
+            id.Value = agentId;
+            _ = command.Parameters.Add(id);
 
             var value = await command.ExecuteScalarAsync();
 

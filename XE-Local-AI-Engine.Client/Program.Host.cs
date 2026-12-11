@@ -18,6 +18,26 @@ namespace XE_Local_AI_Engine.Client
 
     public sealed partial class Program
     {
+        // Process-global, so registered once however many hosts the process composes (a test process composes hundreds, and
+        // every listener runs on every request activity). Owned by the static ActivitySource registry for the process lifetime.
+        private static readonly Lazy<ActivityListener> AspNetCoreActivityListener = new(static () =>
+        {
+            var listener = new ActivityListener
+            {
+                ShouldListenTo = static source => source.Name == "Microsoft.AspNetCore",
+                Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllData
+            };
+            ActivitySource.AddActivityListener(listener);
+            _ = Interlocked.Increment(ref _aspNetCoreActivityListenerRegistrations);
+            return listener;
+        });
+
+        private static int _aspNetCoreActivityListenerRegistrations;
+
+        /// <summary>How many times this process has registered the listener: one however many hosts it composed.</summary>
+        internal static int AspNetCoreActivityListenerRegistrations => Volatile.Read(ref _aspNetCoreActivityListenerRegistrations);
+
         /// <summary>
         ///     The host startup sequence, one stage per call. A stage that can end the invocation returns its exit code,
         ///     and the order of the stages is load-bearing.
@@ -502,14 +522,7 @@ namespace XE_Local_AI_Engine.Client
             // emitted trace id regresses to the Kestrel connection id. Process-global, set once before Build(). See docs/wiki/11-hosting-and-deployment.md ("The node host pipeline (`Program.cs`)").
             Activity.DefaultIdFormat = ActivityIdFormat.W3C;
             Activity.ForceDefaultIdFormat = true;
-#pragma warning disable CA2000 // The listener is owned by the static ActivitySource registry for the app's lifetime.
-            ActivitySource.AddActivityListener(new ActivityListener
-            {
-                ShouldListenTo = static source => source.Name == "Microsoft.AspNetCore",
-                Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-                SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllData
-            });
-#pragma warning restore CA2000
+            _ = AspNetCoreActivityListener.Value;
 
             // Applied last so a test can override registrations and swap the server (e.g. TestServer).
             customization?.ConfigureBuilder?.Invoke(builder);

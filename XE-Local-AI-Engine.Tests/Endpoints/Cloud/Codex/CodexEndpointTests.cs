@@ -1,4 +1,4 @@
-﻿namespace XE_Local_AI_Engine.Tests.Endpoints.Cloud.Codex;
+namespace XE_Local_AI_Engine.Tests.Endpoints.Cloud.Codex;
 
 using System.Net;
 using System.Text.Json;

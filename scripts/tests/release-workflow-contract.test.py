@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -737,6 +738,54 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("--treenode-filter", body)
         for hollow_guard in ("$exitCode -eq 8", "zero tests executed", "matched no test", "skipped as Windows-only"):
             self.assertIn(hollow_guard, body)
+
+    def test_build_and_test_requires_one_passing_trx_per_sibling_project(self) -> None:
+        block = re.search(r"(?ms)^          # One TRX per sibling.*?\n\n", self.build_source)
+        self.assertIsNotNone(block)
+        prelude = (
+            "batched_module=XE-Local-AI-Engine.Tests\n"
+            "test_projects=(a/XE-Local-AI-Engine.Tests.csproj b/XE-Local-AI-Engine.Cli.Tests.csproj"
+            " c/XE-Local-AI-Engine.AI.Agent.Tests.csproj)\nexpected_siblings=2\n"
+        )
+
+        def trx(*rows: tuple[str, str]) -> str:
+            units = "".join(f'<UnitTest id="{i}"><TestMethod className="C" name="M{i}" /></UnitTest>' for i, _ in rows)
+            results = "".join(f'<UnitTestResult testId="{i}" testName="M{i}" outcome="{o}" />' for i, o in rows)
+            return (
+                '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">'
+                f"<TestDefinitions>{units}</TestDefinitions><Results>{results}</Results></TestRun>"
+            )
+
+        good = trx(("a", "Passed"), ("b", "NotExecuted"))
+        cases = {
+            "one passing TRX each": (0, {"Cli.Tests/x.trx": good, "AI.Agent.Tests/x.trx": good}),
+            "two in one project, none in the other": (1, {"Cli.Tests/x.trx": good, "Cli.Tests/y.trx": good}),
+            "nothing passed": (1, {"Cli.Tests/x.trx": good, "AI.Agent.Tests/x.trx": trx(("a", "NotExecuted"))}),
+            "a failed outcome": (
+                1,
+                {"Cli.Tests/x.trx": good, "AI.Agent.Tests/x.trx": trx(("a", "Passed"), ("b", "Failed"))},
+            ),
+            "a repeated test ID": (
+                1,
+                {"Cli.Tests/x.trx": good, "AI.Agent.Tests/x.trx": trx(("a", "Passed"), ("a", "Passed"))},
+            ),
+        }
+        for name, (want, files) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as root:
+                for relative, text in files.items():
+                    path = Path(root) / f"XE-Local-AI-Engine.{relative}"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
+                script = f"siblings_root={root}\n{prelude}{textwrap.dedent(block.group(0))}"
+                run = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", script],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(want, run.returncode, run.stdout + run.stderr)
 
     def test_vpk_version_pin_is_consistent_across_every_release_surface(self) -> None:
         pins = [

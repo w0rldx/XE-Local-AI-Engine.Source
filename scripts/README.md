@@ -41,6 +41,7 @@ Stopping a dev host safely: [README-dev-stop.md](README-dev-stop.md).
 - [`run-retrieval-eval-local.sh`](run-retrieval-eval-local.sh) — OPT-IN real-model retrieval eval (RetrievalEvalLiveTests).
 - [`run-tests-memory-safe.sh`](run-tests-memory-safe.sh) — Memory-safe runner for the XE-Local-AI-Engine.Tests module.
 - [`run-tool-grammar-smoke-local.sh`](run-tool-grammar-smoke-local.sh) — OPT-IN live tool-grammar smoke against a real llama-server.
+- [`select-affected-tests.py`](select-affected-tests.py) — Shadow-mode affected-test selector: map a diff to the backend test namespaces it can fail, and log how it fared.
 - [`skill-lint.py`](skill-lint.py) — Validate a repository-hosted Agent Skill without external dependencies.
 - [`squash-guard.sh`](squash-guard.sh) — the checks the coordinator runs on develop immediately before `git merge --squash <branch>`.
 - [`test-durations.py`](test-durations.py) — Summarise TRX test durations per class, per test and per namespace.

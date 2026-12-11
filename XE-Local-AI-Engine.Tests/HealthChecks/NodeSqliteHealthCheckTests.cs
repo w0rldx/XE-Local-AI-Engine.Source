@@ -131,8 +131,9 @@ public sealed class NodeSqliteHealthCheckTests
                 _ = await rollback.ExecuteNonQueryAsync();
             }
 
-            // Process-global: the health check opens its own connections, so their strings are not in hand here.
-            SqliteConnection.ClearAllPools();
+            // Scoped to this database: the health check's context opens with this same string (BuildOptions, pooling on).
+            using var poolKey = new SqliteConnection(connectionString);
+            SqliteConnection.ClearPool(poolKey);
         }
         finally
         {

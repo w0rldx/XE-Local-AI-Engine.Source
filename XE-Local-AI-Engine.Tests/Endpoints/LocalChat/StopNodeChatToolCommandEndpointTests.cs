@@ -15,13 +15,16 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class StopNodeChatToolCommandEndpointTests
 {
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string CallId = "call-7";
     private const string Command = "dotnet test";
 
     [Test]
     public async Task Stop_ForACallRunningNoCommand_IsNotFound()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
 
         using var response = await SendAsync(factory, Guid.NewGuid(), CallId, authenticated: true);
 
@@ -31,7 +34,7 @@ public sealed class StopNodeChatToolCommandEndpointTests
     [Test]
     public async Task Stop_ForARunningCommand_EndsItAsNotCompleted_AndTouchesNoOtherCall()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         var stops = factory.Services.GetRequiredService<ToolCommandStopRegistry>();
         var provider = new FakeSandboxRuntimeProvider(TimeProvider.System);
         provider.RegisterBlockingCommand(Command);
@@ -68,7 +71,7 @@ public sealed class StopNodeChatToolCommandEndpointTests
     [Test]
     public async Task Stop_WithoutTheNodeToken_IsUnauthorized()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
 
         using var response = await SendAsync(factory, Guid.NewGuid(), CallId, authenticated: false);
 

@@ -14,6 +14,9 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed partial class DiagnosticsEndpointTests
 {
+    [ClassDataSource<TestServerWebAppFactory>(Shared = SharedType.PerClass)]
+    public required TestServerWebAppFactory Factory { get; init; }
+
     private const string LogLevelPath = "/api/local/v1/diagnostics/log-level";
     private const string NodeInfoPath = "/api/local/v1/diagnostics/node-info";
     private const string SupportBundlePath = "/api/local/v1/diagnostics/support-bundle";
@@ -24,7 +27,7 @@ public sealed partial class DiagnosticsEndpointTests
     [Arguments(LogLevelPath)]
     public async Task Get_WithoutOperatorToken_ReturnsUnauthorized(string path)
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Add("Origin", "http://localhost");
@@ -37,7 +40,7 @@ public sealed partial class DiagnosticsEndpointTests
     [Test]
     public async Task NodeInfo_ReturnsTheReport_WithoutAbsolutePathsOrTheHostName()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = Authorized(factory, NodeInfoPath);
 
@@ -56,7 +59,7 @@ public sealed partial class DiagnosticsEndpointTests
     [Test]
     public async Task SupportBundle_ReturnsAZip_WithManifestAndNodeInfo()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = Authorized(factory, SupportBundlePath);
 
@@ -79,7 +82,7 @@ public sealed partial class DiagnosticsEndpointTests
     [Test]
     public async Task LogLevel_PutWithoutOperatorToken_ReturnsUnauthorized()
     {
-        await using var factory = new TestServerWebAppFactory();
+        var factory = Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Put, LogLevelPath)
         {
@@ -98,6 +101,7 @@ public sealed partial class DiagnosticsEndpointTests
     [Test]
     public async Task LogLevel_Put_TogglesVerbose_AndNodeInfoReportsIt()
     {
+        // Its own host: the verbose switch is host-wide, so a sibling on a shared host would read the toggled level.
         await using var factory = new TestServerWebAppFactory();
         using var client = factory.CreateClient();
 

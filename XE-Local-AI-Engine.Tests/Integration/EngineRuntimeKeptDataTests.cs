@@ -232,7 +232,13 @@ public sealed class EngineRuntimeKeptDataTests
 
     private static void DeleteRoot(string root)
     {
-        SqliteConnection.ClearAllPools();
+        // Scoped to the root's database, as EngineRuntimeTestHost names it; a disposed host has already cleared it, this
+        // covers one whose build threw before anyone could dispose it.
+        using (var poolKey = new SqliteConnection($"Data Source={Path.Combine(root, "node.sqlite")}"))
+        {
+            SqliteConnection.ClearPool(poolKey);
+        }
+
         Directory.Delete(root, recursive: true);
     }
 }

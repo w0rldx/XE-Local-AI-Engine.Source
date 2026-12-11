@@ -20,12 +20,14 @@
 # Gate history
 #   Every run past the argument checks appends ONE tab-separated line to the MAIN checkout's
 #   .tmp/gate-history.log, the file scripts/run-backend-tests.sh writes, resolved the same way:
-#     <ISO time> <worktree real path or -> <tip> lane=<name> wall=<seconds> lane-exit=<code>
+#     <ISO time> <worktree real path or -> <tip> lane=<name> wall=<seconds> lockwait=<seconds> lane-exit=<code>
 #   The last field is lane-exit=, never exit=, so a reader selecting the newest completed
 #   backend row never selects a lane row. tip is HEAD once the lock is held ("-" outside git), suffixed
 #   "+dirty" when the tree had changes (untracked included) then or at exit and "+moved" when HEAD differed at exit; a
 #   suffixed tip certifies nothing. wall counts from the lock; for 69 it is the time spent waiting and tip is
-#   HEAD at exit. 69 (lock not acquired) and 75 (contaminated) are recorded and certify nothing.
+#   HEAD at exit. lockwait is the seconds from this script's start until the lock was held; a run that never
+#   held it records all its time there. 69 (lock not acquired) and 75 (contaminated) are recorded and certify
+#   nothing. Rows before 2026-12-09 have six fields: no lockwait=.
 #   scripts/squash-guard.sh reads the rows.
 #
 # Exit codes: the lane's own; 2 usage, a refused variable or a setup error; 69 the build lock was not acquired.
@@ -82,13 +84,14 @@ t0=$EPOCHSECONDS
 state="$(mktemp)" || { echo "run-gate-lane: cannot create a state file." >&2; exit 2; }
 
 record() {
-  local rc=$? tip="" locked_t0="" now status worktree="$REPO"
+  local rc=$? tip="" locked_t0="" lockwait now status worktree="$REPO"
   read -r tip locked_t0 <"$state" 2>/dev/null
+  lockwait=$(( ${locked_t0:-$EPOCHSECONDS} - t0 ))
   rm -f "$state"
   now="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" || now=""
   if [[ -z "$tip" ]]; then
     # Nothing ran under the lock: HEAD now, for information only (lane-exit is never 0 here).
-    tip="${now:--}" locked_t0="$t0"
+    tip="${now:--}" locked_t0="$t0" lockwait=$((EPOCHSECONDS - t0))
   elif [[ "${tip%%+*}" != - ]]; then
     status="$(git -C "$REPO" status --porcelain --untracked-files=all 2>/dev/null)" || status="unreadable"
     [[ -z "$status" || "$tip" == *+dirty ]] || tip+="+dirty"
@@ -99,8 +102,9 @@ record() {
     worktree="-"
   fi
   mkdir -p "$(dirname "$history")" \
-    && printf '%s\t%s\t%s\tlane=%s\twall=%s\tlane-exit=%s\n' \
-      "$(date -Iseconds)" "$worktree" "$tip" "$lane" "$((EPOCHSECONDS - locked_t0))" "$rc" >>"$history" \
+    && printf '%s\t%s\t%s\tlane=%s\twall=%s\tlockwait=%s\tlane-exit=%s\n' \
+      "$(date -Iseconds)" "$worktree" "$tip" "$lane" "$((EPOCHSECONDS - locked_t0))" \
+      "$lockwait" "$rc" >>"$history" \
     || echo "WARN: could not append to $history" >&2
 }
 trap record EXIT

@@ -346,6 +346,13 @@ jobs:
           COVERAGE_ROOT: ${{ runner.temp }}/backend-coverage
         run: |
           set -euo pipefail
+          # The unfiltered discovery of this leg's build, before the runner touches anything: the `build-and-test`
+          # job checks the test IDs in the union of every leg's TUnit sidecars against it, and those legs' TRX
+          # results against the sidecars (scripts/lib/trx_identities.py `check`), which is what catches a namespace
+          # the runner never enumerated. units.txt cannot: it is the runner's own list.
+          mkdir -p "$COVERAGE_ROOT/XE-Local-AI-Engine.Tests"
+          TUNIT_DISABLE_HTML_REPORTER=1 XE-Local-AI-Engine.Tests/bin/Release/net10.0/XE-Local-AI-Engine.Tests \
+            --list-tests json >"$COVERAGE_ROOT/XE-Local-AI-Engine.Tests/discovery.json"
           NO_BUILD=1 JOBS=4 \
             TEST_GROUPS="$BACKEND_TEST_GROUPS" \
             TEST_SHARD="${{ matrix.shard }}/$BACKEND_TEST_SHARDS" \
@@ -359,13 +366,17 @@ jobs:
           name: backend-test-results-${{ matrix.leg }}
           # `**` spans any number of segments, so the TRX files are picked up at both depths: one
           # per whole-module project, and one per namespace batch a level deeper (~13 MB in total).
-          # units.txt is what the `build-and-test` job counts the shard's reports against, so it has
-          # to travel with them — the *.xml glob does not match it. coverage-logs* is the coverage extension's
-          # own log per unit: run-tests-memory-safe.sh, "Coverage hits can be lost".
+          # units.txt is what the `build-and-test` job counts the shard's reports against, and discovery.json
+          # what it checks the TUnit sidecars' test IDs against, so both travel with them; the *.xml glob matches
+          # neither. One sidecar per unit (run-tests-memory-safe.sh, "Reports").
+          # coverage-logs* is the coverage extension's own log per unit: run-tests-memory-safe.sh, "Coverage hits
+          # can be lost".
           path: |
             ${{ runner.temp }}/backend-coverage/**/*.xml
             ${{ runner.temp }}/backend-coverage/**/*.trx
+            ${{ runner.temp }}/backend-coverage/**/*.tunit-report.json
             ${{ runner.temp }}/backend-coverage/**/units.txt
+            ${{ runner.temp }}/backend-coverage/**/discovery.json
             ${{ runner.temp }}/backend-coverage/**/coverage-logs*/**
           # warn, not error: a run that died before the first suite finished has nothing to upload,
           # and the test step already failed — a second red here would only add noise.
@@ -750,6 +761,26 @@ jobs:
             echo "ERROR: expected $expected_siblings sibling Cobertura report(s), found ${#sibling_reports[@]}." >&2
             exit 1
           fi
+          # One TRX per sibling project, in that project's own directory, with tests passed, none failed (the shared
+          # reader counts every outcome other than Passed and NotExecuted, an unknown or missing one included, as
+          # failed) and no test ID twice (scripts/lib/trx_identities.py `tally`: results, distinct IDs, passed,
+          # failed, skipped).
+          for project in "${test_projects[@]}"; do
+            module="$(basename "$project" .csproj)"
+            [[ "$module" != "$batched_module" ]] || continue
+            mapfile -t sibling_trx < <(find "$siblings_root/$module" -mindepth 1 -maxdepth 1 -type f -name '*.trx' 2>/dev/null)
+            if [[ "${#sibling_trx[@]}" -ne 1 ]] \
+                || ! tally="$(python3 -I -B scripts/lib/trx_identities.py tally "${sibling_trx[0]}")"; then
+              echo "ERROR: $module needs exactly one readable TRX in $siblings_root/$module, found ${#sibling_trx[@]}." >&2
+              exit 1
+            fi
+            read -r trx_n trx_u trx_p trx_f trx_s <<<"$tally"
+            echo "Sibling TRX $module: $trx_n results, $trx_u distinct, $trx_p/$trx_f/$trx_s pass/fail/skip."
+            if [[ "$trx_p" -eq 0 || "$trx_f" -ne 0 || "$trx_n" -ne "$trx_u" ]]; then
+              echo "ERROR: ${sibling_trx[0]} passed nothing, holds a failed or unknown outcome, or repeats a test ID." >&2
+              exit 1
+            fi
+          done
 
           # Checked because if-no-files-found: warn lets a leg go green having uploaded nothing.
           expected_shard_legs="$BACKEND_TEST_SHARDS"
@@ -763,6 +794,8 @@ jobs:
           # collector emitted nothing would otherwise be merged as silently incomplete coverage.
           # The script asserts this per unit too (it fails the unit); this is the cross-check.
           batch_reports=()
+          batch_trx=()
+          batch_sidecars=()
           all_units=()
           for leg in "${shard_legs[@]}"; do
             leg_name="$(basename "$leg")"
@@ -778,8 +811,24 @@ jobs:
                    "${#leg_reports[@]} Cobertura report(s)." >&2
               exit 1
             fi
+            mapfile -t leg_trx < <(find "$leg/$batched_module" -mindepth 2 -maxdepth 2 -type f -name '*.trx' | sort)
+            if [[ "${#leg_trx[@]}" -ne "${#leg_unit_names[@]}" ]]; then
+              echo "ERROR: $leg_name ran ${#leg_unit_names[@]} unit(s) but produced ${#leg_trx[@]} TRX report(s)." >&2
+              exit 1
+            fi
+            mapfile -t leg_sidecars < <(find "$leg/$batched_module" -mindepth 2 -maxdepth 2 -type f -name '*.tunit-report.json' | sort)
+            if [[ "${#leg_sidecars[@]}" -ne "${#leg_unit_names[@]}" ]]; then
+              echo "ERROR: $leg_name ran ${#leg_unit_names[@]} unit(s) but produced ${#leg_sidecars[@]} TUnit sidecar(s)." >&2
+              exit 1
+            fi
+            if [[ ! -s "$leg/$batched_module/discovery.json" ]]; then
+              echo "ERROR: $leg_name uploaded no discovery.json — nothing to check its results against." >&2
+              exit 1
+            fi
             all_units+=("${leg_unit_names[@]}")
             batch_reports+=("${leg_reports[@]}")
+            batch_trx+=("${leg_trx[@]}")
+            batch_sidecars+=("${leg_sidecars[@]}")
           done
           # The shards must PARTITION the module: every group run, and run once. Checking only for
           # duplicates would pass a run that silently SKIPPED groups (three legs dividing by four
@@ -799,6 +848,15 @@ jobs:
             echo "  ran:      ${ran_groups[*]}" >&2
             exit 1
           fi
+          # The groups partition what the runner ENUMERATED; this checks that against what the build DISCOVERS.
+          # Every leg's own discovery must equal the union of all legs' sidecar test IDs as a multiset, the TRX must
+          # hold as many results under distinct IDs with the sidecars' outcomes, and none failed
+          # (scripts/lib/trx_identities.py `check`).
+          for leg in "${shard_legs[@]}"; do
+            echo "Checking the shards' sidecar test IDs and TRX results against $(basename "$leg")'s discovery."
+            python3 -I -B scripts/lib/trx_identities.py check "$leg/$batched_module/discovery.json" \
+              "${batch_trx[@]}" "${batch_sidecars[@]}"
+          done
 
           echo "Merging ${#sibling_reports[@]} whole-module + ${#batch_reports[@]} batch Cobertura report(s)" \
                "from ${#shard_legs[@]} shard leg(s)."

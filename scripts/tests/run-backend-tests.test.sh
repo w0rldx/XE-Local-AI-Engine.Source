@@ -12,7 +12,25 @@ trap 'rm -rf "$TMP"' EXIT
 FAKE="$TMP/repo"
 mkdir -p "$FAKE/scripts/lib" "$FAKE/bin"
 cp "$ROOT/scripts/run-backend-tests.sh" "$FAKE/scripts/"
-cp "$ROOT"/scripts/lib/*.sh "$FAKE/scripts/lib/"
+cp "$ROOT"/scripts/lib/*.sh "$ROOT"/scripts/lib/*.py "$FAKE/scripts/lib/"
+# Test identities of the fake host: "<name> <UID> <TRX test ID>" per line. The UID is what discovery lists and the
+# TUnit sidecar records as the test's id; the TRX test ID is the reporter's own. T1-T20 and the Architecture
+# pre-lane's A1 A2 can be discovered; U1 never is (a data row of a known method that discovery did not list).
+export FAKE_IDS="$TMP/ids"
+for name in T{1..20} A1 A2 U1; do
+  echo "$name XE_Local_AI_Engine.Tests.Fake.FakeTests.1.1.Rows_RunInTheFakeHost.1.1.$name trx-$name"
+done >"$FAKE_IDS"
+# A TUnit sidecar of the named tests, all passed: fake_sidecar <file> <name>...
+fake_sidecar() {
+  local file="$1" name sep=""; shift
+  { printf '{"groups": [{"tests": ['
+    for name in "$@"; do
+      printf '%s{"id": "%s", "displayName": "%s", "status": "passed"}' "$sep" "$(awk -v n="$name" '$1 == n { print $2 }' "$FAKE_IDS")" "$name"
+      sep=", "
+    done
+    printf ']}]}\n'; } >"$file"
+}
+export -f fake_sidecar
 # Pinned free RAM: the default widths asserted below must not depend on how loaded this machine is.
 printf 'MemAvailable:   67108864 kB\n' >"$TMP/meminfo-64g"
 printf 'MemAvailable:    6291456 kB\n' >"$TMP/meminfo-6g"
@@ -40,6 +58,8 @@ write_solution "${ALL_PROJECTS[@]}"
 cat >"$FAKE/scripts/with-build-lock.sh" <<'EOF'
 #!/usr/bin/env bash
 shift
+# FAKE_LOCK_DELAY: seconds before the lock is held (or refused), the wait lockwait= records.
+[[ -n "${FAKE_LOCK_DELAY:-}" ]] && sleep "$FAKE_LOCK_DELAY"
 [[ -n "${FAKE_LOCK_EXIT:-}" ]] && exit "$FAKE_LOCK_EXIT"
 # "Waiting for the lock": register, then block until signalled, as the real wrapper's flock does.
 if [[ -n "${FAKE_LOCK_WAIT:-}" ]]; then
@@ -68,6 +88,8 @@ EOF
 cat >"$FAKE/scripts/run-tests-memory-safe.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "runner NO_BUILD=${NO_BUILD:-} COVERAGE_DIR=${COVERAGE_DIR:-} JOBS=${JOBS:-} PAR=${PAR:-} TRX_DIR=${TRX_DIR:-}" >>"$FAKE_LOG"
+echo "runner-args=$*" >>"$FAKE_LOG"
+echo "runner-exclude-env=${XE_EXCLUDE_NAMESPACES-<unset>}" >>"$FAKE_LOG"
 if [[ -n "${FAKE_RECORD_ORDER:-}" ]]; then
   echo runner-start >>"$FAKE_LOG"
   echo runner-end >>"$FAKE_LOG"
@@ -81,7 +103,62 @@ if [[ -n "${FAKE_RUNNER_SLEEP:-}" ]]; then
   wait
   exit 0
 fi
-echo "TOTAL: pass=7 fail=0 peakRSS(any batch)=1MB"
+# FAKE_RUNNER_FAILED_NS: a red run whose namespaces failed without a failing test line (OOM, no summary).
+if [[ -n "${FAKE_RUNNER_FAILED_NS:-}" ]]; then
+  echo "TOTAL: pass=7 fail=0 skip=0 peakRSS(any batch)=1MB"
+  echo "FAILED namespaces: $FAKE_RUNNER_FAILED_NS"
+  exit 1
+fi
+# FAKE_RUNNER_SUMMARY: none (exit 0, no TOTAL line), zero (a complete green summary with nothing passed).
+case "${FAKE_RUNNER_SUMMARY:-}" in
+  none) exit 0 ;;
+  zero) echo "TOTAL: pass=0 fail=0 skip=7  peakRSS(any batch)=1MB"; echo "ALL NAMESPACE BATCHES GREEN"; exit 0 ;;
+  # A complete green-looking summary that still counts failures, under a zero exit.
+  mixed) echo "TOTAL: pass=7 fail=2 skip=0  peakRSS(any batch)=1MB"; echo "ALL NAMESPACE BATCHES GREEN"; exit 0 ;;
+esac
+# Test identities T1-T7, plus the Architecture namespace's A1 A2 unless the gate excluded it by argument; under
+# TEST_SHARD=i/N the ones at positions k with k % N == i, as the real runner's group stride partitions them.
+ids=(T1 T2 T3 T4 T5 T6 T7)
+[[ " $* " == *" --exclude-namespace XE_Local_AI_Engine.Tests.Architecture "* ]] || ids+=(A1 A2)
+if [[ -n "${TEST_SHARD:-}" ]]; then
+  kept=()
+  for k in "${!ids[@]}"; do (( k % ${TEST_SHARD#*/} == ${TEST_SHARD%/*} )) && kept+=("${ids[k]}"); done
+  ids=(${kept[@]+"${kept[@]}"})
+fi
+echo "runner-ran ${ids[*]}" >>"$FAKE_LOG"
+# One TRX per unit (one test each) where the gate asked for reports; the last unit's report is the one these change.
+# FAKE_RUNNER_DUP runs the first test twice in its place (an equal-count substitution), FAKE_RUNNER_UNSEEN runs a
+# data row of the same method that discovery never listed, FAKE_RUNNER_NO_ID writes its result without a test ID,
+# FAKE_RUNNER_TRX_FAILED records it Failed under the green summary; FAKE_RUNNER_NO_TRX writes no report at all,
+# FAKE_RUNNER_NO_SIDECAR no TUnit sidecar for that unit. Each unit's sidecar names the test its TRX ran.
+trx_ids=("${ids[@]}")
+last=$(( ${#trx_ids[@]} - 1 ))
+[[ -z "${FAKE_RUNNER_DUP:-}" ]] || trx_ids[last]="${trx_ids[0]}"
+[[ -z "${FAKE_RUNNER_UNSEEN:-}" ]] || trx_ids[last]=U1
+trx_root="${COVERAGE_DIR:-${TRX_DIR:-}}"
+if [[ -n "$trx_root" && -z "${FAKE_RUNNER_NO_TRX:-}" ]]; then
+  for k in "${!trx_ids[@]}"; do
+    mkdir -p "$trx_root/unit$k"
+    id="$(awk -v n="${trx_ids[k]}" '$1 == n { print $3 }' "$FAKE_IDS")" outcome=Passed
+    if (( k == last )); then
+      [[ -z "${FAKE_RUNNER_NO_ID:-}" ]] || id=""
+      [[ -z "${FAKE_RUNNER_TRX_FAILED:-}" ]] || outcome=Failed
+    fi
+    printf '<?xml version="1.0"?>\n<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions><UnitTest id="%s"><TestMethod className="Fake.FakeTests" name="Rows_RunInTheFakeHost" /></UnitTest></TestDefinitions><Results>\n<UnitTestResult testId="%s" testName="%s" outcome="%s" />\n</Results></TestRun>\n' \
+      "$id" "$id" "${trx_ids[k]}" "$outcome" >"$trx_root/unit$k/unit$k.trx"
+    (( k == last )) && [[ -n "${FAKE_RUNNER_NO_SIDECAR:-}" ]] \
+      || fake_sidecar "$trx_root/unit$k/XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json" "${trx_ids[k]}"
+  done
+fi
+# FAKE_RUNNER_TRUNCATED_RESULT: the batched lane's result file in the gate's lane directory (TMPDIR pinned) cut to
+# "12 0 0" and left unwritable, as a crash mid-write leaves it, under this green run.
+if [[ -n "${FAKE_RUNNER_TRUNCATED_RESULT:-}" ]]; then
+  for dir in "$TMPDIR"/*/; do
+    [[ -f "${dir}trx.t0" ]] && printf '12 0 0' >"${dir}XE-Local-AI-Engine.Tests.result" \
+      && chmod a-w "${dir}XE-Local-AI-Engine.Tests.result"
+  done
+fi
+echo "TOTAL: pass=${#ids[@]} fail=0 skip=0  peakRSS(any batch)=1MB"
 echo "ALL NAMESPACE BATCHES GREEN"
 exit "${FAKE_RUNNER_EXIT:-0}"
 EOF
@@ -122,6 +199,21 @@ if [[ -n "${FAKE_SLEEP:-}" ]]; then
   exit 0
 fi
 [[ -n "${FAKE_NO_SUMMARY:-}" ]] && exit 1
+# FAKE_TRUNCATED_RESULT: this lane's result file in the gate's lane directory (TMPDIR pinned) left empty and
+# unwritable, as a crash mid-write leaves it.
+if [[ -n "${FAKE_TRUNCATED_RESULT:-}" ]]; then
+  for dir in "$TMPDIR"/*/; do
+    [[ -f "${dir}trx.t0" ]] && : >"${dir}${results##*/}.result" && chmod a-w "${dir}${results##*/}.result"
+  done
+fi
+# FAKE_FAILED_TRX: the failed methods this host's TRX records, as MTP writes them (definition, then result).
+if [[ -n "${FAKE_FAILED_TRX:-}" ]]; then
+  { echo '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions>'
+    for name in $FAKE_FAILED_TRX; do echo "<UnitTest id=\"id-$name\"><TestMethod className=\"Fake.SiblingTests\" name=\"$name\" /></UnitTest>"; done
+    echo '</TestDefinitions><Results>'
+    for name in $FAKE_FAILED_TRX; do echo "<UnitTestResult testId=\"id-$name\" testName=\"$name(1)\" outcome=\"Failed\" />"; done
+    echo '</Results></TestRun>'; } >"$results/fake.trx"
+fi
 if [[ -n "${FAKE_ALL_SKIPPED:-}" ]]; then
   # TUnit's TRX shape for a skip: the reason is the result's DebugTrace. Two of the three carry one.
   [[ -z "${FAKE_SKIP_TRX:-}" ]] || printf '%s\n' '<UnitTestResult outcome="NotExecuted"><Output>' \
@@ -132,18 +224,32 @@ if [[ -n "${FAKE_ALL_SKIPPED:-}" ]]; then
   exit 0
 fi
 # MTP's failure line shape: "failed <display name> (<duration>)".
+# FAKE_FAILED_EXIT: the host's exit status with that failure (MTP can be told to ignore failures: 0);
+# FAKE_FAILED_COUNT: the summary's failed count (default 1), of the three.
 if [[ -n "${FAKE_FAILED_TEST:-}" ]]; then
-  printf 'failed %s (1s 20ms)\n  boom\nTest run summary: Failed!\n  total: 3\n  failed: 1\n  succeeded: 2\n  skipped: 0\n' \
-    "$FAKE_FAILED_TEST"
-  exit 2
+  printf 'failed %s (1s 20ms)\n  boom\nTest run summary: Failed!\n  total: 3\n  failed: %s\n  succeeded: %s\n  skipped: 0\n' \
+    "$FAKE_FAILED_TEST" "${FAKE_FAILED_COUNT:-1}" "$((3 - ${FAKE_FAILED_COUNT:-1}))"
+  exit "${FAKE_FAILED_EXIT:-2}"
 fi
-cat <<'SUMMARY'
-Test run summary: Passed!
-  total: 3
-  failed: 0
-  succeeded: 3
-  skipped: 0
-SUMMARY
+# The green run's TRX: three passed rows, unless FAKE_FAILED_TRX wrote its own or FAKE_SIBLING_NO_TRX wants none;
+# FAKE_SIBLING_DUP_TRX gives all three one test ID.
+if [[ -n "$results" && -z "${FAKE_FAILED_TRX:-}${FAKE_SIBLING_NO_TRX:-}" ]]; then
+  { echo '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions>'
+    for k in 1 2 3; do echo "<UnitTest id=\"id-row${FAKE_SIBLING_DUP_TRX:-$k}\"><TestMethod className=\"Fake.SiblingTests\" name=\"Row$k\" /></UnitTest>"; done
+    echo '</TestDefinitions><Results>'
+    for k in 1 2 3; do echo "<UnitTestResult testId=\"id-row${FAKE_SIBLING_DUP_TRX:-$k}\" testName=\"Row$k\" outcome=\"Passed\" />"; done
+    echo '</Results></TestRun>'; } >"$results/fake.trx"
+  # FAKE_TRX_SAME_TICK: the TRX carries the lane marker's own mtime (TMPDIR pinned), as a host that writes it within
+  # one timestamp tick of the marker leaves it.
+  if [[ -n "${FAKE_TRX_SAME_TICK:-}" ]]; then
+    for dir in "$TMPDIR"/*/; do
+      [[ -f "${dir}${results##*/}.t0" ]] && touch -r "${dir}${results##*/}.t0" "$results/fake.trx"
+    done
+  fi
+fi
+# FAKE_SUMMARY_DROP: a count line the summary lacks; FAKE_SUMMARY_TOTAL: a total that is not the sum of the counts.
+printf 'Test run summary: Passed!\n  total: %s\n  failed: 0\n  succeeded: 3\n  skipped: 0\n' "${FAKE_SUMMARY_TOTAL:-3}" \
+  | grep -v "^  ${FAKE_SUMMARY_DROP:-none}:"
 exit "${FAKE_TEST_EXIT:-0}"
 EOF
 # Records the environment it inherited, so the scrub of the gate's own knobs is observable.
@@ -202,6 +308,17 @@ ARCH_HOST="$FAKE/XE-Local-AI-Engine.Tests/bin/Release/net10.0/XE-Local-AI-Engine
 mkdir -p "$(dirname "$ARCH_HOST")" "$FAKE/XE-Local-AI-Engine.Tests/Architecture"
 cat >"$ARCH_HOST" <<'EOF'
 #!/usr/bin/env bash
+# Unfiltered, the JSON listing is the count guard's: FAKE_DISCOVERED test rows (default 9: the pre-lane's A1 A2, then
+# T1-T7 that the fake runner runs, then T8 on), FAKE_DISCOVERED=none for a listing without rows.
+if [[ "$*" == "--list-tests json" ]]; then
+  echo "discovery-list" >>"$FAKE_LOG"
+  [[ "${FAKE_DISCOVERED:-}" == none ]] && { echo '{"schemaVersion": 1, "tests": []}'; exit 0; }
+  awk -v n="${FAKE_DISCOVERED:-9}" 'BEGIN { printf "{\"schemaVersion\": 1, \"tests\": [" }
+    $1 ~ /^[AT]/ { row[$1 ~ /^A/ ? a++ : 2 + t++] = $2 }
+    END { for (i = 0; i < n; i++) printf "%s{\"uid\": \"%s\", \"displayName\": \"Row%d\", \"type\": {\"namespace\": \"Fake\", \"typeName\": \"FakeTests\", \"methodName\": \"Rows_RunInTheFakeHost\"}}", (i ? ", " : ""), row[i], i
+          print "]}" }' "$FAKE_IDS"
+  exit 0
+fi
 if [[ " $* " == *" --list-tests "* ]]; then
   echo "arch-list $*" >>"$FAKE_LOG"
   [[ -n "${FAKE_ARCH_NO_MATCH:-}" ]] && exit 8
@@ -209,6 +326,35 @@ if [[ " $* " == *" --list-tests "* ]]; then
   exit 0
 fi
 echo "arch-run $*" >>"$FAKE_LOG"
+echo "arch-ran A1 A2" >>"$FAKE_LOG"
+# MTP's TRX: one UnitTestResult per test (FAKE_ARCH_TRX_RESULTS overrides the 2), at <results dir>/<trx file name>.
+# FAKE_ARCH_TRX=truncated stops after the last result; FAKE_ARCH_TRX=failed records the first result as Failed, as
+# FAKE_ARCH_FAIL does under the first failing name it prints.
+trx_dir="" trx_name=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    --results-directory) trx_dir="${args[i + 1]}" ;;
+    --report-trx-filename) trx_name="${args[i + 1]}" ;;
+  esac
+done
+if [[ " $* " == *" --report-trx "* && -n "$trx_dir" && -n "$trx_name" ]]; then
+  mkdir -p "$trx_dir"
+  { echo '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><TestDefinitions>'
+    for ((i = 1; i <= ${FAKE_ARCH_TRX_RESULTS:-2}; i++)); do
+      method="A$i"; [[ -n "${FAKE_ARCH_FAIL:-}" && i -eq 1 ]] && read -r method _ <<<"${FAKE_ARCH_FAIL_NAME:-Layers_NeverReferenceUp}"
+      echo "<UnitTest id=\"$(awk -v n="A$i" '$1 == n { print $3 }' "$FAKE_IDS")\"><TestMethod className=\"Fake.ArchTests\" name=\"$method\" /></UnitTest>"
+    done
+    echo '</TestDefinitions><Results>'
+    for ((i = 1; i <= ${FAKE_ARCH_TRX_RESULTS:-2}; i++)); do
+      outcome=Passed; [[ ( "${FAKE_ARCH_TRX:-}" == failed || -n "${FAKE_ARCH_FAIL:-}" ) && i -eq 1 ]] && outcome=Failed
+      echo "<UnitTestResult testId=\"$(awk -v n="A$i" '$1 == n { print $3 }' "$FAKE_IDS")\" testName=\"A$i\" outcome=\"$outcome\" />"
+    done
+    [[ "${FAKE_ARCH_TRX:-}" == truncated ]] || echo '</Results></TestRun>'; } >"$trx_dir/$trx_name"
+  # TUnit writes its sidecar only while the HTML reporter is on.
+  [[ -n "${TUNIT_DISABLE_HTML_REPORTER:-}${TUNIT_DISABLE_JSON_REPORT:-}" ]] \
+    || fake_sidecar "$trx_dir/XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json" A1 A2
+fi
 if [[ -n "${FAKE_ARCH_AWAIT:-}" ]]; then
   deadline=$((SECONDS + 30))
   # real-timer: the awaited event is another real process (a lane) registering or finishing.
@@ -222,7 +368,7 @@ fi
 if [[ -n "${FAKE_ARCH_FAIL:-}" ]]; then
   for name in ${FAKE_ARCH_FAIL_NAME:-Layers_NeverReferenceUp}; do printf 'failed %s (12ms)\n  boom\n' "$name"; done
   printf 'Test run summary: Failed!\n  total: 2\n  failed: 1\n  succeeded: 1\n  skipped: 0\n'
-  exit 2
+  exit "${FAKE_ARCH_FAIL_EXIT:-2}"
 fi
 printf 'Test run summary: Passed!\n  total: 2\n  failed: 0\n  succeeded: 2\n  skipped: 0\n'
 EOF
@@ -290,7 +436,7 @@ refute_grep '^test project=XE-Local-AI-Engine.Tests/' "$TMP/enrol.log"
 # batched module's own bin: it runs beside the siblings (see the coverage case).
 [[ "$(grep -c '^guard guard --test-bins --' "$TMP/enrol.log")" -eq 2 ]]
 ARCH_BIN="$FAKE_REAL/XE-Local-AI-Engine.Tests/bin/Release/net10.0"
-grep -Fxq "guard guard --root $ARCH_BIN -- $ARCH_BIN/XE-Local-AI-Engine.Tests --treenode-filter /*/XE_Local_AI_Engine.Tests.Architecture/*/* --maximum-parallel-tests 1" \
+grep -Fxq "guard guard --root $ARCH_BIN -- $ARCH_BIN/XE-Local-AI-Engine.Tests --treenode-filter /*/XE_Local_AI_Engine.Tests.Architecture/*/* --maximum-parallel-tests 1 --report-trx --report-trx-filename XE_Local_AI_Engine.Tests.Architecture.trx --results-directory $FAKE_REAL/.tmp/backend-test-results/XE-Local-AI-Engine.Tests/XE_Local_AI_Engine.Tests.Architecture" \
   "$TMP/enrol.log" || { echo "no --root guard for the pre-lane:" >&2; cat "$TMP/enrol.log" >&2; exit 1; }
 grep -q 'results=.*/XE-Local-AI-Engine.AI.Agent.Tests ' "$TMP/enrol.log"
 grep -q 'results=.*/XE-Local-AI-Engine.Client.Persistence.Tests ' "$TMP/enrol.log"
@@ -317,11 +463,15 @@ if [[ "\$1" == bin-paths ]]; then
   printf '%s\\n' "$TMP/mise-dotnet" "$TMP/mise-missing" "$TMP/mise-python"
   exit
 fi
+# As python3 it is a working interpreter for the gate's TRX parsing (first argument -I), as a real shim would be.
+[[ "\$(basename "\$0")" == python3 && "\$1" == -I ]] && exec "$(command -v python3)" "\$@"
 echo "via-mise \$1" >>"\$FAKE_LOG"
 exec "$FAKE/bin/dotnet" "\$@"
 MISE
 printf '#!/usr/bin/env bash\necho "via-real $1" >>"$FAKE_LOG"\nexec "%s" "$@"\n' "$FAKE/bin/dotnet" >"$TMP/mise-dotnet/dotnet"
-printf '#!/usr/bin/env bash\necho "via-real-python $1" >>"$FAKE_LOG"\n' >"$TMP/mise-python/python3"
+# The real python3 behind it: the gate parses TRX with it (its first argument is then -I, not "contract").
+printf '#!/usr/bin/env bash\necho "via-real-python $1" >>"$FAKE_LOG"\n[[ "$1" == contract ]] || exec "%s" "$@"\n' \
+  "$(command -v python3)" >"$TMP/mise-python/python3"
 printf '#!/usr/bin/env bash\necho "via-root $1" >>"$FAKE_LOG"\nexec "%s" "$@"\n' "$FAKE/bin/dotnet" >"$TMP/dotnet-root/dotnet"
 chmod +x "$TMP/mise-bin/mise" "$TMP/mise-dotnet/dotnet" "$TMP/mise-python/python3" "$TMP/dotnet-root/dotnet"
 ln -s "$TMP/mise-bin/mise" "$TMP/shim/dotnet"
@@ -439,9 +589,230 @@ run_gate arch-off env XE_GATE_FAIL_FAST=0 FAKE_ARCH_FAIL=1
 [[ "$status" -eq 0 ]] || { echo "arch-off exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 refute_grep '^arch-' "$TMP/arch-off.log"
 grep -Fq 'BACKEND GATE GREEN' <<<"$output"
+# Without the pre-lane the batched lane runs the namespace itself (fake runner 7 + its own 2), totals its own.
+grep -Fxq 'runner-args=' "$TMP/arch-off.log" || { echo "arch-off excluded a namespace:" >&2; cat "$TMP/arch-off.log" >&2; exit 1; }
+[[ "$(tail -1 "$HISTORY" | cut -f4)" == Tests=9/0/0 ]] || { echo "arch-off row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# An exclusion inherited from the caller never reaches the runner: the exclusion is the gate's own argument.
+run_gate arch-off-inherited env XE_GATE_FAIL_FAST=0 XE_EXCLUDE_NAMESPACES=XE_Local_AI_Engine.Tests.Architecture
+[[ "$status" -eq 0 ]] || { echo "arch-off-inherited exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+if ! grep -Fxq 'runner-args=' "$TMP/arch-off-inherited.log" \
+  || ! grep -Fxq 'runner-exclude-env=<unset>' "$TMP/arch-off-inherited.log"; then
+  echo "an inherited exclusion reached the runner:" >&2; cat "$TMP/arch-off-inherited.log" >&2; exit 1
+fi
+grep -Fxq 'runner-ran T1 T2 T3 T4 T5 T6 T7 A1 A2' "$TMP/arch-off-inherited.log"
+row="$(tail -1 "$HISTORY")"
+for want in Tests=9/0/0 scope=no-build exit=0; do
+  grep -Fq "$(printf '\t%s' "$want")" <<<"$row" || { echo "arch-off-inherited row lacks $want: $row" >&2; exit 1; }
+done
+
+# Each Architecture test runs once: the batched lane leaves the namespace to the pre-lane, whose green
+# pass/fail/skip are added to that lane's totals (fake runner 7 + pre-lane 2), in the table and in Tests=.
+run_gate arch-once env XE_EXCLUDE_NAMESPACES=XE_Local_AI_Engine.Tests.Gone
+[[ "$status" -eq 0 ]] || { echo "arch-once exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+if ! grep -Fxq 'runner-args=--exclude-namespace XE_Local_AI_Engine.Tests.Architecture' "$TMP/arch-once.log" \
+  || ! grep -Fxq 'runner-exclude-env=<unset>' "$TMP/arch-once.log"; then
+  echo "the batched lane was not told (only) by argument to exclude the namespace:" >&2; cat "$TMP/arch-once.log" >&2; exit 1
+fi
+grep -Fxq '>> XE-Local-AI-Engine.Tests totals include the Architecture pre-lane (2/0/0 pass/fail/skip)' <<<"$output"
+grep -Eq '^XE-Local-AI-Engine\.Tests +9 +0 +0 ' <<<"$output" || { echo "summary row not folded:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+[[ "$(tail -1 "$HISTORY" | cut -f4)" == Tests=9/0/0 ]] || { echo "arch-once row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# The pre-lane's per-test report sits where the batched lane's per-namespace TRX of Architecture used to.
+ARCH_TRX="$FAKE_REAL/.tmp/backend-test-results/XE-Local-AI-Engine.Tests/XE_Local_AI_Engine.Tests.Architecture/XE_Local_AI_Engine.Tests.Architecture.trx"
+[[ "$(grep -c '<UnitTestResult ' "$ARCH_TRX" 2>/dev/null)" == 2 ]] \
+  || { echo "no Architecture TRX with 2 results at $ARCH_TRX:" >&2; cat "$TMP/arch-once.log" >&2; exit 1; }
+# --- count guard: a green batched lane ran exactly what its host discovers, the pre-lane's counts included ---
+grep -Fxq ">> Count guard: XE-Local-AI-Engine.Tests ran all 9 discovered tests, each once in this run's reports" <<<"$output" \
+  || { echo "arch-once: no count-guard line:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+# A namespace the runner never enumerated: the lane ran 9 of 15. Red, named in red=, and no test name to blame.
+run_gate count-short env FAKE_DISCOVERED=15
+[[ "$status" -eq 1 ]] || { echo "count-short exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'COUNT GUARD: XE-Local-AI-Engine.Tests ran 9 tests, its host discovers 15.' <<<"$output"
+refute_grep -F 'BACKEND GATE GREEN' <<<"$output"
+row="$(tail -1 "$HISTORY")"
+for want in reason=tests red=Tests\(count=9/15\) failed=- exit=1; do
+  grep -Fq "$(printf '\t%s' "$want")" <<<"$row" || { echo "count-short row lacks $want: $row" >&2; exit 1; }
+done
+# A surplus is a defect too: the runner's namespace filters partition the module.
+run_gate count-surplus env FAKE_DISCOVERED=5
+[[ "$status" -eq 1 ]] || { echo "count-surplus exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'COUNT GUARD: XE-Local-AI-Engine.Tests ran 9 tests, its host discovers 5.' <<<"$output"
+# A listing without its summary leaves the guard no total: setup error before any lane.
+run_gate count-no-summary env FAKE_DISCOVERED=none
+[[ "$status" -eq 1 ]] || { echo "count-no-summary exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'listed no readable test rows' <<<"$output"
+refute_grep '^runner ' "$TMP/count-no-summary.log"
+# An already red lane keeps its own verdict; a shard and --siblings-only never list.
+run_gate count-red-lane env FAKE_DISCOVERED=15 FAKE_RUNNER_EXIT=1
+[[ "$status" -eq 1 ]] || { echo "count-red-lane exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(exit=1)\t')" <(tail -1 "$HISTORY")
+refute_grep -F 'COUNT GUARD' <<<"$output"
+run_gate count-shard env FAKE_DISCOVERED=15 TEST_SHARD=1/4
+[[ "$status" -eq 0 ]] || { echo "count-shard exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute_grep '^discovery-list' "$TMP/count-shard.log"
+GATE_ARGS=(--siblings-only)
+run_gate count-siblings env FAKE_DISCOVERED=15
+GATE_ARGS=()
+[[ "$status" -eq 0 ]] || { echo "count-siblings exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute_grep '^discovery-list' "$TMP/count-siblings.log"
+
+# --- the batched lane's own evidence: summary, Architecture report, coverage and shard ownership ---
+# A TRX that disagrees with the folded counts leaves the batched lane uncertified.
+run_gate arch-trx-short env FAKE_ARCH_TRX_RESULTS=1
+[[ "$status" -eq 1 ]] || { echo "arch-trx-short exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "does not reconcile with the run's 2/0/0 pass/fail/skip (TRX results/distinct/passed/failed/skipped: 1 1 1 0 0)" <<<"$output" \
+  || { echo "arch-trx-short output:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(no-architecture-counts)\t')" <(tail -1 "$HISTORY") \
+  || { echo "arch-trx-short row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# The TRX is parsed, not counted by its tags: a document cut after its last result, and one whose result says Failed
+# while the run's summary says passed, fold nothing either.
+for mode in truncated failed; do
+  run_gate "arch-trx-$mode" env FAKE_ARCH_TRX="$mode"
+  [[ "$status" -eq 1 ]] || { echo "arch-trx-$mode exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  grep -Fq "$(printf '\tred=Tests(no-architecture-counts)\t')" <(tail -1 "$HISTORY") \
+    || { echo "arch-trx-$mode row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+done
+grep -Fq "TRX results/distinct/passed/failed/skipped: 2 2 1 1 0" <<<"$output" \
+  || { echo "arch-trx-failed output:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+
+# --- a failed test is red whatever its host exited, in every lane ---
+# A sibling whose summary says Failed! with a zero exit (MTP's exit-code-ignore setting).
+run_gate sibling-failed-exit0 env FAKE_FAILED_TEST=Mixed_Failure FAKE_FAILED_EXIT=0
+[[ "$status" -eq 1 ]] || { echo "sibling-failed-exit0 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+row="$(tail -1 "$HISTORY")"
+for want in reason=tests 'red=AI.Agent.Tests(failed=1),Client.Persistence.Tests(failed=1)' failed=Mixed_Failure exit=1; do
+  grep -Fq "$(printf '\t%s' "$want")" <<<"$row" || { echo "sibling-failed-exit0 row lacks $want: $row" >&2; exit 1; }
+done
+# A green sibling needs one current TRX whose pass/fail/skip is its complete summary's: a green console beside a
+# failed TRX row, no TRX, one test ID under all three results, a summary missing a count, and a total that is not the
+# sum of its counts are each red.
+for spec in 'trx-failed FAKE_FAILED_TRX=Hidden_Failure trx-outcomes=0/1/0' 'no-trx FAKE_SIBLING_NO_TRX=1 trx-reports=0' \
+  'dup-trx FAKE_SIBLING_DUP_TRX=1 trx-ids=1/3' \
+  'no-skipped FAKE_SUMMARY_DROP=skipped incomplete-summary' 'bad-total FAKE_SUMMARY_TOTAL=4 summary-mismatch'; do
+  read -r name knob verdict <<<"$spec"
+  run_gate "sibling-$name" env "$knob"
+  row="$(tail -1 "$HISTORY")"
+  if [[ "$status" -ne 1 ]] || ! grep -Fq "$(printf '\tred=AI.Agent.Tests(%s),Client.Persistence.Tests(%s)\t' "$verdict" "$verdict")" <<<"$row"; then
+    echo "sibling-$name: $status $row" >&2; printf '%s\n' "$output" >&2; exit 1
+  fi
+  # The failed row no console line printed is still named.
+  [[ "$name" != trx-failed ]] || grep -Fq "$(printf '\tfailed=Hidden_Failure\t')" <<<"$row" \
+    || { echo "sibling-trx-failed named no failure: $row" >&2; exit 1; }
+done
+# A TRX written within the marker's own timestamp tick is this run's: the coarse file clock stamps both alike.
+mkdir -p "$TMP/same-tick-tmp"
+run_gate sibling-same-tick env FAKE_TRX_SAME_TICK=1 TMPDIR="$TMP/same-tick-tmp"
+[[ "$status" -eq 0 ]] || { echo "sibling-same-tick exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+# The batched runner's complete, green-worded summary that still counts failures.
+run_gate runner-failed-exit0 env FAKE_RUNNER_SUMMARY=mixed
+[[ "$status" -eq 1 ]] || { echo "runner-failed-exit0 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(failed=2)\t')" <(tail -1 "$HISTORY") \
+  || { echo "runner-failed-exit0 row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# The Architecture pre-lane: a failure under a zero exit is the fail-fast red.
+run_gate arch-failed-exit0 env FAKE_ARCH_FAIL=1 FAKE_ARCH_FAIL_EXIT=0
+[[ "$status" -eq 1 ]] || { echo "arch-failed-exit0 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fxq 'FAIL-FAST: Architecture conventions red; long lanes stopped' <<<"$output"
+
+# --- the count guard reads this run's TRX row by row: every discovered test once, by test ID, as the summary says ---
+# One test run twice in place of another keeps the total at 9: 7 rows have one result, T1 two and T7 none.
+run_gate trx-substitution env FAKE_RUNNER_DUP=1
+[[ "$status" -eq 1 ]] || { echo "trx-substitution exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'COUNT GUARD: the 8 TRX and 8 sidecar(s) of this run hold 9 results, 7 of the 9 discovered test IDs matched, 9/0/0 pass/fail/skip against the summary'"'"'s 9/0/0.' <<<"$output" \
+  || { echo "trx-substitution output:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(trx=7/9)\t')" <(tail -1 "$HISTORY") \
+  || { echo "trx-substitution row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# A row of the same method that discovery never listed, in T7's place: every ID distinct, every total equal.
+run_gate trx-unseen env FAKE_RUNNER_UNSEEN=1
+[[ "$status" -eq 1 ]] || { echo "trx-unseen exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq '1 result(s) of a test ID discovery does not list' <<<"$output" \
+  || { echo "trx-unseen output:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(trx=8/9)\t')" <(tail -1 "$HISTORY") \
+  || { echo "trx-unseen row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# A result without a test ID is unreadable evidence, not one more distinct test.
+run_gate trx-no-id env FAKE_RUNNER_NO_ID=1
+[[ "$status" -eq 1 ]] || { echo "trx-no-id exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "result 'T7' has no testId" <<<"$output" || { echo "trx-no-id output:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(trx=0/9)\t')" <(tail -1 "$HISTORY") \
+  || { echo "trx-no-id row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# A result the TRX records as Failed while the runner's summary passed it: the rows all match, the outcomes do not.
+run_gate trx-failed-outcome env FAKE_RUNNER_TRX_FAILED=1
+[[ "$status" -eq 1 ]] || { echo "trx-failed-outcome exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(trx-outcomes=8/1/0)\t')" <(tail -1 "$HISTORY") \
+  || { echo "trx-failed-outcome row: $(tail -1 "$HISTORY")" >&2; printf '%s\n' "$output" >&2; exit 1; }
+# Totals without the per-unit reports behind them certify nothing.
+run_gate trx-missing env FAKE_RUNNER_NO_TRX=1
+[[ "$status" -eq 1 ]] || { echo "trx-missing exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(trx=2/9)\t')" <(tail -1 "$HISTORY") \
+  || { echo "trx-missing row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# The test IDs come from the TUnit sidecars: a unit whose TRX is complete but whose sidecar is missing leaves its
+# test unmatched, and the TRX's 9 results against the sidecars' 8 disagree.
+run_gate trx-no-sidecar env FAKE_RUNNER_NO_SIDECAR=1
+[[ "$status" -eq 1 ]] || { echo "trx-no-sidecar exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq '9 TRX result(s) against 8 sidecar result(s)' <<<"$output" \
+  || { echo "trx-no-sidecar output:" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(trx=8/9)\t')" <(tail -1 "$HISTORY") \
+  || { echo "trx-no-sidecar row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# An inherited switch that would drop the sidecar is cleared for the Architecture pre-lane, so its IDs still count.
+run_gate trx-html-off env TUNIT_DISABLE_HTML_REPORTER=1 TUNIT_DISABLE_JSON_REPORT=1
+[[ "$status" -eq 0 ]] || { echo "trx-html-off exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+# Coverage mode keeps its tree: only this run's TRX count, so an earlier run's stale report is not a duplicate.
+run_gate trx-coverage-1 env COVERAGE_DIR="$TMP/trx-cov"
+mkdir -p "$TMP/trx-cov/XE-Local-AI-Engine.Tests/stale"
+cp "$TMP/trx-cov/XE-Local-AI-Engine.Tests/unit0/unit0.trx" "$TMP/trx-cov/XE-Local-AI-Engine.Tests/stale/old.trx"
+touch -d '2000-01-01' "$TMP/trx-cov/XE-Local-AI-Engine.Tests/stale/old.trx"
+run_gate trx-coverage-2 env COVERAGE_DIR="$TMP/trx-cov"
+[[ "$status" -eq 0 ]] || { echo "trx-coverage-2 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+
+# --- the discovery listing goes to a fresh file of this run's own, which it names ---
+# A FIFO or a link planted at the former fixed name in a retained COVERAGE_DIR neither blocks nor redirects it.
+mkdir -p "$TMP/disc-cov"
+mkfifo "$TMP/disc-cov/discovery.json"
+run_gate discovery-fifo env COVERAGE_DIR="$TMP/disc-cov" timeout -k 5 60
+[[ "$status" -eq 0 ]] || { echo "discovery-fifo exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+disc_log="$(sed -nE 's/^>> XE-Local-AI-Engine\.Tests discovers 9 tests \(count guard; listing: (.*)\)$/\1/p' <<<"$output")"
+[[ "$disc_log" == "$TMP/disc-cov/discovery.json."* && -f "$disc_log" && ! -L "$disc_log" ]] \
+  || { echo "discovery-fifo listing at '$disc_log':" >&2; printf '%s\n' "$output" >&2; exit 1; }
+[[ "$(grep -o '"uid"' "$disc_log" | wc -l)" -eq 9 ]]
+rm -f "$TMP/disc-cov/discovery.json"
+: >"$TMP/disc-outside"
+ln -s "$TMP/disc-outside" "$TMP/disc-cov/discovery.json"
+run_gate discovery-link env COVERAGE_DIR="$TMP/disc-cov"
+[[ "$status" -eq 0 && ! -s "$TMP/disc-outside" ]] \
+  || { echo "discovery-link: $status, outside: $(cat "$TMP/disc-outside")" >&2; printf '%s\n' "$output" >&2; exit 1; }
+
+# A batched runner that exits 0 without its own summary is red, whatever the green pre-lane passed.
+run_gate runner-no-summary env FAKE_RUNNER_SUMMARY=none
+[[ "$status" -eq 1 ]] || { echo "runner-no-summary exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(no-summary)\t')" <(tail -1 "$HISTORY") \
+  || { echo "runner-no-summary row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+refute_grep -F 'totals include the Architecture pre-lane' <<<"$output"
+# A complete summary with nothing passed stays hollow: the pre-lane's passes are not folded into it.
+run_gate runner-zero-pass env FAKE_RUNNER_SUMMARY=zero
+[[ "$status" -eq 1 ]] || { echo "runner-zero-pass exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq "$(printf '\tred=Tests(hollow)\t')" <(tail -1 "$HISTORY") \
+  || { echo "runner-zero-pass row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+
+# Coverage mode: the instrumented runner owns the namespace, once; no pre-lane, nothing folded.
+run_gate arch-coverage env COVERAGE_DIR="$TMP/arch-cov"
+[[ "$status" -eq 0 ]] || { echo "arch-coverage exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute_grep '^arch-' "$TMP/arch-coverage.log"
+grep -Fxq 'runner-args=' "$TMP/arch-coverage.log"
+[[ "$(tail -1 "$HISTORY" | cut -f4)" == Tests=9/0/0 ]] || { echo "arch-coverage row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+
+# Shards: Architecture stays in the runner's partition, so the shards' union is the unsharded run, once each.
+unsharded="$(sed -nE 's/^(runner|arch)-ran //p' "$TMP/arch-once.log" | tr ' ' '\n' | sort)"
+sharded=""
+shard_pass=0
+for i in 0 1 2 3; do
+  run_gate "arch-shard-$i" env TEST_GROUPS=4 TEST_SHARD="$i/4"
+  [[ "$status" -eq 0 ]] || { echo "arch-shard-$i exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  sharded+="$(sed -nE 's/^(runner|arch)-ran //p' "$TMP/arch-shard-$i.log")"$'\n'
+  shard_pass=$((shard_pass + $(tail -1 "$HISTORY" | cut -f4 | sed -E 's/^Tests=([0-9]+).*/\1/')))
+done
+[[ "$(tr ' ' '\n' <<<"$sharded" | grep . | sort)" == "$unsharded" && "$shard_pass" -eq 9 ]] \
+  || { echo "shards ran $(tr '\n' ' ' <<<"$sharded") ($shard_pass passed), unsharded $(tr '\n' ' ' <<<"$unsharded")" >&2; exit 1; }
 
 # --- gate history: one tab-separated line per run, appended, on every exit path ---
-# Arguments: the line count expected now, then fields 0-9 and the exit field (always the last of eighteen);
+# Arguments: the line count expected now, then fields 0-9 and the exit field (always the last of twenty);
 # "*" skips a field, "~re" is a regex. reason= and skips= are checked by assert_reason.
 # HISTORY_FILE overrides the log read (the real-git fixture keeps its own).
 assert_history() {
@@ -450,10 +821,10 @@ assert_history() {
     || { echo "history has $(wc -l <"$file") lines, wanted $want_lines" >&2; cat "$file" >&2; exit 1; }
   local -a f
   IFS=$'\t' read -r -a f < <(tail -1 "$file")
-  [[ "$(tail -1 "$file" | awk -F'\t' '{print NF}')" -eq 18 ]] || { echo "history line is not 18 fields: $(tail -1 "$file")" >&2; exit 1; }
+  [[ "$(tail -1 "$file" | awk -F'\t' '{print NF}')" -eq 20 ]] || { echo "history line is not 20 fields: $(tail -1 "$file")" >&2; exit 1; }
   for ((i = 0; i < 11; i++)); do
     want="${*:i+1:1}"; got="${f[i]:-}"
-    (( i == 10 )) && got="${f[17]:-}"
+    (( i == 10 )) && got="${f[19]:-}"
     [[ "$want" == "*" ]] && continue
     if [[ "$want" == ~* ]]; then [[ "$got" =~ ${want#\~} ]] && continue
     elif [[ "$got" == "$want" ]]; then continue; fi
@@ -486,7 +857,7 @@ run_gate history-green env
 [[ "$status" -eq 0 ]]
 # Exactly one line although two instances ran (the unlocked one and the one under the lock). The fake
 # repository is not a git checkout, so the tip is "-"; NO_BUILD makes the scope no-build.
-assert_history $((n + 1)) '~^20[0-9]{2}-[0-9]{2}-[0-9]{2}T' "$FAKE_REAL" - Tests=7/0/0 Persistence=3/0/0 \
+assert_history $((n + 1)) '~^20[0-9]{2}-[0-9]{2}-[0-9]{2}T' "$FAKE_REAL" - Tests=9/0/0 Persistence=3/0/0 \
   Agent=3/0/0 Cli= Contracts=skipped scope=no-build '~^wall=[0-9]+$' exit=0
 assert_reason ok ''
 assert_extra unreported=0 failed=- flakes=- "ratchets=$RATCHETS"
@@ -505,11 +876,11 @@ assert_history $((n + 3)) '*' "$FAKE_REAL" '*' Tests= Persistence= Agent= Cli= C
 assert_reason lock-timeout ''
 assert_lanes '^lanes=$'
 run_gate history-contract env FAKE_GIT_DIFF=$'scripts/dev-start.sh\n'
-assert_history $((n + 4)) '*' '*' '*' Tests=7/0/0 '*' '*' '*' Contracts=5/0/0 '*' '*' exit=0
+assert_history $((n + 4)) '*' '*' '*' Tests=9/0/0 '*' '*' '*' Contracts=5/0/0 '*' '*' exit=0
 assert_lanes '^lanes=AI\.Agent\.Tests:[0-9]+,Client\.Persistence\.Tests:[0-9]+,Tests:[0-9]+,architecture:[0-9]+,release-contract-tests:[0-9]+$'
 run_gate history-void env XE_GATE_FAIL_FAST=0 FAKE_GUARD_EXIT=75
 [[ "$status" -eq 75 ]]
-assert_history $((n + 5)) '*' '*' '*' Tests=7/0/0 Persistence=3/0/0 Agent=3/0/0 Cli= '*' '*' '*' exit=75
+assert_history $((n + 5)) '*' '*' '*' Tests=9/0/0 Persistence=3/0/0 Agent=3/0/0 Cli= '*' '*' '*' exit=75
 assert_reason contaminated ''
 # A wrapper that fails before it runs the gate (a usage error, exit 2) still leaves exactly one line.
 run_gate history-wrapper-usage env FAKE_LOCK_EXIT=2
@@ -519,7 +890,7 @@ assert_reason setup ''
 # scope: full only for a run that built and ran every lane unsharded; otherwise the first that applies.
 run_gate history-scope-full env NO_BUILD=
 [[ "$status" -eq 0 ]] || { echo "history-scope-full exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
-assert_history $((n + 7)) '*' '*' '*' Tests=7/0/0 '*' '*' '*' '*' scope=full '*' exit=0
+assert_history $((n + 7)) '*' '*' '*' Tests=9/0/0 '*' '*' '*' '*' scope=full '*' exit=0
 run_gate history-scope-coverage env NO_BUILD= COVERAGE_DIR="$TMP/scope-cov" XE_GATE_FAIL_FAST=0
 assert_history $((n + 8)) '*' '*' '*' '*' '*' '*' '*' '*' scope=full '*' exit=0
 run_gate history-scope-shard env NO_BUILD= TEST_SHARD=1/4
@@ -547,7 +918,7 @@ assert_reason build ''
 # Contracts= reads skipped either way, so only scope tells them apart.
 run_gate history-scope-contracts-skip env NO_BUILD= XE_GATE_CONTRACT_TESTS=skip FAKE_GIT_DIFF=$'scripts/dev-start.sh\n'
 [[ "$status" -eq 0 ]] || { echo "history-scope-contracts-skip exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
-assert_history $((n + 14)) '*' '*' '*' Tests=7/0/0 '*' '*' '*' Contracts=skipped scope=contracts-skipped '*' exit=0
+assert_history $((n + 14)) '*' '*' '*' Tests=9/0/0 '*' '*' '*' Contracts=skipped scope=contracts-skipped '*' exit=0
 grep -Fq 'history records scope=contracts-skipped' <<<"$output"
 run_gate history-scope-contracts-gha env NO_BUILD= GITHUB_ACTIONS=true FAKE_GIT_DIFF=$'scripts/dev-start.sh\n'
 assert_history $((n + 15)) '*' '*' '*' '*' '*' '*' '*' Contracts=skipped scope=contracts-skipped '*' exit=0
@@ -576,7 +947,7 @@ write_solution "${ALL_PROJECTS[@]}" XE-Local-AI-Engine.Cli.Tests
 run_gate history-cli env
 write_solution "${ALL_PROJECTS[@]}"
 [[ "$status" -eq 0 ]] || { echo "history-cli exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
-assert_history $((n + 22)) '*' '*' '*' Tests=7/0/0 Persistence=3/0/0 Agent=3/0/0 Cli=3/0/0 Contracts=skipped '*' '*' exit=0
+assert_history $((n + 22)) '*' '*' '*' Tests=9/0/0 Persistence=3/0/0 Agent=3/0/0 Cli=3/0/0 Contracts=skipped '*' '*' exit=0
 
 # --- fail-fast stops: the Architecture run is concurrent with the lanes, and its verdict outranks theirs ---
 # No process a lane started may outlive the gate: bounded, because a KILLed grandchild can linger for a moment.
@@ -631,14 +1002,14 @@ run_gate ack-inherited env XE_BACKEND_GATE_LOCKED=1 XE_GATE_HISTORY_ACK="$TMP/in
 [[ "$status" -eq 0 ]] || { echo "ack-inherited exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 [[ -f "$TMP/inherited-ack" && "$(head -1 "$TMP/inherited-ack")" == "keep me" ]] \
   || { echo "the locked instance removed or rewrote an inherited acknowledgment file" >&2; exit 1; }
-assert_history $((n + 1)) '*' "$FAKE_REAL" '*' Tests=7/0/0 '*' '*' '*' '*' '*' '*' exit=0
+assert_history $((n + 1)) '*' "$FAKE_REAL" '*' Tests=9/0/0 '*' '*' '*' '*' '*' '*' exit=0
 # One it cannot write: a WARN, nothing created, and the line left to the unlocked instance (absent here).
 run_gate ack-unwritable env XE_BACKEND_GATE_LOCKED=1 XE_GATE_HISTORY_ACK="$TMP/no-such-dir/ack"
 [[ "$status" -eq 0 ]] || { echo "ack-unwritable exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 grep -Fq 'WARN: cannot write the gate-history acknowledgment' <<<"$output" \
   || { echo "ack-unwritable printed no WARN:" >&2; printf '%s\n' "$output" >&2; exit 1; }
 [[ ! -e "$TMP/no-such-dir" ]] || { echo "ack-unwritable created the acknowledgment path" >&2; exit 1; }
-assert_history $((n + 1)) '*' "$FAKE_REAL" '*' Tests=7/0/0 '*' '*' '*' '*' '*' '*' exit=0
+assert_history $((n + 1)) '*' "$FAKE_REAL" '*' Tests=9/0/0 '*' '*' '*' '*' '*' '*' exit=0
 
 # --- a cancel while waiting for the lock still records exactly one line, exit=143, no lanes ---
 : >"$TMP/lock-wait-pids"
@@ -689,6 +1060,46 @@ HISTORY_FILE="$TABBED/.tmp/gate-history.log" assert_history "$(wc -l <"$TABBED/.
   '*' - '*' '*' '*' '*' '*' '*' '*' '*' exit=0
 rm -rf "$TABBED"
 
+# --- red=: where a run went red, also when no failing test was named; lockwait=: the wait for the lock ---
+# The last line's field <index> (0-based), exactly.
+assert_field() {
+  local -a f
+  IFS=$'\t' read -r -a f < <(tail -1 "$HISTORY")
+  [[ "${f[$1]:-}" == "$2" ]] || { echo "history field $1 is '${f[$1]:-}', wanted '$2': $(tail -1 "$HISTORY")" >&2; exit 1; }
+}
+run_gate red-green env
+assert_field 17 red=-
+[[ "$(tail -1 "$HISTORY" | cut -f19)" =~ ^lockwait=[0-9]+$ ]] || { echo "lockwait not numeric: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# The batched lane went red with no failing test line: its flagged namespaces say where, commas turned into "+".
+run_gate red-runner-ns env FAKE_RUNNER_FAILED_NS='XE_Local_AI_Engine.Tests.Hosting(oom) XE_Local_AI_Engine.Tests.Ordinary(no-summary,exit=0) group0[Ordinary+0](exit=2)'
+[[ "$status" -eq 1 ]] || { echo "red-runner-ns exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+assert_reason tests ''
+assert_extra unreported=0 failed=- flakes=- "ratchets=$RATCHETS"
+assert_field 3 Tests=9/0/0
+assert_field 17 'red=Tests(exit=1),Tests/Hosting(oom),Tests/Ordinary(no-summary+exit=0),Tests/group0[Ordinary+0](exit=2)'
+# At most six entries, then the count of the rest.
+run_gate red-cap env FAKE_RUNNER_FAILED_NS='A(oom) B(oom) C(oom) D(oom) E(oom) F(oom) G(oom) H(oom)'
+assert_field 17 'red=Tests(exit=1),Tests/A(oom),Tests/B(oom),Tests/C(oom),Tests/D(oom),Tests/E(oom),+3'
+run_gate red-no-summary env FAKE_NO_SUMMARY=1
+assert_field 17 'red=AI.Agent.Tests(no-summary),Client.Persistence.Tests(no-summary)'
+run_gate red-hollow env FAKE_ALL_SKIPPED=1
+assert_field 17 'red=AI.Agent.Tests(hollow),Client.Persistence.Tests(hollow)'
+run_gate red-contracts env FAKE_GIT_DIFF=$'scripts/dev-start.sh\n' FAKE_CONTRACT_EXIT=1
+assert_field 17 'red=release-contract-tests(exit=1)'
+# lockwait counts the wait before the lock was held, which wall= leaves out; a run that never got it records
+# all its time there; no lock taken (NO_BUILD_LOCK), or a locked instance not started by this script: "-".
+run_gate lockwait-delay env FAKE_LOCK_DELAY=2
+[[ "$status" -eq 0 ]] || { echo "lockwait-delay exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+[[ "$(tail -1 "$HISTORY")" =~ $'\t'wall=([0-9]+)$'\t'.*$'\t'lockwait=([0-9]+)$'\t'exit=0$ ]] \
+  && (( BASH_REMATCH[2] >= 2 && BASH_REMATCH[1] < 2 )) || { echo "lockwait-delay row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+run_gate lockwait-timeout env FAKE_LOCK_DELAY=2 FAKE_LOCK_EXIT=69
+[[ "$(tail -1 "$HISTORY")" =~ $'\t'lockwait=([0-9]+)$'\t'exit=69$ ]] && (( BASH_REMATCH[1] >= 2 )) \
+  || { echo "lockwait-timeout row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+run_gate lockwait-unlocked env NO_BUILD_LOCK=1 XE_GATE_LOCK_REQUESTED=1
+assert_field 18 lockwait=-
+run_gate lockwait-inherited-lock env XE_BACKEND_GATE_LOCKED=1
+assert_field 18 lockwait=-
+
 # --- known flakes: annotated, still red; an unknown failure is not annotated ---
 run_gate flake-known env FAKE_FAILED_TEST='Flaky_Method(True)'
 [[ "$status" -eq 1 ]] || { echo "flake-known exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
@@ -698,10 +1109,10 @@ refute_grep -F 'BACKEND GATE GREEN' <<<"$output"
 assert_reason tests ''
 # The whole row, exactly, with only the clock fields (time, wall) normalised: parameters are dropped from
 # failed=, the two red siblings' identical name is listed once, and flakes= names the matched entry.
-want_row="$(printf '%s\t' T "$FAKE_REAL" - Tests=7/0/0 Persistence=2/1/0 Agent=2/1/0 Cli= \
+want_row="$(printf '%s\t' T "$FAKE_REAL" - Tests=9/0/0 Persistence=2/1/0 Agent=2/1/0 Cli= \
   Contracts=skipped scope=no-build wall=W reason=tests skips= unreported=0 failed=Flaky_Method flakes=Flaky_Method \
-  "ratchets=$RATCHETS" lanes=L)exit=1"
-got_row="$(tail -1 "$HISTORY" | awk -F'\t' -v OFS='\t' '{ $1 = "T"; $10 = "wall=W"; $17 = "lanes=L"; print }')"
+  "ratchets=$RATCHETS" lanes=L "red=AI.Agent.Tests(exit=2),Client.Persistence.Tests(exit=2)" lockwait=L)exit=1"
+got_row="$(tail -1 "$HISTORY" | awk -F'\t' -v OFS='\t' '{ $1 = "T"; $10 = "wall=W"; $17 = "lanes=L"; $19 = "lockwait=L"; print }')"
 [[ "$got_row" == "$want_row" ]] \
   || { printf 'flake-known history row\n got: %s\nwant: %s\n' "$got_row" "$want_row" >&2; exit 1; }
 run_gate flake-unknown env FAKE_FAILED_TEST=Real_Failure
@@ -751,6 +1162,10 @@ done
 first_lane="$(grep -nE '^(runner |test project=)' "$TMP/low-memory.log" | head -1 | cut -d: -f1)"
 arch_line="$(grep -n '^arch-run ' "$TMP/low-memory.log" | cut -d: -f1)"
 (( arch_line < first_lane )) || { echo "low-memory pre-lane ran after a lane started" >&2; cat "$TMP/low-memory.log" >&2; exit 1; }
+# The serial pre-lane ran green, so the batched lane excludes the namespace and takes its counts here too.
+grep -Fxq 'runner-args=--exclude-namespace XE_Local_AI_Engine.Tests.Architecture' "$TMP/low-memory.log"
+[[ "$(tail -1 "$HISTORY" | cut -f4,17)" =~ ^Tests=9/0/0$'\t'lanes=.*architecture:[0-9]+$ ]] \
+  || { echo "low-memory row: $(tail -1 "$HISTORY")" >&2; exit 1; }
 run_gate low-memory-arch-red env XE_TEST_PROFILE=low-memory FAKE_ARCH_FAIL=1
 [[ "$status" -eq 1 ]] || { echo "low-memory-arch-red exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 grep -Fxq 'FAIL-FAST: Architecture conventions red; long lanes not run' <<<"$output"
@@ -801,11 +1216,8 @@ grep -Fq "COVERAGE_DIR=$TMP/cov/XE-Local-AI-Engine.Tests" "$TMP/coverage.log"
 # Coverage mode already writes TRX per unit, so no TRX_DIR on top.
 grep -q '^runner .* TRX_DIR=$' "$TMP/coverage.log"
 refute_grep '^guard .* -- dotnet test ' "$TMP/coverage.log"
-# The pre-lane stays guarded, but only over the batched module's own bin: it runs beside siblings whose
-# instrumentation rewrites THEIR bins, which a --test-bins guard would report as contamination every time.
-grep -Fxq "guard guard --root $ARCH_BIN -- $ARCH_BIN/XE-Local-AI-Engine.Tests --treenode-filter /*/XE_Local_AI_Engine.Tests.Architecture/*/* --maximum-parallel-tests 1" \
-  "$TMP/coverage.log" || { echo "coverage pre-lane guard:" >&2; cat "$TMP/coverage.log" >&2; exit 1; }
-refute_grep -- '--test-bins' "$TMP/coverage.log"
+# No pre-lane (the instrumented runner owns Architecture; see the arch-coverage case), and no guard at all.
+refute_grep -- '^guard ' "$TMP/coverage.log"
 
 # --- --siblings-only: the CI leg shape, no runner lane ---
 GATE_ARGS=(--siblings-only)
@@ -1310,5 +1722,194 @@ cancel_case_cleanup
 # NOT tested, by construction: the LAUNCHING branch of request_cancel, which covers a signal landing
 # between `lane &` and the `$!` that records it. That window is microseconds wide and cannot be hit
 # deterministically from outside the script, so it is correctness by construction, not by test.
+
+# --- shadow selector: called before the lanes and after the row, and never changes the exit or the row ---
+# The row with its clock fields normalised, so two runs of the same case compare equal.
+norm_row() { tail -1 "$HISTORY" | awk -F'\t' -v OFS='\t' '{ $1 = "T"; $10 = "wall=W"; $17 = "lanes=L"; $19 = "lockwait=L"; print }'; }
+RESULTS="$FAKE_REAL/.tmp/backend-test-results"
+run_gate selector-missing env
+if [[ "$status" -ne 0 ]] || compgen -G "$RESULTS/selector-shadow*" >/dev/null; then
+  echo "selector-missing: $status, $(ls "$RESULTS")" >&2; exit 1
+fi
+row_without="$(norm_row)"
+run_gate selector-missing-red env FAKE_FAILED_TEST=Real_Failure
+[[ "$status" -eq 1 ]]
+red_row_without="$(norm_row)"
+# Records its arguments and interpreter flags; FAKE_SELECTOR=fail exits 3 on both calls, fail-pre on --pre only,
+# skip-state exits 0 from --pre without writing the state, hang ignores TERM and sleeps in --pre. A --pre that
+# succeeds writes the state file it was given, as the real one does.
+cat >"$FAKE/scripts/select-affected-tests.py" <<'SELECTOR'
+import os, signal, sys, time
+with open(os.environ["FAKE_LOG"] + ".selector", "a", encoding="utf-8") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+with open(os.environ["FAKE_LOG"] + ".selector-flags", "a", encoding="utf-8") as log:
+    log.write(f"isolated={sys.flags.isolated} dont_write_bytecode={sys.flags.dont_write_bytecode}\n")
+print("selector output", sys.argv[1:])
+mode = os.environ.get("FAKE_SELECTOR", "ok")
+pre = "--pre" in sys.argv
+if mode == "fail" or (mode == "fail-pre" and pre):
+    sys.exit(3)
+if mode == "hang" and pre:
+    with open(os.environ["FAKE_LOG"] + ".selector-pid", "w", encoding="utf-8") as pid:
+        pid.write(str(os.getpid()))
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(300)
+if pre and mode != "skip-state":
+    with open(sys.argv[sys.argv.index("--state") + 1], "w", encoding="utf-8") as state:
+        state.write("{}")
+SELECTOR
+# "<mode> <state>" per call, the state path replaced by its role: the same one on both calls of a run, fresh per run.
+selector_calls() {
+  awk -v repo="$FAKE_REAL" -v results="$RESULTS" '{
+    for (i = 1; i <= NF; i++) {
+      if ($i == "--state") { state = $(i + 1); $(i + 1) = (state in seen ? seen[state] : (seen[state] = "STATE" ++n)) }
+      if ($i == "--repo" && $(i + 1) == repo) $(i + 1) = "REPO"
+      if ($i == "--results-root" && $(i + 1) == results) $(i + 1) = "RESULTS"
+      if ($i == "--run-id") { id = $(i + 1); $(i + 1) = (("id:" id) in seen ? seen["id:" id] : (seen["id:" id] = "RUN" ++r)) }
+    }
+    print }' "$1"
+}
+run_gate selector-ok env
+[[ "$status" -eq 0 && "$(norm_row)" == "$row_without" ]] || { echo "selector-ok changed the run: $status $(norm_row)" >&2; exit 1; }
+[[ "$(selector_calls "$TMP/selector-ok.log.selector")" == "--repo REPO --pre --state STATE1 --run-id RUN1"$'\n'"--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed - --gate-exit 0" ]] \
+  || { echo "selector-ok calls:" >&2; cat "$TMP/selector-ok.log.selector" >&2; exit 1; }
+# -I -B: isolated, and no bytecode written beside scripts/lib.
+[[ "$(sort -u "$TMP/selector-ok.log.selector-flags")" == 'isolated=1 dont_write_bytecode=1' ]] \
+  || { echo "selector flags: $(cat "$TMP/selector-ok.log.selector-flags")" >&2; exit 1; }
+# The output goes to one fresh regular file of the gate's own making, never to the console.
+mapfile -t selector_logs < <(compgen -G "$RESULTS/selector-shadow.log.*")
+[[ "${#selector_logs[@]}" -eq 1 && -f "${selector_logs[0]}" && ! -L "${selector_logs[0]}" ]] \
+  || { echo "selector logs: ${selector_logs[*]}" >&2; exit 1; }
+grep -Fq 'selector output' "${selector_logs[0]}"
+refute_grep -F 'selector output' <<<"$output"
+# The state is per run: removed with the run, never left in the reports tree.
+selector_state="$(awk '{ for (i = 1; i < NF; i++) if ($i == "--state") print $(i + 1) }' "$TMP/selector-ok.log.selector" | head -1)"
+[[ ! -e "$selector_state" && "$selector_state" != "$RESULTS"/* ]] || { echo "selector state left at $selector_state" >&2; exit 1; }
+run_gate selector-red env FAKE_FAILED_TEST=Real_Failure
+[[ "$status" -eq 1 && "$(norm_row)" == "$red_row_without" ]] || { echo "selector-red changed the run: $status $(norm_row)" >&2; exit 1; }
+# Each name carries the lane that failed it. Its siblings wrote no TRX for their failure: their names may be
+# incomplete, which the hook is told.
+grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed Client.Persistence.Tests:Real_Failure,AI.Agent.Tests:Real_Failure --incomplete AI.Agent.Tests,Client.Persistence.Tests --gate-exit 1" \
+  <(selector_calls "$TMP/selector-red.log.selector") \
+  || { echo "selector-red calls:" >&2; cat "$TMP/selector-red.log.selector" >&2; exit 1; }
+# The row keeps three names; the hook judges coverage from every failing test, so it gets all four.
+run_gate selector-four env FAKE_ARCH_FAIL=1 FAKE_ARCH_FAIL_NAME='Four_A Four_B Four_C Four_D'
+if [[ "$status" -ne 1 ]] || ! grep -Fq "$(printf '\tfailed=Four_A,Four_B,Four_C\t')" <(tail -1 "$HISTORY"); then
+  echo "selector-four: $status $(tail -1 "$HISTORY")" >&2; exit 1
+fi
+grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed architecture:Four_A,architecture:Four_B,architecture:Four_C,architecture:Four_D --incomplete AI.Agent.Tests,Client.Persistence.Tests,Tests --gate-exit 1" \
+  <(selector_calls "$TMP/selector-four.log.selector") \
+  || { echo "selector-four calls:" >&2; cat "$TMP/selector-four.log.selector" >&2; exit 1; }
+# A fail-fast red discards the lanes' results: a sibling that had already finished red (Architecture answers only
+# once the Agent lane's result exists), or a lane still running and cancelled, is incomplete for the hook, never
+# credited by the Architecture names alone.
+mkdir -p "$TMP/selector-arch-after-red-tmp"
+run_gate selector-arch-after-red env FAKE_ARCH_FAIL=1 FAKE_FAILED_TEST=Real_Failure TMPDIR="$TMP/selector-arch-after-red-tmp" \
+  FAKE_ARCH_AWAIT="compgen -G '$TMP/selector-arch-after-red-tmp/*/XE-Local-AI-Engine.AI.Agent.Tests.result' >/dev/null"
+[[ "$status" -eq 1 ]] || { echo "selector-arch-after-red exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute_grep -F arch-await-timeout "$TMP/selector-arch-after-red.log"
+grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed architecture:Layers_NeverReferenceUp --incomplete AI.Agent.Tests,Client.Persistence.Tests,Tests --gate-exit 1" \
+  <(selector_calls "$TMP/selector-arch-after-red.log.selector") \
+  || { echo "selector-arch-after-red calls:" >&2; cat "$TMP/selector-arch-after-red.log.selector" >&2; exit 1; }
+: >"$PIDS_FILE"
+# shellcheck disable=SC2016 # FAKE_ARCH_AWAIT is expanded by the fake host's eval, not here.
+run_gate selector-arch-cancels env FAKE_ARCH_FAIL=1 FAKE_PIDS="$PIDS_FILE" FAKE_RUNNER_SLEEP=120 XE_GATE_CANCEL_GRACE=1 \
+  FAKE_ARCH_AWAIT='[[ $(wc -l <"$FAKE_PIDS") -ge 2 ]]'
+[[ "$status" -eq 1 ]] || { echo "selector-arch-cancels exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute_grep -F arch-await-timeout "$TMP/selector-arch-cancels.log"
+grep -Eq -- ' --incomplete ([^ ]*,)?Tests(,| |$)' <(selector_calls "$TMP/selector-arch-cancels.log.selector") \
+  || { echo "selector-arch-cancels calls:" >&2; cat "$TMP/selector-arch-cancels.log.selector" >&2; exit 1; }
+await_no_survivors selector-arch-cancels
+# Architecture and the siblings red while the batched lane voids: the hook gets the void exit, which it never credits
+# (scripts/select-affected-tests.py, verdict), whatever --failed and --incomplete name.
+mkdir -p "$TMP/selector-mixed-void-tmp"
+run_gate selector-mixed-void env FAKE_ARCH_FAIL=1 FAKE_FAILED_TEST=Real_Failure FAKE_RUNNER_EXIT=75 \
+  TMPDIR="$TMP/selector-mixed-void-tmp" \
+  FAKE_ARCH_AWAIT="compgen -G '$TMP/selector-mixed-void-tmp/*/XE-Local-AI-Engine.Tests.result' >/dev/null"
+[[ "$status" -eq 75 ]] || { echo "selector-mixed-void exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+refute_grep -F arch-await-timeout "$TMP/selector-mixed-void.log"
+grep -Eq -- '^--repo REPO --post .* --gate-exit 75$' <(selector_calls "$TMP/selector-mixed-void.log.selector") \
+  || { echo "selector-mixed-void calls:" >&2; cat "$TMP/selector-mixed-void.log.selector" >&2; exit 1; }
+# A sibling whose console names one of its two failures: the other comes from its TRX, for the row and the hook.
+run_gate selector-trx-names env FAKE_FAILED_TEST='Two_A(1)' FAKE_FAILED_TRX='Two_A Two_B'
+if [[ "$status" -ne 1 ]] || ! grep -Fq "$(printf '\tfailed=Two_A,Two_B\t')" <(tail -1 "$HISTORY"); then
+  echo "selector-trx-names: $status $(tail -1 "$HISTORY")" >&2; printf '%s\n' "$output" >&2; exit 1
+fi
+grep -Fxq 'FAILED TEST: Two_B' <<<"$output"
+grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed Client.Persistence.Tests:Two_A,Client.Persistence.Tests:Two_B,AI.Agent.Tests:Two_A,AI.Agent.Tests:Two_B --gate-exit 1" \
+  <(selector_calls "$TMP/selector-trx-names.log.selector") \
+  || { echo "selector-trx-names calls:" >&2; cat "$TMP/selector-trx-names.log.selector" >&2; exit 1; }
+# Failed TRX rows are counted before their method names merge: two failed data rows of one method cover the summary's
+# two failures, while a valid report with one failed row of the two leaves the hook told the names are incomplete.
+for spec in 'rows Two_A,Two_A' 'short Two_A'; do
+  read -r name trx <<<"$spec"
+  run_gate "selector-trx-$name" env FAKE_FAILED_TEST='Two_A(1)' FAKE_FAILED_COUNT=2 FAKE_FAILED_TRX="${trx//,/ }"
+  want="--failed Client.Persistence.Tests:Two_A,AI.Agent.Tests:Two_A --gate-exit 1"
+  [[ "$name" == rows ]] || want="--failed Client.Persistence.Tests:Two_A,AI.Agent.Tests:Two_A --incomplete AI.Agent.Tests,Client.Persistence.Tests --gate-exit 1"
+  grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS $want" \
+    <(selector_calls "$TMP/selector-trx-$name.log.selector") \
+    || { echo "selector-trx-$name calls:" >&2; cat "$TMP/selector-trx-$name.log.selector" >&2; exit 1; }
+done
+# Siblings that died before writing a summary or a TRX: their failed count is unknown, never zero, so the hook is
+# told their names may be incomplete.
+run_gate selector-crash env FAKE_NO_SUMMARY=1
+grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed - --incomplete AI.Agent.Tests,Client.Persistence.Tests --gate-exit 1" \
+  <(selector_calls "$TMP/selector-crash.log.selector") \
+  || { echo "selector-crash calls:" >&2; cat "$TMP/selector-crash.log.selector" >&2; exit 1; }
+# A truncated result beside a summary is no failed count either: its TRX naming the one failure earns no full credit.
+if (( EUID == 0 )); then echo "SKIP selector-truncated: root writes through the read-only result file" >&2
+else
+  mkdir -p "$TMP/truncated-tmp"
+  run_gate selector-truncated env TMPDIR="$TMP/truncated-tmp" FAKE_TRUNCATED_RESULT=1 FAKE_FAILED_TEST=Real_Failure \
+    FAKE_FAILED_TRX=Real_Failure
+  grep -Fxq -- "--repo REPO --post --state STATE1 --run-id RUN1 --results-root RESULTS --failed Client.Persistence.Tests:Real_Failure,AI.Agent.Tests:Real_Failure --incomplete AI.Agent.Tests,Client.Persistence.Tests --gate-exit 1" \
+    <(selector_calls "$TMP/selector-truncated.log.selector") \
+    || { echo "selector-truncated calls:" >&2; cat "$TMP/selector-truncated.log.selector" >&2; printf '%s\n' "$output" >&2; exit 1; }
+fi
+# A truncated batched result under a green, zero-exit run is no pass: red and named, its failed count unknown.
+if (( EUID == 0 )); then echo "SKIP batched-truncated: root writes through the read-only result file" >&2
+else
+  mkdir -p "$TMP/batched-truncated-tmp"
+  run_gate batched-truncated env TMPDIR="$TMP/batched-truncated-tmp" FAKE_RUNNER_TRUNCATED_RESULT=1
+  if [[ "$status" -ne 1 ]] || ! grep -Fxq 'FAILED: XE-Local-AI-Engine.Tests(result-unreadable)' <<<"$output"; then
+    echo "batched-truncated exited $status" >&2; printf '%s\n' "$output" >&2; exit 1
+  fi
+  refute_grep -F 'BACKEND GATE GREEN' <<<"$output"
+  grep -Eq -- ' --incomplete ([^ ]*,)?Tests(,| |$)' <(selector_calls "$TMP/batched-truncated.log.selector") \
+    || { echo "batched-truncated calls:" >&2; cat "$TMP/batched-truncated.log.selector" >&2; exit 1; }
+fi
+# A --pre that fails, or succeeds without a state, is never followed by a --post.
+for mode in fail skip-state; do
+  run_gate "selector-$mode" env FAKE_SELECTOR="$mode"
+  [[ "$status" -eq 0 && "$(norm_row)" == "$row_without" ]] || { echo "selector-$mode changed the run: $status $(norm_row)" >&2; exit 1; }
+  [[ "$(selector_calls "$TMP/selector-$mode.log.selector")" == "--repo REPO --pre --state STATE1 --run-id RUN1" ]] \
+    || { echo "selector-$mode calls:" >&2; cat "$TMP/selector-$mode.log.selector" >&2; exit 1; }
+done
+run_gate selector-fail-red env FAKE_SELECTOR=fail FAKE_FAILED_TEST=Real_Failure
+[[ "$status" -eq 1 && "$(norm_row)" == "$red_row_without" ]] || { echo "selector-fail-red changed the run: $status $(norm_row)" >&2; exit 1; }
+# Two runs over one retained COVERAGE_DIR: the second's failed --pre must not hand its --post the first run's state.
+run_gate selector-reuse-1 env COVERAGE_DIR="$TMP/selector-cov"
+run_gate selector-reuse-2 env COVERAGE_DIR="$TMP/selector-cov" FAKE_SELECTOR=fail-pre
+[[ "$status" -eq 0 ]] || { echo "selector-reuse-2 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+[[ "$(wc -l <"$TMP/selector-reuse-1.log.selector")" -eq 2 && "$(wc -l <"$TMP/selector-reuse-2.log.selector")" -eq 1 ]] \
+  || { echo "selector-reuse calls:" >&2; cat "$TMP/selector-reuse-1.log.selector" "$TMP/selector-reuse-2.log.selector" >&2; exit 1; }
+# A FIFO or a link planted in a retained reports tree at the old fixed log name is never opened.
+mkfifo "$TMP/selector-cov/selector-shadow.log"
+run_gate selector-fifo env COVERAGE_DIR="$TMP/selector-cov" timeout -k 5 60
+[[ "$status" -eq 0 ]] || { echo "selector-fifo exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+rm -f "$TMP/selector-cov/selector-shadow.log"
+: >"$TMP/selector-outside"
+ln -s "$TMP/selector-outside" "$TMP/selector-cov/selector-shadow.log"
+run_gate selector-link env COVERAGE_DIR="$TMP/selector-cov"
+[[ "$status" -eq 0 && ! -s "$TMP/selector-outside" ]] || { echo "selector-link: $status, outside: $(cat "$TMP/selector-outside")" >&2; exit 1; }
+# A hang is cut off (TERM, then KILL 5 s later) and the gate goes on: same exit, same row, nothing left running,
+# and no --post for the state it never published.
+run_gate selector-hang env FAKE_SELECTOR=hang
+[[ "$status" -eq 0 && "$(norm_row)" == "$row_without" ]] || { echo "selector-hang changed the run: $status $(norm_row)" >&2; exit 1; }
+if kill -0 "$(cat "$TMP/selector-hang.log.selector-pid")" 2>/dev/null; then echo "the hanging selector survived" >&2; exit 1; fi
+[[ "$(wc -l <"$TMP/selector-hang.log.selector")" -eq 1 ]]
+run_gate selector-off env XE_GATE_SELECTOR_SHADOW=0
+[[ "$status" -eq 0 && ! -e "$TMP/selector-off.log.selector" ]] || { echo "XE_GATE_SELECTOR_SHADOW=0 still called it" >&2; exit 1; }
+rm -f "$FAKE/scripts/select-affected-tests.py"
 
 echo "run-backend-tests.test.sh: PASS"

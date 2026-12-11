@@ -171,63 +171,62 @@ must show one.
 runs two lanes concurrently: `XE-Local-AI-Engine.Tests` through
 [`scripts/run-tests-memory-safe.sh`](../../scripts/run-tests-memory-safe.sh), and every other test project
 auto-enrolled from `XE-Local-AI-Engine.slnx` (E2E excluded) as a `dotnet test --no-build` with its own
-`--results-directory`. It takes the build lock **once** for the whole run — the lock cannot subdivide a critical
-section, and the memory-safe runner holds it for its entire run, so the siblings deliberately do not take it
-themselves — and wraps each sibling in the assembly guard. `NO_BUILD=1` skips the build, `--siblings-only` skips the
-batched module (the shape CI's `siblings` leg uses, through this same script), and `COVERAGE_DIR` adds Cobertura +
+`--results-directory`. It takes the build lock **once** for the whole run and wraps each sibling in the assembly guard. `NO_BUILD=1` skips the
+build, `--siblings-only` skips the batched module (CI's `siblings` leg), and `COVERAGE_DIR` adds Cobertura +
 TRX per project.
 
 Without `COVERAGE_DIR` every lane's reports land under the worktree's `.tmp/backend-test-results/`, which the gate
 clears at its start, so each run replaces the last: `<module>/` holds a sibling's TRX and `gate.log`, and
-`XE-Local-AI-Engine.Tests/` holds the batched lane's `gate.log` plus one `<unit>/<unit>.trx` per namespace batch (the
-runner's `TRX_DIR` knob; TRX only, no coverage). Those TRX carry each test's
-duration, so the slowest classes of the big module can be read from a normal gate run instead of a single-process
-`dotnet test`. They change no verdict.
+`XE-Local-AI-Engine.Tests/` holds the batched lane's `gate.log` plus one `<unit>/<unit>.trx` and sidecar per namespace
+batch (the runner's `TRX_DIR`), which the count guard below reads.
 
 A third lane, `release-contract-tests`, runs
 [`scripts/run-release-contract-tests.sh`](../../scripts/run-release-contract-tests.sh) whenever anything under
-`scripts/`, `publish/` or `.github/workflows/` differs from the merge-base of `HEAD` with `develop` (`origin/develop`
-when there is no local `develop`). Committed, staged, unstaged, deleted and untracked files all count. When that
-comparison cannot be made (no develop ref, a shallow clone without the merge-base, not a git checkout) the lane runs
-and says why; otherwise a `>> Release contract tests: skipped` line says why it did not. On a GitHub Actions runner
-the lane is skipped, because the `release-contracts` job runs the same tests. `XE_GATE_CONTRACT_TESTS=run` or `skip`
-overrides the detection (default `auto`). The lane is independent of `NO_BUILD` and `--siblings-only`, because it
-tests scripts rather than assemblies, and it runs unguarded.
+`scripts/`, `publish/` or `.github/workflows/` differs from the merge-base of `HEAD` with `develop` (else
+`origin/develop`), untracked files included. When that comparison cannot be made the lane runs; a
+`>> Release contract tests:` line says why it runs or not. On GitHub Actions
+the `release-contracts` job runs these instead. `XE_GATE_CONTRACT_TESTS=run` or `skip`
+overrides the detection (default `auto`). The lane ignores `NO_BUILD` and `--siblings-only` (it tests scripts) and
+runs unguarded.
 
 After its Release build, `scripts/run-backend-tests.sh` runs the Architecture namespace of `XE-Local-AI-Engine.Tests`
-with the batched runner's own filter. The `--list-tests` check comes first, before any lane starts, so a filter
-that matches nothing fails there. The run itself starts together with the long lanes and is judged first: a red
-result stops the running lanes and the gate with exit 1 and a `FAIL-FAST` line. Each failing test gets `FAILED TEST`,
-`FAILED CLASS` and a `RULE:` line, the first sentence of the test's `<summary>`, else its class's, else
-`(no summary)`. Under `XE_TEST_PROFILE=low-memory` the run stays serial, before any lane. When several outcomes
-apply, contamination (75) wins over a cancel (130/143), which wins over the fail-fast red, which wins over a red
-lane. `XE_GATE_FAIL_FAST=0` skips the pre-lane; `--siblings-only` never runs it. The namespace still runs inside
-the batched lane, and the pre-lane is never counted in the totals. Every run (green, red, void 75, lock 69) appends
+with the batched runner's own filter. A filter matching nothing fails its `--list-tests` check, before
+any lane. The run starts with the long lanes and is judged first: red stops them and the gate (exit 1, a
+`FAIL-FAST` line, and per failing test `FAILED TEST`, `FAILED CLASS` and a `RULE:` line from its `<summary>`). Under `XE_TEST_PROFILE=low-memory` the run stays serial, before any lane. Precedence:
+contamination (75), then a cancel (130/143), then the fail-fast red, then a red lane. `XE_GATE_FAIL_FAST=0` skips the pre-lane; `COVERAGE_DIR` and `TEST_SHARD` leave the namespace to the runner;
+`--siblings-only` runs no batched module. Otherwise the runner gets `--exclude-namespace` and the
+batched lane takes the pre-lane's counts once its TRX agrees. A green batched lane must total what its
+host's unfiltered `--list-tests` finds (`Tests(count=<ran>/<found>)`), and `check` of
+[`scripts/lib/trx_identities.py`](../../scripts/lib/trx_identities.py) must find each listed UID in this run's TUnit
+sidecars (`*.tunit-report.json`) as often as listed, the TRX one result per ID, both with the summary's outcomes
+(`Tests(trx=<matched>/<found>)`, rows on stderr; `Tests(trx-outcomes=<p>/<f>/<s>)`: a
+failed/not-run row); `--siblings-only` and `TEST_SHARD` skip both. A runner unit whose TRX or sidecar disagrees with
+its summary is `trx-mismatch` (bare if it counts failures): no retry, reports kept. A green sibling needs one TRX of this run with its summary's
+counts under distinct IDs (`<lane>(trx-reports=<n>)`, `(trx-outcomes=…)`, `(trx-ids=<distinct>/<results>)`).
+A summary missing a count is `incomplete-summary`, one whose counts miss its total or verdict `summary-mismatch` (a
+sibling or a `red=` runner unit): read its `gate.log`. A failed count is red even on exit 0. Every run (green, red, void 75, lock 69) appends
 one tab-separated line to the main checkout's `.tmp/gate-history.log`: time, worktree, the tip HEAD had when the
 lock was taken (suffixed `+dirty` when the tree had
 changes then and `+moved` when HEAD changed during the run; a suffixed tip certifies nothing), per-lane pass/fail/skip,
 `scope` (`full` only when this invocation built and ran every lane unsharded; otherwise the first of `no-build`, `shard`,
 `siblings-only` or `contracts-skipped`, the last meaning the diff needed the release contract tests but
 `XE_GATE_CONTRACT_TESTS=skip` or `GITHUB_ACTIONS=true` suppressed them; `Contracts=skipped` alone does not tell a
-bypass from a lane that was not needed), wall seconds, `reason`, `skips`, `unreported`, `failed`, `flakes`,
-`ratchets`, `lanes` and exit code, always last. The eighteen columns in order:
+bypass from a lane that was not needed) and the fields below, exit code always last. The twenty columns in order:
 
-`<time> <worktree> <tip> Tests= Persistence= Agent= Cli= Contracts= scope= wall= reason= skips= unreported= failed= flakes= ratchets= lanes= exit=`
+`<time> <worktree> <tip> Tests= Persistence= Agent= Cli= Contracts= scope= wall= reason= skips= unreported= failed= flakes= ratchets= lanes= red= lockwait= exit=`
 
-Rows before 2026-11-26 have seventeen: they lack `lanes`. Rows before 2026-10-28 have sixteen: they lack `Cli`. Rows before 2026-10-23 have twelve: they lack `unreported`,
-`failed`, `flakes` and `ratchets`, and their `skips` carried the unreported count as `unreported:<n>`.
+Older rows lack some of these: the gate script's header says which.
 `scripts/squash-guard.sh` reads the first three columns by position and the rest by name. `reason` is `ok`
 on exit 0, else `lock-timeout` (69), `contaminated` (75), `killed` (130/143), `build`, `fail-fast` (the Architecture
 pre-lane), `tests` (a lane red) or `setup`. `skips` groups the finished lanes' skipped tests by reason as
 `<slug>:<count>,...`: a sibling project's slug is its TUnit skip text from the TRX, cut to 24 characters.
-`unreported` counts the skips without a recorded reason, which is every skip of the batched module (its per-batch
-TRX are kept but not read for skip reasons). `failed` holds up to three distinct failing test method names and `flakes` the
+`unreported` counts the skips without a recorded reason, which is every skip of the batched module. `failed` holds up to three distinct failing test method names and `flakes` the
 known-flakes entries they matched, `-` when none. `ratchets` counts the entries of the five shrink-only allowlists
 (`DbContextUser`, `PositionalRecord`, `Tuple`, `FilePlacement`, `CommentBudget`) under
-`XE-Local-AI-Engine.Tests/Architecture/`, so allowlist drift shows in the history. `lanes` holds the wall seconds
-of every lane that finished, `<lane>:<seconds>,...` sorted by name (the module name without its
-`XE-Local-AI-Engine.` prefix, `release-contract-tests`, and `architecture` for the pre-lane), so a growing gate wall
-shows which lane grew. A failing test
+`XE-Local-AI-Engine.Tests/Architecture/`. `lanes` holds each finished
+lane's wall seconds, `<lane>:<seconds>,...` sorted by name (`architecture` is the pre-lane). `red` names the red lanes (`Tests(exit=1)`, `Cli.Tests(no-summary)`) and the batched
+lane's flagged namespaces (`Tests/Hosting(oom)`), up to six, so a red with `failed=-` says where; `lockwait` is the
+wait for the build lock, outside `wall`. A failing test
 named in [`scripts/known-flakes.txt`](../../scripts/known-flakes.txt) is printed with `[KNOWN FLAKE: <note>]`, and
 the run stays red. Add a line there in the same round when a test failed on a clean tip and passed unchanged on it;
 [`scripts/gate-flakes.py`](../../scripts/gate-flakes.py) lists every such test from the history's backend rows (only a
@@ -236,8 +235,8 @@ red row with `reason=tests` counts, against a `scope=full` green row on the same
 [`scripts/run-gate-lane.sh`](../../scripts/run-gate-lane.sh) `<lane>` writes the other rows of the same file: `frontend`
 (`pnpm run acceptance` in `XE-Local-AI-Engine.Client.React/`) or `openapi` (`scripts/openapi-live-check.sh` in
 compare mode), each a fixed command under the build lock. The lane name is its only argument; it refuses the
-variables that skip a check or change what runs (its header lists them). Lane rows have six columns,
-`<time> <worktree> <tip> lane=<name> wall=<seconds> lane-exit=<code>`, with the tip taken under the lock and suffixed
+variables that skip a check or change what runs (its header lists them). Lane rows have seven columns,
+`<time> <worktree> <tip> lane=<name> wall=<seconds> lockwait=<seconds> lane-exit=<code>`, with the tip taken under the lock and suffixed
 `+dirty` when the tree had changes when the lock was taken or at exit, `+moved` when HEAD moved. The last column is never `exit=`, so a reader that takes the newest completed backend row
 never selects a lane row. The openapi lane is not part of the backend gate, whose wall it would lengthen.
 
@@ -408,7 +407,7 @@ file: drop the branch's migration and re-add it on top of `develop` with `dotnet
 `develop`, and it never merges. It checks, each with its own exit code: the main checkout is clean (untracked files
 included) and on `develop`; the branch exists and `develop` is its ancestor; the branch worktree is clean; and the
 latest backend row for that worktree in the main checkout’s `.tmp/gate-history.log` (except lock misses, exit 69)
-must record the current unsuffixed tip, exit zero, positive passes, zero failures and `scope=full` (so `contracts-skipped` is refused). Then, exit 20 otherwise, the newest lane row of that
+must record the current unsuffixed tip, exit zero, positive passes, zero failures and `scope=full` (so `contracts-skipped` is refused); a `lanes=` row, one such field per sibling the tip's solution enrolls. Then, exit 20 otherwise, the newest lane row of that
 worktree for every required lane holds the same unsuffixed tip and `lane-exit=0`: `openapi` always, `frontend` unless
 every path of the branch diff against its merge base with `develop` (a rename is a deletion plus an addition)
 is under `docs/` or `tools/training/` or ends in `.md`, and both when that diff cannot be read. Last, exit 21
@@ -522,8 +521,8 @@ more than a local Release build.
 - **`python-quality` (ubuntu-latest)** — sets up `uv` with a pinned version and Python 3.14, then runs [`scripts/python-validation.sh`](../../scripts/python-validation.sh) `--scope full --serial`: `uv sync --locked --all-groups` followed by ruff (`format --check` + `check`), pyrefly, pytest with coverage, and bandit; ruff and bandit cover every root in `PY_ROOTS` (`tools/training`, `scripts`, `catalog/external-apps/tools` and the embedded `Services/Benchmarks/PythonTests` harness), and the full scope adds `scripts/skill-lint.py` over each `skills/*/`. The job then runs `scripts/docs-inventory-check.py`, which fails on an inventory member no wiki page names, an agent-knowledge cap, or a broken relative Markdown link or `#anchor` in any tracked `.md`. The tooling config is the **root** `pyproject.toml` + its own small `uv.lock` — deliberately *not* `tools/training/pyproject.toml`, which with its lockfile is the shipped training-runtime manifest (see [ADR 0005](../adr/0005-training-runtime-python-exclusivity-and-project-placement.md) and [Training](18-training.md)). Locally: `scripts/python-validation.sh --scope full`, or `--scope changed` to auto-detect from the diff.
 - **`ratchet-baseline` (ubuntu-latest)** — the ratchet check of "Landing a branch on develop" on a pull request's head; on any other event it logs a skip and passes.
 - **`release-contracts` (ubuntu-latest)** — runs [`scripts/run-release-contract-tests.sh`](../../scripts/run-release-contract-tests.sh) plus `scripts/lint-release-scripts.sh --no-behavior --bootstrap`. Contract discovery is **auto-enrolling** across `scripts/tests`, `scripts/compliance/tests`, and `scripts/performance/tests`, matching `*.test.sh`, `*.test.py`, and `test_*.py` — a new script test needs no workflow edit. The Pester leg of `lint-release-scripts.sh` covers `publish/tests` and `scripts/performance/tests`; **zero discovered Pester tests is a failure, not a pass**.
-- **`backend-tests` (ubuntu-latest, five-leg matrix)** — the backend gate, one runner per leg: `siblings` runs every enrolled test project except `XE-Local-AI-Engine.Tests`, and `tests-0`…`tests-3` each run one `TEST_SHARD` quarter of that module through [`scripts/run-tests-memory-safe.sh`](../../scripts/run-tests-memory-safe.sh) at `TEST_GROUPS=16`. Every leg does its own checkout, restore and `build -c Release --no-restore`; the built test output tree is over 1 GB, so it is rebuilt per leg rather than passed between them. The live OpenAPI comparison ([`scripts/openapi-live-check.sh`](../../scripts/openapi-live-check.sh)) runs only on `siblings`. No leg pulls an image or sets `XE_REQUIRE_DOCKER_TESTS`: the real-daemon suites are opt-in and skip here, and their wire-shape half runs daemon-free against the fake Docker server. Every project emits **Cobertura** coverage into its own `--results-directory`, because MTP resolves `--coverage-output` relative to it and a shared directory would let concurrent modules overwrite each other's report. The `siblings` leg runs [`scripts/run-backend-tests.sh`](../../scripts/run-backend-tests.sh) `--siblings-only` — the same script as the local gate, so the enrolment rule, the per-project results directory, the concurrency and the **hollow-gate guard** (a `Passed!`/`Failed!` summary must appear, catching a silent green where zero suites enrolled) are one implementation with two callers rather than two copies that drift. The `--maximum-parallel-tests` cap stays at **2** here, passed as `XE_TEST_WIDTH_DEFAULT`, because TUnit otherwise runs every test in parallel and leaves the concurrency level to the .NET thread pool — its docs state no formula and no ceiling — which is what made concurrent modules time out on shared runners. The script's local defaults are higher because they were measured on a many-core developer machine; raising CI's is a separate, measured change. `fail-fast: false`, so one red leg does not cancel the evidence from the others. Each leg uploads its reports as **`backend-test-results-<leg>`**.
-- **`build-and-test` (ubuntu-latest)** — the merge gate over every `backend-tests` leg, `windows-sandbox`, `python-quality` and `ratchet-baseline`, and the job that must keep this exact id: `build-and-test` is the required status check configured on `develop`'s branch protection, and a matrix job reports as `backend-tests (siblings)`, which can never satisfy it. It downloads every leg's artifact unmerged, then cross-checks before merging — the sibling reports number one per enrolled project minus the batched module (re-derived from the solution, not hard-coded), each shard leg produced one Cobertura report per line of its `units.txt`, and the group indices parsed from every leg's unit names, sorted, equal `0`…`GROUPS-1` exactly. That last check is the one that proves the shards **partition** the module — every group run, and run once. Checking only for duplicates would pass a run that silently *skipped* groups (three legs dividing by four leave four groups unrun), and [`scripts/merge-cobertura.py`](../../scripts/merge-cobertura.py) can see neither failure: it unions by `(filename, line)`, so a gap and an overlap both merge to a perfectly plausible percentage. It then merges the reports without double-counting shared source lines and enforces the floor in [`scripts/backend-coverage-baseline.txt`](../../scripts/backend-coverage-baseline.txt) — currently **90.50**.
+- **`backend-tests` (ubuntu-latest, five-leg matrix)** — the backend gate, one runner per leg: `siblings` runs every enrolled test project except `XE-Local-AI-Engine.Tests`, and `tests-0`…`tests-3` each run one `TEST_SHARD` quarter of that module through [`scripts/run-tests-memory-safe.sh`](../../scripts/run-tests-memory-safe.sh) at `TEST_GROUPS=16`. Every leg does its own checkout, restore and `build -c Release --no-restore`; the test output tree, over 1 GB, is rebuilt per leg, not passed between them. The live OpenAPI comparison ([`scripts/openapi-live-check.sh`](../../scripts/openapi-live-check.sh)) runs only on `siblings`. No leg pulls an image or sets `XE_REQUIRE_DOCKER_TESTS`: the real-daemon suites are opt-in and skip here, and their wire-shape half runs daemon-free against the fake Docker server. Every project emits **Cobertura** coverage into its own `--results-directory`, since MTP resolves `--coverage-output` relative to it and concurrent modules would overwrite a shared one. The `siblings` leg runs [`scripts/run-backend-tests.sh`](../../scripts/run-backend-tests.sh) `--siblings-only` — the local gate's own script, so enrolment, per-project results directories, concurrency and the **hollow-gate guard** (a `Passed!`/`Failed!` summary must appear, so zero enrolled suites is no silent green) have one implementation, not two that drift. The `--maximum-parallel-tests` cap stays at **2** here, passed as `XE_TEST_WIDTH_DEFAULT`, because TUnit otherwise runs every test in parallel at a concurrency the .NET thread pool decides, which made concurrent modules time out on shared runners. The local defaults are higher, measured on a many-core machine; raising CI's is a separate, measured change. `fail-fast: false`: one red leg cancels no other leg's evidence. Each leg uploads its reports as **`backend-test-results-<leg>`**.
+- **`build-and-test` (ubuntu-latest)** — the merge gate over every `backend-tests` leg, `windows-sandbox`, `python-quality` and `ratchet-baseline`, and must keep this exact id: it is the required status check on `develop`'s branch protection, which a matrix job (reported as `backend-tests (siblings)`) can never satisfy. It downloads every leg's artifact unmerged, then cross-checks before merging — the sibling reports number one per enrolled project minus the batched module, each with one TRX that passed tests, none failed, under distinct IDs, each shard leg produced one Cobertura report and one TRX per line of its `units.txt`, and the group indices parsed from every leg's unit names, sorted, equal `0`…`GROUPS-1` exactly. These see only what the runner enumerated, so a namespace it missed leaves every index intact: each shard leg also uploads `discovery.json`, its build's unfiltered `--list-tests json`, and `check` must find every discovered row in the legs' sidecars once, nothing else, with the TRX outcomes. Only final results count, one TRX per unit: a coverage retry follows only an attempt whose TRX and sidecar match its summary, and drops them. [`scripts/merge-cobertura.py`](../../scripts/merge-cobertura.py) sees none of this: it unions by `(filename, line)`, so a gap and an overlap both merge to a plausible percentage. It then merges the reports and enforces the floor in [`scripts/backend-coverage-baseline.txt`](../../scripts/backend-coverage-baseline.txt) — currently **90.50**.
 - **`client-react` (ubuntu-latest)** — pnpm + Node 26, the `global.json` SDK, a .NET 8 runtime, and the restored pinned repository tools; then `install --frozen-lockfile`, `openapi:check`, `openapi:breaking`, `licenses:check`, **`pnpm run acceptance`** (`node:check` → `licenses:check` → `openapi:breaking` → `validate` → `test:coverage:check` → `test:tooling` → `build:bundle`), and `pnpm audit --prod --audit-level=high` in order. `validate` includes `lint`, `knip`, `signalr:check` and `depcruise`; the combined gate runs those static checks once. `spellCheck` exists as a script but is **not** a gate. A clean local clone must run `dotnet tool restore --tool-manifest dotnet-tools.json` before `licenses:check`.
 
 #### Measuring what the daemon-free backend legs cost

@@ -31,7 +31,8 @@ check() {
 
 # Sets MAIN, WT, TIP, LOG for a fresh fixture whose branch is <branch> (default feature) and whose gate log
 # holds one green backend line and one green openapi lane line for the branch tip. The branch commit is
-# Markdown, so no fixture needs a frontend row. develop carries a frontend file, so a case can rename or delete it.
+# Markdown, so no fixture needs a frontend row. develop carries a frontend file, so a case can rename or delete it,
+# and a solution enrolling the batched module, three siblings, the E2E suite and a non-test project.
 fixture() {
   local dir="$TMP/$1" branch="${2:-feature}"
   MAIN="$dir/main" WT="$dir/wt" LOG="$dir/main/.tmp/gate-history.log"
@@ -46,7 +47,13 @@ fixture() {
   printf 'readme\n' >"$MAIN/README.md"
   mkdir -p "$MAIN/XE-Local-AI-Engine.Client.React"
   printf 'app\n' >"$MAIN/XE-Local-AI-Engine.Client.React/app.ts"
-  fg -C "$MAIN" add .gitignore README.md XE-Local-AI-Engine.Client.React/app.ts
+  printf '<Project Path="%s"/>\n' XE-Local-AI-Engine.Client/XE-Local-AI-Engine.Client.csproj \
+    XE-Local-AI-Engine.AI.Agent.Tests/XE-Local-AI-Engine.AI.Agent.Tests.csproj \
+    XE-Local-AI-Engine.Cli.Tests/XE-Local-AI-Engine.Cli.Tests.csproj \
+    XE-Local-AI-Engine.Client.Persistence.Tests/XE-Local-AI-Engine.Client.Persistence.Tests.csproj \
+    XE-Local-AI-Engine.Tests/XE-Local-AI-Engine.Tests.csproj \
+    XE-Local-AI-Engine.Tests.E2ETests/XE-Local-AI-Engine.Tests.E2ETests.csproj >"$MAIN/XE-Local-AI-Engine.slnx"
+  fg -C "$MAIN" add .gitignore README.md XE-Local-AI-Engine.Client.React/app.ts XE-Local-AI-Engine.slnx
   fg -C "$MAIN" commit -q -m base
   fg -C "$MAIN" worktree add -q -b "$branch" "$WT"
   printf 'change\n' >"$WT/change.md"
@@ -76,7 +83,7 @@ branch_change() {
 # <tip> <tests p/f/s> <exit> [scope, default full]: one line in the shared tab-separated format, with
 # every column scripts/run-backend-tests.sh writes today.
 log_line() {
-  printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=%s\tPersistence=40/0/0\tAgent=30/0/0\tCli=20/0/0\tContracts=skipped\tscope=%s\twall=900\treason=ok\tskips=needs-a-gpu:3\tunreported=0\tfailed=-\tflakes=-\tratchets=DbContextUser:31,PositionalRecord:314,Tuple:281,FilePlacement:251,CommentBudget:1665\texit=%s\n' \
+  printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=%s\tPersistence=40/0/0\tAgent=30/0/0\tCli=20/0/0\tContracts=skipped\tscope=%s\twall=900\treason=ok\tskips=needs-a-gpu:3\tunreported=0\tfailed=-\tflakes=-\tratchets=DbContextUser:31,PositionalRecord:314,Tuple:281,FilePlacement:251,CommentBudget:1665\tlanes=Tests:400,architecture:40\tred=-\tlockwait=12\texit=%s\n' \
     "$WT" "$1" "$2" "${4:-full}" "$3"
 }
 
@@ -126,6 +133,16 @@ printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=120/0/3\tPersistence=40/0/0\tAgent=3
 lane_line "$TIP" openapi 0 >>"$LOG"
 guard feature --repo "$MAIN"
 check "a happy path, row with lanes=" 0 "$status"
+# A twenty-field row (red= and lockwait= before exit=) and a lane row with lockwait= certify the same way.
+fixture a-twenty
+printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=120/0/3\tPersistence=40/0/0\tAgent=30/0/0\tCli=20/0/0\tContracts=skipped\tscope=full\twall=900\treason=ok\tskips=-\tunreported=0\tfailed=-\tflakes=-\tratchets=DbContextUser:31\tlanes=Tests:400,architecture:40\tred=-\tlockwait=12\texit=0\n' \
+  "$WT" "$TIP" >"$LOG"
+printf '2026-10-08T11:00:00Z\t%s\t%s\tlane=openapi\twall=60\tlockwait=5\tlane-exit=0\n' "$WT" "$TIP" >>"$LOG"
+guard feature --repo "$MAIN"
+check "a happy path, twenty-field row and a lane row with lockwait=" 0 "$status"
+printf '2026-10-08T12:00:00Z\t%s\t%s\tlane=openapi\twall=60\tlockwait=5\tlane-exit=1\n' "$WT" "$TIP" >>"$LOG"
+guard feature --repo "$MAIN"
+check "a red lane row with lockwait=" 20 "$status"
 
 # (b) dirty main tree: an untracked file counts
 fixture b
@@ -191,6 +208,51 @@ fixture h2
 log_line "$TIP" '' 0 >>"$LOG"
 guard feature --repo "$MAIN"
 check "h green line with empty Tests= (siblings-only)" 18 "$status"
+
+# (h3) every lane's failed count is checked, not just Tests=: a sibling or contract lane with a failure refuses
+for swap in Persistence=40/0/0:Persistence=39/1/0 Agent=30/0/0:Agent=29/1/0 Cli=20/0/0:Cli=19/1/0 \
+    Contracts=skipped:Contracts=4/1/0 Agent=30/0/0:Agent=abc; do
+  h3=$((${h3:-0} + 1)); fixture "h3-$h3"
+  log_line "$TIP" 120/0/3 0 | sed "s#\t${swap%%:*}\t#\t${swap#*:}\t#" >>"$LOG"
+  guard feature --repo "$MAIN"
+  check "h3 green line with ${swap#*:}" 18 "$status"
+done
+fixture h3-contracts-ran
+log_line "$TIP" 120/0/3 0 | sed 's#\tContracts=skipped\t#\tContracts=5/0/0\t#' >>"$LOG"
+guard feature --repo "$MAIN"
+check "h3 green line with Contracts=5/0/0" 0 "$status"
+
+# (h4) a current row (lanes= onward) needs exactly one positive-pass, zero-failure field per sibling the solution
+# enrolls at the tip: a missing, empty, hollow or repeated one refuses. Older rows keep the per-field check.
+for sibling in Persistence=40/0/0 Agent=30/0/0 Cli=20/0/0; do
+  name="${sibling%%=*}"
+  for swap in "" "$name=" "$name=0/0/0" "$name=0/0/5" "$sibling"$'	'"$sibling"; do
+    h4=$((${h4:-0} + 1)); fixture "h4-$h4"
+    log_line "$TIP" 120/0/3 0 | sed "s#\t$sibling\t#\t${swap//$'\t'/\\t}\t#; s#\t\t#\t#" >>"$LOG"
+    guard feature --repo "$MAIN"
+    check "h4 current row with '${swap:-no $name field}'" 18 "$status"
+    grep -Fq "enrolled XE-Local-AI-Engine." "$TMP/out" || { echo "FAIL h4: sibling not named"; cat "$TMP/out"; failures=$((failures + 1)); }
+  done
+done
+fixture h4-legacy-empty
+printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=120/0/3\tPersistence=40/0/0\tAgent=\tContracts=skipped\tscope=full\twall=900\treason=ok\tskips=-\tunreported=0\tfailed=-\tflakes=-\tratchets=DbContextUser:31\texit=0\n' \
+  "$WT" "$TIP" >"$LOG"
+lane_line "$TIP" openapi 0 >>"$LOG"
+guard feature --repo "$MAIN"
+check "h4 sixteen-field row with an empty Agent= keeps its old verdict" 0 "$status"
+# The enrolled set is the solution at the gated tip: a sibling added there needs its own field.
+fixture h4-new-sibling
+branch_change "printf '<Project Path=\"XE-Local-AI-Engine.Foo.Tests/XE-Local-AI-Engine.Foo.Tests.csproj\"/>\n' >>XE-Local-AI-Engine.slnx" openapi frontend
+guard feature --repo "$MAIN"
+check "h4 sibling enrolled at the tip without a field" 18 "$status"
+grep -Fq "enrolled XE-Local-AI-Engine.Foo.Tests" "$TMP/out" || { echo "FAIL h4: new sibling not named"; cat "$TMP/out"; failures=$((failures + 1)); }
+log_line "$TIP" 120/0/3 0 | sed 's#\tCli=20/0/0\t#\tCli=20/0/0\tFoo=5/0/0\t#' >>"$LOG"
+guard feature --repo "$MAIN"
+check "h4 sibling enrolled at the tip with a green field" 0 "$status"
+fixture h4-no-solution
+branch_change "fg rm -q XE-Local-AI-Engine.slnx" openapi frontend
+guard feature --repo "$MAIN"
+check "h4 no solution at the tip" 18 "$status"
 
 # (l) a partial green run (no build, a shard, siblings only) certifies nothing; neither does a line
 # written before the scope field existed

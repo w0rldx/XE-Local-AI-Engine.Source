@@ -16,7 +16,8 @@
 #             scope is full, no-build, shard, siblings-only or contracts-skipped; only full is accepted.
 #             A tip suffixed +dirty or +moved never equals a branch tip, so it never authorises a squash.
 #             The backend row is the newest completed run with no lane= field (a lock miss, exit 69, ran nothing). Lane rows are
-#             <time> <worktree> <tip> lane=<name> wall=<s> lane-exit=<code> (scripts/run-gate-lane.sh).
+#             <time> <worktree> <tip> lane=<name> wall=<s> [lockwait=<s>] lane-exit=<code> (scripts/run-gate-lane.sh);
+#             only lane= (field 3) and the last field are read, so fields added before it change nothing.
 #
 # Required lanes: openapi always; frontend unless every path of the branch diff against its merge base with
 # develop (renames read as a deletion plus an addition) is under docs/ or tools/training/ or ends in .md:
@@ -40,7 +41,11 @@
 #                                   15 the branch worktree has changes (untracked included)
 #                                   16 no gated run recorded: no gate log, or no completed backend run for that worktree
 #                                   17 the latest backend run failed or gated a different tip
-#                                   18 the latest backend run has invalid or failing test counts
+#                                   18 the latest backend run has invalid or failing test counts: Tests= needs
+#                                      positive passes, and every other lane (Persistence=, Agent=, Cli=,
+#                                      Contracts=) is empty, skipped (Contracts=) or p/0/s with zero failures.
+#                                      A row with lanes= (2026-11-26 on) also needs exactly one p/0/s field
+#                                      with p > 0 per sibling the solution at the tip enrolls (below)
 #                                   19 the latest backend run was partial (scope= other than full, such
 #                                      as contracts-skipped: the release contract lane was bypassed)
 #                                   20 a required lane's newest row for that worktree is missing, red,
@@ -139,10 +144,34 @@ for field in "${f[@]}"; do
     tests_seen=1 tests="${field#Tests=}"
   fi
   [[ "${field}" == scope=* ]] && scope="${field#scope=}"
+  # Every other lane's failed count too: a lane that recorded a failure certifies nothing, whatever the exit said.
+  case "${field}" in
+    Persistence=*|Agent=*|Cli=*|Contracts=*)
+      [[ "${field#*=}" =~ ^([0-9]+/0/[0-9]+)?$ || "${field}" == Contracts=skipped ]] \
+        || fail "18: last green gate of ${worktree} recorded ${field}, expected zero failures and numeric counts." ;;
+  esac
 done
 [[ "${tests}" =~ ^[1-9][0-9]*/0/[0-9]+$ ]] || fail "18: last green gate of ${worktree} recorded Tests=${tests:-<missing>}, expected positive passes, zero failures and a numeric skip count."
 [[ "${scope}" == full ]] \
   || fail "19: last green gate of ${worktree} recorded scope=${scope:-<missing>}: only a full run (built, unsharded, every lane, release contract tests not bypassed; contracts-skipped is not full) certifies a squash."
+# A row with lanes= (written since 2026-11-26; older ones keep the check above) needs one green field per sibling
+# enrolled at the tip, by the rule scripts/run-backend-tests.sh applies to the solution: every *.Tests project but
+# the E2E suite and the batched module, named by its last segment before .Tests (Client.Persistence.Tests: Persistence=).
+if [[ "${gated}" == *$'\tlanes='* ]]; then
+  slnx="$(g show "${tip}:XE-Local-AI-Engine.slnx" 2>/dev/null)" \
+    || fail "18: XE-Local-AI-Engine.slnx is unreadable at ${tip}, so the enrolled sibling projects are unknown."
+  mapfile -t siblings < <(grep -oE 'Project Path="[^"]*"' <<<"${slnx}" | sed -E 's/Project Path="([^"]*)"/\1/' \
+    | grep -E '\.Tests(\.[A-Za-z0-9]+)*\.csproj$' | grep -v 'E2ETests' | sed -E 's#^.*/##; s#\.csproj$##' \
+    | grep -vx 'XE-Local-AI-Engine.Tests')
+  [[ "${#siblings[@]}" -gt 0 ]] || fail "18: XE-Local-AI-Engine.slnx at ${tip} enrolls no sibling test project."
+  for module in "${siblings[@]}"; do
+    name="${module%.Tests}" values=()
+    name="${name##*.}"
+    for field in "${f[@]}"; do [[ "${field%%=*}" == "${name}" ]] && values+=("${field#*=}"); done
+    [[ "${#values[@]}" -eq 1 && "${values[0]}" =~ ^[1-9][0-9]*/0/[0-9]+$ ]] \
+      || fail "18: last green gate of ${worktree} recorded ${#values[@]} ${name}= field(s) (${values[*]:-none}) for enrolled ${module}, expected exactly one with positive passes and zero failures."
+  done
+fi
 
 gated_at="${f[0]}"
 

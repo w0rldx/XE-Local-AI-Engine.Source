@@ -80,6 +80,23 @@ class GateFlakesTests(unittest.TestCase):
             result.stdout.splitlines(),
         )
 
+    def test_rows_with_red_and_lockwait_fields_read_like_older_rows(self) -> None:
+        def twenty(row: str) -> str:
+            head, exit_field = row.rsplit("\t", 1)
+            return f"{head}\tred=Tests(exit=1),Tests/Hosting(oom)\tlockwait=7\t{exit_field}"
+
+        lane_row = "\t".join(("T4", "/wt", "aaa", "lane=frontend", "wall=60", "lockwait=3", "lane-exit=1"))
+        result = self.run_script(
+            [
+                twenty(backend("T1", "aaa", 1, failed="Flaky_A")),
+                backend("T2", "aaa", 0),
+                lane_row,
+                twenty(backend("T3", "aaa", 0)),
+            ]
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["Flaky_A\tT1\tT2\taaa\t/wt\tUNLISTED"], result.stdout.splitlines())
+
     def test_green_before_red_on_one_clean_tip_counts_too(self) -> None:
         result = self.run_script([backend("T1", "aaa", 0), backend("T2", "aaa", 1, failed="Flaky_A")])
         self.assertEqual(["Flaky_A\tT2\tT1\taaa\t/wt\tUNLISTED"], result.stdout.splitlines())
