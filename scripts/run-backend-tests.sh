@@ -120,16 +120,16 @@
 #   Every run that got past argument parsing appends ONE tab-separated line to the MAIN checkout's
 #   .tmp/gate-history.log (resolved like the build lock, so all worktrees share one file; never truncated):
 #     <ISO time> <worktree real path or -> <tip> Tests=p/f/s Persistence=p/f/s Agent=p/f/s Cli=p/f/s
-#     [<short>=p/f/s ...] Contracts=p/f/s|skipped scope=<scope> wall=<seconds> reason=<reason> skips=<slug:n,...> unreported=<n>
-#     failed=<name,...|-> flakes=<name,...|-> ratchets=<Name:n,...> lanes=<lane:s,...> red=<entry,...|->
-#     lockwait=<seconds|-> exit=<code>
-#   Twenty fields, exit= always last (scripts/squash-guard.sh keys on it; it reads the others by name, f[0..2]
+#     [<short>=p/f/s ...] Contracts=p/f/s|skipped scope=<scope> wall=<seconds> reason=<reason> skips=<slug:n,...>
+#     unreported=<n> failed=<name,...|-> flakes=<name,...|-> ratchets=<Name:n,...> lanes=<lane:s,...>
+#     red=<entry,...|-> lockwait=<seconds|-> unitsec=<seconds|-> exit=<code>
+#   Twenty-one fields, exit= always last (scripts/squash-guard.sh keys on it; it reads the others by name, f[0..2]
 #   by position), plus one <short>=p/f/s per enrolled sibling beyond the three canonical ones, after Cli= and sorted;
 #   the short name is scripts/lib/gate-row-names.sh's (the last segment before .Tests). Enrolment exits 2 when two
 #   enrolled paths share a short name (two of one file name included) or one takes a name that library reserves for a
 #   fixed field or lane (Persistence, Agent and Cli only for their own projects). Rows before 2026-12-11 have no
-#   such field. Rows before 2026-12-09 have eighteen: no red= or lockwait=. Rows before 2026-11-26 have
-#   seventeen: no lanes=. Rows before 2026-10-28 have sixteen: no Cli=.
+#   such field, and twenty fields: no unitsec=. Rows before 2026-12-09 have eighteen: no red= or lockwait=.
+#   Rows before 2026-11-26 have seventeen: no lanes=. Rows before 2026-10-28 have sixteen: no Cli=.
 #   Rows before 2026-10-23 have twelve: no
 #   unreported=, failed=, flakes= or ratchets=, and skips= carried the unreported count as "unreported:<n>". reason is ok on exit 0;
 #   otherwise lock-timeout (69), contaminated (75), killed (130/143), build (Release build red), fail-fast
@@ -155,6 +155,9 @@
 #   one TRX of this run with the same pass/fail/skip under distinct test IDs; else it is red (EXIT 96) as
 #   <lane>(incomplete-summary), (summary-mismatch), (trx-reports=<n>), (trx-outcomes=<p>/<f>/<s>) or
 #   (trx-ids=<distinct>/<results>).
+#   unitsec sums the batched lane's per-unit dur= seconds as its runner prints them (a unit's retry included), a
+#   measure of the work without the lane's scheduling; "-" when that lane did not run or printed no TOTAL line. No
+#   verdict reads it.
 #   lockwait is the whole seconds between this gate's start and the build lock being held ("-" with
 #   NO_BUILD_LOCK or when the lock-holding instance was not started by this script); a run that never got the
 #   lock (69, a cancel while waiting) records all its time there.
@@ -431,6 +434,11 @@ history_walls() {
   [[ -f "$LANE_DIR/architecture.wall" ]] && out+="${out:+,}architecture:$(<"$LANE_DIR/architecture.wall")"
   printf '%s' "$out" | tr ',' '\n' | LC_ALL=C sort | paste -sd, -
 }
+# The batched lane's unit seconds (run_batched_module), "-" when it did not run or left no runner summary.
+history_unitsec() {
+  [[ -n "${LANE_DIR:-}" && -f "$LANE_DIR/${BATCHED_MODULE:-}.unitsec" ]] || { echo -; return 0; }
+  cat "$LANE_DIR/$BATCHED_MODULE.unitsec"
+}
 # Up to six red= entries, comma-joined, then "+<n>" for the rest; "-" when there are none.
 history_red() {
   local out
@@ -479,12 +487,12 @@ gate_history_on_exit() {
     # The unlocked instance writes only for a run the locked one never started: all its time went to the lock.
     [[ -z "$GATE_ACK" ]] || lockwait=$((EPOCHSECONDS - GATE_T0))
     failed="$(history_names 3 ${GATE_FAILED[@]+"${GATE_FAILED[@]}"})"
-    mkdir -p "$(dirname "$file")" && printf '%s\t%s\t%s\tTests=%s\tPersistence=%s\tAgent=%s\tCli=%s%s\tContracts=%s\tscope=%s\twall=%s\treason=%s\tskips=%s\tunreported=%s\tfailed=%s\tflakes=%s\tratchets=%s\tlanes=%s\tred=%s\tlockwait=%s\texit=%s\n' \
+    mkdir -p "$(dirname "$file")" && printf '%s\t%s\t%s\tTests=%s\tPersistence=%s\tAgent=%s\tCli=%s%s\tContracts=%s\tscope=%s\twall=%s\treason=%s\tskips=%s\tunreported=%s\tfailed=%s\tflakes=%s\tratchets=%s\tlanes=%s\tred=%s\tlockwait=%s\tunitsec=%s\texit=%s\n' \
       "$(date -Iseconds)" "$worktree" "$sha" "$(history_lane XE-Local-AI-Engine.Tests)" \
       "$(history_lane XE-Local-AI-Engine.Client.Persistence.Tests)" "$(history_lane XE-Local-AI-Engine.AI.Agent.Tests)" \
       "$(history_lane XE-Local-AI-Engine.Cli.Tests)" "$(history_more_siblings)" "$contracts" "$scope" "$((EPOCHSECONDS - GATE_T0))" "$reason" "$(history_skips)" "$(history_unreported)" \
       "$failed" "$(history_names 3 ${GATE_FLAKES[@]+"${GATE_FLAKES[@]}"})" \
-      "$(history_ratchets)" "$(history_walls)" "$(history_red ${GATE_RED[@]+"${GATE_RED[@]}"})" "$lockwait" "$rc" >>"$file" \
+      "$(history_ratchets)" "$(history_walls)" "$(history_red ${GATE_RED[@]+"${GATE_RED[@]}"})" "$lockwait" "$(history_unitsec)" "$rc" >>"$file" \
       || echo "WARN: could not append to $file" >&2
   fi
   # Every failing name, not the row's three: the hook judges coverage from all of them.
@@ -1028,7 +1036,7 @@ finish_cancel() {
   # 1 is only ever the fail-fast stop: its row records no lane, as when fail-fast ran before the lanes. Every
   # launched lane was cancelled or has its result discarded here, so the shadow selector credits none of them.
   if (( status == 1 )); then
-    rm -f "${LANE_DIR:?}"/*.result "${LANE_DIR:?}"/*.skips
+    rm -f "${LANE_DIR:?}"/*.result "${LANE_DIR:?}"/*.skips "${LANE_DIR:?}"/*.unitsec
     for module in "${LANES[@]}"; do GATE_INCOMPLETE+=("${module#XE-Local-AI-Engine.}"); done
   fi
   exit "$status"
@@ -1133,6 +1141,9 @@ run_batched_module() {
   if [[ -n "$total" ]]; then
     read -r p f s < <(sed -E 's/^TOTAL: pass=([0-9]+) fail=([0-9]+) skip=([0-9]+).*/\1 \2 \3/' <<<"$total")
     : >"$LANE_DIR/$module.summary"
+    # unitsec=: the runner's per-unit wall seconds (each unit's dur=, its retry included), summed. Record only.
+    sed -nE 's/^   [^ ]+ +pass=.* dur=([0-9]+)s$/\1/p' "$log" | awk '{ n += $1 } END { print n + 0 }' \
+      >"$LANE_DIR/$module.unitsec"
   fi
   # A green exit needs that summary and the runner's green verdict; otherwise nothing it ran can be counted.
   if (( rc == 0 )) && { [[ -z "$total" ]] || ! grep -Fxq 'ALL NAMESPACE BATCHES GREEN' "$log"; }; then

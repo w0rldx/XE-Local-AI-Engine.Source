@@ -41,6 +41,9 @@ def backend(
             "flakes=-",
             "ratchets=Tuple:1",
             "lanes=Tests:300",
+            "red=-",
+            "lockwait=0",
+            "unitsec=280",
             f"exit={exit_code}",
         )
     )

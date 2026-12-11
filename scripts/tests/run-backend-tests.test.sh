@@ -158,6 +158,10 @@ if [[ -n "${FAKE_RUNNER_TRUNCATED_RESULT:-}" ]]; then
       && chmod a-w "${dir}XE-Local-AI-Engine.Tests.result"
   done
 fi
+# The runner's per-unit line, padded as it prints it; unit k took k+1 seconds (seven units: 28 in all).
+for k in "${!ids[@]}"; do
+  printf '   %-52s pass=%-4s fail=%-3s skip=%-3s peakRSS=%sMB exit=%s dur=%ss\n' "unit$k" 1 0 0 1 0 "$((k + 1))"
+done
 echo "TOTAL: pass=${#ids[@]} fail=0 skip=0  peakRSS(any batch)=1MB"
 echo "ALL NAMESPACE BATCHES GREEN"
 exit "${FAKE_RUNNER_EXIT:-0}"
@@ -784,6 +788,8 @@ run_gate runner-no-summary env FAKE_RUNNER_SUMMARY=none
 [[ "$status" -eq 1 ]] || { echo "runner-no-summary exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 grep -Fq "$(printf '\tred=Tests(no-summary)\t')" <(tail -1 "$HISTORY") \
   || { echo "runner-no-summary row: $(tail -1 "$HISTORY")" >&2; exit 1; }
+# Without its runner's TOTAL line the lane's unit seconds are incomplete: "-".
+grep -Fq "$(printf '\tunitsec=-\texit=1')" <(tail -1 "$HISTORY") || { echo "runner-no-summary unitsec: $(tail -1 "$HISTORY")" >&2; exit 1; }
 refute_grep -F 'totals include the Architecture pre-lane' <<<"$output"
 # A complete summary with nothing passed stays hollow: the pre-lane's passes are not folded into it.
 run_gate runner-zero-pass env FAKE_RUNNER_SUMMARY=zero
@@ -900,6 +906,7 @@ assert_history $((n + 10)) '*' '*' '*' '*' '*' '*' '*' '*' scope=shard '*' exit=
 GATE_ARGS=(--siblings-only)
 run_gate history-scope-siblings env NO_BUILD=
 assert_history $((n + 11)) '*' '*' '*' Tests= '*' '*' '*' '*' scope=siblings-only '*' exit=0
+grep -Fq "$(printf '\tunitsec=-\texit=0')" <(tail -1 "$HISTORY") || { echo "siblings-only unitsec: $(tail -1 "$HISTORY")" >&2; exit 1; }
 # The compiler servers are shut down before the build and again after it, before the first lane.
 build_steps="$(grep -E '^build' "$TMP/history-scope-siblings.log" | sed -E 's/^build .*\.slnx$/build/' | paste -sd' ')"
 [[ "$build_steps" == "build-server shutdown build build-server shutdown" ]] \
@@ -1100,6 +1107,8 @@ assert_field() {
 }
 run_gate red-green env
 assert_field 17 red=-
+# unitsec= sums the batched lane's per-unit dur= lines: the fake runner's seven units took 1 to 7 seconds.
+assert_field 19 unitsec=28
 [[ "$(tail -1 "$HISTORY" | cut -f19)" =~ ^lockwait=[0-9]+$ ]] || { echo "lockwait not numeric: $(tail -1 "$HISTORY")" >&2; exit 1; }
 # The batched lane went red with no failing test line: its flagged namespaces say where, commas turned into "+".
 run_gate red-runner-ns env FAKE_RUNNER_FAILED_NS='XE_Local_AI_Engine.Tests.Hosting(oom) XE_Local_AI_Engine.Tests.Ordinary(no-summary,exit=0) group0[Ordinary+0](exit=2)'
@@ -1121,10 +1130,10 @@ assert_field 17 'red=release-contract-tests(exit=1)'
 # all its time there; no lock taken (NO_BUILD_LOCK), or a locked instance not started by this script: "-".
 run_gate lockwait-delay env FAKE_LOCK_DELAY=2
 [[ "$status" -eq 0 ]] || { echo "lockwait-delay exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
-[[ "$(tail -1 "$HISTORY")" =~ $'\t'wall=([0-9]+)$'\t'.*$'\t'lockwait=([0-9]+)$'\t'exit=0$ ]] \
+[[ "$(tail -1 "$HISTORY")" =~ $'\t'wall=([0-9]+)$'\t'.*$'\t'lockwait=([0-9]+)$'\t'unitsec=28$'\t'exit=0$ ]] \
   && (( BASH_REMATCH[2] >= 2 && BASH_REMATCH[1] < 2 )) || { echo "lockwait-delay row: $(tail -1 "$HISTORY")" >&2; exit 1; }
 run_gate lockwait-timeout env FAKE_LOCK_DELAY=2 FAKE_LOCK_EXIT=69
-[[ "$(tail -1 "$HISTORY")" =~ $'\t'lockwait=([0-9]+)$'\t'exit=69$ ]] && (( BASH_REMATCH[1] >= 2 )) \
+[[ "$(tail -1 "$HISTORY")" =~ $'\t'lockwait=([0-9]+)$'\t'unitsec=-$'\t'exit=69$ ]] && (( BASH_REMATCH[1] >= 2 )) \
   || { echo "lockwait-timeout row: $(tail -1 "$HISTORY")" >&2; exit 1; }
 run_gate lockwait-unlocked env NO_BUILD_LOCK=1 XE_GATE_LOCK_REQUESTED=1
 assert_field 18 lockwait=-
@@ -1142,7 +1151,7 @@ assert_reason tests ''
 # failed=, the two red siblings' identical name is listed once, and flakes= names the matched entry.
 want_row="$(printf '%s\t' T "$FAKE_REAL" - Tests=9/0/0 Persistence=2/1/0 Agent=2/1/0 Cli= \
   Contracts=skipped scope=no-build wall=W reason=tests skips= unreported=0 failed=Flaky_Method flakes=Flaky_Method \
-  "ratchets=$RATCHETS" lanes=L "red=AI.Agent.Tests(exit=2),Client.Persistence.Tests(exit=2)" lockwait=L)exit=1"
+  "ratchets=$RATCHETS" lanes=L "red=AI.Agent.Tests(exit=2),Client.Persistence.Tests(exit=2)" lockwait=L unitsec=28)exit=1"
 got_row="$(tail -1 "$HISTORY" | awk -F'\t' -v OFS='\t' '{ $1 = "T"; $10 = "wall=W"; $17 = "lanes=L"; $19 = "lockwait=L"; print }')"
 [[ "$got_row" == "$want_row" ]] \
   || { printf 'flake-known history row\n got: %s\nwant: %s\n' "$got_row" "$want_row" >&2; exit 1; }
