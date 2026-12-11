@@ -83,6 +83,7 @@ SHELL_TARGETS=(
   # a bug in the contamination guard reads as a phantom regression or, worse, hides a real one.
   "scripts/with-build-lock.sh"
   "scripts/lib/build-lock-common.sh"
+  "scripts/lib/gate-row-names.sh"
   "scripts/lib/git-env.sh"
   "scripts/build-lock-status.sh"
   "scripts/tests/build-lock.test.sh"
