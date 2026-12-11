@@ -18,6 +18,10 @@ switch linting off), and so is every tracked TypeScript source under its src/ th
 (Biome's vcs.useIgnoreFile skips it; git itself judges, on those files alone), and every one that is linted and covered
 by the file-length rule and whose size exceeds Biome's files.maxSize (Biome skips it with a warning) or that holds a
 suppression comment naming the rule, its style group or the lint group.
+The analyzer policy files compare by ordered value (policy_findings): .editorconfig severities keyed by (section glob,
+key), ranked error < warning < suggestion < silent < none (a new setting passes only at error; a higher rank, a removed
+error or warning, a removed suggestion or silent override of a key another section sets weaker, and generated_code
+turned on fail), the backend coverage floor only rises, and global.json's SDK pin only tightens.
 A file the merge base lacks is a new baseline: printed as NEW and allowed once. An *Allowlist.txt under
 XE-Local-AI-Engine.Tests/Architecture/ that this script does not know stops the comparison when the merge base holds
 it, so a landed guard's list cannot pass unread. One only the branch adds is a new baseline too, printed as NEW
@@ -395,6 +399,141 @@ def git_ignored_sources(repo: Path, tip: str) -> list[Finding]:
     return [finding("ADDED", path, "ignored by git, so Biome skips it") for path in ignored]
 
 
+# Policy files compared by ordered value, not as key lists (policy_findings).
+EDITORCONFIG = ".editorconfig"
+COVERAGE_FLOOR = "scripts/backend-coverage-baseline.txt"
+GLOBAL_JSON = "global.json"
+# Strictest first; an unknown severity ranks loosest.
+SEVERITY_RANKS = {"error": 0, "warning": 1, "suggestion": 2, "silent": 3, "none": 4}
+# global.json sdk.rollForward bands, narrowest first; an absent policy is the SDK's own matching rule.
+ROLL_FORWARD_RANKS = {
+    "disable": 0,
+    "patch": 1,
+    "latestpatch": 1,
+    "feature": 2,
+    "latestfeature": 2,
+    "minor": 3,
+    "latestminor": 3,
+    "major": 4,
+    "latestmajor": 4,
+}
+
+
+def severity_rank(key: str, value: str) -> int | None:
+    """The rank of an .editorconfig severity setting, or None for any other setting: dotnet_diagnostic.* and
+    dotnet_analyzer_diagnostic.* severities, generated_code (true ranks as none) and an inline ``value:severity``."""
+    if key == "generated_code":
+        return SEVERITY_RANKS["none"] if value == "true" else SEVERITY_RANKS["error"]
+    if key.startswith(("dotnet_diagnostic.", "dotnet_analyzer_diagnostic.")) and key.endswith(".severity"):
+        return SEVERITY_RANKS.get(value, SEVERITY_RANKS["none"])
+    _, colon, severity = value.rpartition(":")
+    return SEVERITY_RANKS.get(severity.strip()) if colon else None
+
+
+def editorconfig_severities(text: str) -> dict[tuple[str, str], tuple[int, str]]:
+    """(section glob, key) -> (rank, severity text) of every severity setting; the last one in a section wins, keys
+    and values compare case-insensitively, comments and trailing reasons are ignored."""
+    section, found = "", {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        key, equals, value = line.partition("=")
+        key, value = key.strip().lower(), value.split("#", 1)[0].strip().lower()
+        rank = severity_rank(key, value) if equals else None
+        if rank is not None:
+            found[section, key] = (rank, value.rpartition(":")[2].strip())
+    return found
+
+
+def editorconfig_findings(base_text: str, tip_text: str | None) -> list[Finding]:
+    """A new setting passes only at error; a higher rank fails; a removed error or warning fails, and so does a removed
+    suggestion or silent override of a key another section sets weaker (the file can fall back to it); a removed
+    relaxation passes. A section glob change is a removal plus an addition."""
+    base, tip = editorconfig_severities(base_text), editorconfig_severities(tip_text or "")
+    findings: list[Finding] = []
+    for (glob, key), (rank, value) in sorted(tip.items()):
+        if (glob, key) not in base:
+            if rank:
+                findings.append(finding("ADDED", EDITORCONFIG, f"[{glob}] {key} = {value}"))
+        elif rank > base[glob, key][0]:
+            findings.append(finding("RAISED", EDITORCONFIG, f"[{glob}] {key} {base[glob, key][1]} -> {value}"))
+    for (glob, key), (rank, value) in sorted(base.items()):
+        weaker = any(r > rank for (g, k), (r, _) in base.items() if k == key and g != glob)
+        if (glob, key) not in tip and (rank <= SEVERITY_RANKS["warning"] or (rank < SEVERITY_RANKS["none"] and weaker)):
+            findings.append(finding("NARROWED", EDITORCONFIG, f"{COVERAGE}[{glob}] {key} = {value}"))
+    return findings
+
+
+def coverage_findings(base_text: str, tip_text: str | None) -> list[Finding]:
+    """The backend line-coverage floor (merge-cobertura --minimum-file) only rises."""
+    if tip_text is None:
+        return [finding("NARROWED", COVERAGE_FLOOR, "the coverage floor is gone")]
+    floors = []
+    for text in (base_text, tip_text):
+        try:
+            floors.append(float(text.strip()))
+        except ValueError as error:
+            raise CheckError(f"{COVERAGE_FLOOR}: cannot read a floor from {text.strip()!r}") from error
+    base, tip = floors
+    return [finding("LOWERED", COVERAGE_FLOOR, f"{base_text.strip()} -> {tip_text.strip()}")] if tip < base else []
+
+
+def sdk_pin(text: str) -> tuple[tuple[int, ...], str, str, int, bool]:
+    """(version numbers, version, rollForward, its rank, allowPrerelease) of global.json's sdk; without a version the
+    SDK rolls forward to the latest major, so a missing version ranks lowest and widest."""
+    try:
+        sdk = json.loads(text).get("sdk", {})
+        version = str(sdk.get("version", ""))
+        numbers = tuple(int(part) for part in version.split("-", 1)[0].split(".")) if version else ()
+    except (ValueError, AttributeError) as error:
+        raise CheckError(f"{GLOBAL_JSON}: cannot read the sdk pin: {error}") from error
+    roll = str(sdk.get("rollForward", "latestPatch" if version else "latestMajor"))
+    rank = ROLL_FORWARD_RANKS.get(roll.lower(), max(ROLL_FORWARD_RANKS.values()) + 1)
+    return numbers, version, roll, rank, sdk.get("allowPrerelease") is True
+
+
+def global_json_findings(base_text: str, tip_text: str | None) -> list[Finding]:
+    """The SDK pin only tightens: no prerelease allowed, no lower version, no wider rollForward."""
+    if tip_text is None:
+        return [finding("NARROWED", GLOBAL_JSON, "the SDK pin is gone")]
+    (base_numbers, base_version, base_roll, base_rank, base_pre) = sdk_pin(base_text)
+    numbers, version, roll, rank, pre = sdk_pin(tip_text)
+    findings = [finding("RAISED", GLOBAL_JSON, "allowPrerelease false -> true")] if pre and not base_pre else []
+    if numbers < base_numbers:
+        findings.append(finding("LOWERED", GLOBAL_JSON, f"version {base_version} -> {version or '(none)'}"))
+    if rank > base_rank:
+        findings.append(finding("RAISED", GLOBAL_JSON, f"rollForward {base_roll} -> {roll}"))
+    return findings
+
+
+POLICY_FILES = {
+    EDITORCONFIG: editorconfig_findings,
+    COVERAGE_FLOOR: coverage_findings,
+    GLOBAL_JSON: global_json_findings,
+}
+
+
+def policy_findings(repo: Path, merge_base: str, tip: str) -> list[Finding]:
+    """Every loosened policy setting at the tip; a policy file the merge base lacks is a new baseline, allowed once."""
+    findings: list[Finding] = []
+    for path, compare in POLICY_FILES.items():
+        base, current = (
+            git(repo, "show", f"{commit}:{path}")
+            if paths(repo, "ls-tree", "-z", "--name-only", commit, "--", path)
+            else None
+            for commit in (merge_base, tip)
+        )
+        if base is not None:
+            findings += compare(base, current)
+        elif current is not None:
+            findings.append(finding("NEW", path, "a new policy file, allowed once"))
+    return findings
+
+
 def limits_of(path: str, text: str) -> Counter[str]:
     try:
         if path in PIPE_BASELINES:
@@ -487,6 +626,7 @@ def main(argv: list[str] | None = None) -> int:
         # A path's unknown-ness does not depend on the commit, so every one left here is new on the branch.
         findings = (
             widenings(base, branch)
+            + policy_findings(args.repo, merge_base, tip)
             + biome_findings(args.repo, merge_base, tip)
             + nested_biome_configs(args.repo, tip)
             + git_ignored_sources(args.repo, tip)
