@@ -176,4 +176,14 @@ describe("useNodeChatConnectionReadiness", () => {
 		await waitFor(() => expect(result.current.readiness).toBe("error"));
 		expect(result.current.error).toBe("Unable to connect to the local chat hub.");
 	});
+
+	// The unsubscribe is the only cancellation the hook needs: the discarded subscription gets no status callback.
+	it("unsubscribes from the hub's status on unmount", () => {
+		const { unmount } = renderHook(() => useNodeChatConnectionReadiness());
+		expect(manager.listener).toBeDefined();
+
+		unmount();
+
+		expect(manager.listener).toBeUndefined();
+	});
 });

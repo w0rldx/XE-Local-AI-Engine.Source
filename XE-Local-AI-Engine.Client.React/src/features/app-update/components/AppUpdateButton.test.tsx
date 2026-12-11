@@ -130,7 +130,7 @@ describe("AppUpdateButton", () => {
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(2000);
 			});
-			expect(fetchSpy).toHaveBeenCalledWith("/health/live", { cache: "no-store" });
+			expect(fetchSpy).toHaveBeenCalledWith("/health/live", { cache: "no-store", signal: expect.any(AbortSignal) });
 		} finally {
 			vi.useRealTimers();
 		}

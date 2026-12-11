@@ -180,7 +180,7 @@ describe("PendingRestartBanner", () => {
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(2000);
 			});
-			expect(fetchSpy).toHaveBeenCalledWith("/api/local/v1/auth/status", { cache: "no-store" });
+			expect(fetchSpy).toHaveBeenCalledWith("/api/local/v1/auth/status", { cache: "no-store", signal: expect.any(AbortSignal) });
 			expect(reload).not.toHaveBeenCalled();
 			expect(screen.getByText("Restarting…")).toBeTruthy();
 

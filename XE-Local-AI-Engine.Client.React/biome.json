@@ -994,7 +994,13 @@
 										"importNames": ["HubConnectionBuilder"],
 										"message": "Build hub connections with buildHubConnection (core/api/signalr/BuildHubConnection.ts): it keeps the token out of the URL and the console."
 									}
-								}
+								},
+								"patterns": [
+									{
+										"group": ["../../**"],
+										"message": "Import across folders through the @/ alias (@/core/..., @/features/...), not a ../../ climb."
+									}
+								]
 							}
 						}
 					}
@@ -1051,7 +1057,17 @@
 			"linter": {
 				"rules": {
 					"style": {
-						"noRestrictedImports": "off"
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["../../**"],
+										"message": "Import across folders through the @/ alias (@/core/..., @/features/...), not a ../../ climb."
+									}
+								]
+							}
+						}
 					}
 				}
 			}
