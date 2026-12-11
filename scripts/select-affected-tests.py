@@ -58,8 +58,9 @@ gate-history row whose failed= names tests, rebuilding the diff from the row's t
 develop, and prints a markdown report; a +dirty/+moved tip, an unreachable SHA or an exit other than 0 or 1 is an
 incomplete run, never a guess. A
 row whose p/f/s counts hold more failures than failed= names, or that cannot count them (a lane count missing,
-malformed, "?" or 0/0/0, zero on a lane red= names, a red= unit flagged with a reason such as Tests/Hosting(oom), or
-red= cut to "+<n>"), is partial evidence when every named test was selected (the unnamed failures may lie outside the
+malformed, "?" or 0/0/0, zero on a lane red= names, a red= unit flagged with a reason such as Tests/Hosting(oom),
+red= cut to "+<n>", or a lane this script does not know that red= names or whose count shows a failure), is partial
+evidence when every named test was selected (the unnamed failures may lie outside the
 selection); its misses are still misses.
 
 Exit codes: 0 always for --pre and --post (errors go to stderr; the gate never reads the exit); 0 for --replay and
@@ -736,9 +737,19 @@ def failure_count(named: dict[str, str]) -> int | None:
     """Failed tests the row's p/f/s lane counts hold; None when one cannot be counted: missing, malformed or "?"
     (Contracts=skipped ran nothing), 0/0/0 (a lane that ran nothing is red; rows before red= cannot say), zero on
     a lane red= names, a batched unit red= flags with a reason (Tests/Hosting(oom): the lane total skips or cuts
-    its failures) or the "+<n>" overflow hiding entries."""
+    its failures), the "+<n>" overflow hiding entries, or a lane HISTORY_LANES does not know (a sibling enrolled
+    later writes its own <short name>= field) that red= names or whose count shows a failure."""
     entries = named.get("red", "-").split(",")
     if any(entry.startswith("+") or ("/" in entry and "(" in entry) for entry in entries):
+        return None
+    unknown = [
+        e for e in entries if e != "-" and not e.startswith("Tests/") and e.split("(", 1)[0] not in HISTORY_LANES
+    ]
+    lanes = set(HISTORY_LANES.values())
+    if unknown or any(
+        key not in lanes and (found := HISTORY_COUNTS.match(value)) and int(found[1]) > 0
+        for key, value in named.items()
+    ):
         return None
     red = {HISTORY_LANES.get(entry.split("(", 1)[0]) for entry in entries}
     total = 0

@@ -812,7 +812,8 @@ done
   || { echo "shards ran $(tr '\n' ' ' <<<"$sharded") ($shard_pass passed), unsharded $(tr '\n' ' ' <<<"$unsharded")" >&2; exit 1; }
 
 # --- gate history: one tab-separated line per run, appended, on every exit path ---
-# Arguments: the line count expected now, then fields 0-9 and the exit field (always the last of twenty);
+# Arguments: the line count expected now, then fields 0-9 and the exit field (always the last; the count varies with
+# the enrolled siblings);
 # "*" skips a field, "~re" is a regex. reason= and skips= are checked by assert_reason.
 # HISTORY_FILE overrides the log read (the real-git fixture keeps its own).
 assert_history() {
@@ -821,10 +822,9 @@ assert_history() {
     || { echo "history has $(wc -l <"$file") lines, wanted $want_lines" >&2; cat "$file" >&2; exit 1; }
   local -a f
   IFS=$'\t' read -r -a f < <(tail -1 "$file")
-  [[ "$(tail -1 "$file" | awk -F'\t' '{print NF}')" -eq 20 ]] || { echo "history line is not 20 fields: $(tail -1 "$file")" >&2; exit 1; }
   for ((i = 0; i < 11; i++)); do
     want="${*:i+1:1}"; got="${f[i]:-}"
-    (( i == 10 )) && got="${f[19]:-}"
+    (( i == 10 )) && got="${f[-1]:-}"
     [[ "$want" == "*" ]] && continue
     if [[ "$want" == ~* ]]; then [[ "$got" =~ ${want#\~} ]] && continue
     elif [[ "$got" == "$want" ]]; then continue; fi
@@ -948,6 +948,37 @@ run_gate history-cli env
 write_solution "${ALL_PROJECTS[@]}"
 [[ "$status" -eq 0 ]] || { echo "history-cli exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 assert_history $((n + 22)) '*' '*' '*' Tests=9/0/0 Persistence=3/0/0 Agent=3/0/0 Cli=3/0/0 Contracts=skipped '*' '*' exit=0
+# A fourth sibling is recorded under its short name, after the three canonical fields, which keep their places.
+write_solution "${ALL_PROJECTS[@]}" XE-Local-AI-Engine.Cli.Tests XE-Local-AI-Engine.Extra.Tests
+run_gate history-fourth env
+write_solution "${ALL_PROJECTS[@]}"
+[[ "$status" -eq 0 ]] || { echo "history-fourth exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+assert_history $((n + 23)) '*' '*' '*' Tests=9/0/0 Persistence=3/0/0 Agent=3/0/0 Cli=3/0/0 Extra=3/0/0 Contracts=skipped '*' exit=0
+# Enrolment refuses (exit 2, nothing run, the row still written) a solution whose projects the row cannot tell apart:
+# two paths of one file name (either separator), two distinct names with one short name, and a short name the row
+# reserves for a fixed field or lane (scripts/lib/gate-row-names.sh; spelled out here so a dropped one fails).
+write_solution_paths() {
+  { echo '<Solution>'; printf '    <Project Path="%s"/>\n' "$@"; echo '</Solution>'; } >"$FAKE/XE-Local-AI-Engine.slnx"
+}
+RESERVED_ROW_NAMES=(Tests Persistence Agent Cli Contracts scope wall reason skips unreported failed flakes ratchets lanes
+  red lockwait unitsec exit lane lane-exit frontend openapi architecture release-contract-tests)
+refusals=('same-file a/XE-Local-AI-Engine.Extra.Tests.csproj b\XE-Local-AI-Engine.Extra.Tests.csproj'
+  'two-cli XE-Local-AI-Engine.Cli.Tests/XE-Local-AI-Engine.Cli.Tests.csproj XE-Local-AI-Engine.Foo.Cli.Tests/XE-Local-AI-Engine.Foo.Cli.Tests.csproj')
+for name in "${RESERVED_ROW_NAMES[@]}"; do refusals+=("reserved-$name XE-Local-AI-Engine.Other.$name.Tests/XE-Local-AI-Engine.Other.$name.Tests.csproj"); done
+for spec in "${refusals[@]}"; do
+  read -r -a paths <<<"$spec"
+  write_solution_paths XE-Local-AI-Engine.Tests/XE-Local-AI-Engine.Tests.csproj \
+    XE-Local-AI-Engine.AI.Agent.Tests/XE-Local-AI-Engine.AI.Agent.Tests.csproj "${paths[@]:1}"
+  n="$(history_lines)"
+  run_gate "names-${paths[0]}" env
+  if [[ "$status" -ne 2 ]] || ! grep -Fq 'the gate-history row cannot name every enrolled test project' <<<"$output" \
+    || grep -q '^test project=' "$TMP/names-${paths[0]}.log"; then
+    echo "names-${paths[0]} exited $status" >&2; printf '%s\n' "$output" >&2; exit 1
+  fi
+  assert_history $((n + 1)) '*' "$FAKE_REAL" '*' Tests= Persistence= Agent= Cli= Contracts= '*' '*' exit=2
+  assert_reason setup ''
+done
+write_solution "${ALL_PROJECTS[@]}"
 
 # --- fail-fast stops: the Architecture run is concurrent with the lanes, and its verdict outranks theirs ---
 # No process a lane started may outlive the gate: bounded, because a KILLed grandchild can linger for a moment.

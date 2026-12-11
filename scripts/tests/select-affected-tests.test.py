@@ -676,6 +676,35 @@ class SelectAffectedTestsTests(unittest.TestCase):
         self.assertIn("Observable reds under a narrowed selection: 1/7", report.stdout)
         self.assertIn("names fewer failures than it counts or cannot count them: 6/7", report.stdout)
 
+    def test_replay_never_credits_a_row_whose_unknown_fourth_lane_failed(self) -> None:
+        self.edit(f"{APP}/TaxRounding.cs", "=> x;", "=> x * 3;")
+        feature = self.git("rev-parse", "HEAD").strip()
+        log = self.root / "gate-history.log"
+
+        def row(extra: str, red: str) -> str:
+            counts = FULL_COUNTS.replace("\tContracts=", f"\t{extra}\tContracts=")
+            return "\t".join(("T", "/wt", feature, counts, "reason=tests", "failed=Totals", f"red={red}", "exit=1"))
+
+        log.write_text(
+            "\n".join(
+                (
+                    # A green fourth lane: the one named failure is every failure the row counts.
+                    row("Extra=5/0/0", "Tests(exit=1)"),
+                    # One named failure in Tests, one unnamed in a lane this script cannot place.
+                    row("Extra=5/1/0", "Extra.Tests(exit=1),Tests(exit=1)"),
+                    # The same lane red with no count at all.
+                    row("Extra=", "Extra.Tests(no-result),Tests(exit=1)"),
+                )
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        report = self.run_script("--replay", "--log", str(log))
+        self.assertEqual(0, report.returncode, report.stderr)
+        self.assertIn("Complete runs (clean tip, reachable SHA): 3", report.stdout)
+        self.assertIn("Observable reds under a narrowed selection: 1/3", report.stdout)
+        self.assertIn("names fewer failures than it counts or cannot count them: 2/3", report.stdout)
+
     def test_replay_never_credits_a_void_or_interrupted_row(self) -> None:
         self.edit(f"{APP}/TaxRounding.cs", "=> x;", "=> x * 3;")
         feature = self.git("rev-parse", "HEAD").strip()

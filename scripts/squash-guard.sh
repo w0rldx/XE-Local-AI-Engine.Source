@@ -45,7 +45,9 @@
 #                                      positive passes, and every other lane (Persistence=, Agent=, Cli=,
 #                                      Contracts=) is empty, skipped (Contracts=) or p/0/s with zero failures.
 #                                      A row with lanes= (2026-11-26 on) also needs exactly one p/0/s field
-#                                      with p > 0 per sibling the solution at the tip enrolls (below)
+#                                      with p > 0 per sibling the solution at the tip enrolls (below), and
+#                                      that solution may not enroll two test projects of one short name or
+#                                      one named like a fixed row field or lane (scripts/lib/gate-row-names.sh)
 #                                   19 the latest backend run was partial (scope= other than full, such
 #                                      as contracts-skipped: the release contract lane was bypassed)
 #                                   20 a required lane's newest row for that worktree is missing, red,
@@ -60,6 +62,10 @@ source "${SCRIPT_DIR}/lib/git-env.sh" \
   || { echo "ERROR: cannot load ${SCRIPT_DIR}/lib/git-env.sh — copy scripts/lib/ along with this script." >&2; exit 2; }
 # A caller's GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE must not make this vouch for another repository.
 xe_drop_git_repo_env
+# The row's field names, shared with scripts/run-backend-tests.sh.
+# shellcheck source=scripts/lib/gate-row-names.sh
+source "${SCRIPT_DIR}/lib/gate-row-names.sh" \
+  || { echo "ERROR: cannot load ${SCRIPT_DIR}/lib/gate-row-names.sh — copy scripts/lib/ along with this script." >&2; exit 2; }
 
 usage() { echo "Usage: scripts/squash-guard.sh <branch> [--repo <path>] [--gate-log <path>]"; }
 # "<code>: <reason>": the reason goes to stderr, the code becomes the exit status.
@@ -156,17 +162,20 @@ done
   || fail "19: last green gate of ${worktree} recorded scope=${scope:-<missing>}: only a full run (built, unsharded, every lane, release contract tests not bypassed; contracts-skipped is not full) certifies a squash."
 # A row with lanes= (written since 2026-11-26; older ones keep the check above) needs one green field per sibling
 # enrolled at the tip, by the rule scripts/run-backend-tests.sh applies to the solution: every *.Tests project but
-# the E2E suite and the batched module, named by its last segment before .Tests (Client.Persistence.Tests: Persistence=).
+# the E2E suite and the batched module, named by scripts/lib/gate-row-names.sh (Client.Persistence.Tests: Persistence=).
+# The same library refuses a solution whose enrolled paths that rule cannot name apart, as enrolment there does.
 if [[ "${gated}" == *$'\tlanes='* ]]; then
   slnx="$(g show "${tip}:XE-Local-AI-Engine.slnx" 2>/dev/null)" \
     || fail "18: XE-Local-AI-Engine.slnx is unreadable at ${tip}, so the enrolled sibling projects are unknown."
-  mapfile -t siblings < <(grep -oE 'Project Path="[^"]*"' <<<"${slnx}" | sed -E 's/Project Path="([^"]*)"/\1/' \
-    | grep -E '\.Tests(\.[A-Za-z0-9]+)*\.csproj$' | grep -v 'E2ETests' | sed -E 's#^.*/##; s#\.csproj$##' \
-    | grep -vx 'XE-Local-AI-Engine.Tests')
+  mapfile -t enrolled < <(grep -oE 'Project Path="[^"]*"' <<<"${slnx}" | sed -E 's/Project Path="([^"]*)"/\1/' \
+    | grep -E '\.Tests(\.[A-Za-z0-9]+)*\.csproj$' | grep -v 'E2ETests')
+  conflicts="$(xe_gate_row_name_conflicts ${enrolled[@]+"${enrolled[@]}"})" \
+    || fail "18: the gate-history row cannot name every enrolled test project of XE-Local-AI-Engine.slnx at ${tip} apart: ${conflicts//$'\n'/; }."
+  mapfile -t siblings < <(printf '%s\n' ${enrolled[@]+"${enrolled[@]}"} | sed -E 's#\\#/#g; s#^.*/##; s#\.csproj$##' \
+    | grep -vx -e 'XE-Local-AI-Engine.Tests' -e '')
   [[ "${#siblings[@]}" -gt 0 ]] || fail "18: XE-Local-AI-Engine.slnx at ${tip} enrolls no sibling test project."
   for module in "${siblings[@]}"; do
-    name="${module%.Tests}" values=()
-    name="${name##*.}"
+    name="$(xe_gate_short_name "${module}")" values=()
     for field in "${f[@]}"; do [[ "${field%%=*}" == "${name}" ]] && values+=("${field#*=}"); done
     [[ "${#values[@]}" -eq 1 && "${values[0]}" =~ ^[1-9][0-9]*/0/[0-9]+$ ]] \
       || fail "18: last green gate of ${worktree} recorded ${#values[@]} ${name}= field(s) (${values[*]:-none}) for enrolled ${module}, expected exactly one with positive passes and zero failures."

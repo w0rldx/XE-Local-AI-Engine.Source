@@ -120,11 +120,15 @@
 #   Every run that got past argument parsing appends ONE tab-separated line to the MAIN checkout's
 #   .tmp/gate-history.log (resolved like the build lock, so all worktrees share one file; never truncated):
 #     <ISO time> <worktree real path or -> <tip> Tests=p/f/s Persistence=p/f/s Agent=p/f/s Cli=p/f/s
-#     Contracts=p/f/s|skipped scope=<scope> wall=<seconds> reason=<reason> skips=<slug:n,...> unreported=<n>
+#     [<short>=p/f/s ...] Contracts=p/f/s|skipped scope=<scope> wall=<seconds> reason=<reason> skips=<slug:n,...> unreported=<n>
 #     failed=<name,...|-> flakes=<name,...|-> ratchets=<Name:n,...> lanes=<lane:s,...> red=<entry,...|->
 #     lockwait=<seconds|-> exit=<code>
 #   Twenty fields, exit= always last (scripts/squash-guard.sh keys on it; it reads the others by name, f[0..2]
-#   by position). Rows before 2026-12-09 have eighteen: no red= or lockwait=. Rows before 2026-11-26 have
+#   by position), plus one <short>=p/f/s per enrolled sibling beyond the three canonical ones, after Cli= and sorted;
+#   the short name is scripts/lib/gate-row-names.sh's (the last segment before .Tests). Enrolment exits 2 when two
+#   enrolled paths share a short name (two of one file name included) or one takes a name that library reserves for a
+#   fixed field or lane (Persistence, Agent and Cli only for their own projects). Rows before 2026-12-11 have no
+#   such field. Rows before 2026-12-09 have eighteen: no red= or lockwait=. Rows before 2026-11-26 have
 #   seventeen: no lanes=. Rows before 2026-10-28 have sixteen: no Cli=.
 #   Rows before 2026-10-23 have twelve: no
 #   unreported=, failed=, flakes= or ratchets=, and skips= carried the unreported count as "unreported:<n>". reason is ok on exit 0;
@@ -294,7 +298,7 @@
 #   1    — one or more projects failed (by exit code or by a failed count), produced no MTP run summary, or
 #          succeeded nothing (HOLLOW: all skipped), the batched lane failed its count guard, or the Architecture
 #          pre-lane was red (FAIL-FAST) or matched nothing
-#   2    — usage error / nothing enrolled
+#   2    — usage error / nothing enrolled / two enrolled projects the history row cannot name apart
 #   69   — could not acquire the build lock (from with-build-lock.sh); nothing was run
 #   75   — CONTAMINATED: assemblies changed under a run; the result is void, re-run it. Never a
 #          red and never a green.
@@ -330,6 +334,9 @@ done
 # Gate history (see the header). The lock library resolves the MAIN checkout's .tmp from any worktree.
 # shellcheck source=scripts/lib/build-lock-common.sh
 source "$REPO/scripts/lib/build-lock-common.sh" || exit 2
+# The row's field names, shared with scripts/squash-guard.sh.
+# shellcheck source=scripts/lib/gate-row-names.sh
+source "$REPO/scripts/lib/gate-row-names.sh" || exit 2
 GATE_T0=$EPOCHSECONDS
 # Cleared while the locked child instance owns the line; set again when the child never acknowledged it.
 GATE_HISTORY_OWNER=1
@@ -356,6 +363,8 @@ GATE_LOCKWAIT=-
 SELECTOR_STATE=""
 SELECTOR_LOG=""
 SELECTOR_RUN_ID="$$-$GATE_T0"
+# The sibling test projects by module name, filled once enrolment passed; the row writes one field per entry.
+declare -A MODULE_PROJECTS=()
 # "p/f/s" of a finished lane, empty when it did not run. CONTRACT_* exist only once the locked instance
 # has reached them, hence the defaults.
 history_lane() {
@@ -381,6 +390,15 @@ history_unreported() {
     (( s > 0 )) && n=$((n + s))
   done
   echo "$n"
+}
+# "\t<short name>=p/f/s" per enrolled sibling beyond the canonical Persistence, Agent and Cli, sorted by name.
+history_more_siblings() {
+  local module short
+  for module in "${!MODULE_PROJECTS[@]}"; do
+    short="$(xe_gate_short_name "$module")"
+    case "$short" in Persistence|Agent|Cli) continue ;; esac
+    printf '\t%s=%s\n' "$short" "$(history_lane "$module")"
+  done | LC_ALL=C sort | tr -d '\n'
 }
 # Up to <max> (0: every one) distinct names from the other arguments, comma-joined; "-" when there are none.
 history_names() {
@@ -461,10 +479,10 @@ gate_history_on_exit() {
     # The unlocked instance writes only for a run the locked one never started: all its time went to the lock.
     [[ -z "$GATE_ACK" ]] || lockwait=$((EPOCHSECONDS - GATE_T0))
     failed="$(history_names 3 ${GATE_FAILED[@]+"${GATE_FAILED[@]}"})"
-    mkdir -p "$(dirname "$file")" && printf '%s\t%s\t%s\tTests=%s\tPersistence=%s\tAgent=%s\tCli=%s\tContracts=%s\tscope=%s\twall=%s\treason=%s\tskips=%s\tunreported=%s\tfailed=%s\tflakes=%s\tratchets=%s\tlanes=%s\tred=%s\tlockwait=%s\texit=%s\n' \
+    mkdir -p "$(dirname "$file")" && printf '%s\t%s\t%s\tTests=%s\tPersistence=%s\tAgent=%s\tCli=%s%s\tContracts=%s\tscope=%s\twall=%s\treason=%s\tskips=%s\tunreported=%s\tfailed=%s\tflakes=%s\tratchets=%s\tlanes=%s\tred=%s\tlockwait=%s\texit=%s\n' \
       "$(date -Iseconds)" "$worktree" "$sha" "$(history_lane XE-Local-AI-Engine.Tests)" \
       "$(history_lane XE-Local-AI-Engine.Client.Persistence.Tests)" "$(history_lane XE-Local-AI-Engine.AI.Agent.Tests)" \
-      "$(history_lane XE-Local-AI-Engine.Cli.Tests)" "$contracts" "$scope" "$((EPOCHSECONDS - GATE_T0))" "$reason" "$(history_skips)" "$(history_unreported)" \
+      "$(history_lane XE-Local-AI-Engine.Cli.Tests)" "$(history_more_siblings)" "$contracts" "$scope" "$((EPOCHSECONDS - GATE_T0))" "$reason" "$(history_skips)" "$(history_unreported)" \
       "$failed" "$(history_names 3 ${GATE_FLAKES[@]+"${GATE_FLAKES[@]}"})" \
       "$(history_ratchets)" "$(history_walls)" "$(history_red ${GATE_RED[@]+"${GATE_RED[@]}"})" "$lockwait" "$rc" >>"$file" \
       || echo "WARN: could not append to $file" >&2
@@ -585,7 +603,13 @@ if [[ "${#TEST_PROJECTS[@]}" -eq 0 ]]; then
   exit 2
 fi
 
-declare -A MODULE_PROJECTS=()
+# Checked on the enrolled paths before they are keyed by file name below, where a second path of one name would vanish.
+if ! name_conflicts="$(xe_gate_row_name_conflicts "${TEST_PROJECTS[@]}")"; then
+  echo "ERROR: the gate-history row cannot name every enrolled test project apart (scripts/lib/gate-row-names.sh);" \
+       "rename the project:" >&2
+  echo "  ${name_conflicts//$'\n'/$'\n'  }" >&2
+  exit 2
+fi
 for project in "${TEST_PROJECTS[@]}"; do
   MODULE_PROJECTS["$(basename "$project" .csproj)"]="$project"
 done
