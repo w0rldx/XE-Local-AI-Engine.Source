@@ -13,7 +13,7 @@ public sealed record ContainerBridgeGrant(string Endpoint, string Token)
 {
     // The token is a live credential for this node's inference surface, so the generated ToString() would put it in
     // any log line formatting a plan. Suppressed like the instance snapshot's: impossible, not merely forbidden.
-#pragma warning disable CA1822, S2325, S1172, IDE0060
+#pragma warning disable CA1822, S2325, S1172, IDE0060 // The compiler binds only this private instance signature; every analyzer fix restores the generated ToString().
     private bool PrintMembers(StringBuilder builder)
     {
         return false;

@@ -633,8 +633,7 @@ public sealed class NodeDbRestoreStagingTests : IDisposable
         await using var connection = new SqliteConnection($"Data Source={path}");
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        // Test-owned literals only; nothing here comes from outside the test.
-#pragma warning disable CA2100
+#pragma warning disable CA2100 // Test-owned literals only; nothing here comes from outside the test.
         command.CommandText = sql;
 #pragma warning restore CA2100
         await command.ExecuteNonQueryAsync();

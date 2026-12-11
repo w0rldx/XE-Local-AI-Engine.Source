@@ -53,8 +53,7 @@ internal sealed class LinuxTrainingProcessHandle : ITrainingProcessHandle
     private static readonly TimeSpan ExitPollInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan KillGrace = TimeSpan.FromSeconds(2);
 
-    // KillGroup is synchronous (Dispose runs it), and the leader's exit wait returns at once after the leader is gone, so only a sleep paces a group poll.
-#pragma warning disable RS0030
+#pragma warning disable RS0030 // KillGroup is synchronous (Dispose runs it) and the leader's exit wait returns at once after it is gone, so only a sleep paces a group poll.
     private static readonly Action<TimeSpan> BlockingSleep = Thread.Sleep;
 #pragma warning restore RS0030
     private readonly Func<int, int, int> _kill;

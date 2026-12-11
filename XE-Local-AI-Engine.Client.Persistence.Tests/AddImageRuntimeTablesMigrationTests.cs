@@ -171,8 +171,7 @@ public sealed class AddImageRuntimeTablesMigrationTests : IDisposable
     private static async Task<bool> HasCascadeForeignKeyAsync(SqliteConnection connection, string tableName, string referencedTable)
     {
         await using var command = connection.CreateCommand();
-        // tableName is an internal test constant, never user input.
-#pragma warning disable CA2100
+#pragma warning disable CA2100 // tableName is an internal test constant, never user input.
         command.CommandText = $"SELECT \"table\", \"on_delete\" FROM pragma_foreign_key_list('{tableName}');";
 #pragma warning restore CA2100
         await using var reader = await command.ExecuteReaderAsync();
@@ -191,8 +190,7 @@ public sealed class AddImageRuntimeTablesMigrationTests : IDisposable
     private static async Task<IReadOnlySet<string>> GetTableColumnsAsync(SqliteConnection connection, string tableName)
     {
         await using var command = connection.CreateCommand();
-        // tableName is an internal test constant, never user input.
-#pragma warning disable CA2100
+#pragma warning disable CA2100 // tableName is an internal test constant, never user input.
         command.CommandText = $"SELECT * FROM {tableName} LIMIT 0;";
 #pragma warning restore CA2100
         await using var reader = await command.ExecuteReaderAsync();

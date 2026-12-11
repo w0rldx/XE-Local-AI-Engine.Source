@@ -286,8 +286,7 @@ public sealed class NodeAuthVaultTests
             try
             {
                 await vaultGate.CreateEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                // Started before the release so it is in flight while the wrap is parked; awaited below, before the client is disposed.
-#pragma warning disable CA2025
+#pragma warning disable CA2025 // Started before the release so it is in flight while the wrap is parked; awaited below, before the client is disposed.
                 var change = ChangeAsync(client, token, Password, NewPassword);
 #pragma warning restore CA2025
                 vaultGate.ReleaseCreate.SetResult();

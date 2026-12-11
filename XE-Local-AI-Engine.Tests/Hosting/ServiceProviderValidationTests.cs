@@ -11,8 +11,13 @@ using XE_Local_AI_Engine.Client.Hosting;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
+using XE_Local_AI_Engine.Client.Services.Development.Implementation;
+using XE_Local_AI_Engine.Client.Services.GraphWorkflows.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Dispatch;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Persistence.Implementation;
+using XE_Local_AI_Engine.Client.Services.Scheduler.Implementation;
+using XE_Local_AI_Engine.Client.Services.WorkSessions.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -83,6 +88,43 @@ public sealed class ServiceProviderValidationTests
         }
     }
 
+    /// <summary>
+    ///     Hosted services start in registration order: the key check gates every encrypted read, a reconciler judges a
+    ///     restart before its dispatcher admits work, and the job-detail repair needs a started Quartz scheduler.
+    /// </summary>
+    [Test]
+    public async Task HostedServices_StartInTheOrderTheirDependenciesNeed()
+    {
+        await using var host = await ValidatedHost.CreateAsync();
+
+        var sequence = host.App.Services.GetServices<IHostedService>().Select(static service => service.GetType()).ToList();
+        int PositionOf(Type type) => PresentAt(sequence, type.FullName!);
+
+        // Node-owned: neither the telemetry ServiceDefaults registers first nor the timing markers Install inserts.
+        var nodeOwned = sequence.Where(static type => type != typeof(HostedServiceStartTiming)
+                                                      && type.Namespace?.StartsWith("XE_Local_AI_Engine", StringComparison.Ordinal) == true)
+                                .ToList();
+        _ = PositionOf(typeof(NodeKeyCheckStartupService));
+        AssertEx.Equal(typeof(NodeKeyCheckStartupService), nodeOwned[0],
+            $"The node key check must start before any other node service reads or writes an encrypted row; first: {nodeOwned[0].FullName}.");
+
+        var workSessions = PositionOf(typeof(WorkSessionStartupReconciler));
+        var graphReconciler = PositionOf(typeof(GraphWorkflowStartupReconciler));
+        var graphDispatcher = PositionOf(typeof(GraphWorkflowDispatcher));
+        AssertEx.True(workSessions < graphReconciler && graphReconciler < graphDispatcher,
+            $"Expected WorkSessionStartupReconciler < GraphWorkflowStartupReconciler < GraphWorkflowDispatcher; positions {workSessions}, {graphReconciler}, {graphDispatcher}.");
+
+        var quartz = PresentAt(sequence, "Quartz.QuartzHostedService");
+        var jobDetails = PositionOf(typeof(SchedulerJobDetailReconciliationService));
+        AssertEx.True(quartz < jobDetails,
+            $"SchedulerJobDetailReconciliationService ({jobDetails}) must start after the Quartz hosted service ({quartz}).");
+
+        var developmentReconciler = PositionOf(typeof(DevelopmentStartupReconciler));
+        var developmentRetention = PositionOf(typeof(DevelopmentWorkspaceRetentionService));
+        AssertEx.True(developmentReconciler < developmentRetention,
+            $"DevelopmentStartupReconciler ({developmentReconciler}) must start before DevelopmentWorkspaceRetentionService ({developmentRetention}).");
+    }
+
     /// <summary>The backfill is what makes chats stored before a restart searchable; every other suite builds it by hand.</summary>
     [Test]
     public async Task ConversationSearchBackfill_IsHostedExactlyOnce()
@@ -148,6 +190,14 @@ public sealed class ServiceProviderValidationTests
                 File.Delete(canaryPath);
             }
         }
+    }
+
+    /// <summary>The service's position in the resolved sequence; absent fails, so an order is never compared against -1.</summary>
+    private static int PresentAt(List<Type> sequence, string fullName)
+    {
+        var index = sequence.FindIndex(type => string.Equals(type.FullName, fullName, StringComparison.Ordinal));
+        AssertEx.True(index >= 0, $"{fullName} is not a registered hosted service.");
+        return index;
     }
 
     /// <summary>A throwaway host rooted in temp directories, mirroring the fixture's configuration block.</summary>

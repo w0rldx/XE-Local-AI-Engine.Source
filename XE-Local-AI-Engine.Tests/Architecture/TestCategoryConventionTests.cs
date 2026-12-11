@@ -2,6 +2,8 @@ namespace XE_Local_AI_Engine.Tests.Architecture;
 
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using XE_Local_AI_Engine.Tests.Architecture.Support;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -73,7 +75,7 @@ public sealed class TestCategoryConventionTests
         NewRegex(@"[\[,]\s*(?:global\s*::\s*)?(?:TUnit\s*\.\s*Core\s*\.\s*)?Category\s*\(\s*TestCategories\s*\.\s*(?<value>[A-Za-z]+)\s*\)");
 
     private static readonly Regex TestAttributeUse = NewRegex(@"[\[,]\s*Test\s*[\]\(,]");
-    private static readonly Regex Identifier = NewRegex("[A-Za-z_][A-Za-z0-9_]*");
+    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.CSharp14);
 
     // The source rules share one corpus and the scan is pure, so one walk serves them all.
     private static readonly Lazy<TopLevelType[]> TopLevelTypes = new(ReadTopLevelTypes, isThreadSafe: true);
@@ -151,6 +153,48 @@ public sealed class TestCategoryConventionTests
         AssertEx.True(markers.Count >= 20,
             $"Expected at least twenty derived Integration marker types; found {markers.Count}. The closure is broken.");
 
+        var offenders = UnitOffenders(spans, markers);
+
+        AssertEx.True(offenders.Count == 0,
+            $"A Unit class starts nothing real. These do:{Environment.NewLine}{string.Join(Environment.NewLine, offenders)}");
+    }
+
+    /// <summary>
+    ///     A marker is reached through executable code only: a name inside a string is text, while a call inside an
+    ///     interpolation hole is still a call.
+    /// </summary>
+    [Test]
+    [Arguments("await SqliteFileProbe.ReadAllBytesAsync(path);", true)]
+    [Arguments("var text = $\"bytes: {(await SqliteFileProbe.ReadAllBytesAsync(path)).Length}\";", true)]
+    [Arguments("const string ProbeName = \"SqliteFileProbe\";", false)]
+    [Arguments("var text = $\"SqliteFileProbe reads {path}\";", false)]
+    [Arguments("var text = @\"SqliteFileProbe\";", false)]
+    [Arguments("var text = \"\"\"SqliteFileProbe\"\"\";", false)]
+    public void AUnitClass_ReachesAMarkerOnlyThroughExecutableCode(string statement, bool reaches)
+    {
+        var source = string.Join(Environment.NewLine,
+            "internal static class SqliteFileProbe",
+            "{",
+            "    public static void Open(string path) => new SqliteConnection(path).Open();",
+            "}",
+            "",
+            "[Category(TestCategories.Unit)]",
+            "public sealed class ConsumerTests",
+            "{",
+            "    public async Task M(string path)",
+            "    {",
+            $"        {statement}",
+            "    }",
+            "}");
+        var spans = SplitIntoTopLevelTypes("fixture.cs", source).ToArray();
+
+        var offenders = UnitOffenders(spans, DeriveMarkers(spans));
+
+        AssertEx.Equal(reaches ? 1 : 0, offenders.Count, $"Flagged: {string.Join("; ", offenders)}");
+    }
+
+    private static List<string> UnitOffenders(TopLevelType[] spans, Dictionary<string, string> markers)
+    {
         var offenders = new List<string>();
         foreach (var span in spans.Where(candidate => candidate.Categories is [TestCategories.Unit]))
         {
@@ -169,8 +213,7 @@ public sealed class TestCategoryConventionTests
             }
         }
 
-        AssertEx.True(offenders.Count == 0,
-            $"A Unit class starts nothing real. These do:{Environment.NewLine}{string.Join(Environment.NewLine, offenders)}");
+        return offenders;
     }
 
     /// <summary>The half of the ExternalInfra question a scan can decide: a name that advertises a live suite.</summary>
@@ -300,10 +343,19 @@ public sealed class TestCategoryConventionTests
                 RelativePath = relativePath,
                 Text = text,
                 Categories = [.. CategoryAttributeUse.Matches(head).Select(match => match.Groups["value"].Value)],
-                Tokens = [.. Identifier.Matches(text).Select(match => match.Value)]
+                Tokens = ExecutableIdentifiers(text)
             };
         }
     }
+
+    /// <summary>Identifier tokens as Roslyn reads them: string-literal text is not code, an interpolation hole is.</summary>
+    private static HashSet<string> ExecutableIdentifiers(string text) =>
+        CSharpSyntaxTree.ParseText(text, ParseOptions)
+                        .GetRoot()
+                        .DescendantTokens()
+                        .Where(token => token.IsKind(SyntaxKind.IdentifierToken))
+                        .Select(token => token.ValueText)
+                        .ToHashSet(StringComparer.Ordinal);
 
     private static bool DeclaresATest(Type type)
     {

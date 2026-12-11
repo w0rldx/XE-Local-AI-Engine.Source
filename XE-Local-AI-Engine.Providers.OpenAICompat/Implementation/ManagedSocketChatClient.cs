@@ -200,8 +200,7 @@ public sealed class ManagedSocketChatClient : IChatClient
                 return current.Client;
             }
 
-            // The built stack transfers into _built, which owns it until replaced (the previous one is disposed below) or this client is disposed.
-#pragma warning disable CA2000
+#pragma warning disable CA2000 // The stack moves into _built, which owns it until replaced (the old one is disposed below) or this client is disposed.
             var built = Build(generation);
 #pragma warning restore CA2000
             Volatile.Write(ref _built, built);
@@ -214,8 +213,8 @@ public sealed class ManagedSocketChatClient : IChatClient
         }
     }
 
-    // Socket dialer, endpoint guard, then the Chat Completions adapter with the reasoning rewriting; every disposable transfers into the result.
-#pragma warning disable CA2000
+    // Socket dialer, endpoint guard, then the Chat Completions adapter with the reasoning rewriting.
+#pragma warning disable CA2000 // Every disposable moves into the returned GenerationClient, which owns them.
     private GenerationClient Build(long generation)
     {
         var inner = _transportHandlerFactory?.Invoke()

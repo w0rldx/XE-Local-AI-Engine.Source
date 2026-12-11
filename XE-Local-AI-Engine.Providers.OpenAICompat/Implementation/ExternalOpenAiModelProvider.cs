@@ -232,9 +232,7 @@ public sealed class ExternalOpenAiModelProvider : ILocalModelProvider
         {
             var baseAddress = OpenAICompatibleBaseAddress.Normalize(connection.BaseUrl);
 
-            // The handler chain transfers into the HttpClient (disposeHandler: true), which this scope disposes; the
-            // guard disposes the inner handler in turn. CA2000 cannot follow that ownership transfer.
-#pragma warning disable CA2000
+#pragma warning disable CA2000 // The HttpClient (disposeHandler: true) owns the guard, which owns the inner handler; this scope disposes the client.
             var inner = _transportHandlerFactory?.Invoke()
                         ?? new SocketsHttpHandler
                         {

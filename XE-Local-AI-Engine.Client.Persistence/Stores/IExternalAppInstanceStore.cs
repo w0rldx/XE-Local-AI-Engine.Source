@@ -143,7 +143,7 @@ public sealed record ExternalAppInstanceCreate(
 {
     // Same reason and same shape as ExternalAppInstanceSnapshot's: this command carries the decrypted variables
     // and the freshly minted bridge token.
-#pragma warning disable CA1822, S2325, S1172, IDE0060
+#pragma warning disable CA1822, S2325, S1172, IDE0060 // The compiler binds only this private instance signature; every analyzer fix restores the generated ToString().
     private bool PrintMembers(StringBuilder builder)
     {
         return false;

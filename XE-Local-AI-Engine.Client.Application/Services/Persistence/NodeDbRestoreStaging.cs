@@ -400,9 +400,8 @@ public static partial class NodeDbRestoreStaging
         await using var destination = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         await source.CopyToAsync(destination, cancellationToken);
 
-        // On disk before the rename makes it the database: a power cut must not leave a renamed but empty file. FlushAsync has no
-        // flush-to-disk form, and this runs once at start before the host exists, so the blocking call is the only correct one.
-#pragma warning disable CA1849
+        // On disk before the rename makes it the database: a power cut must not leave a renamed but empty file.
+#pragma warning disable CA1849 // FlushAsync has no flush-to-disk form, and this runs once at start before the host exists.
         destination.Flush(flushToDisk: true);
 #pragma warning restore CA1849
     }
@@ -464,8 +463,7 @@ public static partial class NodeDbRestoreStaging
         }
 
         await using var command = connection.CreateCommand();
-        // A table name cannot be bound; it comes from the caller's shipped DbContext configuration, never from the request.
-#pragma warning disable CA2100, S2077
+#pragma warning disable CA2100, S2077 // A table name cannot be bound; it comes from the caller's shipped DbContext configuration, never from the request.
         command.CommandText = $"SELECT \"MigrationId\" FROM \"{historyTable.Replace("\"", "\"\"", StringComparison.Ordinal)}\";";
 #pragma warning restore CA2100, S2077
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

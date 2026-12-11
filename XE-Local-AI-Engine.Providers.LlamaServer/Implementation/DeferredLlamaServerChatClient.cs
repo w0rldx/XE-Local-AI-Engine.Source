@@ -777,9 +777,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
                 current.Dispose();
             }
 
-            // The created adapter is transferred into _inner immediately and remains owned by this wrapper; both
-            // InvalidateInner and Dispose release it. CA2000 cannot follow that ownership through ResolvedChatClient.
-#pragma warning disable CA2000
+#pragma warning disable CA2000 // The adapter moves into _inner, owned by this wrapper: InvalidateInner and Dispose release it.
             var built = LlamaServerOpenAIAdapterFactory.CreateChatClient(endpoint.BaseAddress, _modelName, _networkTimeout);
 #pragma warning restore CA2000
             _innerEndpoint = endpoint.BaseAddress;

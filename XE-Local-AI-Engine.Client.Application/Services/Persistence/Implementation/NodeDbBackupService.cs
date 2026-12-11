@@ -394,9 +394,7 @@ public sealed class NodeDbBackupService : INodeDbBackupService
             // The driver does not abort a running statement on cancellation; sqlite3_interrupt does, and VACUUM INTO honors it.
             await using var interrupt = cancellationToken.Register(static state => raw.sqlite3_interrupt(((SqliteConnection)state!).Handle), connection);
             await using var command = connection.CreateCommand();
-            // VACUUM INTO takes no bind parameters (SQLite rejects a parameterized target path), so the destination must be an
-            // inlined string literal. It is safe: the path is internally derived (never user input) and single-quote-escaped.
-#pragma warning disable CA2100, S2077
+#pragma warning disable CA2100, S2077 // VACUUM INTO cannot bind its target path; the path is node-derived, never input, and quote-escaped above.
             command.CommandText = $"VACUUM INTO '{escapedPath}';";
 #pragma warning restore CA2100, S2077
             await command.ExecuteNonQueryAsync(cancellationToken);

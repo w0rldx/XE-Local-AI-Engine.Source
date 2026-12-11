@@ -232,9 +232,7 @@ public sealed class AgentToolPipelinePolicyTests
 
         using (ProviderCallBudget.BeginScope(BudgetOptions()))
         {
-            // CA2025 false positive: this task must run concurrently to expose the gate; finally releases and directly
-            // awaits it before either the ambient budget or provider can be disposed.
-#pragma warning disable CA2025
+#pragma warning disable CA2025 // Runs concurrently to expose the gate; the finally awaits it before the budget scope or provider is disposed.
             var send = SendAsync(client, Options(first, second), streaming);
 #pragma warning restore CA2025
             try

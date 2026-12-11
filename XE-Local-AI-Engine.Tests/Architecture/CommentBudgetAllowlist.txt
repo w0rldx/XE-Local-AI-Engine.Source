@@ -125,8 +125,6 @@ XE-Local-AI-Engine.Client.Persistence.Tests/KnowledgeSearchBatchingTests.cs|summ
 XE-Local-AI-Engine.Client.Persistence.Tests/Scheduler/NodeSchedulerRegistrationTests.cs|run|3
 XE-Local-AI-Engine.Client.Persistence.Tests/Scheduler/NodeSchedulerRegistrationTests.cs|summary|1
 XE-Local-AI-Engine.Client.Persistence.Tests/Scheduler/ScheduledJobManagementServiceTests.cs|run|6
-XE-Local-AI-Engine.Client.Persistence.Tests/SqliteFileProbe.cs|block|1
-XE-Local-AI-Engine.Client.Persistence.Tests/SqliteFileProbe.cs|summary|2
 XE-Local-AI-Engine.Client.Persistence.Tests/Testing/MigratedDatabaseTemplate.cs|block|1
 XE-Local-AI-Engine.Client.Persistence.Tests/Testing/MigratedDatabaseTemplate.cs|run|3
 XE-Local-AI-Engine.Client.Persistence.Tests/Testing/MigratedDatabaseTemplate.cs|summary|3
@@ -1066,7 +1064,6 @@ XE-Local-AI-Engine.Tests/Testing/PlatformSkipTests.cs|block|1
 XE-Local-AI-Engine.Tests/Testing/PlatformSkipTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Testing/SeparateMountScratch.cs|block|1
 XE-Local-AI-Engine.Tests/Testing/SeparateMountScratch.cs|summary|1
-XE-Local-AI-Engine.Tests/Testing/SqliteFileProbe.cs|summary|1
 XE-Local-AI-Engine.Tests/Testing/SymlinkSupport.cs|block|1
 XE-Local-AI-Engine.Tests/Testing/SymlinkSupport.cs|summary|1
 XE-Local-AI-Engine.Tests/Testing/TestBudgets.cs|block|1

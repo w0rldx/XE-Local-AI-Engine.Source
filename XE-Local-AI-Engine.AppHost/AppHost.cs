@@ -46,9 +46,7 @@ var app = builder.AddDotnetProject("app", "../XE-Local-AI-Engine.Client/XE-Local
                      }
                  });
 
-// Aspire's browser-log integration is still experimental. Keep the diagnostic local to the one development-only
-// resource that deliberately opts into forwarding Chrome logs instead of suppressing it for the whole AppHost.
-#pragma warning disable ASPIREBROWSERLOGS001
+#pragma warning disable ASPIREBROWSERLOGS001 // Experimental browser-log forwarding, opted into by this one development-only resource, not the whole AppHost.
 builder.AddViteApp("client-react", "../XE-Local-AI-Engine.Client.React")
        .WithEnvironment("BROWSER", "none")
        .WithEnvironment("VITE_APP_TITLE", "XE Local AI Engine")

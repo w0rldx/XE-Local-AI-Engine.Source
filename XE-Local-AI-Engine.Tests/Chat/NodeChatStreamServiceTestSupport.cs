@@ -485,10 +485,7 @@ internal static partial class NodeChatStreamServiceTestSupport
 
     // A real fence-seed provider over a fixed test key so any attachment-composing test gets a valid (non-null) seed.
     // Nothing disposes this process-lifetime instance; a scope whose provider disposes its holder builds its own.
-#pragma warning disable TUnit0023
     internal static readonly INodeSqliteKeyHolder FenceKeyHolder = new FixedNodeSqliteKeyHolder(new byte[32]);
-
-#pragma warning restore TUnit0023
 
     internal static IChatTurnContextBuilder CreateTurnContextBuilder(IConversationUploadedFileStore? uploadedFileStore = null,
         IOptions<LocalChatAgentOptions>? localChatOptions = null,
