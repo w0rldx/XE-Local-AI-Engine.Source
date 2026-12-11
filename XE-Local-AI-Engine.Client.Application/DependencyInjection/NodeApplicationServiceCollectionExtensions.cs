@@ -23,8 +23,8 @@ public static class NodeApplicationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(startupSettings);
 
-        // FIRST hosted service, ahead of the MCP startup connector and every run dispatcher: hosted services start in registration
-        // order and this one awaits the Windows sweep of crashed MXC runs' ACL residue, so no MXC launch can overlap it (ADR 0019).
+        // First hosted service of the application module (after only the host's node key check), ahead of the MCP startup connector and
+        // every run dispatcher: hosted services start in registration order and this one awaits the Windows sweep of crashed MXC runs' ACL residue, so no MXC launch can overlap it (ADR 0019).
         if (OperatingSystem.IsWindows())
         {
             builder.Services.AddHostedService<MxcAclResidueSweepService>();
