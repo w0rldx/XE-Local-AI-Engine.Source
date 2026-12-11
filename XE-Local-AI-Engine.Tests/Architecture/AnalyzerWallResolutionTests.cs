@@ -10,13 +10,16 @@ using XE_Local_AI_Engine.Tests.Testing;
 /// </summary>
 /// <remarks>
 ///     A name predicate decides which projects get Meziantou and BannedApiAnalyzers, and a Configuration condition
-///     decides whether analyzers run at all; a policy-only edit to either changes no source a test reads. The
-///     evidence is rewritten by every build, so it is red when it is missing, older than its assembly or ambiguous.
+///     decides whether analyzers run at all; a policy-only edit to either changes no source a test reads. Only evidence
+///     stamped with the latest solution build's id (Directory.Solution.targets) counts, so a project that build skipped,
+///     a project-only build or a RID publish is not read as current; missing or ambiguous evidence is red.
 /// </remarks>
 [Category(TestCategories.Unit)]
 public sealed class AnalyzerWallResolutionTests
 {
     private const string EvidenceFileName = "xe-analyzer-wall.txt";
+
+    private const string SolutionBuildFileName = "xe-solution-build.txt";
 
     /// <summary>The solution projects built without Meziantou and BannedApiAnalyzers, each with its reason.</summary>
     private static readonly Dictionary<string, string> TestAndToolingProjects = new(StringComparer.Ordinal)
@@ -54,7 +57,9 @@ public sealed class AnalyzerWallResolutionTests
 
     private static readonly string[] EveryProjectAnalyzers = ["SonarAnalyzer.CSharp"];
 
-    private static readonly string[] ProductionAnalyzers = ["Meziantou.Analyzer", "Microsoft.CodeAnalysis.BannedApiAnalyzers"];
+    /// <summary>The C# BannedApiAnalyzers assembly holds the analyzer that reports RS0030; the shared one only its base.</summary>
+    private static readonly string[] ProductionAnalyzers =
+        ["Meziantou.Analyzer", "Microsoft.CodeAnalysis.BannedApiAnalyzers", "Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers"];
 
     [Test]
     public void EveryProject_CompiledBehindTheAnalyzerPolicy()
@@ -99,13 +104,14 @@ public sealed class AnalyzerWallResolutionTests
     {
         var problems = new List<string>();
         var evidence = ReadEvidence(problems);
-        var names = evidence.Select(project => project.Name).ToHashSet(StringComparer.Ordinal);
-        var without = evidence.Where(project => !project.Analyzers.Contains("Meziantou.Analyzer")).Select(project => project.Name);
+        var without = evidence.Where(project => !project.Analyzers.Contains("Meziantou.Analyzer"))
+                              .Select(project => project.Name)
+                              .ToHashSet(StringComparer.Ordinal);
 
         problems.AddRange(without.Where(name => !TestAndToolingProjects.ContainsKey(name))
                                  .Select(name => $"{name}: built without Meziantou, but not in the reasoned test/tooling list"));
-        problems.AddRange(TestAndToolingProjects.Where(entry => !names.Contains(entry.Key) || string.IsNullOrWhiteSpace(entry.Value))
-                                                .Select(entry => $"{entry.Key}: listed as test/tooling, but not a solution project or without a reason"));
+        problems.AddRange(TestAndToolingProjects.Where(entry => !without.Contains(entry.Key) || string.IsNullOrWhiteSpace(entry.Value))
+                                                .Select(entry => $"{entry.Key}: listed as test/tooling, but not a solution project built without Meziantou, or without a reason"));
 
         AssertEx.True(problems.Count == 0, Report("The test/tooling set drifted from its reasoned list", problems));
     }
@@ -145,7 +151,7 @@ public sealed class AnalyzerWallResolutionTests
         }
     }
 
-    /// <summary>The evidence of every C# project the solution lists, for the configuration this assembly was built in.</summary>
+    /// <summary>The latest solution build's evidence of every C# project the solution lists, in this assembly's configuration.</summary>
     private static List<ProjectEvidence> ReadEvidence(List<string> problems)
     {
         var configuration = typeof(AnalyzerWallResolutionTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration;
@@ -153,6 +159,10 @@ public sealed class AnalyzerWallResolutionTests
         {
             Skip.Test($"The analyzer wall is a Release property: this assembly is {configuration ?? "unconfigured"}, and Debug skips build-time analyzers on purpose (Directory.Build.targets).");
         }
+
+        var stamp = RepositoryPaths.Combine("obj", configuration!, SolutionBuildFileName);
+        var buildId = File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : string.Empty;
+        AssertEx.True(buildId.Length > 0, $"{stamp} is missing or empty; build the solution in {configuration}.");
 
         var evidence = new List<ProjectEvidence>();
         var projects = XDocument.Load(RepositoryPaths.Combine("XE-Local-AI-Engine.slnx"))
@@ -165,21 +175,14 @@ public sealed class AnalyzerWallResolutionTests
             var name = Path.GetFileNameWithoutExtension(path!);
             var obj = RepositoryPaths.Combine(Path.GetDirectoryName(path!) ?? string.Empty, "obj", configuration!);
             var files = Directory.Exists(obj) ? Directory.GetFiles(obj, EvidenceFileName, SearchOption.AllDirectories) : [];
-            if (files.Length != 1)
+            var current = files.Select(file => Parse(name, file)).Where(project => project.BuildId == buildId).ToList();
+            if (current.Count != 1)
             {
-                problems.Add($"{name}: expected one {EvidenceFileName} under {obj}, found {files.Length}; build the solution in {configuration}");
+                problems.Add($"{name}: expected one {EvidenceFileName} from the latest solution build under {obj}, found {current.Count} of {files.Length}; build the solution in {configuration}");
                 continue;
             }
 
-            var project = Parse(name, files[0]);
-            var assembly = Path.Combine(Path.GetDirectoryName(files[0])!, project.Assembly);
-            if (!File.Exists(assembly) || File.GetLastWriteTimeUtc(files[0]) < File.GetLastWriteTimeUtc(assembly))
-            {
-                problems.Add($"{name}: {files[0]} is missing its assembly or older than it, so an older build wrote it");
-                continue;
-            }
-
-            evidence.Add(project);
+            evidence.Add(current[0]);
         }
 
         return evidence;
@@ -194,8 +197,8 @@ public sealed class AnalyzerWallResolutionTests
             var value = parts.ElementAtOrDefault(1) ?? string.Empty;
             switch (parts[0])
             {
-                case "assembly":
-                    project.Assembly = value;
+                case "build":
+                    project.BuildId = value;
                     break;
                 case "analyzer":
                     project.Analyzers.Add(value);
@@ -220,7 +223,7 @@ public sealed class AnalyzerWallResolutionTests
     {
         public required string Name { get; init; }
 
-        public string Assembly { get; set; } = string.Empty;
+        public string BuildId { get; set; } = string.Empty;
 
         public HashSet<string> Analyzers { get; } = new(StringComparer.Ordinal);
 

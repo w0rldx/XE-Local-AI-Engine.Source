@@ -1,0 +1,12 @@
+<Project>
+
+  <!--
+    One fresh id per solution build or rebuild, stamped into every project's analyzer-wall evidence by XeAnalyzerWallEvidence
+    (Directory.Build.targets). AnalyzerWallResolutionTests reads only evidence that carries the current id.
+  -->
+  <Target Name="XeSolutionBuildId" BeforeTargets="Build;Rebuild">
+    <WriteLinesToFile File="$(MSBuildThisFileDirectory)obj/$(Configuration)/xe-solution-build.txt"
+                      Lines="$([System.Guid]::NewGuid())" Overwrite="true" />
+  </Target>
+
+</Project>
