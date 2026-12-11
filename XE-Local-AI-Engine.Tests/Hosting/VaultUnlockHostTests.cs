@@ -128,6 +128,22 @@ public sealed class VaultUnlockHostTests : IDisposable
     }
 
     [Test]
+    [Arguments(0d)]
+    [Arguments(249.4)]
+    [Arguments(249.999)]
+    public void RemainingFailureDelay_StillCoversTheMinimum_AfterTaskDelayDropsTheFraction(double elapsedMilliseconds)
+    {
+        var elapsed = TimeSpan.FromMilliseconds(elapsedMilliseconds);
+        var delay = VaultUnlockHost.RemainingFailureDelay(elapsed);
+
+        // Task.Delay waits whole milliseconds: it truncates the fraction.
+        var waited = TimeSpan.FromMilliseconds(Math.Truncate(delay.TotalMilliseconds));
+        AssertEx.True(elapsed + waited >= VaultUnlockHost.MinimumFailureLatency, $"After {elapsed.TotalMilliseconds} ms the delay {delay.TotalMilliseconds} ms ends early.");
+        // The wait loop ends only on a zero delay, which only a full minimum earns.
+        AssertEx.Equal(TimeSpan.Zero, VaultUnlockHost.RemainingFailureDelay(VaultUnlockHost.MinimumFailureLatency));
+    }
+
+    [Test]
     public async Task RecoveryUnlock_AcceptsALooselyTypedCode_AndHandsTheResetToTheRealHost()
     {
         var (run, url) = await StartAsync();
