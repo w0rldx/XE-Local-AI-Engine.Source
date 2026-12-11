@@ -42,8 +42,8 @@ they drift, so a reviewer (human or agent) has to know them.
 > warnings-as-errors) or by biome/tsc are not restated — documenting them is noise. That covers: C#
 > interface `I`-prefix, `_camelCase` private fields, file-scoped namespaces, `Nullable=enable`, the
 > `Async` suffix, one-`CancellationToken`-per-async-method; and, on the TS side, `import type` placement,
-> import ordering, and string-literal-unions over `enum`. Trust the linters for those. The `@/` alias and the
-> `*Props` interface shape are **not** linter-enforced — they are conventions, and are stated under Frontend below.
+> import ordering, string-literal-unions over `enum`, and the `@/` alias over a `../../` climb. Trust the linters for
+> those. The `*Props` interface shape is **not** linter-enforced — it is a convention, stated under Frontend below.
 
 ---
 
@@ -652,8 +652,8 @@ it — neither adding nor removing it is a violation today.
 
 ### Imports use the `@/` alias; their order is Biome's output
 
-**Import across folders through the `@/` alias, never a `../../` climb** — the codebase has no two-level relative
-imports. A single `../` to a sibling inside the same feature is fine.
+**Import across folders through the `@/` alias, never a `../../` climb** — Biome's `noRestrictedImports` refuses
+one under `src/`. A single `../` to a sibling inside the same feature is fine.
 
 **Import order and `import type` placement are `biome check --write` output, not a style choice.**
 `organizeImports` is on with explicit `:PACKAGE:`/`:ALIAS:`/`:PATH:` groups and `useImportType` is an error,
