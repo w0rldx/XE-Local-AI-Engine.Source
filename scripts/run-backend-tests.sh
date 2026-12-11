@@ -157,8 +157,8 @@
 #   <lane>(incomplete-summary), (summary-mismatch), (trx-reports=0), (trx-outcomes=<p>/<f>/<s>) or
 #   (trx-ids=<distinct>/<results>).
 #   unitsec sums the batched lane's per-unit dur= seconds as its runner prints them (a unit's retry included), a
-#   measure of the work without the lane's scheduling; "-" when that lane did not run or printed no TOTAL line. No
-#   verdict reads it.
+#   measure of the work without the lane's scheduling; "-" when that lane did not run, printed no TOTAL line or
+#   flagged a unit (oom) or (no-result), which prints no dur= line. No verdict reads it.
 #   lockwait is the whole seconds between this gate's start and the build lock being held ("-" with
 #   NO_BUILD_LOCK or when the lock-holding instance was not started by this script); a run that never got the
 #   lock (69, a cancel while waiting) records all its time there.
@@ -602,10 +602,11 @@ export NUGET_PACKAGES="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 export TESTINGPLATFORM_TELEMETRY_OPTOUT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 # Auto-enrolment from the solution, same rule as the workflow: every *.Tests[.X] project except the
-# E2E suite (Playwright browsers + an SPA build; it has its own opt-in runner).
+# E2E suite (Playwright browsers + an SPA build; it has its own opt-in runner). Separators normalized to "/", so a
+# Windows-written path keys MODULE_PROJECTS (and so width_for) by its file name.
 mapfile -t TEST_PROJECTS < <(
   grep -oE 'Project Path="[^"]*"' "$SLN" \
-    | sed -E 's/Project Path="([^"]*)"/\1/' \
+    | sed -E 's/Project Path="([^"]*)"/\1/; s#\\#/#g' \
     | grep -E '\.Tests(\.[A-Za-z0-9]+)*\.csproj$' \
     | grep -v 'E2ETests' \
     | sort)
@@ -1147,8 +1148,10 @@ run_batched_module() {
   if [[ -n "$total" ]]; then
     read -r p f s < <(sed -E 's/^TOTAL: pass=([0-9]+) fail=([0-9]+) skip=([0-9]+).*/\1 \2 \3/' <<<"$total")
     : >"$LANE_DIR/$module.summary"
-    # unitsec=: the runner's per-unit wall seconds (each unit's dur=, its retry included), summed. Record only.
-    sed -nE "s/$UNIT_LINE/\\2/p" "$log" | awk '{ n += $1 } END { print n + 0 }' >"$LANE_DIR/$module.unitsec"
+    # unitsec=: the runner's per-unit wall seconds (each unit's dur=, its retry included), summed. Record only. A unit
+    # it flags (oom) or (no-result) printed no dur= line, so the sum would be short: no file, and the row says "-".
+    grep -qE '^FAILED namespaces: .*\((oom|no-result)\)' "$log" \
+      || sed -nE "s/$UNIT_LINE/\\2/p" "$log" | awk '{ n += $1 } END { print n + 0 }' >"$LANE_DIR/$module.unitsec"
   fi
   # A green exit needs that summary and the runner's green verdict; otherwise nothing it ran can be counted.
   if (( rc == 0 )) && { [[ -z "$total" ]] || ! grep -Fxq 'ALL NAMESPACE BATCHES GREEN' "$log"; }; then
