@@ -1023,7 +1023,18 @@ for spec in "${refusals[@]}"; do
   assert_history $((n + 1)) '*' "$FAKE_REAL" '*' Tests= Persistence= Agent= Cli= Contracts= '*' '*' exit=2
   assert_reason setup ''
 done
+# A solution written with Windows separators enrols the same modules: the batched one is found, and a sibling's
+# width override (keyed by its file name) still applies.
+write_solution_paths 'XE-Local-AI-Engine.Tests\XE-Local-AI-Engine.Tests.csproj' \
+  'XE-Local-AI-Engine.AI.Agent.Tests\XE-Local-AI-Engine.AI.Agent.Tests.csproj' \
+  'XE-Local-AI-Engine.Client.Persistence.Tests\XE-Local-AI-Engine.Client.Persistence.Tests.csproj'
+run_gate backslash-paths env XE_TEST_WIDTH_AI_Agent_Tests=3
 write_solution "${ALL_PROJECTS[@]}"
+[[ "$status" -eq 0 ]] || { echo "backslash-paths exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+if ! grep -q '^test project=XE-Local-AI-Engine.AI.Agent.Tests/.* max=3 ' "$TMP/backslash-paths.log" \
+  || ! grep -q '^test project=XE-Local-AI-Engine.Client.Persistence.Tests/.* max=4 ' "$TMP/backslash-paths.log"; then
+  echo "backslash-paths widths:" >&2; cat "$TMP/backslash-paths.log" >&2; exit 1
+fi
 
 # --- fail-fast stops: the Architecture run is concurrent with the lanes, and its verdict outranks theirs ---
 # No process a lane started may outlive the gate: bounded, because a KILLed grandchild can linger for a moment.
@@ -1155,6 +1166,13 @@ assert_reason tests ''
 assert_extra unreported=0 failed=- flakes=- "ratchets=$RATCHETS"
 assert_field 3 Tests=9/0/0
 assert_field 17 'red=Tests(exit=1),Tests/Hosting(oom),Tests/Ordinary(no-summary+exit=0),Tests/group0[Ordinary+0](exit=2)'
+# An oom or no-result unit printed no dur= line, so the lane's unit seconds are incomplete under its TOTAL: "-".
+assert_field 19 unitsec=-
+run_gate unitsec-no-result env FAKE_RUNNER_FAILED_NS='XE_Local_AI_Engine.Tests.Hosting(no-result)'
+assert_field 19 unitsec=-
+# Any other flagged unit printed its line, so the sum stands (this fake prints no unit lines: 0).
+run_gate unitsec-red-complete env FAKE_RUNNER_FAILED_NS='group0[Ordinary+0](exit=2)'
+assert_field 19 unitsec=0
 # At most six entries, then the count of the rest.
 run_gate red-cap env FAKE_RUNNER_FAILED_NS='A(oom) B(oom) C(oom) D(oom) E(oom) F(oom) G(oom) H(oom)'
 assert_field 17 'red=Tests(exit=1),Tests/A(oom),Tests/B(oom),Tests/C(oom),Tests/D(oom),Tests/E(oom),+3'

@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -475,9 +476,12 @@ def coverage_findings(base_text: str, tip_text: str | None) -> list[Finding]:
     floors = []
     for text in (base_text, tip_text):
         try:
-            floors.append(float(text.strip()))
-        except ValueError as error:
-            raise CheckError(f"{COVERAGE_FLOOR}: cannot read a floor from {text.strip()!r}") from error
+            floor = float(text.strip())
+        except ValueError:
+            floor = math.nan
+        if not math.isfinite(floor):  # NaN never compares lower, so it would switch the ratchet off
+            raise CheckError(f"{COVERAGE_FLOOR}: cannot read a floor from {text.strip()!r}")
+        floors.append(floor)
     base, tip = floors
     return [finding("LOWERED", COVERAGE_FLOOR, f"{base_text.strip()} -> {tip_text.strip()}")] if tip < base else []
 
@@ -493,7 +497,8 @@ def sdk_pin(text: str) -> tuple[tuple[int, ...], str, str, int, bool]:
         raise CheckError(f"{GLOBAL_JSON}: cannot read the sdk pin: {error}") from error
     roll = str(sdk.get("rollForward", "latestPatch" if version else "latestMajor"))
     rank = ROLL_FORWARD_RANKS.get(roll.lower(), max(ROLL_FORWARD_RANKS.values()) + 1)
-    return numbers, version, roll, rank, sdk.get("allowPrerelease") is True
+    # The CLI treats an omitted allowPrerelease as true outside Visual Studio.
+    return numbers, version, roll, rank, sdk.get("allowPrerelease", True) is not False
 
 
 def global_json_findings(base_text: str, tip_text: str | None) -> list[Finding]:

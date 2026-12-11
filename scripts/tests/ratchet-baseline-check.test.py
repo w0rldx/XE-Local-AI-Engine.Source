@@ -900,6 +900,13 @@ class RatchetBaselineCheckTests(unittest.TestCase):
             ("a raised coverage floor", {COVERAGE_FLOOR: "91.25\n"}, 0, ""),
             ("a deleted coverage floor", {COVERAGE_FLOOR: None}, 1, f"NARROWED {COVERAGE_FLOOR}: "),
             ("prerelease SDKs allowed", {GLOBAL_JSON: pinned(allowPrerelease=True)}, 1, "allowPrerelease"),
+            # The CLI defaults an omitted allowPrerelease to true, so dropping the false pin loosens it.
+            (
+                "allowPrerelease omitted",
+                {GLOBAL_JSON: json.dumps({"sdk": {"version": "10.0.405", "rollForward": "latestPatch"}})},
+                1,
+                "allowPrerelease false -> true",
+            ),
             ("a lower SDK version", {GLOBAL_JSON: pinned(version="10.0.400")}, 1, "version 10.0.405 -> 10.0.400"),
             (
                 "a wider rollForward",
@@ -916,6 +923,19 @@ class RatchetBaselineCheckTests(unittest.TestCase):
                 self.assertIn(finding, out)
                 if not want:
                     self.assertEqual("", out)
+
+    def test_a_coverage_floor_that_is_not_a_finite_number_stops_the_check(self) -> None:
+        """NaN never compares lower, so it would switch the floor ratchet off; it is malformed input."""
+        for floor in ("nan\n", "inf\n", "-inf\n"):
+            with self.subTest(floor.strip()):
+                self.setUp()
+                self.git("switch", "-q", "develop")
+                self.write(dict(POLICY))
+                self.git("switch", "-q", "-C", "feature")
+                self.write({COVERAGE_FLOOR: floor})
+                result = self.run_check()
+                self.assert_exit(2, result)
+                self.assertIn(f"ratchet-baseline-check: ERROR {COVERAGE_FLOOR}: cannot read a floor", result.stderr)
 
     def test_the_real_policy_files_parse_and_compare_clean_with_themselves(self) -> None:
         real = {path: (SCRIPT.parents[1] / path).read_text(encoding="utf-8") for path in POLICY}
