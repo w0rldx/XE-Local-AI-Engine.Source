@@ -22,30 +22,34 @@ export function useRestartPoll(): {
 	start: (isBack: () => Promise<boolean>, options?: RestartPollOptions) => void;
 } {
 	const [status, setStatus] = useState<RestartPollStatus>("idle");
-	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	// A poll re-arms the timer AFTER an awaited fetch: without this guard an unmount that lands mid-await would run the
-	// cleanup first and then arm a timer nothing ever clears (a stray recurring /health/live poll).
-	const mountedRef = useRef(true);
+	// Aborted by the unmount. Made in the setup, so StrictMode's replay gets a live one again; the callers await their
+	// restart mutation before `start`, and an unmount inside that await must still leave nothing armed.
+	const lifetimeRef = useRef<AbortController | null>(null);
+	// The running operation: a second `start` aborts it so its pending probe can neither reload nor re-arm.
+	const operationRef = useRef<AbortController | null>(null);
 
 	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			if (timerRef.current !== null) {
-				clearTimeout(timerRef.current);
-			}
-		};
+		const lifetime = new AbortController();
+		lifetimeRef.current = lifetime;
+		return () => lifetime.abort();
 	}, []);
 
 	const start = useCallback((isBack: () => Promise<boolean>, options?: RestartPollOptions) => {
+		const lifetime = lifetimeRef.current;
+		if (lifetime === null || lifetime.signal.aborted) {
+			return;
+		}
+		operationRef.current?.abort();
+		const operation = new AbortController();
+		operationRef.current = operation;
+		const signal = AbortSignal.any([lifetime.signal, operation.signal]);
 		const startedAt = Date.now();
 		const probePath = options?.probePath ?? "/health/live";
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 		const schedule = () => {
-			if (timerRef.current !== null) {
-				clearTimeout(timerRef.current);
-			}
-			if (mountedRef.current) {
-				timerRef.current = setTimeout(() => {
+			if (!signal.aborted) {
+				timer = setTimeout(() => {
 					poll();
 				}, HEALTH_POLL_INTERVAL_MS);
 			}
@@ -56,14 +60,21 @@ export function useRestartPoll(): {
 				return;
 			}
 			try {
-				const response = await fetch(probePath, { cache: "no-store" });
-				if (response.ok && (await isBack())) {
+				const response = await fetch(probePath, { cache: "no-store", signal });
+				if (signal.aborted) {
+					return;
+				}
+				const back = response.ok && (await isBack());
+				if (signal.aborted) {
+					return;
+				}
+				if (back) {
 					setStatus("ready");
 					window.location.reload();
 					return;
 				}
 			} catch {
-				// Server still down: keep polling.
+				// Server still down, or the operation was aborted: `schedule` re-arms only a live one.
 			}
 			schedule();
 		};

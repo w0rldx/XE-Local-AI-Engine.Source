@@ -135,7 +135,6 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 	const capturedSamplesRef = useRef<Partial<Record<CaptureChannel, number>>>({});
 	// The once-a-second clock of an application capture, which pushes no frame to count.
 	const wallClockRef = useRef<ReturnType<typeof setInterval> | null>(null);
-	const mountedRef = useRef(true);
 
 	// The state machine is read from inside promise continuations that outlive a render, so it is mirrored in a ref:
 	// a stale `state` closure would let a second start run over a capture that is already up.
@@ -162,9 +161,7 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 
 	const setPhase = useCallback((next: LiveCaptureState): void => {
 		stateRef.current = next;
-		if (mountedRef.current) {
-			setState(next);
-		}
+		setState(next);
 	}, []);
 
 	/**
@@ -187,9 +184,7 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 	const acknowledgeEnd = useCallback((): void => {
 		pendingEndRef.current = null;
 		// Only this code is cleared: a teardown that ran because of a capture failure must keep saying so.
-		if (mountedRef.current) {
-			setError((current) => (current === "stop-failed" ? null : current));
-		}
+		setError((current) => (current === "stop-failed" ? null : current));
 	}, []);
 
 	const cancelLiveSession = useCallback(async (): Promise<void> => {
@@ -207,9 +202,7 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 				// A graceful end may have won the race while REST was in flight. Only that acknowledgement makes a
 				// terminal-looking 404 safe to ignore; every other refusal remains visible and retryable.
 				if (pendingEndRef.current !== null) {
-					if (mountedRef.current) {
-						setError((current) => current ?? "stop-failed");
-					}
+					setError((current) => current ?? "stop-failed");
 					throw cancelError;
 				}
 			})
@@ -248,9 +241,7 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 		} catch {
 			// Both transports are down. The end stays pending for the reconnect, and the operator is told rather than
 			// shown an idle capture the node never heard about.
-			if (mountedRef.current) {
-				setError((current) => current ?? "stop-failed");
-			}
+			setError((current) => current ?? "stop-failed");
 		}
 	}, [acknowledgeEnd, cancelLiveSession, endSession, sessionId]);
 
@@ -339,9 +330,7 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 				}
 				const captured = capturedSamplesRef.current;
 				captured[frame.channel] = (captured[frame.channel] ?? 0) + frame.pcm.length;
-				if (mountedRef.current) {
-					setCapturedMs(Math.round((Math.max(...Object.values(captured)) * 1000) / TARGET_SAMPLE_RATE));
-				}
+				setCapturedMs(Math.round((Math.max(...Object.values(captured)) * 1000) / TARGET_SAMPLE_RATE));
 				// A refused frame is never swallowed. A dead transport rejects, which means speech the node did not
 				// receive — so capture stops loudly instead of leaving a hole in the transcript.
 				pushFrame(frame.channel, frame.pcm).catch((pushError: unknown) => {
@@ -425,9 +414,7 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 					// counting through a pause in the captured application. Every stop path clears it in `stopSources`.
 					const startedAt = performance.now();
 					wallClockRef.current = setInterval(() => {
-						if (mountedRef.current) {
-							setCapturedMs(Math.round(performance.now() - startedAt));
-						}
+						setCapturedMs(Math.round(performance.now() - startedAt));
 					}, 1000);
 					setPhase("capturing");
 					return;
@@ -514,14 +501,12 @@ export function useLiveCapture(sessionId: string | null): LiveCaptureHandle {
 	// Leaving the page stops capture. A `MediaStream` is browser-global: without this the microphone stays hot and the
 	// screen-share indicator stays lit after a navigation, and the node's abandonment grace would be the only thing that
 	// ever closed the session. Unmount-only, through a ref, so a new `endSession` identity does not tear down a live
-	// capture mid-session.
+	// capture mid-session. A state write after unmount is a no-op in React 19, so no continuation checks for one; the
+	// generation bump is what stops an older continuation from moving the phase.
 	const cancelTeardownRef = useRef(cancelTeardown);
 	cancelTeardownRef.current = cancelTeardown;
 	useEffect(() => {
-		// React StrictMode replays effect setup/cleanup without remounting the hook's refs.
-		mountedRef.current = true;
 		return () => {
-			mountedRef.current = false;
 			terminationGenerationRef.current += 1;
 			cancelTeardownRef.current().catch(() => undefined);
 		};

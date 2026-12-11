@@ -99,9 +99,7 @@ export function useCommandDictation(onCommitted: (text: string, saidAt: Date) =>
 	const [partial, setPartial] = useState("");
 	const [error, setError] = useState<DictationError | null>(null);
 	const activeRef = useRef<ActiveDictation | null>(null);
-	// Set by the unmount cleanup so a start that is still awaiting the node never opens the microphone afterwards.
-	const unmountedRef = useRef(false);
-	// Bumped by every dismissal (blur, hidden document, Stop): a start still awaiting the node compares it afterwards
+	// Bumped by every dismissal (blur, hidden document, Stop, unmount): a start still awaiting the node compares it afterwards
 	// and ends the session it got instead of opening the microphone for a window nobody is looking at.
 	const dismissalsRef = useRef(0);
 	const onCommittedRef = useRef(onCommitted);
@@ -147,7 +145,7 @@ export function useCommandDictation(onCommitted: (text: string, saidAt: Date) =>
 				setState("idle");
 				return;
 			}
-			if (unmountedRef.current || dismissalsRef.current !== dismissalsAtStart) {
+			if (dismissalsRef.current !== dismissalsAtStart) {
 				// The page went away or was dismissed while the node was answering: end the session it created, open nothing.
 				await endOrphanSession(sessionId);
 				setState("idle");
@@ -281,9 +279,8 @@ export function useCommandDictation(onCommitted: (text: string, saidAt: Date) =>
 	// Leaving the page must not leave the microphone hot or the session open, whether the dictation is listening or
 	// still starting.
 	useEffect(() => {
-		unmountedRef.current = false;
 		return () => {
-			unmountedRef.current = true;
+			dismissalsRef.current += 1;
 			const active = activeRef.current;
 			if (active !== null) {
 				active.stopping = true;

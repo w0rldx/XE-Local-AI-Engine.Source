@@ -7,6 +7,14 @@ import { useRestartPoll } from "@/core/ui/hooks/useRestartPoll";
 
 const ok = { ok: true } as Response;
 
+function deferredConfirmation(): { promise: Promise<boolean>; resolve: (back: boolean) => void } {
+	let resolve: (back: boolean) => void = () => undefined;
+	const promise = new Promise<boolean>((settle) => {
+		resolve = settle;
+	});
+	return { promise, resolve };
+}
+
 describe("useRestartPoll", () => {
 	let reload: ReturnType<typeof vi.fn<() => void>>;
 
@@ -35,7 +43,7 @@ describe("useRestartPoll", () => {
 		act(() => result.current.start(async () => true));
 		await poll(1);
 
-		expect(fetchSpy).toHaveBeenCalledWith("/health/live", { cache: "no-store" });
+		expect(fetchSpy).toHaveBeenCalledWith("/health/live", { cache: "no-store", signal: expect.any(AbortSignal) });
 		expect(reload).toHaveBeenCalledOnce();
 		expect(result.current.status).toBe("ready");
 	});
@@ -48,12 +56,59 @@ describe("useRestartPoll", () => {
 		act(() => result.current.start(isBack, { probePath: "/probe" }));
 		await poll(1);
 
-		expect(fetchSpy).toHaveBeenCalledWith("/probe", { cache: "no-store" });
+		expect(fetchSpy).toHaveBeenCalledWith("/probe", { cache: "no-store", signal: expect.any(AbortSignal) });
 		expect(reload).not.toHaveBeenCalled();
 		expect(result.current.status).toBe("restarting");
 
 		await poll(1);
 
 		expect(reload).toHaveBeenCalledOnce();
+	});
+
+	it("drops a confirmation that lands after unmount: no reload, no timer", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(ok);
+		const confirmation = deferredConfirmation();
+		const { result, unmount } = renderHook(() => useRestartPoll());
+
+		act(() => result.current.start(() => confirmation.promise));
+		await poll(1);
+		unmount();
+		confirmation.resolve(true);
+		await poll(1);
+
+		expect(reload).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	// The callers await their restart mutation and only then call `start`: an unmount inside that await must win.
+	it("arms nothing when start arrives after unmount", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(ok);
+		const { result, unmount } = renderHook(() => useRestartPoll());
+		const { start } = result.current;
+
+		unmount();
+		start(async () => true);
+		await poll(2);
+
+		expect(fetchSpy).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it("a second start abandons the first: its late confirmation neither reloads nor re-arms", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(ok);
+		const first = deferredConfirmation();
+		const second = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+		const { result } = renderHook(() => useRestartPoll());
+
+		act(() => result.current.start(() => first.promise));
+		await poll(1);
+		act(() => result.current.start(second));
+		first.resolve(true);
+		await poll(1);
+
+		expect(reload).not.toHaveBeenCalled();
+		expect(second).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(1);
 	});
 });
