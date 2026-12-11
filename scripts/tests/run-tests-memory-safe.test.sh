@@ -450,6 +450,9 @@ for ns in GraphWorkflows Ordinary; do
   [[ "$(cd "$TMP/trx/$unit" && find . -type f | LC_ALL=C sort | paste -sd' ' -)" == "./XE-Local-AI-Engine.Tests-linux-net10.0.tunit-report.json ./$unit.trx" ]] \
     || { echo "trx: $unit holds $(find "$TMP/trx/$unit" -type f)" >&2; exit 1; }
 done
+# units.txt lists the scheduled units, as in coverage mode: the gate credits unit seconds only when each printed its line.
+[[ "$(cat "$TMP/trx/units.txt" 2>/dev/null)" == $'XE_Local_AI_Engine.Tests.GraphWorkflows\nXE_Local_AI_Engine.Tests.Ordinary' ]] \
+  || { echo "trx: units.txt is '$(cat "$TMP/trx/units.txt" 2>&1)'" >&2; exit 1; }
 # Grouped units are named after the group, which is what the summary's FAILED line names too.
 write_namespaces XE_Local_AI_Engine.Tests.Ordinary
 run_case trx-grouped env TRX_DIR="$TMP/trx-grouped" TEST_GROUPS=1
@@ -663,5 +666,16 @@ run_case mise-fixed env PATH="$fixed_path" FAKE_PATH_RECORD="$TMP/mise-fixed.pat
 refute -- '>> mise shims' <<<"$output"
 [[ "$(sort -u "$TMP/mise-fixed.path")" == "$fixed_path" ]] \
   || { echo "the batch ran on another PATH:" >&2; cat "$TMP/mise-fixed.path" >&2; exit 1; }
+
+# --- its own build is the Release solution: a project-only build rewrites every built project's analyzer-wall
+# evidence without the solution build's id, so its Architecture batch would read the wall as stale ---
+mkdir -p "$TMP/build-dotnet"
+printf '#!/usr/bin/env bash\necho "dotnet $*" >>"%s"\n' "$TMP/build-dotnet.log" >"$TMP/build-dotnet/dotnet"
+chmod +x "$TMP/build-dotnet/dotnet"
+write_namespaces XE_Local_AI_Engine.Tests.Ordinary
+output="$(FAKE_LOG="$TMP/own-build.log" JOBS=1 PATH="$TMP/build-dotnet:/usr/bin:/bin" "$FAKE/scripts/run-tests-memory-safe.sh")"
+grep -Fq 'ALL NAMESPACE BATCHES GREEN' <<<"$output"
+[[ "$(cat "$TMP/build-dotnet.log")" == "dotnet build $FAKE/XE-Local-AI-Engine.slnx -c Release -v q" ]] \
+  || { echo "the runner's own build was not the Release solution:" >&2; cat "$TMP/build-dotnet.log" >&2; exit 1; }
 
 echo "run-tests-memory-safe.test.sh: PASS"

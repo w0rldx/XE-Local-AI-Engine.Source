@@ -103,8 +103,18 @@ if [[ -n "${FAKE_RUNNER_SLEEP:-}" ]]; then
   wait
   exit 0
 fi
-# FAKE_RUNNER_FAILED_NS: a red run whose namespaces failed without a failing test line (OOM, no summary).
+# FAKE_RUNNER_FAILED_NS: a red run whose namespaces failed without a failing test line (OOM, no summary). Each
+# flagged unit is scheduled (units.txt, as the real runner lists it); one it finished prints its 1-second line, one
+# it lost ((oom), (no-result), (result-unreadable)) none.
 if [[ -n "${FAKE_RUNNER_FAILED_NS:-}" ]]; then
+  if [[ -n "${COVERAGE_DIR:-${TRX_DIR:-}}" ]]; then
+    mkdir -p "${COVERAGE_DIR:-$TRX_DIR}"
+    printf '%s\n' $FAKE_RUNNER_FAILED_NS | sed 's/(.*//' >"${COVERAGE_DIR:-$TRX_DIR}/units.txt"
+  fi
+  for entry in $FAKE_RUNNER_FAILED_NS; do
+    [[ "$entry" =~ \((oom|no-result|result-unreadable)\)$ ]] \
+      || printf '   %-52s pass=%-4s fail=%-3s skip=%-3s peakRSS=%sMB exit=%s dur=%ss\n' "${entry%%(*}" 0 0 0 1 1 1
+  done
   echo "TOTAL: pass=7 fail=0 skip=0 peakRSS(any batch)=1MB"
   echo "FAILED namespaces: $FAKE_RUNNER_FAILED_NS"
   exit 1
@@ -136,10 +146,10 @@ last=$(( ${#trx_ids[@]} - 1 ))
 [[ -z "${FAKE_RUNNER_DUP:-}" ]] || trx_ids[last]="${trx_ids[0]}"
 [[ -z "${FAKE_RUNNER_UNSEEN:-}" ]] || trx_ids[last]=U1
 trx_root="${COVERAGE_DIR:-${TRX_DIR:-}}"
-# Coverage mode lists the units first, as the real runner's units.txt does before any of them runs.
-if [[ -n "${COVERAGE_DIR:-}" ]]; then
-  mkdir -p "$COVERAGE_DIR"
-  printf 'unit%s\n' "${!trx_ids[@]}" >"$COVERAGE_DIR/units.txt"
+# Report mode lists the units first, as the real runner's units.txt does before any of them runs.
+if [[ -n "$trx_root" ]]; then
+  mkdir -p "$trx_root"
+  printf 'unit%s\n' "${!trx_ids[@]}" >"$trx_root/units.txt"
 fi
 if [[ -n "$trx_root" && -z "${FAKE_RUNNER_NO_TRX:-}" ]]; then
   for k in "${!trx_ids[@]}"; do
@@ -1170,9 +1180,13 @@ assert_field 17 'red=Tests(exit=1),Tests/Hosting(oom),Tests/Ordinary(no-summary+
 assert_field 19 unitsec=-
 run_gate unitsec-no-result env FAKE_RUNNER_FAILED_NS='XE_Local_AI_Engine.Tests.Hosting(no-result)'
 assert_field 19 unitsec=-
-# Any other flagged unit printed its line, so the sum stands (this fake prints no unit lines: 0).
+# So did one whose truncated result the runner could not read: no flag word decides it, every scheduled unit needs
+# its dur= line.
+run_gate unitsec-result-unreadable env FAKE_RUNNER_FAILED_NS='group0[Ordinary+0](exit=2) XE_Local_AI_Engine.Tests.Hosting(result-unreadable)'
+assert_field 19 unitsec=-
+# Any other flagged unit printed its line, so the sum stands (one unit, one second).
 run_gate unitsec-red-complete env FAKE_RUNNER_FAILED_NS='group0[Ordinary+0](exit=2)'
-assert_field 19 unitsec=0
+assert_field 19 unitsec=1
 # At most six entries, then the count of the rest.
 run_gate red-cap env FAKE_RUNNER_FAILED_NS='A(oom) B(oom) C(oom) D(oom) E(oom) F(oom) G(oom) H(oom)'
 assert_field 17 'red=Tests(exit=1),Tests/A(oom),Tests/B(oom),Tests/C(oom),Tests/D(oom),Tests/E(oom),+3'
