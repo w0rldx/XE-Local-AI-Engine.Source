@@ -136,6 +136,11 @@ last=$(( ${#trx_ids[@]} - 1 ))
 [[ -z "${FAKE_RUNNER_DUP:-}" ]] || trx_ids[last]="${trx_ids[0]}"
 [[ -z "${FAKE_RUNNER_UNSEEN:-}" ]] || trx_ids[last]=U1
 trx_root="${COVERAGE_DIR:-${TRX_DIR:-}}"
+# Coverage mode lists the units first, as the real runner's units.txt does before any of them runs.
+if [[ -n "${COVERAGE_DIR:-}" ]]; then
+  mkdir -p "$COVERAGE_DIR"
+  printf 'unit%s\n' "${!trx_ids[@]}" >"$COVERAGE_DIR/units.txt"
+fi
 if [[ -n "$trx_root" && -z "${FAKE_RUNNER_NO_TRX:-}" ]]; then
   for k in "${!trx_ids[@]}"; do
     mkdir -p "$trx_root/unit$k"
@@ -154,8 +159,7 @@ fi
 # "12 0 0" and left unwritable, as a crash mid-write leaves it, under this green run.
 if [[ -n "${FAKE_RUNNER_TRUNCATED_RESULT:-}" ]]; then
   for dir in "$TMPDIR"/*/; do
-    [[ -f "${dir}trx.t0" ]] && printf '12 0 0' >"${dir}XE-Local-AI-Engine.Tests.result" \
-      && chmod a-w "${dir}XE-Local-AI-Engine.Tests.result"
+    printf '12 0 0' >"${dir}XE-Local-AI-Engine.Tests.result" && chmod a-w "${dir}XE-Local-AI-Engine.Tests.result"
   done
 fi
 # The runner's per-unit line, padded as it prints it; unit k took k+1 seconds (seven units: 28 in all).
@@ -176,11 +180,12 @@ if [[ "$1" == "build" ]]; then
   exit "${FAKE_BUILD_EXIT:-0}"
 fi
 [[ "$1" == "test" ]] || exit 0
-project="$2"; max=""; results=""; coverage=""
+project="$2"; max=""; results=""; coverage=""; trx_name=fake.trx
 while (($#)); do
   case "$1" in
     --maximum-parallel-tests) max="$2"; shift 2 ;;
     --results-directory) results="$2"; shift 2 ;;
+    --report-trx-filename) trx_name="$2"; shift 2 ;;
     --coverage) coverage=1; shift ;;
     *) shift ;;
   esac
@@ -207,7 +212,7 @@ fi
 # unwritable, as a crash mid-write leaves it.
 if [[ -n "${FAKE_TRUNCATED_RESULT:-}" ]]; then
   for dir in "$TMPDIR"/*/; do
-    [[ -f "${dir}trx.t0" ]] && : >"${dir}${results##*/}.result" && chmod a-w "${dir}${results##*/}.result"
+    : >"${dir}${results##*/}.result" && chmod a-w "${dir}${results##*/}.result"
   done
 fi
 # FAKE_FAILED_TRX: the failed methods this host's TRX records, as MTP writes them (definition, then result).
@@ -216,14 +221,14 @@ if [[ -n "${FAKE_FAILED_TRX:-}" ]]; then
     for name in $FAKE_FAILED_TRX; do echo "<UnitTest id=\"id-$name\"><TestMethod className=\"Fake.SiblingTests\" name=\"$name\" /></UnitTest>"; done
     echo '</TestDefinitions><Results>'
     for name in $FAKE_FAILED_TRX; do echo "<UnitTestResult testId=\"id-$name\" testName=\"$name(1)\" outcome=\"Failed\" />"; done
-    echo '</Results></TestRun>'; } >"$results/fake.trx"
+    echo '</Results></TestRun>'; } >"$results/$trx_name"
 fi
 if [[ -n "${FAKE_ALL_SKIPPED:-}" ]]; then
   # TUnit's TRX shape for a skip: the reason is the result's DebugTrace. Two of the three carry one.
   [[ -z "${FAKE_SKIP_TRX:-}" ]] || printf '%s\n' '<UnitTestResult outcome="NotExecuted"><Output>' \
     '<DebugTrace>Skipped: Live retrieval eval: set XE_RETRIEVAL_EVAL_SERVER first.</DebugTrace>' \
     '</Output></UnitTestResult><UnitTestResult outcome="NotExecuted"><Output>' \
-    '<DebugTrace>Skipped: Needs a GPU &amp; CUDA</DebugTrace></Output></UnitTestResult>' >"$results/fake.trx"
+    '<DebugTrace>Skipped: Needs a GPU &amp; CUDA</DebugTrace></Output></UnitTestResult>' >"$results/$trx_name"
   printf 'Test run summary: Passed!\n  total: 3\n  failed: 0\n  succeeded: 0\n  skipped: 3\n'
   exit 0
 fi
@@ -242,14 +247,17 @@ if [[ -n "$results" && -z "${FAKE_FAILED_TRX:-}${FAKE_SIBLING_NO_TRX:-}" ]]; the
     for k in 1 2 3; do echo "<UnitTest id=\"id-row${FAKE_SIBLING_DUP_TRX:-$k}\"><TestMethod className=\"Fake.SiblingTests\" name=\"Row$k\" /></UnitTest>"; done
     echo '</TestDefinitions><Results>'
     for k in 1 2 3; do echo "<UnitTestResult testId=\"id-row${FAKE_SIBLING_DUP_TRX:-$k}\" testName=\"Row$k\" outcome=\"Passed\" />"; done
-    echo '</Results></TestRun>'; } >"$results/fake.trx"
-  # FAKE_TRX_SAME_TICK: the TRX carries the lane marker's own mtime (TMPDIR pinned), as a host that writes it within
-  # one timestamp tick of the marker leaves it.
+    echo '</Results></TestRun>'; } >"$results/$trx_name"
+  # FAKE_TRX_SAME_TICK: the TRX carries the mtime of the gate's lane directory (TMPDIR pinned), last changed when the
+  # lane started, as a host that writes it within one timestamp tick of that leaves it.
   if [[ -n "${FAKE_TRX_SAME_TICK:-}" ]]; then
-    for dir in "$TMPDIR"/*/; do
-      [[ -f "${dir}${results##*/}.t0" ]] && touch -r "${dir}${results##*/}.t0" "$results/fake.trx"
-    done
+    for dir in "$TMPDIR"/*/; do touch -r "$dir" "$results/$trx_name"; done
   fi
+fi
+# FAKE_STALE_SAME_TICK: every report already in the results directory (an earlier run's, in a retained COVERAGE_DIR)
+# gets that same mtime, as if it had been written within this lane's first tick.
+if [[ -n "${FAKE_STALE_SAME_TICK:-}" ]]; then
+  for dir in "$TMPDIR"/*/; do find "$results" -maxdepth 1 -name '*.trx' -exec touch -r "$dir" {} +; done
 fi
 # FAKE_SUMMARY_DROP: a count line the summary lacks; FAKE_SUMMARY_TOTAL: a total that is not the sum of the counts.
 printf 'Test run summary: Passed!\n  total: %s\n  failed: 0\n  succeeded: 3\n  skipped: 0\n' "${FAKE_SUMMARY_TOTAL:-3}" \
@@ -765,6 +773,36 @@ cp "$TMP/trx-cov/XE-Local-AI-Engine.Tests/unit0/unit0.trx" "$TMP/trx-cov/XE-Loca
 touch -d '2000-01-01' "$TMP/trx-cov/XE-Local-AI-Engine.Tests/stale/old.trx"
 run_gate trx-coverage-2 env COVERAGE_DIR="$TMP/trx-cov"
 [[ "$status" -eq 0 ]] || { echo "trx-coverage-2 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+# A retired unit's directory (a namespace since renamed) keeps its report and sidecar, whatever their date: this run's
+# units.txt does not list it, so it adds nothing to a green run's reconciliation.
+mkdir -p "$TMP/trx-cov/XE-Local-AI-Engine.Tests/retired"
+cp "$TMP/trx-cov/XE-Local-AI-Engine.Tests/unit0/"* "$TMP/trx-cov/XE-Local-AI-Engine.Tests/retired/"
+touch -d '+1 day' "$TMP/trx-cov/XE-Local-AI-Engine.Tests/retired/"*
+run_gate trx-coverage-retired env COVERAGE_DIR="$TMP/trx-cov"
+[[ "$status" -eq 0 ]] || { echo "trx-coverage-retired exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+
+# --- a sibling's report is the one file this run named: an earlier run's never stands in, whatever its date ---
+# Two runs over one retained COVERAGE_DIR, the second writing no report: the first run's, future-dated or stamped
+# within the second's first tick, leave it red for its missing report. A fresh report beside them is green.
+for stale in future same-tick; do
+  run_gate "stale-sibling-$stale-1" env COVERAGE_DIR="$TMP/stale-$stale"
+  [[ "$status" -eq 0 ]] || { echo "stale-sibling-$stale-1 exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
+  knobs=(FAKE_SIBLING_NO_TRX=1)
+  if [[ "$stale" == future ]]; then
+    find "$TMP/stale-$stale" -mindepth 2 -maxdepth 2 -name '*.trx' -exec touch -d '+1 day' {} +
+  else
+    mkdir -p "$TMP/stale-$stale-tmp"
+    knobs+=(FAKE_STALE_SAME_TICK=1 TMPDIR="$TMP/stale-$stale-tmp")
+  fi
+  run_gate "stale-sibling-$stale-2" env COVERAGE_DIR="$TMP/stale-$stale" "${knobs[@]}"
+  if [[ "$status" -ne 1 ]] \
+    || ! grep -Fq "$(printf '\tred=AI.Agent.Tests(trx-reports=0),Client.Persistence.Tests(trx-reports=0)\t')" <(tail -1 "$HISTORY") \
+    || ! grep -Fq "this run's TRX: none" <<<"$output"; then
+    echo "stale-sibling-$stale-2 exited $status: $(tail -1 "$HISTORY")" >&2; printf '%s\n' "$output" >&2; exit 1
+  fi
+done
+run_gate stale-sibling-fresh env COVERAGE_DIR="$TMP/stale-future"
+[[ "$status" -eq 0 ]] || { echo "stale-sibling-fresh exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 
 # --- the discovery listing goes to a fresh file of this run's own, which it names ---
 # A FIFO or a link planted at the former fixed name in a retained COVERAGE_DIR neither blocks nor redirects it.
@@ -1950,6 +1988,21 @@ if kill -0 "$(cat "$TMP/selector-hang.log.selector-pid")" 2>/dev/null; then echo
 [[ "$(wc -l <"$TMP/selector-hang.log.selector")" -eq 1 ]]
 run_gate selector-off env XE_GATE_SELECTOR_SHADOW=0
 [[ "$status" -eq 0 && ! -e "$TMP/selector-off.log.selector" ]] || { echo "XE_GATE_SELECTOR_SHADOW=0 still called it" >&2; exit 1; }
+# A retained COVERAGE_DIR's earlier failed reports, future-dated, name no failure of a later run that wrote none: not a
+# sibling's (only this run's own file counts) and not the batched lane's after an early stop (only the units this
+# run's runner listed and finished count). The row and the selector see no name, and the batched lane stays incomplete.
+run_gate stale-failed-1 env COVERAGE_DIR="$TMP/stale-failed" FAKE_FAILED_TRX=Stale_Sibling_Failure \
+  FAKE_FAILED_TEST=Stale_Sibling_Failure FAKE_RUNNER_TRX_FAILED=1
+grep -Fq "$(printf '\tfailed=Rows_RunInTheFakeHost,Stale_Sibling_Failure\t')" <(tail -1 "$HISTORY") \
+  || { echo "stale-failed-1 named: $(tail -1 "$HISTORY")" >&2; printf '%s\n' "$output" >&2; exit 1; }
+find "$TMP/stale-failed" -name '*.trx' -exec touch -d '+1 day' {} +
+run_gate stale-failed-2 env COVERAGE_DIR="$TMP/stale-failed" FAKE_SIBLING_NO_TRX=1 FAKE_RUNNER_SUMMARY=none
+if [[ "$status" -ne 1 ]] || ! grep -Fq "$(printf '\tfailed=-\t')" <(tail -1 "$HISTORY") \
+  || grep -Eq 'Stale_Sibling_Failure|Rows_RunInTheFakeHost' "$TMP/stale-failed-2.log.selector" \
+  || ! grep -Eq -- ' --incomplete ([^ ]*,)?Tests( |$)' "$TMP/stale-failed-2.log.selector"; then
+  echo "stale-failed-2 exited $status: $(tail -1 "$HISTORY")" >&2; cat "$TMP/stale-failed-2.log.selector" >&2
+  printf '%s\n' "$output" >&2; exit 1
+fi
 rm -f "$FAKE/scripts/select-affected-tests.py"
 
 echo "run-backend-tests.test.sh: PASS"

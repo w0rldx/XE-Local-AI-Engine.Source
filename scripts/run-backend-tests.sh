@@ -84,8 +84,8 @@
 #   Architecture pre-lane's counts included. Any other total turns the lane red as Tests(count=<ran>/<n>) (EXIT
 #   91): a test file whose namespace the runner did not enumerate, or a namespace --exclude-namespace dropped,
 #   would otherwise pass unrun. Equal totals are then checked ID by ID against this run's reports (each unit's
-#   <unit>/*.trx and TUnit sidecar <unit>/*.tunit-report.json under the lane's results directory, written after the
-#   lanes started, the pre-lane's included) by scripts/lib/trx_identities.py `check`, the reader CI's shard check
+#   <unit>/*.trx and TUnit sidecar <unit>/*.tunit-report.json under the lane's results directory, the pre-lane's
+#   included; under COVERAGE_DIR only the units this run's runner listed in units.txt and finished, see lane_trx) by scripts/lib/trx_identities.py `check`, the reader CI's shard check
 #   uses: the sidecars' raw test IDs must equal discovery's UIDs as a multiset, the TRX must hold as many results
 #   under distinct IDs with the sidecars' pass/fail/skip, and those must equal the summary's with no failed or unknown
 #   outcome. Otherwise the lane is red (EXIT 94) as Tests(trx=<rows matched>/<n>), or Tests(trx-outcomes=<p>/<f>/<s>)
@@ -152,8 +152,9 @@
 #   guard's reds are Tests(count=<ran>/<discovered>), Tests(trx=<matched>/<discovered>) and
 #   Tests(trx-outcomes=<p>/<f>/<s>); a failure under a zero
 #   exit is <lane>(failed=<f>). A sibling that exits 0 is green only on a summary with all four counts adding up and
-#   one TRX of this run with the same pass/fail/skip under distinct test IDs; else it is red (EXIT 96) as
-#   <lane>(incomplete-summary), (summary-mismatch), (trx-reports=<n>), (trx-outcomes=<p>/<f>/<s>) or
+#   its TRX of this run (gate-<run id>.trx, the run id <pid>-<start epoch>) with the same pass/fail/skip under
+#   distinct test IDs; else it is red (EXIT 96) as
+#   <lane>(incomplete-summary), (summary-mismatch), (trx-reports=0), (trx-outcomes=<p>/<f>/<s>) or
 #   (trx-ids=<distinct>/<results>).
 #   unitsec sums the batched lane's per-unit dur= seconds as its runner prints them (a unit's retry included), a
 #   measure of the work without the lane's scheduling; "-" when that lane did not run or printed no TOTAL line. No
@@ -271,8 +272,9 @@
 #                     PAR and XE_TEST_WIDTH_* values still win.
 #   NO_BUILD          skip the Release build
 #   NO_BUILD_LOCK     do NOT take the cross-process build lock (escape hatch; detection only)
-#   COVERAGE_DIR      per-project Cobertura + TRX land under <COVERAGE_DIR>/<module>/, and the batched
-#                     module gets <COVERAGE_DIR>/XE-Local-AI-Engine.Tests/<unit>/ from the runner. A
+#   COVERAGE_DIR      per-project Cobertura + TRX land under <COVERAGE_DIR>/<module>/ (a sibling's TRX named
+#                     gate-<run id>.trx), and the batched module gets <COVERAGE_DIR>/XE-Local-AI-Engine.Tests/<unit>/
+#                     from the runner. The tree is never cleared: each run reads only its own reports. A
 #                     relative path is resolved against the directory you ran the script from.
 #                     Unset: no coverage anywhere, and TRX under .tmp/backend-test-results/ (cleared
 #                     first): <module>/ per sibling, XE-Local-AI-Engine.Tests/<unit>/<unit>.trx per batch
@@ -365,7 +367,8 @@ GATE_LOCKWAIT=-
 # The shadow selector's state file once THIS run's --pre published it, and its fresh log (see "Shadow selector").
 SELECTOR_STATE=""
 SELECTOR_LOG=""
-SELECTOR_RUN_ID="$$-$GATE_T0"
+# This run's id: the shadow selector's --run-id and the name of each sibling's TRX (run_sibling).
+GATE_RUN_ID="$$-$GATE_T0"
 # The sibling test projects by module name, filled once enrolment passed; the row writes one field per entry.
 declare -A MODULE_PROJECTS=()
 # "p/f/s" of a finished lane, empty when it did not run. CONTRACT_* exist only once the locked instance
@@ -497,7 +500,7 @@ gate_history_on_exit() {
   fi
   # Every failing name, not the row's three: the hook judges coverage from all of them.
   [[ -z "$SELECTOR_STATE" ]] \
-    || selector_shadow --post --state "$SELECTOR_STATE" --run-id "$SELECTOR_RUN_ID" --results-root "$RESULTS_ROOT" \
+    || selector_shadow --post --state "$SELECTOR_STATE" --run-id "$GATE_RUN_ID" --results-root "$RESULTS_ROOT" \
       --failed "$(history_names 0 ${GATE_FAILED_AT[@]+"${GATE_FAILED_AT[@]}"})" \
       ${GATE_INCOMPLETE[@]+--incomplete "$(printf '%s\n' "${GATE_INCOMPLETE[@]}" | LC_ALL=C sort -u | paste -sd, -)"} \
       --gate-exit "$rc" || true
@@ -864,21 +867,26 @@ run_architecture() {
 }
 # The one TRX reader the gate and CI share (scripts/lib/trx_identities.py, its header): tally, failed, check, discovered.
 trx_identities() { python3 -I -B "$REPO/scripts/lib/trx_identities.py" "$@"; }
-# This run's TRX of <module> (or its reports named <glob>, the batched lane's TUnit sidecars), one per line: a
-# sibling's in its results directory, the batched lane's one per unit a level deeper. Written no earlier than the lanes'
-# marker, since a COVERAGE_DIR tree is never cleared; a stale report that slipped through adds a row discovery does
-# not expect, which the count guard turns red.
+# The batched runner's line for a unit it finished, "   <unit> pass=... dur=<seconds>s": \1 the unit, \2 its seconds.
+UNIT_LINE='^   ([^ ]+) +pass=.* dur=([0-9]+)s$'
+# A sibling's one TRX of this run, named for it (a COVERAGE_DIR tree is never cleared, so an earlier run's stays).
+SIBLING_TRX="gate-$GATE_RUN_ID.trx"
+# This run's TRX of <module> (or its reports named <glob>, the batched lane's TUnit sidecars), one per line: a sibling's
+# own file, the batched lane's one per unit a level deeper. Without COVERAGE_DIR that tree was cleared before the
+# build; with it, only the units this run's runner listed (units.txt, removed before it started) and finished (its
+# line for the unit in this run's log; run_ns clears a unit's directory before running it) count, so neither a retired
+# unit's directory nor one this attempt never reached adds a report.
 lane_trx() {
-  local depth=1
-  [[ "$1" != "$BATCHED_MODULE" ]] || depth=2
-  find "$RESULTS_ROOT/$1" -mindepth "$depth" -maxdepth "$depth" -name "${2:-*.trx}" 2>/dev/null \
-    | not_older_than "$LANE_DIR/trx.t0" | LC_ALL=C sort
-}
-# The paths on stdin whose mtime is not before <marker>'s. Not `find -newer`, which is strict: the file clock is coarse
-# (a timestamp tick spans milliseconds), so a report written in the marker's own tick carries its mtime exactly.
-not_older_than() {
-  local path
-  while IFS= read -r path; do [[ "$1" -nt "$path" ]] || printf '%s\n' "$path"; done
+  local dir="$RESULTS_ROOT/$1" unit
+  if [[ "$1" != "$BATCHED_MODULE" ]]; then
+    [[ ! -f "$dir/$SIBLING_TRX" ]] || printf '%s\n' "$dir/$SIBLING_TRX"
+  elif [[ -z "${COVERAGE_DIR:-}" ]]; then
+    find "$dir" -mindepth 2 -maxdepth 2 -name "${2:-*.trx}" 2>/dev/null | LC_ALL=C sort
+  else
+    sed -nE "s/$UNIT_LINE/\\1/p" "$dir/gate.log" 2>/dev/null | grep -Fx -f - "$dir/units.txt" 2>/dev/null \
+      | while IFS= read -r unit; do find "$dir/$unit" -mindepth 1 -maxdepth 1 -name "${2:-*.trx}" 2>/dev/null; done \
+      | LC_ALL=C sort
+  fi
 }
 # Judges the run that exited <rc>: 0 green, 75 void, 1 red (with FAILED TEST, FAILED CLASS and RULE lines).
 # <lanes> ends the FAIL-FAST line: "not run" or "stopped".
@@ -947,14 +955,12 @@ list_discovered() {
 # gate_history_on_exit, after the history line has read the results. Made before the pre-lane, whose wall and
 # counts land here too.
 LANE_DIR="$(mktemp -d)"
-# Only a TRX written at or after this is this run's (the count guard; a COVERAGE_DIR tree is never cleared).
-: >"$LANE_DIR/trx.t0"
 
 # Before any test runs: the shadow selector freezes its selection against this diff ("Shadow selector"). Its state
 # lives in this run's LANE_DIR, so no earlier run's can be posted; no fresh log file means no observation.
 if [[ -f "$REPO/scripts/select-affected-tests.py" && "${XE_GATE_SELECTOR_SHADOW:-1}" != 0 ]] \
   && SELECTOR_LOG="$(mktemp "$RESULTS_ROOT/selector-shadow.log.XXXXXX" 2>/dev/null)"; then
-  selector_shadow --pre --state "$LANE_DIR/selector-shadow.json" --run-id "$SELECTOR_RUN_ID" \
+  selector_shadow --pre --state "$LANE_DIR/selector-shadow.json" --run-id "$GATE_RUN_ID" \
     && [[ -f "$LANE_DIR/selector-shadow.json" ]] \
     && SELECTOR_STATE="$LANE_DIR/selector-shadow.json"
 fi
@@ -1061,7 +1067,7 @@ trap 'request_cancel 143' TERM HUP
 run_sibling() {
   local module="$1" project="$2" width="$3"
   local log="$RESULTS_ROOT/$module/gate.log" t0=$EPOCHSECONDS
-  local -a report_args=(--report-trx --results-directory "$RESULTS_ROOT/$module")
+  local -a report_args=(--report-trx --report-trx-filename "$SIBLING_TRX" --results-directory "$RESULTS_ROOT/$module")
   local -a guard=("$REPO/scripts/assembly-guard.sh" guard --test-bins --)
   if [[ -n "${COVERAGE_DIR:-}" ]]; then
     report_args=(--coverage --coverage-output coverage.cobertura.xml --coverage-output-format cobertura
@@ -1069,8 +1075,6 @@ run_sibling() {
     guard=()  # static instrumentation rewrites this project's own bin — see the header.
   fi
   mkdir -p "$RESULTS_ROOT/$module"
-  # Only a TRX written at or after this marker is this run's: a COVERAGE_DIR tree is never cleared.
-  : >"$LANE_DIR/$module.t0"
   # env -u: the lock marker is for the nested memory-safe runner, which must not re-take the lock we
   # already hold. A leaf `dotnet test` has no such re-entry to suppress, and leaving the marker in
   # its environment would let anything it spawns believe it holds a lock that it does not.
@@ -1091,7 +1095,7 @@ run_sibling() {
   # A failed test is red whatever the host exited (MTP can be told to ignore failures): 93.
   if (( rc == 0 )) && { (( ${f:-0} > 0 )) || grep -q 'Failed!' "$log"; }; then rc=93; fi
   local -a trx=()
-  mapfile -t trx < <(find "$RESULTS_ROOT/$module" -maxdepth 1 -name '*.trx' 2>/dev/null | not_older_than "$LANE_DIR/$module.t0")
+  mapfile -t trx < <(lane_trx "$module")
   # A green lane is certified by its complete summary and by the one TRX this run wrote agreeing with it, outcome by
   # outcome under distinct test IDs (96, the verdict in <module>.verdict): a missing count is unknown, never zero. A
   # hollow lane is red as is. <module>.summary marks a known failed count (print_failed_tests).
@@ -1129,6 +1133,8 @@ run_batched_module() {
   [[ -z "$ARCH_EXCLUDE" ]] || lane_args=(--exclude-namespace "$ARCH_EXCLUDE")
   if [[ -n "${COVERAGE_DIR:-}" ]]; then
     lane_env+=("COVERAGE_DIR=$COVERAGE_DIR/$module")
+    # The runner writes its unit list before any unit runs: one left from an earlier run must not name this run's.
+    rm -f "$COVERAGE_DIR/$module/units.txt"
   else
     lane_env+=("TRX_DIR=$RESULTS_ROOT/$module")
   fi
@@ -1142,8 +1148,7 @@ run_batched_module() {
     read -r p f s < <(sed -E 's/^TOTAL: pass=([0-9]+) fail=([0-9]+) skip=([0-9]+).*/\1 \2 \3/' <<<"$total")
     : >"$LANE_DIR/$module.summary"
     # unitsec=: the runner's per-unit wall seconds (each unit's dur=, its retry included), summed. Record only.
-    sed -nE 's/^   [^ ]+ +pass=.* dur=([0-9]+)s$/\1/p' "$log" | awk '{ n += $1 } END { print n + 0 }' \
-      >"$LANE_DIR/$module.unitsec"
+    sed -nE "s/$UNIT_LINE/\\2/p" "$log" | awk '{ n += $1 } END { print n + 0 }' >"$LANE_DIR/$module.unitsec"
   fi
   # A green exit needs that summary and the runner's green verdict; otherwise nothing it ran can be counted.
   if (( rc == 0 )) && { [[ -z "$total" ]] || ! grep -Fxq 'ALL NAMESPACE BATCHES GREEN' "$log"; }; then
