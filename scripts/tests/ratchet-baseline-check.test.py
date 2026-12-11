@@ -750,6 +750,27 @@ class RatchetBaselineCheckTests(unittest.TestCase):
         self.assertIn(f"{KNIP} accepted by {REASONS}", result.stdout)
         self.assertIn(f"without an entry the branch adds to {REASONS}: {TUPLES}", result.stdout)
 
+    def test_a_reason_for_a_directory_never_covers_a_path_holding_a_colon_space(self) -> None:
+        """A finding names its file before ": ", and a path may hold ": " itself: an entry naming the directory part
+        before it accepts nothing, only the exact path does."""
+        real = (SCRIPT.parents[1] / BIOME).read_text(encoding="utf-8")
+        page = f"{REACT}src/features/a: b/X.tsx"
+        finding = f"ADDED {page}: a source comment suppresses noExcessiveLinesPerFile"
+        suppressed = "// biome-ignore-all lint/style/noExcessiveLinesPerFile: reason\nexport const a = 1;\n"
+        for name, entry, want in (
+            ("the directory before the colon", f"{REACT}src/features/a | reviewed", 1),
+            ("the exact path", f"{page} | reviewed", 0),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.git("switch", "-q", "develop")
+                self.write({BIOME: real, REASONS: REASONS_HEADER})
+                self.git("switch", "-q", "-C", "feature")
+                self.write({page: suppressed, REASONS: REASONS_HEADER + entry + "\n"})
+                result = self.run_check()
+                self.assert_exit(want, result)
+                self.assertIn(finding + "\n", result.stdout)
+
     def test_a_reason_entry_without_a_reason_stops_the_check(self) -> None:
         for entry in (f"{TUPLES}\n", f"{TUPLES} |   \n", " | a reason without a path\n"):
             with self.subTest(entry):

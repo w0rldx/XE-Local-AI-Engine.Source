@@ -109,6 +109,10 @@ _GIT_ENV_SPEC.loader.exec_module(_GIT_ENV)
 GIT_REPO_ENV_VARS = _GIT_ENV.REPO_ENV_VARS
 
 
+# (the file a finding names, its printed line ``KIND <path>: <detail>``)
+type Finding = tuple[str, str]
+
+
 class CheckError(Exception):
     """The comparison cannot run; never read as a pass."""
 
@@ -303,7 +307,12 @@ def selected(path: str, includes: list[str] | None) -> bool:
     )
 
 
-def biome_findings(repo: Path, merge_base: str, tip: str) -> list[str]:
+def finding(kind: str, path: str, detail: str) -> Finding:
+    """A finding: the file it names, matched whole against a reason entry (a path may hold ": "), and its line."""
+    return path, f"{kind} {path}: {detail}"
+
+
+def biome_findings(repo: Path, merge_base: str, tip: str) -> list[Finding]:
     """Every TypeScript source at the tip that the merge base's top-level includes select and the tip's do not, and
     every setting of the tip's biome.json outside the allowed shapes."""
     base, current = (
@@ -330,35 +339,37 @@ def biome_findings(repo: Path, merge_base: str, tip: str) -> list[str]:
     suppressed = {m.removeprefix(f"{tip}:").removeprefix(REACT_DIR) for m in matches}
     return (
         [
-            f"NARROWED {BIOME_CONFIG}: unenforced|{source}"
+            finding("NARROWED", BIOME_CONFIG, f"unenforced|{source}")
             for source in sizes
             if base is not None and linted(base, source) and not linted(current, source)
         ]
-        + [f"REJECTED {BIOME_CONFIG}: {violation}" for violation in biome_shape_violations(current)]
+        + [finding("REJECTED", BIOME_CONFIG, violation) for violation in biome_shape_violations(current)]
         + [
-            f"ADDED {REACT_DIR}{source}: {size} bytes, over Biome's files.maxSize {max_size}, so Biome skips it"
+            finding(
+                "ADDED", REACT_DIR + source, f"{size} bytes, over Biome's files.maxSize {max_size}, so Biome skips it"
+            )
             for source, size in sizes.items()
             if size > max_size and source in judged
         ]
         + [
-            f"ADDED {REACT_DIR}{source}: a source comment suppresses {BIOME_RULE}"
+            finding("ADDED", REACT_DIR + source, f"a source comment suppresses {BIOME_RULE}")
             for source in judged
             if source in suppressed
         ]
     )
 
 
-def nested_biome_configs(repo: Path, tip: str) -> list[str]:
+def nested_biome_configs(repo: Path, tip: str) -> list[Finding]:
     """Every biome.json, biome.jsonc or .ignore (an ignore file Biome reads and git does not) below the React project
     root at the tip except the root configuration."""
     return [
-        f"ADDED {path}: {'Biome ignore file' if path.endswith('.ignore') else 'nested Biome configuration'}"
+        finding("ADDED", path, "Biome ignore file" if path.endswith(".ignore") else "nested Biome configuration")
         for path in paths(repo, "ls-tree", "-z", "-r", "--name-only", tip, "--", REACT_DIR)
         if path.rsplit("/", 1)[-1] in ("biome.json", "biome.jsonc", ".ignore") and path != BIOME_CONFIG
     ]
 
 
-def git_ignored_sources(repo: Path, tip: str) -> list[str]:
+def git_ignored_sources(repo: Path, tip: str) -> list[Finding]:
     """Every tracked TypeScript source under the React src/ that the tip's .gitignore files ignore: git judges, in a
     scratch repository holding only those files, without the caller's global excludes."""
     tracked = paths(repo, "ls-tree", "-z", "-r", "--name-only", tip)
@@ -381,7 +392,7 @@ def git_ignored_sources(repo: Path, tip: str) -> list[str]:
             stdin="\0".join(sources),
             allowed=(0, 1),
         )
-    return [f"ADDED {path}: ignored by git, so Biome skips it" for path in ignored]
+    return [finding("ADDED", path, "ignored by git, so Biome skips it") for path in ignored]
 
 
 def limits_of(path: str, text: str) -> Counter[str]:
@@ -429,27 +440,22 @@ def added_reasons(repo: Path, merge_base: str, tip: str) -> dict[str, str]:
     return reasons
 
 
-def finding_path(finding: str) -> str:
-    """The file a finding names: ``KIND <path>: <detail>``; a path holding ": " matches no entry (fails closed)."""
-    return finding.split(" ", 1)[1].split(": ", 1)[0]
-
-
-def widenings(base: dict[str, Counter[str]], tip: dict[str, Counter[str]]) -> list[str]:
-    findings = []
+def widenings(base: dict[str, Counter[str]], tip: dict[str, Counter[str]]) -> list[Finding]:
+    findings: list[Finding] = []
     for path, limits in sorted(tip.items()):
         if path not in base:
-            findings.append(f"NEW {path}: a new baseline of {len(limits)} keys, allowed once")
+            findings.append(finding("NEW", path, f"a new baseline of {len(limits)} keys, allowed once"))
             continue
         for key, limit in sorted(limits.items()):
             if key.startswith(COVERAGE) or (key.startswith(MAX_LINES) and key not in base[path]):
                 continue  # covering more files never widens
             if key not in base[path]:
-                findings.append(f"ADDED {path}: {key}")
+                findings.append(finding("ADDED", path, key))
             elif limit > base[path][key]:
-                findings.append(f"RAISED {path}: {key} {base[path][key]} -> {limit}")
+                findings.append(finding("RAISED", path, f"{key} {base[path][key]} -> {limit}"))
     for path, limits in sorted(base.items()):
         lost = [key for key in sorted(limits) if key.startswith(COVERAGE) and key not in tip.get(path, {})]
-        findings.extend(f"NARROWED {path}: {key}" for key in lost)
+        findings.extend(finding("NARROWED", path, key) for key in lost)
     return findings
 
 
@@ -484,19 +490,22 @@ def main(argv: list[str] | None = None) -> int:
             + biome_findings(args.repo, merge_base, tip)
             + nested_biome_configs(args.repo, tip)
             + git_ignored_sources(args.repo, tip)
-            + [f"NEW (unparsed by this checker) {path}: a new baseline, allowed once" for path in branch_unknown]
+            + [
+                finding("NEW (unparsed by this checker)", path, "a new baseline, allowed once")
+                for path in branch_unknown
+            ]
         )
         reasons = added_reasons(args.repo, merge_base, tip)
     except CheckError as error:
         print(f"ratchet-baseline-check: ERROR {error}", file=sys.stderr)
         return 2
 
-    for finding in findings:
-        print(finding)
-    widenings_found = [finding for finding in findings if not finding.startswith("NEW ")]
+    for _, line in findings:
+        print(line)
+    widenings_found = [(path, line) for path, line in findings if not line.startswith("NEW ")]
     summary = f"{args.branch} @ {tip[:12]} vs merge base {merge_base[:12]}: {len(widenings_found)} widened"
     print(f"ratchet-baseline-check: {summary}")
-    widened = sorted({finding_path(finding) for finding in widenings_found})
+    widened = sorted({path for path, _ in widenings_found})
     for path in (path for path in widened if path in reasons):
         print(f"ratchet-baseline-check: {path} accepted by {REASON_FILE}: {reasons[path]}")
     unreasoned = [path for path in widened if path not in reasons]
