@@ -83,7 +83,7 @@ branch_change() {
 # <tip> <tests p/f/s> <exit> [scope, default full]: one line in the shared tab-separated format, with
 # every column scripts/run-backend-tests.sh writes today.
 log_line() {
-  printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=%s\tPersistence=40/0/0\tAgent=30/0/0\tCli=20/0/0\tContracts=skipped\tscope=%s\twall=900\treason=ok\tskips=needs-a-gpu:3\tunreported=0\tfailed=-\tflakes=-\tratchets=DbContextUser:31,PositionalRecord:314,Tuple:281,FilePlacement:251,CommentBudget:1665\tlanes=Tests:400,architecture:40\tred=-\tlockwait=12\texit=%s\n' \
+  printf '2026-10-08T10:00:00Z\t%s\t%s\tTests=%s\tPersistence=40/0/0\tAgent=30/0/0\tCli=20/0/0\tContracts=skipped\tscope=%s\twall=900\treason=ok\tskips=needs-a-gpu:3\tunreported=0\tfailed=-\tflakes=-\tratchets=DbContextUser:31,PositionalRecord:314,Tuple:281,FilePlacement:251,CommentBudget:1665\tlanes=Tests:400,architecture:40\tred=-\tlockwait=12\tunitsec=300\texit=%s\n' \
     "$WT" "$1" "$2" "${4:-full}" "$3"
 }
 
@@ -253,6 +253,28 @@ fixture h4-no-solution
 branch_change "fg rm -q XE-Local-AI-Engine.slnx" openapi frontend
 guard feature --repo "$MAIN"
 check "h4 no solution at the tip" 18 "$status"
+# (h5) the solution at the tip must give each enrolled test project a field name of its own, whatever the row holds:
+# two paths of one file name (either separator), two distinct names with one short name, and a short name the row
+# reserves for a fixed field or lane (scripts/lib/gate-row-names.sh; spelled out here so a dropped one fails) refuse.
+# The fixture's canonical Persistence, Agent and Cli projects pass everywhere above.
+RESERVED_ROW_NAMES=(Tests Persistence Agent Cli Contracts scope wall reason skips unreported failed flakes ratchets lanes
+  red lockwait unitsec exit lane lane-exit frontend openapi architecture release-contract-tests)
+h5=('same-file a/XE-Local-AI-Engine.Foo.Tests.csproj b\XE-Local-AI-Engine.Foo.Tests.csproj'
+  'two-cli XE-Local-AI-Engine.Foo.Cli.Tests/XE-Local-AI-Engine.Foo.Cli.Tests.csproj')
+for name in "${RESERVED_ROW_NAMES[@]}"; do h5+=("reserved-$name XE-Local-AI-Engine.Other.$name.Tests/XE-Local-AI-Engine.Other.$name.Tests.csproj"); done
+for spec in "${h5[@]}"; do
+  read -r -a paths <<<"$spec"
+  fixture "h5-${paths[0]}"
+  printf '<Project Path="%s"/>\n' "${paths[@]:1}" >"$TMP/h5-projects"
+  branch_change "cat '$TMP/h5-projects' >>XE-Local-AI-Engine.slnx" openapi frontend
+  # A green field for the Foo short name, so only the naming rule can refuse the same-file case.
+  log_line "$TIP" 120/0/3 0 | sed 's#\tCli=20/0/0\t#\tCli=20/0/0\tFoo=5/0/0\t#' >"$LOG"
+  for lane in openapi frontend; do lane_line "$TIP" "$lane" 0 >>"$LOG"; done
+  guard feature --repo "$MAIN"
+  check "h5 ${paths[0]}" 18 "$status"
+  grep -Fq "cannot name every enrolled test project" "$TMP/out" \
+    || { echo "FAIL h5 ${paths[0]}: no naming reason"; cat "$TMP/out"; failures=$((failures + 1)); }
+done
 
 # (l) a partial green run (no build, a shard, siblings only) certifies nothing; neither does a line
 # written before the scope field existed

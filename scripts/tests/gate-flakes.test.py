@@ -41,6 +41,9 @@ def backend(
             "flakes=-",
             "ratchets=Tuple:1",
             "lanes=Tests:300",
+            "red=-",
+            "lockwait=0",
+            "unitsec=280",
             f"exit={exit_code}",
         )
     )
@@ -160,6 +163,13 @@ class GateFlakesTests(unittest.TestCase):
             ["Live_A\tT1\tT2\taaa\t/wt\tCANDIDATE", "Listed_A\tT1\tT2\taaa\t/wt\tlisted"],
             result.stdout.splitlines(),
         )
+
+    def test_a_green_whose_fourth_lane_skipped_tests_is_only_a_candidate(self) -> None:
+        # A sibling enrolled after the three canonical ones writes its own <short>= field after Cli=.
+        green = backend("T2", "aaa", 0).replace("\tCli=1/0/0\t", "\tCli=1/0/0\tExtra=4/0/1\t")
+        result = self.run_script([backend("T1", "aaa", 1, failed="Live_A"), green])
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["Live_A\tT1\tT2\taaa\t/wt\tCANDIDATE"], result.stdout.splitlines())
 
     def test_a_green_that_skipped_nothing_wins_over_a_nearer_one_that_skipped_tests(self) -> None:
         result = self.run_script(
