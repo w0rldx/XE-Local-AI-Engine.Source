@@ -9,8 +9,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CENTRAL_PACKAGES = REPO_ROOT / "Directory.Packages.props"
 APPHOST_PROJECT = REPO_ROOT / "XE-Local-AI-Engine.AppHost" / "XE-Local-AI-Engine.AppHost.csproj"
 
-ASPIRE_RELEASE_VERSION = "17.0.0"
-ASPIRE_BROWSERS_VERSION = "17.0.0-preview.1.26567.5"
+ASPIRE_RELEASE_VERSION = "17.0.1"
+ASPIRE_BROWSERS_VERSION = "17.0.1-preview.1.26602.2"
 SQLITE_TOOLKIT_VERSION = "17.0.0"
 
 

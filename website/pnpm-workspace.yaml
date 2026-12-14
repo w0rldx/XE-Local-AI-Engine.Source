@@ -19,6 +19,9 @@ allowBuilds:
   core-js: false
 
 overrides:
+  # css-select, cheerio-select and svgo still request css-what 6. Version 8.1.0 fixes
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff.
+  'css-what@>=2.0.0 <8.1.0': '8.1.0'
   'tinypool@<2.1.2': '2.1.2'
   'serialize-javascript@<7.0.3': '7.1.4'
   # sockjs (dev server only) pins uuid 8; only v4() is called, the advisory is v3/v5/v6 bounds checks

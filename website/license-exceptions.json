@@ -2,7 +2,7 @@
   "packages": {
     "argparse@3.0.4": {
       "license": "PSF-2.0",
-      "reason": "Dependency of js-yaml@5.5.0 used only by its command-line tool (bin/js-yaml.mjs); scripts/licenses.mjs imports the library entry, which never loads argparse, and none of it is in the built site. PSF-2.0 is the permissive Python Software Foundation license, compatible with Apache-2.0; used unmodified.",
+      "reason": "Dependency of js-yaml@5.5.1 used only by its command-line tool (bin/js-yaml.mjs); scripts/licenses.mjs imports the library entry, which never loads argparse, and none of it is in the built site. PSF-2.0 is the permissive Python Software Foundation license, compatible with Apache-2.0; used unmodified.",
       "approvedBy": "operator",
       "approvedOn": "2026-12-01"
     },

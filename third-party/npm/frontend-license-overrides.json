@@ -56,25 +56,14 @@
         }
       ]
     },
-    "pkg:npm/rrweb@2.2.2": {
+    "pkg:npm/rrweb@2.3.1": {
       "license": "MIT",
       "basis": "The signed npm provenance identifies the pinned upstream gitHead; the exact source license and npm metadata both declare MIT while the npm tarball omits the file.",
       "files": [
         {
-          "path": "third-party/npm/rrweb-2.2.2-LICENSE.txt",
+          "path": "third-party/npm/rrweb-2.3.1-LICENSE.txt",
           "sha256": "e49e62397b603438476e0d6b5ca3b6e6d4f23a80594e596aff29ac04fa3e1b1c",
-          "source": "https://raw.githubusercontent.com/rrweb-io/rrweb/801c984d205bfab0f162d775b38033bd09c86b7a/LICENSE"
-        }
-      ]
-    },
-    "pkg:npm/victory-vendor@37.3.6": {
-      "license": "MIT AND ISC",
-      "basis": "Signed npm provenance resolves to the pinned upstream commit. Its MIT project license supplements the ISC/MIT/BSD notices already embedded beside the vendored D3 sources in the npm payload.",
-      "files": [
-        {
-          "path": "third-party/npm/victory-vendor-37.3.6-LICENSE.txt",
-          "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4",
-          "source": "https://raw.githubusercontent.com/FormidableLabs/victory/d9d9ca2d5038d6ef9de91f2cef39e6fb2733baa6/LICENSE.txt"
+          "source": "https://raw.githubusercontent.com/rrweb-io/rrweb/33ad9604e14a62426e04ac597e749fc7d7039935/LICENSE"
         }
       ]
     }

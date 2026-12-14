@@ -36,8 +36,7 @@ environment, and runs no dependency code. A PR run, including one from a fork, n
 `build` runs in `website/`, with pnpm from `website/package.json` (`packageManager`) and Node 26:
 
 1. `pnpm install --frozen-lockfile`.
-2. `pnpm audit --audit-level high` over the whole tree, not only production: every package is build input.
-   GitHub's dependency alerts do not read pnpm 12 lockfiles, so this step is the site's only advisory check.
+2. `pnpm audit --audit-level high` over the whole tree because every package is a build input.
 3. `pnpm run test`: the unit tests for the link rewriter and the license policy.
 4. `pnpm run licenses:check`: every package in the lockfile, for every platform, has a license on the allowlist
    or a reviewed exact-version exception. Packages not installed on the runner are judged from registry metadata.
