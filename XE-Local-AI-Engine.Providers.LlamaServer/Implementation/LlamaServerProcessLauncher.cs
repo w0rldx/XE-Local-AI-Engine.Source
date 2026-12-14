@@ -27,7 +27,8 @@ internal sealed partial class LlamaServerProcessLauncher : ILlamaServerProcessLa
     internal const long PromotedLineIntervalMilliseconds = 5000;
 
     // llama.cpp applies LLAMA_ARG_* first and argv wins, so the exposure is a role that emits no serving-mode flag (chat, decision) inheriting one.
-    internal static readonly IReadOnlyList<string> ManagedEnvironmentVariables = [
+    internal static readonly IReadOnlyList<string> ManagedEnvironmentVariables =
+    [
         "LLAMA_ARG_EMBEDDINGS", "LLAMA_ARG_POOLING", "LLAMA_ARG_RERANKING",
         "LLAMA_ARG_MOE_CACHE_MIB", "LLAMA_ARG_MOE_CACHE_CPU_SHARE", "LLAMA_MOE_CACHE_DIRECT_IO"
     ];

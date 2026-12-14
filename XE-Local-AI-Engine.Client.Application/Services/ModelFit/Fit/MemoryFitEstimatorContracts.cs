@@ -1,5 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.ModelFit.Fit;
 
+using System.Runtime.InteropServices;
+
 /// <summary>Which memory budget an estimate was scored against.</summary>
 public enum FitMode
 {
@@ -204,5 +206,5 @@ public sealed record MemoryFitEstimate
     public bool NativeQuantFormat { get; init; }
 }
 
-[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+[StructLayout(LayoutKind.Auto)]
 internal readonly record struct ExpertCacheFootprint(long GpuBytes, long RamBytes, int CacheMiB);

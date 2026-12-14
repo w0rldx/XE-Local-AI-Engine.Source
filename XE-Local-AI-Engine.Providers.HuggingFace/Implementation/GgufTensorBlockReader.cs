@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 
@@ -139,16 +140,16 @@ internal static class GgufTensorBlockReader
 
             end = tensor.Offset + size;
             if (tensor.Dimensions.Count != 3 || tensor.Dimensions[2] != layout.ExpertCount
-                || !tensor.Name.StartsWith("blk.", StringComparison.Ordinal))
+                                             || !tensor.Name.StartsWith("blk.", StringComparison.Ordinal))
             {
                 continue;
             }
 
             var layer = tensor.Name.AsSpan(4);
             var separator = layer.IndexOf('.');
-            if (separator > 0 && int.TryParse(layer[..separator], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index)
-                && index < layout.BlockCount - (layout.NextnPredictLayers ?? 0)
-                && layer[(separator + 1)..] is "ffn_gate_exps.weight" or "ffn_up_exps.weight" or "ffn_down_exps.weight" or "ffn_gate_up_exps.weight")
+            if (separator > 0 && int.TryParse(layer[..separator], NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                              && index < layout.BlockCount - (layout.NextnPredictLayers ?? 0)
+                              && layer[(separator + 1)..] is "ffn_gate_exps.weight" or "ffn_up_exps.weight" or "ffn_down_exps.weight" or "ffn_gate_up_exps.weight")
             {
                 bytes += size;
             }

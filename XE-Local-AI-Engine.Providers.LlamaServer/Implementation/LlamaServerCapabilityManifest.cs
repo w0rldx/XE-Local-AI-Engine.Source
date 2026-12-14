@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
@@ -66,8 +67,8 @@ internal sealed partial record LlamaServerCapabilityManifest
     // Older builds already expose --moe-cache-mib but lack the direct reader.
     internal bool SupportsMappedExpertCache =>
         Version is not null && BuildPattern().Match(Version) is { Success: true } match
-        && long.TryParse(match.Groups["build"].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var build)
-        && build >= 13171 && SupportsOption(LlamaServerManagedFlags.MoeCache) && SupportsOption(LlamaServerManagedFlags.LoadMode);
+                            && long.TryParse(match.Groups["build"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var build)
+                            && build >= 13171 && SupportsOption(LlamaServerManagedFlags.MoeCache) && SupportsOption(LlamaServerManagedFlags.LoadMode);
 
     [GeneratedRegex(@"\bbuild (?<build>[0-9]+)\b", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
     private static partial Regex BuildPattern();

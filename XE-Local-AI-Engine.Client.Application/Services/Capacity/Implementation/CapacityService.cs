@@ -344,10 +344,10 @@ public sealed class CapacityService : ICapacityService
         if (FitsResourceBudget(profile, footprint.Resources, hasUnmeasuredGpuLoad))
         {
             if (request.AllowAdmissionDownTier && footprint.Admission?.Allocation.Placement == ProcessPlacementMode.ExpertOffload
-                && ResolveLiveBudget(request, profile, footprint) is { } budget
-                && TryPlaceWithinLiveBudget(request, profile, footprint, budget, PlacementStage.BeforeLadder, out var cached)
-                && cached.Admission?.Allocation.MoeCacheMiB is > 0
-                && cached.Admission.Allocation.ProcessContextTokens == footprint.Admission.Allocation.ProcessContextTokens)
+                                               && ResolveLiveBudget(request, profile, footprint) is { } budget
+                                               && TryPlaceWithinLiveBudget(request, profile, footprint, budget, PlacementStage.BeforeLadder, out var cached)
+                                               && cached.Admission?.Allocation.MoeCacheMiB is > 0
+                                               && cached.Admission.Allocation.ProcessContextTokens == footprint.Admission.Allocation.ProcessContextTokens)
             {
                 footprint = cached;
             }

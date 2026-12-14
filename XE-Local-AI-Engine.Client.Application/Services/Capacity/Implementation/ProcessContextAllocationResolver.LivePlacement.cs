@@ -72,7 +72,7 @@ public sealed partial class ProcessContextAllocationResolver
     {
         placed = current;
         if (context.Facts.ExpertWeightBytes is not > 0 || context.Profile.GpuProbeIndeterminate
-            || !(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
+                                                       || !(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
         {
             return false;
         }

@@ -393,8 +393,7 @@ public sealed class MemoryFitEstimator
     }
 
     /// <summary>Price mapped experts separately from the non-expert GPU footprint, including a safe fp16 retry.</summary>
-    internal static ExpertCacheFootprint? ExpertCacheBudget(
-        GgufModelFootprintFacts facts, long gpuBaseBytes, long gpuBudget, long ramBudget)
+    internal static ExpertCacheFootprint? ExpertCacheBudget(GgufModelFootprintFacts facts, long gpuBaseBytes, long gpuBudget, long ramBudget)
     {
         const long mib = 1024L * 1024;
         if (facts.ExpertWeightBytes is not { } experts || experts <= 0 || experts >= facts.FileSizeBytes
