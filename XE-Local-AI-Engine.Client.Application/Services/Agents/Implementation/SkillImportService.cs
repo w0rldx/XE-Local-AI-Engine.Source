@@ -132,7 +132,7 @@ public sealed partial class SkillImportService
     ///     Commit. Persists the selected skills from a previously issued preview. Fails — writing nothing — unless
     ///     <see cref="SkillImportCommitRequest.Acknowledged" /> is <c>true</c> and the token is still live and unused.
     /// </summary>
-    /// <exception cref="SkillImportException">Unacknowledged, unknown/expired token, or an unselectable skill name.</exception>
+    /// <exception cref="SkillImportException">Missing consent, invalid conflict choice, unavailable preview or invalid selection.</exception>
     public async Task<SkillImportResult> CommitAsync(SkillImportCommitRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -143,25 +143,44 @@ public sealed partial class SkillImportService
             throw new SkillImportException("The import must be explicitly acknowledged before any skill is written.");
         }
 
-        if (!_cache.TryGetValue(CacheKey(request.Token), out SkillImportPreview? preview) || preview is null)
+        if (request.ConflictResolution is not (SkillImportConflictResolution.Skip or SkillImportConflictResolution.Replace))
+        {
+            throw new SkillImportException("Select Skip or Replace to resolve skill name conflicts.");
+        }
+
+        var key = CacheKey(request.Token);
+        if (!_cache.TryGetValue(key, out CachedPreview? entry) || entry is null || !entry.TryClaim())
         {
             throw new SkillImportException("The import preview has expired or was already used. Preview the source again.");
         }
 
-        var selected = SelectSkills(preview, request.SkillNames);
-        var outcomes = new List<SkillImportOutcome>(selected.Count);
-        foreach (var candidate in selected)
+        var committed = false;
+        try
         {
-            outcomes.Add(await PersistAsync(candidate, preview.SourceUri, request.ConflictResolution, cancellationToken));
-        }
+            var preview = entry.Preview;
+            var selected = SelectSkills(preview, request.SkillNames);
+            var outcomes = new List<SkillImportOutcome>(selected.Count);
+            await using var transaction = await _store.BeginImportTransactionAsync(cancellationToken);
+            // A name may have appeared since preview. Read the library once under the same lock as the writes.
+            var existing = (await _store.ListAsync(cancellationToken)).ToDictionary(static skill => skill.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var candidate in selected)
+            {
+                outcomes.Add(await PersistAsync(candidate, existing.GetValueOrDefault(candidate.Name), preview.SourceUri, request.ConflictResolution, cancellationToken));
+            }
 
-        // Single-use: consumed only once the writes succeeded, so a failed commit can be retried against the same
-        // approved payload rather than forcing a re-fetch that could return different content.
-        _cache.Remove(CacheKey(request.Token));
-        return new SkillImportResult
+            await transaction.CommitAsync(cancellationToken);
+            committed = true;
+            _cache.Remove(key);
+            return new SkillImportResult
+            {
+                Outcomes = outcomes
+            };
+        }
+        catch when (!committed)
         {
-            Outcomes = outcomes
-        };
+            entry.ReleaseClaim();
+            throw;
+        }
     }
 
     /// <summary>
@@ -171,15 +190,15 @@ public sealed partial class SkillImportService
     /// <returns><c>null</c> when the token is unknown, expired or consumed, or no such skill or resource is in the report.</returns>
     public SkillImportResource? FindPreviewResource(Guid token, string skillName, string resourceName)
     {
-        if (!_cache.TryGetValue(CacheKey(token), out SkillImportPreview? preview) || preview is null)
+        if (!_cache.TryGetValue(CacheKey(token), out CachedPreview? entry) || entry is null)
         {
             return null;
         }
 
         // Skill NOCASE as the commit selects it; resource ordinal, because the archive's case-distinct paths are distinct files.
-        return preview.Skills
-                      .FirstOrDefault(skill => string.Equals(skill.Name, skillName, StringComparison.OrdinalIgnoreCase))
-                      ?.Resources.FirstOrDefault(resource => string.Equals(resource.Name, resourceName, StringComparison.Ordinal));
+        return entry.Preview.Skills
+                    .FirstOrDefault(skill => string.Equals(skill.Name, skillName, StringComparison.OrdinalIgnoreCase))
+                    ?.Resources.FirstOrDefault(resource => string.Equals(resource.Name, resourceName, StringComparison.Ordinal));
     }
 
     /// <summary>Resolves the caller's selection against the approved report, rejecting the whole commit before any write if it does not line up.</summary>
@@ -190,11 +209,11 @@ public sealed partial class SkillImportService
             throw new SkillImportException("No skill was selected for import.");
         }
 
-        var selected = new List<SkillImportCandidate>(names.Count);
+        var available = preview.Skills.ToDictionary(static skill => skill.Name, StringComparer.OrdinalIgnoreCase);
+        var selected = new List<SkillImportCandidate>(Math.Min(names.Count, available.Count));
         foreach (var name in names)
         {
-            var candidate = preview.Skills.FirstOrDefault(skill => string.Equals(skill.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (candidate is null || !candidate.CanImport)
+            if (string.IsNullOrEmpty(name) || !available.Remove(name, out var candidate) || !candidate.CanImport)
             {
                 throw new SkillImportException("The selection does not match the approved preview. Preview the source again.");
             }
@@ -206,14 +225,11 @@ public sealed partial class SkillImportService
     }
 
     private async Task<SkillImportOutcome> PersistAsync(SkillImportCandidate candidate,
+        AgentSkillRecord? existing,
         string sourceUri,
         SkillImportConflictResolution resolution,
         CancellationToken cancellationToken)
     {
-        // Re-read at commit time: a skill with this name may have appeared since the preview was taken.
-        var existing = (await _store.ListAsync(cancellationToken))
-            .FirstOrDefault(skill => string.Equals(skill.Name, candidate.Name, StringComparison.OrdinalIgnoreCase));
-
         if (existing is not null && resolution == SkillImportConflictResolution.Skip)
         {
             return new SkillImportOutcome
@@ -265,7 +281,10 @@ public sealed partial class SkillImportService
                                      Content = resource.Content
                                  })
                                  .ToList();
-        await _store.ReplaceResourcesAsync(stored.Id, resources, cancellationToken);
+        if (await _store.ReplaceResourcesAsync(stored.Id, resources, cancellationToken) is null)
+        {
+            throw new SkillImportException("The skill was removed before its resources could be stored.");
+        }
 
         return new SkillImportOutcome
         {
@@ -307,7 +326,10 @@ public sealed partial class SkillImportService
             Skills = candidates,
             Warnings = warnings
         };
-        _cache.Set(CacheKey(token), preview, PreviewLifetime);
+        _cache.Set(CacheKey(token), new CachedPreview
+        {
+            Preview = preview
+        }, PreviewLifetime);
         return preview;
     }
 
@@ -546,6 +568,20 @@ public sealed partial class SkillImportService
     private static string CacheKey(Guid token)
     {
         return $"skill-import:{token:N}";
+    }
+
+    // Shared across request scopes. A successful claim stays taken even for readers that raced eviction.
+    private sealed class CachedPreview
+    {
+        private int _claimed;
+
+        public required SkillImportPreview Preview { get; init; }
+
+        public bool TryClaim() =>
+            Interlocked.Exchange(ref _claimed, 1) == 0;
+
+        public void ReleaseClaim() =>
+            Volatile.Write(ref _claimed, 0);
     }
 
     [GeneratedRegex("^(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+$", RegexOptions.None, matchTimeoutMilliseconds: 2000)]

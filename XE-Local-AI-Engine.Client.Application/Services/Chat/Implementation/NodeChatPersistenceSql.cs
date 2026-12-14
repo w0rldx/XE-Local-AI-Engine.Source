@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using XE_Local_AI_Engine.Client.Persistence;
+using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Sqlite;
 using static NodeChatMetadataSerializer;
 
@@ -47,10 +48,19 @@ internal static class NodeChatPersistenceSql
     {
         await using var command = dbContext.Database.GetDbConnection().CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT COALESCE(MAX(sequence), -1) + 1 FROM messages WHERE conversation_id = $conversation_id;";
+        // Check closure in the insert transaction so a concurrent status transition cannot strand a new message.
+        command.CommandText = $"""
+                               SELECT (SELECT COALESCE(MAX(sequence), -1) + 1 FROM messages WHERE conversation_id = $conversation_id)
+                               WHERE NOT EXISTS (
+                                   SELECT 1 FROM agent_work_sessions
+                                   WHERE conversation_id = $conversation_id
+                                     AND status IN ('{nameof(AgentWorkSessionStatus.Completed)}', '{nameof(AgentWorkSessionStatus.Failed)}', '{nameof(AgentWorkSessionStatus.Cancelled)}')
+                               );
+                               """;
         AddParameter(command, "$conversation_id", conversationId);
         await OpenIfNeededAsync(command.Connection, cancellationToken);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await command.ExecuteScalarAsync(cancellationToken)
+                     ?? throw new NodeChatReadOnlyConversationException(conversationId, "its work session has finished");
         return Convert.ToInt32(result, CultureInfo.InvariantCulture);
     }
 
@@ -71,9 +81,11 @@ internal static class NodeChatPersistenceSql
     {
         await using var command = dbContext.Database.GetDbConnection().CreateCommand();
         command.CommandText = """
-                              SELECT message_id, conversation_id, rating, comment, created_at_utc, updated_at_utc
-                              FROM message_feedback
-                              WHERE conversation_id = $conversation_id AND message_id = $message_id;
+                              SELECT f.message_id, f.conversation_id, f.rating, f.comment, f.created_at_utc, f.updated_at_utc
+                              FROM message_feedback f
+                              JOIN messages m ON m.message_id = f.message_id AND m.conversation_id = f.conversation_id
+                              JOIN conversations c ON c.conversation_id = f.conversation_id
+                              WHERE f.conversation_id = $conversation_id AND f.message_id = $message_id AND c.purged = 0;
                               """;
         AddParameter(command, "$conversation_id", conversationId);
         AddParameter(command, "$message_id", messageId);
@@ -207,7 +219,8 @@ internal static class NodeChatPersistenceSql
                                           THEN NULL ELSE m.metadata_json END,
                                      m.status, m.created_at_utc, m.updated_at_utc, m.error, m.origin, m.parent_message_id, m.variant_group_id, f.rating, f.comment
                               FROM messages m
-                              LEFT JOIN message_feedback f ON f.message_id = m.message_id
+                              LEFT JOIN message_feedback f ON f.message_id = m.message_id AND f.conversation_id = m.conversation_id
+                                  AND EXISTS (SELECT 1 FROM conversations WHERE conversation_id = $conversation_id AND purged = 0)
                               WHERE m.conversation_id = $conversation_id
                                 AND ($message_id IS NULL OR m.message_id = $message_id)
                               ORDER BY m.sequence ASC;

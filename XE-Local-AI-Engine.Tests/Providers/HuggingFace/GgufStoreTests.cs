@@ -824,6 +824,37 @@ public sealed class GgufStoreTests
     }
 
     [Test]
+    public async Task Footprint_UsesPerLayerKvCountsAndRefreshesAfterFileReplacement()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var registry = Infra.Registry(options);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) => throw new InvalidOperationException("No download expected."));
+        using var http = new HttpClient(handler);
+        var download = Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options);
+        var store = Infra.Store(download, Infra.DiscoveryWith(), registry, options);
+        var header = new GgufHeaderBytesBuilder()
+                     .WithString("general.architecture", "lfm2moe")
+                     .WithUint32("lfm2moe.block_count", value: 3)
+                     .WithRawValue("lfm2moe.attention.head_count_kv", type: 9, Convert.FromHexString("050000000300000000000000000000000800000000000000"))
+                     .Build();
+        var entry = await SeedInstalledModel(dir, registry, "hybrid-Q4_K_M.gguf", header);
+
+        var first = AssertEx.NotNull(await store.ResolveModelFootprintFactsAsync(entry.ModelName, CancellationToken.None));
+        AssertEx.Equal(8L, first.TotalKvHeads);
+        AssertEx.Null(first.AttentionHeadCountKV);
+
+        var scalar = new GgufHeaderBytesBuilder()
+                     .WithString("general.architecture", "llama")
+                     .WithUint32("llama.attention.head_count_kv", value: 4)
+                     .Build();
+        await File.WriteAllBytesAsync(entry.LocalPath, scalar);
+        var next = AssertEx.NotNull(await store.ResolveModelFootprintFactsAsync(entry.ModelName, CancellationToken.None));
+        AssertEx.Equal(4L, next.AttentionHeadCountKV);
+        AssertEx.Null(next.TotalKvHeads);
+    }
+
+    [Test]
     public async Task GgufStore_ListInstalled_CachesHeaderRead_AcrossCalls()
     {
         using var dir = new TempDirectory("xe-hf-test");

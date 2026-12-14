@@ -9,6 +9,7 @@ using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.AgentHome;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction;
@@ -17,7 +18,6 @@ using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Memory;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
-using XE_Local_AI_Engine.Providers.Abstractions.External;
 
 /// <summary>
 ///     Default <see cref="INodeChatRegenerationService" />, reusing the runner, pump and dispatcher of the send path.
@@ -45,21 +45,17 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     private readonly IInvocationRunner _invocationRunner;
     private readonly IWorkerEventDispatcher _eventDispatcher;
     private readonly IOptions<LocalChatAgentOptions> _localChatOptions;
-    private readonly INodeRuntimeSettings _runtimeSettings;
     private readonly INodeChatStreamCancellationRegistry _cancellationRegistry;
-    private readonly ILocalToolOfferProvider _localToolOfferProvider;
     private readonly IDefaultAgentProvider _defaultAgentProvider;
     private readonly INodeSettingsStore _nodeSettingsStore;
     private readonly ILocalDefaultChatModelResolver _localDefaultChatModelResolver;
     private readonly IMemoryExtractionDispatcher _memoryExtractionDispatcher;
     private readonly IConversationMaintenanceDispatcher _conversationMaintenanceDispatcher;
-    private readonly IChatTurnContextBuilder _turnContextBuilder;
+    private readonly ChatTurnPreparation _preparation;
     private readonly IOptions<ChatStreamBudgetOptions> _streamBudgetOptions;
     private readonly TimeProvider _timeProvider;
-    private readonly IToolApprovalPolicy _toolApprovalPolicy;
     private readonly IGraphWorkflowStore _graphWorkflows;
     private readonly ILogger<NodeChatRegenerationService> _logger;
-    private readonly IGpuWorkGate _gpuWorkGate;
     private readonly IHostApplicationLifetime? _applicationLifetime;
 
     public NodeChatRegenerationService(INodeChatPersistenceService persistence,
@@ -79,6 +75,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         IMemoryExtractionDispatcher memoryExtractionDispatcher,
         IConversationMaintenanceDispatcher conversationMaintenanceDispatcher,
         IChatTurnContextBuilder turnContextBuilder,
+        IConversationSandboxStager conversationSandboxStager,
         IOptions<ChatStreamBudgetOptions> streamBudgetOptions,
         TimeProvider timeProvider,
         IToolApprovalPolicy toolApprovalPolicy,
@@ -88,7 +85,6 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         IHostApplicationLifetime? applicationLifetime = null)
     {
         ArgumentNullException.ThrowIfNull(gpuWorkGate);
-        _gpuWorkGate = gpuWorkGate;
         _applicationLifetime = applicationLifetime;
         _persistence = persistence;
         _invocationStatePump = invocationStatePump;
@@ -98,18 +94,16 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         _invocationRunner = invocationRunner;
         _eventDispatcher = eventDispatcher;
         _localChatOptions = localChatOptions;
-        _runtimeSettings = runtimeSettings;
         _cancellationRegistry = cancellationRegistry;
-        _localToolOfferProvider = localToolOfferProvider;
         _defaultAgentProvider = defaultAgentProvider;
         _nodeSettingsStore = nodeSettingsStore;
         _localDefaultChatModelResolver = localDefaultChatModelResolver;
         _memoryExtractionDispatcher = memoryExtractionDispatcher;
         _conversationMaintenanceDispatcher = conversationMaintenanceDispatcher;
-        _turnContextBuilder = turnContextBuilder;
+        _preparation = new ChatTurnPreparation(persistence, eventDispatcher, runtimeSettings, localToolOfferProvider, turnContextBuilder,
+            conversationSandboxStager, toolApprovalPolicy, gpuWorkGate, logger);
         _streamBudgetOptions = streamBudgetOptions;
         _timeProvider = timeProvider;
-        _toolApprovalPolicy = toolApprovalPolicy;
         _graphWorkflows = graphWorkflows;
         _logger = logger;
     }
@@ -123,6 +117,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         SamplingOptions? samplingOptions = null,
         bool autoAcceptWebContent = false,
         string? knowledgeCollectionId = null,
+        IReadOnlyList<Guid>? attachmentFileIds = null,
         CancellationToken cancellationToken = default)
     {
         // The sampling seed rides the wire as a string, so a malformed value is rejected here rather than dropped
@@ -153,6 +148,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             samplingOptions,
             autoAcceptWebContent,
             normalizedCollectionId,
+            attachmentFileIds,
             cancellationToken);
     }
 
@@ -165,9 +161,10 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         SamplingOptions? samplingOptions,
         bool autoAcceptWebContent,
         string? knowledgeCollectionId,
+        IReadOnlyList<Guid>? attachmentFileIds,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var turn = await LoadRegenerationTurnAsync(conversationId, originalMessageId, requestedSelectedPath, cancellationToken);
+        var turn = await LoadRegenerationTurnAsync(conversationId, originalMessageId, requestedSelectedPath, attachmentFileIds, cancellationToken);
         var conversation = turn.Conversation;
         var original = turn.Original;
 
@@ -177,7 +174,8 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
 
         // Resolved BEFORE the variant placeholder is minted, because the variant is stamped with the resolved agent's
         // id and freshly snapshotted name. It reads only conversation, original and path, so the order is unchanged.
-        var resolution = await ResolveTurnAsync(conversation, original, cancellationToken);
+        var query = ResolvePrecedingUserTurnContent(conversation, original);
+        var resolution = await ResolveTurnAsync(conversation, original, query, cancellationToken);
 
         var placeholder = await MintVariantAsync(conversationId, originalMessageId, newMessageId, requestId, startedAtUtc, resolution, reasoningEffort, cancellationToken);
         var correlation = new NodeChatMessageCorrelation
@@ -240,31 +238,43 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         // singleton dispatcher; it is disposed only AFTER the drain, or a late terminal would read as interrupted.
         using var eventSubscription = new ChatStreamEventForwarder(_eventDispatcher, correlation, requestId, stateChannel.Writer, eventSink, sequence, parts, _timeProvider);
 
-        // Both tasks are created back-to-back with no await between them, so they are either both set or both null; a
-        // throw before the package build leaves both null and the finally has nothing to drain.
+        var request = new NodeChatStreamRequest(conversationId,
+            query ?? string.Empty,
+            UseLocalTools: useLocalTools,
+            AttachmentFileIds: attachmentFileIds,
+            UseKnowledgeBase: useKnowledgeBase,
+            KnowledgeCollectionId: knowledgeCollectionId);
+        var offer = await _preparation.PrepareTurnOfferAsync(request, conversation, resolution, requestId, isRegeneratedTurn: true, cancellationToken);
+        using var fileScope = AgentRunConversationContext.BeginAttachmentScope(conversationId, offer.AttachmentsAllowed ? attachmentFileIds : null);
+        var staging = await _preparation.StageConversationAttachmentsAsync(conversationId, offer, runCancellation.Token);
+        await using var sandbox = staging?.Preparation;
+        if (staging?.Error is { } error)
+        {
+            var failed = await _preparation.TerminalizeAssistantFailureAsync(correlation, error, NowUnixMilliseconds());
+            preOwnershipGuard.TerminalizationHandled();
+            yield return ToMessageEvent(ChatStreamEventTypes.AssistantFailed, correlation, failed, sequence.Next());
+            yield break;
+        }
+
         Task? pumpTask = null;
         Task? runTask = null;
 
         try
         {
-            // The send path's offer rule, through the same helper, so a rerun offers what the send offered.
-            var offer = await ChatToolOfferResolver.ResolveAsync(useLocalTools, resolution, _runtimeSettings, _localToolOfferProvider, _toolApprovalPolicy, cancellationToken);
-
-            await ChatPreRunNotices.ReportCommonAsync(_eventDispatcher, resolution, offer, _localToolOfferProvider, requestId, cancellationToken);
-            await WorkSessionSlotHolderNotice.ReportIfQueuedBehindAsync(_eventDispatcher, _persistence, conversationId, requestId, cancellationToken);
-            await GpuWorkHolderNotice.ReportIfQueuedBehindBenchmarkAsync(_gpuWorkGate, _eventDispatcher, _persistence, conversationId, requestId, cancellationToken);
-
-            // A regenerated plain-chat turn honors the same opt-in grounding and cloud-egress gate as a send, so a
-            // rerun does not lose its sources strip. Agent mode grounds through the gated tool instead, never inline.
-            var knowledge = useKnowledgeBase && !offer.OfferTools && !resolution.IsPlain
-                ? await GroundOnKnowledgeBaseAsync(conversation, original, resolution, knowledgeCollectionId, requestId, runCancellation.Token, cancellationToken)
-                : null;
+            var context = await _preparation.BuildTurnContextAsync(request,
+                resolution,
+                offer,
+                sandbox,
+                query,
+                isRegeneratedTurn: true,
+                runCancellation.Token,
+                cancellationToken);
 
             var package = await BuildRegenerationPackageAsync(turn,
                 correlation,
                 resolution,
-                offer.AllowedTools,
-                knowledge?.Message,
+                offer.Tools.AllowedTools,
+                context,
                 runtimeNodeSettings.MaxMessageRequestTimeoutSeconds,
                 reasoningEffort,
                 samplingOptions,
@@ -273,6 +283,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
 
             // Seeded before both tasks start, so the run's search-tool hits reach the pump's terminal row as sources and the
             // knowledge-base tools see the rerun's hard-picked collection, exactly as on a send.
+            using var invocationScope = sandbox?.EnterInvocationScope();
             using var knowledgeSourceScope = TurnKnowledgeSourceCollector.BeginScope(knowledgeCollectionId);
             pumpTask = _invocationStatePump.PumpAsync(stateChannel.Reader,
                 eventSink,
@@ -286,16 +297,17 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
                 runCancellation.Token,
                 // Knowledge-base sources that grounded this regenerated turn are stamped onto the
                 // variant metadata by the pump. A rerun that used no knowledge base passes none here.
-                knowledge?.Sources);
-            runTask = RunInvocationAsync(package,
-                placeholder.MessageId,
-                stateChannel.Writer,
-                eventSink,
-                correlation,
-                requestId,
-                sequence,
-                resolution.RequiresInstalledChatModel,
-                runCancellation.Token);
+                context.Knowledge?.Sources);
+            runTask = ChatTurnPreparation.ReleaseSandboxAfterAsync(RunInvocationAsync(package,
+                    placeholder.MessageId,
+                    stateChannel.Writer,
+                    eventSink,
+                    correlation,
+                    requestId,
+                    sequence,
+                    resolution.RequiresInstalledChatModel,
+                    runCancellation.Token),
+                sandbox);
 
             // Ownership is established: the pump and runner drive every row to the runner's true terminal, so the
             // pre-ownership guard stands down — a disconnect from here on must NOT terminalize.
@@ -327,7 +339,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         NodeChatMessageCorrelation correlation,
         ChatTurnResolution resolution,
         IReadOnlyList<AllowedToolDto>? allowedTools,
-        ConversationMessageDto? knowledgeContext,
+        ChatTurnPreparation.ChatTurnContext context,
         int invocationTimeoutSeconds,
         string? reasoningEffort,
         SamplingOptions? samplingOptions,
@@ -345,7 +357,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
                 ? conversation.PlainSystemPrompt ?? string.Empty
                 : resolved?.ResolvedSystemPrompt ?? await LocalChatDefaultPrompt.LoadAsync(_localChatOptions.Value),
             OmitSystemPrompt = resolution.IsPlain && conversation.PlainSystemPrompt is null,
-            ConversationContext = BuildRegenerationContext(conversation, turn.Original, turn.SelectedPath, knowledgeContext),
+            ConversationContext = BuildRegenerationContext(conversation, turn.Original, turn.SelectedPath, context),
             ModelProfile = resolution.EffectiveModel,
             AgentDefinitionVersion = resolved?.AgentDefinitionVersion ?? AgentDefinitionVersion,
             ClientNodeId = LocalChatLoopbackDefaults.ClientNodeId,
@@ -399,6 +411,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     private async Task<RegenerationTurnLoad> LoadRegenerationTurnAsync(Guid conversationId,
         Guid originalMessageId,
         IReadOnlyDictionary<Guid, Guid>? requestedSelectedPath,
+        IReadOnlyList<Guid>? attachmentFileIds,
         CancellationToken cancellationToken)
     {
         // Reject regeneration on a remote-origin (view-only) conversation before any persistence. The guard is
@@ -406,6 +419,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         await _mutationGuard.EnsureMutableAsync(conversationId, cancellationToken);
         await InvocationSlotAdmission.EnsureNoLiveWorkflowRunAsync(_graphWorkflows, conversationId, cancellationToken);
         InvocationSlotAdmission.EnsureNoParkedTurn(_eventDispatcher, conversationId);
+        await _preparation.ValidateAttachmentsAsync(conversationId, attachmentFileIds, cancellationToken);
 
         // A request-supplied selection is persisted BEFORE the read, because that write also CLEARS the stored
         // compaction synopsis: reading first would splice a stale summary in and drop the messages it claims to cover.
@@ -464,51 +478,6 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             cancellationToken);
 
         return variant.Variant;
-    }
-
-    /// <summary>
-    ///     The knowledge-base grounding for a regenerated PLAIN-CHAT turn, composed by the shared
-    ///     <see cref="IChatTurnContextBuilder" /> so a rerun grounds byte-identically to the original send.
-    /// </summary>
-    /// <remarks>
-    ///     The retrieval query is the user turn the regenerate re-answers, on the same cutoff anchor as the
-    ///     regeneration context. Returns <see langword="null" /> when the egress gate withholds grounding, when there
-    ///     is no preceding user turn, or when retrieval produced nothing.
-    /// </remarks>
-    private async Task<KnowledgeChatGrounding?> GroundOnKnowledgeBaseAsync(NodeChatConversationDto conversation,
-        NodeChatPersistedMessageDto original,
-        ChatTurnResolution resolution,
-        string? knowledgeCollectionId,
-        Guid requestId,
-        CancellationToken runCancellationToken,
-        CancellationToken cancellationToken)
-    {
-        // The KB egress gate mirrors attachments: an ORCHESTRATION broadcasts one shared seed to every
-        // participant, so a single ungranted cloud participant — even under a local root — forces the withhold too.
-        var anyUngrantedCloudParticipant = resolution.Orchestration?.AnyParticipantNeedsCloudDataSwitch ?? false;
-        var effectiveModelNeedsSwitch = resolution.EffectiveModelIsCloud && !resolution.EffectiveModelCloudGrants.LocalData;
-        var turnReachesCloud = effectiveModelNeedsSwitch || anyUngrantedCloudParticipant;
-        var knowledgeAllowed = !await CloudLocalDataGate.WithholdsAsync(turnReachesCloud, ExternalProviderCloudGrants.None, _runtimeSettings, cancellationToken);
-        if (!knowledgeAllowed)
-        {
-            // Name the model the notice is about: the effective cloud model when that is what reaches the cloud,
-            // otherwise the ungranted cloud participant whose presence forced the withhold on an otherwise-local root.
-            var cloudModelForNotice = effectiveModelNeedsSwitch
-                ? resolution.EffectiveModel
-                : resolution.Orchestration?.FirstUngrantedCloudParticipantModel ?? resolution.EffectiveModel;
-            await ReportKnowledgeWithheldAsync(cloudModelForNotice, requestId, cancellationToken);
-            return null;
-        }
-
-        if (!await _turnContextBuilder.IsKnowledgeEmbeddingAvailableAsync(cancellationToken))
-        {
-            await _eventDispatcher.ReportTurnNoticeAsync(KnowledgeUnavailableNotice.For(requestId));
-        }
-
-        var retrievalQuery = ResolvePrecedingUserTurnContent(conversation, original);
-        return string.IsNullOrWhiteSpace(retrievalQuery)
-            ? null
-            : await _turnContextBuilder.BuildKnowledgeContextAsync(retrievalQuery, knowledgeCollectionId, isRegeneratedTurn: true, runCancellationToken);
     }
 
     // Drains the run after the SSE consumer is gone. The pump is observed FIRST: a persistence fault faults here, so
@@ -638,7 +607,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     private static IReadOnlyList<ConversationMessageDto> BuildRegenerationContext(NodeChatConversationDto conversation,
         NodeChatPersistedMessageDto original,
         IReadOnlyDictionary<Guid, Guid>? selectedPath,
-        ConversationMessageDto? knowledgeContext = null,
+        ChatTurnPreparation.ChatTurnContext? context,
         bool applyCompaction = true)
     {
         // The cutoff, the compaction splice and the ordering all run in ANCHOR space (each group's earliest member
@@ -664,16 +633,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             selected = [.. selected.Where(message => !abandoned.Contains(message.MessageId))];
         }
 
-        // The synthetic context messages — knowledge grounding, then the compaction synopsis — take the first slots so
-        // the model reads them before the history, which shifts down by their count. Empty on a plain rerun.
-        var leadingContext = new List<ConversationMessageDto>(capacity: 2);
-        if (knowledgeContext is not null)
-        {
-            leadingContext.Add(knowledgeContext with
-            {
-                SortOrder = 0
-            });
-        }
+        var leadingContext = ConversationContextBuilder.CreateLeadingContext(context?.Attachment, context?.Image, context?.Knowledge?.Message);
 
         // Non-destructive compaction: the synopsis replaces the messages it covers, but only while the covered sequence
         // sits BELOW the cutoff; the state is rendered as of the cutoff too, or the answer being replaced would steer its rerun.
@@ -754,7 +714,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         NodeChatPersistedMessageDto original,
         IReadOnlyDictionary<Guid, Guid>? selectedPath)
     {
-        return BuildRegenerationContext(conversation, original, selectedPath, knowledgeContext: null, applyCompaction: false)
+        return BuildRegenerationContext(conversation, original, selectedPath, context: null, applyCompaction: false)
                .Where(static message => message.Role == MessageRole.User && !string.IsNullOrWhiteSpace(message.Content))
                .Select(static message => new MemoryExtractionTurn
                {
@@ -775,6 +735,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     /// </remarks>
     private async Task<ChatTurnResolution> ResolveTurnAsync(NodeChatConversationDto conversation,
         NodeChatPersistedMessageDto original,
+        string? retrievalQuery,
         CancellationToken cancellationToken)
     {
         // An explicit original-turn model is an operator pick: reused unchanged, and it wins over a bound agent's
@@ -801,8 +762,6 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
               ?? conversation.AgentDefinitionId
               ?? await _defaultAgentProvider.GetDefaultAgentIdAsync(cancellationToken);
 
-        var retrievalQuery = ResolvePrecedingUserTurnContent(conversation, original);
-
         return await _turnResolver.ResolveAsync(activeModel, requiresInstalledChatModel, effectiveAgentId, retrievalQuery, userPickedConcreteModel, cancellationToken,
             conversationAgentId: original.AgentDefinitionId ?? conversation.AgentDefinitionId,
             isPlain: conversation.IsPlain);
@@ -819,21 +778,6 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     private static string? ResolvePrecedingUserTurnContent(NodeChatConversationDto conversation,
         NodeChatPersistedMessageDto original) =>
         ResolvePrecedingUserTurn(conversation, original, SelectedPathResolver.CreateAnchorResolver(conversation.Messages))?.Content;
-
-    // Emits the KnowledgeWithheld notice when a regenerated plain-chat turn opted into grounding but a cloud effective
-    // model would have received it without the operator's opt-in. The rerun still runs, just without that context.
-    private async Task ReportKnowledgeWithheldAsync(string? effectiveModel, Guid requestId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await _eventDispatcher.ReportTurnNoticeAsync(new TurnNoticePayload
-        {
-            InvocationId = requestId,
-            Kind = TurnNoticeKind.KnowledgeWithheld,
-            Message =
-                "Your knowledge base was not searched for this message because it is handled by a cloud model. Enable cloud data access for this node, or grant local data on the model's external connection when it has one, to allow knowledge-base grounding to reach a cloud model.",
-            Detail = effectiveModel
-        });
-    }
 
     private ChatStreamEvent ToMessageEvent(string type,
         NodeChatMessageCorrelation correlation,

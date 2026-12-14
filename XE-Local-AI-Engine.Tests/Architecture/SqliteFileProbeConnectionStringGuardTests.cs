@@ -25,12 +25,13 @@ public sealed class SqliteFileProbeConnectionStringGuardTests
     private const string GuardFileName = "SqliteFileProbeConnectionStringGuardTests.cs";
 
     /// <summary>Every solution test project unless excluded here with its reason.</summary>
-    private static string[] ScannedProjects() => SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate; no SqliteFileProbe exists there to reach.",
-        ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app that opens no SQLite database.",
-        ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app that opens no SQLite database."
-    });
+    private static string[] ScannedProjects() =>
+        SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate; no SqliteFileProbe exists there to reach.",
+            ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app that opens no SQLite database.",
+            ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app that opens no SQLite database."
+        });
 
     /// <summary>
     ///     Every decorated connection string the test projects legitimately build, keyed by the file that builds

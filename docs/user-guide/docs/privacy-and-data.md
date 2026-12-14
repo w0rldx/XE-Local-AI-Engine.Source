@@ -139,13 +139,17 @@ That closes the gap properly, and is good practice regardless.
 | **Hugging Face** | Downloading the starter model |
 | **GitHub** | Downloading engine components, checking for app and engine updates |
 
-Those are the app-managed connections on a fresh installation. They start only after you pick
-**Recommended** in the [first-run external-access step](first-run.md); with **Offline / Manual** the app
-makes none of them on its own, and you can change the choice later in **Node Settings**. Model searches
-and downloads you start yourself still contact Hugging Face. **No conversation, document or usage
-data is transmitted to them.** Voice output uses the browser/operating-system Web Speech service;
-available voices and whether a selected system voice uses the network are controlled by that
-platform implementation, not this repository.
+**Offline / Manual** disables these automatic downloads and update checks. You can change your
+[first-run choice](first-run.md) later in **Node Settings**.
+
+### When you open Models → Installed
+
+The browse panel can request the public model catalog from Hugging Face **before you type a search**,
+even with **Offline / Manual** selected. Searches can send your search terms. Downloading a model
+contacts Hugging Face too. These requests do not include your conversations or documents.
+
+Voice output uses the browser or operating system's Web Speech service. The platform controls which
+voices are available and whether they use the network.
 
 The complete list is the [egress table](../../wiki/12-security-and-privacy.md#1-egress-invariant-the-node-has-no-control-plane-channel):
 model downloads, cloud chat providers, OpenAI-compatible providers, outbound MCP servers, update checks, and web

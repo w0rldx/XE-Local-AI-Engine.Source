@@ -12,14 +12,15 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed partial class ParallelLimitConventionTests
 {
     /// <summary>Every solution test project is capped unless excluded here with its reason.</summary>
-    private static string[] CappedProjects() => SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["XE-Local-AI-Engine.AI.Agent.Tests"] = "Starts no in-process web host (it references only AI.Agent and Providers.Abstractions), so the default width costs no host RSS.",
-        ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate; its test bases carry their own class-level browser limiters by design.",
-        ["XE-Local-AI-Engine.Client.Testing"] = "Shared support library, not a test assembly: it runs no tests.",
-        ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app, not a test assembly: it runs no tests.",
-        ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app, not a test assembly: it runs no tests."
-    });
+    private static string[] CappedProjects() =>
+        SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XE-Local-AI-Engine.AI.Agent.Tests"] = "Starts no in-process web host (it references only AI.Agent and Providers.Abstractions), so the default width costs no host RSS.",
+            ["XE-Local-AI-Engine.Tests.E2ETests"] = "Opt-in Playwright suite outside the backend gate; its test bases carry their own class-level browser limiters by design.",
+            ["XE-Local-AI-Engine.Client.Testing"] = "Shared support library, not a test assembly: it runs no tests.",
+            ["XE-Local-AI-Engine.Testing.FakeDocker"] = "Fixture app, not a test assembly: it runs no tests.",
+            ["XE-Local-AI-Engine.Testing.FakeOpenAiGateway"] = "Fixture app, not a test assembly: it runs no tests."
+        });
 
     [GeneratedRegex(@"\[assembly:\s*ParallelLimiter<[A-Za-z_.]*AssemblyParallelLimit>\]")]
     private static partial Regex AssemblyCap();
@@ -30,7 +31,8 @@ public sealed partial class ParallelLimitConventionTests
     [GeneratedRegex(@"ParallelLimiter(Attribute)?<")]
     private static partial Regex ClassOrMethodLimiter();
 
-    public static IEnumerable<Func<string>> CappedProjectNames() => CappedProjects().Select(project => (Func<string>)(() => project));
+    public static IEnumerable<Func<string>> CappedProjectNames() =>
+        CappedProjects().Select(project => (Func<string>)(() => project));
 
     [Test]
     [MethodDataSource(nameof(CappedProjectNames))]

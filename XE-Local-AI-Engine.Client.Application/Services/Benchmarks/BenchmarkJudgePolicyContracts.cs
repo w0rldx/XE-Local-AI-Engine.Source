@@ -32,6 +32,10 @@ public static class BenchmarkJudgePolicyVersions
 
     public const int PairwiseOutputSchemaVersion = 1;
 
+    // Omit zero from the canonical bytes to preserve unrelated policies and the hashes of historical rows.
+    internal const int PairwiseScoringVersion = 1;
+    internal const int VerifierScoringVersion = 2;
+
     public const int MinimumCriterionCount = 1;
     public const int MaximumCriterionCount = 8;
     public const int MinimumCriterionWeight = 1;
@@ -130,7 +134,8 @@ public sealed record BenchmarkJudgePolicyV1(
     [property: JsonPropertyOrder(6)] string? ReferenceAnswer,
     [property: JsonPropertyOrder(7)] string Mode = BenchmarkJudgePolicyModes.Pointwise,
     [property: JsonPropertyOrder(8)] int PairwisePromptVersion = BenchmarkJudgePolicyVersions.PairwisePromptVersion,
-    [property: JsonPropertyOrder(9)] int PairwiseOutputSchemaVersion = BenchmarkJudgePolicyVersions.PairwiseOutputSchemaVersion);
+    [property: JsonPropertyOrder(9)] int PairwiseOutputSchemaVersion = BenchmarkJudgePolicyVersions.PairwiseOutputSchemaVersion,
+    [property: JsonPropertyOrder(10), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int ScoringVersion = 0);
 
 /// <summary>Stable codes carried by <see cref="BenchmarkJudgePolicyValidationException"/>; safe to map to an API error body.</summary>
 public static class BenchmarkJudgePolicyValidationCodes
@@ -153,6 +158,7 @@ public static class BenchmarkJudgePolicyValidationCodes
     public const string CriterionConfigInvalid = "judge-policy-criterion-config-invalid";
     public const string ModeUnsupported = "judge-policy-mode-unsupported";
     public const string PairwiseVersionUnsupported = "judge-policy-pairwise-version-unsupported";
+    public const string ScoringVersionUnsupported = "judge-policy-scoring-version-unsupported";
 }
 
 public sealed class BenchmarkJudgePolicyValidationException : InvalidOperationException

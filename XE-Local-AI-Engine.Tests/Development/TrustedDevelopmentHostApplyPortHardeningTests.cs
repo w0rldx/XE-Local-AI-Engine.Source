@@ -9,10 +9,9 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using TUnit.Core.Exceptions;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
-using XE_Local_AI_Engine.Client.Services.Development;
 using XE_Local_AI_Engine.Client.Services.AgentHome.Implementation;
+using XE_Local_AI_Engine.Client.Services.Development;
 using XE_Local_AI_Engine.Client.Services.Development.Implementation;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Client.Testing.Git;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -184,6 +183,31 @@ public sealed class TrustedDevelopmentHostApplyPortHardeningTests : IDisposable
     }
 
     [Test]
+    public async Task ApplyAsync_IgnoresAnInheritedCheckoutAndIndex()
+    {
+        Directory.CreateDirectory(_root);
+        var repository = Path.Combine(_root, "repo");
+        var approved = await ApprovePatchAsync(repository, attributes: null);
+        using var other = new TempDirectory();
+        await TestGit.RunAsync(other.Path, "init", "--quiet", ".");
+        await File.WriteAllTextAsync(other.FilePath("README.md"), "other");
+        var port = CreatePort(approved.BlobStore, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["GIT_DIR"] = other.FilePath(".git"),
+            ["GIT_WORK_TREE"] = other.Path,
+            ["GIT_INDEX_FILE"] = other.FilePath("other-index")
+        });
+
+        AssertEx.Equal(DevelopmentHostApplyState.UnappliedBaseUnchanged, await port.InspectAsync(approved.Subject, repository));
+        await port.ApplyAsync(approved.Subject, repository);
+
+        AssertEx.Equal(DevelopmentHostApplyState.ExactApprovedResultPresent, await port.InspectAsync(approved.Subject, repository));
+        AssertEx.Equal("changed\nline two\n", (await File.ReadAllTextAsync(Path.Combine(repository, "README.md"))).ReplaceLineEndings("\n"));
+        AssertEx.Equal("other", await File.ReadAllTextAsync(other.FilePath("README.md")));
+        AssertEx.False(File.Exists(other.FilePath("other-index")));
+    }
+
+    [Test]
     public async Task InspectAsync_HonoursTheOperatorsGlobalExcludesFile()
     {
         Directory.CreateDirectory(_root);
@@ -204,6 +228,17 @@ public sealed class TrustedDevelopmentHostApplyPortHardeningTests : IDisposable
         });
         AssertEx.Equal(DevelopmentHostApplyState.Ambiguous, await withoutExcludes.InspectAsync(approved.Subject, repository),
             "the untracked file did not affect the status check at all, so this case proves nothing.");
+
+        var injected = CreatePort(approved.BlobStore, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["GIT_CONFIG_GLOBAL"] = emptyGlobal,
+            ["GIT_CONFIG_NOSYSTEM"] = "1",
+            ["GIT_CONFIG_COUNT"] = "1",
+            ["GIT_CONFIG_KEY_0"] = "core.excludesFile",
+            ["GIT_CONFIG_VALUE_0"] = ignoreFile
+        });
+        AssertEx.Equal(DevelopmentHostApplyState.Ambiguous, await injected.InspectAsync(approved.Subject, repository),
+            "injected Git config hid an untracked file from inspection.");
 
         var port = CreatePort(approved.BlobStore, new Dictionary<string, string>(StringComparer.Ordinal)
         {

@@ -1,13 +1,10 @@
 namespace XE_Local_AI_Engine.Client.Persistence;
 
-using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 public sealed class NodeEncryptionSaveChangesInterceptor : SaveChangesInterceptor
 {
-    private readonly ConcurrentDictionary<DbContext, List<NodeEncryptedColumns.TrackedEncryptedProperty>> _pendingRestores = [];
-
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
         EncryptTrackedPayloads(eventData.Context);
@@ -33,7 +30,6 @@ public sealed class NodeEncryptionSaveChangesInterceptor : SaveChangesIntercepto
         int result,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         RestoreTrackedPayloads(eventData.Context);
         return ValueTask.FromResult(result);
     }
@@ -45,52 +41,55 @@ public sealed class NodeEncryptionSaveChangesInterceptor : SaveChangesIntercepto
 
     public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         RestoreTrackedPayloads(eventData.Context);
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    ///     Encrypts every <see cref="NodeEncryptedColumns" /> column on the tracked graph in place, remembering each original so
-    ///     <see cref="RestoreTrackedPayloads" /> can put it back.
-    /// </summary>
-    private void EncryptTrackedPayloads(DbContext? context)
+    private static void EncryptTrackedPayloads(DbContext? context)
     {
-        if (context is not NodeChatDbContext nodeContext)
+        if (context is not NodeChatDbContext node)
         {
             return;
         }
 
-        var trackedProperties = new List<NodeEncryptedColumns.TrackedEncryptedProperty>();
-
+        node.PendingRestores = [];
+        // Entries detects changes across the whole context. Collect writes once, then retain registry order.
+        var writes = node.ChangeTracker.Entries()
+                         .Where(entry => entry.State is EntityState.Added or EntityState.Modified)
+                         .ToLookup(entry => NodeEncryptedColumns.TryGet(entry.Entity.GetType(), out var columns) ? columns : null);
         foreach (var entity in NodeEncryptedColumns.Entities)
         {
-            entity.EncryptTracked(nodeContext, trackedProperties);
-        }
-
-        if (trackedProperties.Count > 0)
-        {
-            _pendingRestores[nodeContext] = trackedProperties;
+            foreach (var entry in writes[entity])
+            {
+                entity.EncryptTracked(entry, node.PendingRestores);
+            }
         }
     }
 
-    private void RestoreTrackedPayloads(DbContext? context)
+    internal static void RestoreTrackedPayloads(DbContext? context)
     {
-        if (context is null || !_pendingRestores.TryRemove(context, out var trackedProperties))
+        if (context is not NodeChatDbContext node || node.PendingRestores is not { } pending)
         {
             return;
         }
 
-        foreach (var trackedProperty in trackedProperties)
+        node.PendingRestores = null;
+        foreach (var item in pending)
         {
-            if (trackedProperty.PropertyEntry.EntityEntry.State == EntityState.Detached)
+            var property = item.PropertyEntry;
+            var state = property.EntityEntry.State;
+            if (state == EntityState.Detached)
             {
                 continue;
             }
 
-            trackedProperty.PropertyEntry.CurrentValue = trackedProperty.Plaintext.ToArray();
-            trackedProperty.PropertyEntry.OriginalValue = trackedProperty.Plaintext.ToArray();
-            trackedProperty.PropertyEntry.IsModified = false;
+            // Only EF's accepted changes advance the snapshot. Failures and deferred acceptance must remain pending.
+            property.CurrentValue = item.Plaintext;
+            if (state == EntityState.Unchanged)
+            {
+                property.OriginalValue = item.Plaintext;
+                property.IsModified = false;
+            }
         }
     }
 }

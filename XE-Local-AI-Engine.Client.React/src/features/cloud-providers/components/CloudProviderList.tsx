@@ -14,6 +14,7 @@ export interface AzureFoundrySummary {
 }
 
 export interface CodexSummary {
+	readonly signedIn: boolean;
 	readonly accountId: string | null;
 }
 
@@ -58,7 +59,9 @@ export function CloudProviderList(props: CloudProviderListProps) {
 						<ProviderRow
 							name={t("pages.cloudProviders.kind.codex", "ChatGPT (Codex)")}
 							detail={codex.accountId}
-							status={t("pages.cloudSettings.codex.badge.signedIn")}
+							status={
+								codex.signedIn ? t("pages.cloudSettings.codex.badge.signedIn") : t("pages.cloudSettings.codex.badge.expired")
+							}
 							testId="cloud-provider-codex"
 							onEdit={props.onEditCodex}
 						/>

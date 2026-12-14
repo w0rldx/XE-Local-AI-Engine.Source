@@ -564,7 +564,11 @@ public sealed class TestServerWebAppFactory : IAsyncInitializer, IAsyncDisposabl
             Mode = SqliteOpenMode.ReadOnly
         }.ToString();
         // Read-only first: SQLite checkpoints and removes the WAL only when the last connection to close can write.
-        foreach (var poolKey in new[] { readOnlyConnectionString, nodeConnectionString })
+        foreach (var poolKey in new[]
+                 {
+                     readOnlyConnectionString,
+                     nodeConnectionString
+                 })
         {
             using var connection = new SqliteConnection(poolKey);
             SqliteConnection.ClearPool(connection);

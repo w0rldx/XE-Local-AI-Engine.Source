@@ -19,13 +19,13 @@ internal static class TrainingRunEndpointMapper
             DatasetRevision = record.DatasetRevision,
             DatasetContentFingerprint = record.DatasetContentFingerprint,
             WorkStatus = record.WorkStatus?.ToString(),
-            ErrorMessage = record.ErrorMessage,
-            LogTail = record.LogTail,
+            ErrorMessage = TrainingRunStdioParser.SanitizeDiagnostic(record.ErrorMessage),
+            LogTail = TrainingRunStdioParser.SanitizeDiagnostic(record.LogTail),
             Progress = progress is null
                 ? null
                 : new TrainingRunProgressResponse
                 {
-                    Phase = progress.Phase,
+                    Phase = TrainingRunStdioParser.SanitizeDiagnostic(progress.Phase),
                     Step = progress.Step,
                     TotalSteps = progress.TotalSteps,
                     Epoch = progress.Epoch,

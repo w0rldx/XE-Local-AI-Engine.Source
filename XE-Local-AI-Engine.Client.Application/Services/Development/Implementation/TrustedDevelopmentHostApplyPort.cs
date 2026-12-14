@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Unicode;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Common;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
@@ -386,10 +385,7 @@ internal sealed partial class TrustedDevelopmentHostApplyPort : IDevelopmentHost
             startInfo.Environment[name] = value;
         }
 
-        foreach (var (name, value) in hardening)
-        {
-            startInfo.Environment[name] = value;
-        }
+        AgentHomeGitHardening.ConfigureHostEnvironment(startInfo.Environment, hardening);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(_options.MaxAttemptDurationSeconds));

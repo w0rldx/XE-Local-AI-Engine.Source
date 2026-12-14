@@ -182,7 +182,7 @@ XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatAgentModeE2ETests.cs|block|1
 XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatAgentModeE2ETests.cs|run|1
 XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatAgentModeE2ETests.cs|summary|1
 XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatLocalToolsE2ETests.cs|block|1
-XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatLocalToolsE2ETests.cs|run|6
+XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatLocalToolsE2ETests.cs|run|5
 XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatLocalToolsE2ETests.cs|summary|1
 XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatPageE2ETests.cs|block|1
 XE-Local-AI-Engine.Tests.E2ETests/Tests/ChatPageE2ETests.cs|run|3
@@ -339,7 +339,7 @@ XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkFidelityContractTests.cs|run|1
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkFidelityContractTests.cs|summary|4
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkFidelityExecutorTests.cs|run|1
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkFidelityExecutorTests.cs|summary|2
-XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkJudgeExecutorTests.cs|run|6
+XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkJudgeExecutorTests.cs|run|5
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkJudgeExecutorTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkJudgePolicyContractsTests.cs|run|2
 XE-Local-AI-Engine.Tests/Benchmarks/BenchmarkJudgeScoringContractsTests.cs|run|4
@@ -392,7 +392,7 @@ XE-Local-AI-Engine.Tests/Chat/NodeChatInvocationPumpRunEnvelopeTests.cs|run|7
 XE-Local-AI-Engine.Tests/Chat/NodeChatPersistenceServiceTests.cs|run|5
 XE-Local-AI-Engine.Tests/Chat/NodeChatReadOnlyEndpointTests.cs|run|1
 XE-Local-AI-Engine.Tests/Chat/NodeChatReadOnlyEndpointTests.cs|summary|1
-XE-Local-AI-Engine.Tests/Chat/NodeChatRegenerationServiceTests.cs|run|16
+XE-Local-AI-Engine.Tests/Chat/NodeChatRegenerationServiceTests.cs|run|15
 XE-Local-AI-Engine.Tests/Chat/NodeChatRegenerationServiceTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Chat/NodeChatRestartRecoveryServiceTests.cs|run|5
 XE-Local-AI-Engine.Tests/Chat/NodeChatStreamServiceAgentResolutionTests.cs|run|9
@@ -685,7 +685,7 @@ XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowResponseSchemaWarningTests.
 XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowRestartTests.cs|run|1
 XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowRestartTests.cs|summary|9
 XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowRetryTests.cs|summary|2
-XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowRunServiceTests.cs|summary|12
+XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowRunServiceTests.cs|summary|11
 XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowStateMachineTests.cs|run|1
 XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowStateMachineTests.cs|summary|8
 XE-Local-AI-Engine.Tests/GraphWorkflows/GraphWorkflowToolExecutorTests.cs|block|1
@@ -887,7 +887,7 @@ XE-Local-AI-Engine.Tests/Providers/HuggingFace/HuggingFaceWhisperWeightStoreTest
 XE-Local-AI-Engine.Tests/Providers/HuggingFace/HuggingFaceWhisperWeightStoreTests.cs|run|3
 XE-Local-AI-Engine.Tests/Providers/HuggingFace/ImageModelDiscoveryTests.cs|run|2
 XE-Local-AI-Engine.Tests/Providers/HuggingFace/ImageModelDiscoveryTests.cs|summary|1
-XE-Local-AI-Engine.Tests/Providers/Image/ImageModelSetDownloadTests.cs|run|2
+XE-Local-AI-Engine.Tests/Providers/Image/ImageModelSetDownloadTests.cs|run|1
 XE-Local-AI-Engine.Tests/Providers/Image/ImageModelSetDownloadTests.cs|summary|1
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/BinaryManagerInstallTagTests.cs|run|2
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/BinaryManagerInstallTagTests.cs|summary|2

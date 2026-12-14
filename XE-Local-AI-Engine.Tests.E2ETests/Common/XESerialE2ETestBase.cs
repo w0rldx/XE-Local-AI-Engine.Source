@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.E2ETests.Common;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Playwright;
 using XE_Local_AI_Engine.Tests.E2ETests.Infrastructure;
+using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
 ///     Base for browser E2E tests that must run ONE AT A TIME as the canonical admin: they mutate
@@ -74,12 +75,8 @@ public abstract class XESerialE2ETestBase : XEE2ETestBase
             Content = "[data-testid='cpu-fallback-banner'], [data-testid='llamacpp-update-banner'], [data-testid='pending-restart-banner'] { display: none !important; }"
         });
 
-    /// <summary>
-    ///     Opens the composer's model selector and picks <paramref name="modelName" />, so a test names the model it
-    ///     sends against instead of relying on what the local default resolves to.
-    /// </summary>
-    /// <param name="modelName">The option value behind <c>data-testid="chat-model-selector-option-{value}"</c>.</param>
-    protected async Task SelectComposerModelAsync(string modelName)
+    /// <summary>Selects the gateway's routing ID and checks the human-readable label shown by the composer.</summary>
+    protected async Task SelectComposerModelAsync()
     {
         var trigger = Page.GetByTestId("chat-model-selector-trigger");
         await Expect(trigger).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions
@@ -88,15 +85,15 @@ public abstract class XESerialE2ETestBase : XEE2ETestBase
         });
         await trigger.ClickAsync();
 
-        var option = Page.GetByTestId($"chat-model-selector-option-{modelName}");
+        var option = Page.GetByTestId($"chat-model-selector-option-{FakeGatewayLocalModelProvider.ChatModel}");
         await Expect(option).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions
         {
             Timeout = 5000
         });
         await option.ClickAsync();
 
-        await Expect(Page.GetByTestId("chat-model-selector-selected"))
-            .ToContainTextAsync(modelName, new LocatorAssertionsToContainTextOptions
+        await Expect(Page.GetByTestId("chat-model-selector-trigger-name"))
+            .ToHaveTextAsync(FakeGatewayLocalModelProvider.ChatModelKey, new LocatorAssertionsToHaveTextOptions
             {
                 Timeout = 5000
             });

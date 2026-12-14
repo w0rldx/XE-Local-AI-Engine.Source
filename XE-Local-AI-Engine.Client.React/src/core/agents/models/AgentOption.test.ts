@@ -17,7 +17,7 @@ function definition(id: string, name: string): AgentDefinition {
 		allowedSkillIds: [],
 		orchestrationTopologyJson: null,
 		playbookEnabled: id === "b",
-		defaultTemporaryChat: false,
+		defaultTemporaryChat: id === "b",
 		memoryExtractionEnabled: true,
 		disableBaseScaffold: false,
 		disableToolRelevanceFilter: false,
@@ -33,8 +33,24 @@ describe("toAgentOptions", () => {
 		const options = toAgentOptions([definition("z", "Zeta"), definition("d", "default assistant"), definition("b", "Beta")]);
 
 		expect(options).toEqual([
-			{ id: "b", name: "Beta", description: "Beta description", kind: "Single", modelProfile: null, playbookEnabled: true },
-			{ id: "z", name: "Zeta", description: "Zeta description", kind: "Single", modelProfile: null, playbookEnabled: false },
+			{
+				id: "b",
+				name: "Beta",
+				description: "Beta description",
+				kind: "Single",
+				modelProfile: null,
+				playbookEnabled: true,
+				defaultTemporaryChat: true,
+			},
+			{
+				id: "z",
+				name: "Zeta",
+				description: "Zeta description",
+				kind: "Single",
+				modelProfile: null,
+				playbookEnabled: false,
+				defaultTemporaryChat: false,
+			},
 		]);
 	});
 });

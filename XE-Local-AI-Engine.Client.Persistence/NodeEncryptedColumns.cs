@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Persistence;
 
+using System.Collections;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
@@ -21,6 +22,10 @@ using XE_Local_AI_Engine.Client.Persistence.Entities;
 /// </remarks>
 internal static class NodeEncryptedColumns
 {
+    private static readonly ValueComparer<byte[]> PayloadComparer = new((left, right) => ReferenceEquals(left, right) || (left != null && right != null && left.SequenceEqual(right)),
+        value => StructuralComparisons.StructuralEqualityComparer.GetHashCode(value),
+        value => value.ToArray());
+
     /// <summary>In save order: a save encrypts every tracked entry of one entity type before the next type.</summary>
     internal static readonly EncryptedEntity[] Entities =
     [
@@ -426,8 +431,10 @@ internal static class NodeEncryptedColumns
 
         public Type EntityType { get; }
 
-        /// <summary>Encrypts the columns of every tracked entry of this type in place, adding each original to <paramref name="trackedProperties" />.</summary>
-        public abstract void EncryptTracked(NodeChatDbContext context, List<TrackedEncryptedProperty> trackedProperties);
+        public abstract void ConfigureTracking(ModelBuilder modelBuilder);
+
+        /// <summary>Encrypts one tracked entry of this type in place, adding each original to <paramref name="trackedProperties" />.</summary>
+        public abstract void EncryptTracked(EntityEntry entry, List<TrackedEncryptedProperty> trackedProperties);
 
         /// <summary>Decrypts the columns of a freshly materialized instance of this type in place.</summary>
         public abstract void Decrypt(NodeChatDbContext context, object entity);
@@ -471,14 +478,21 @@ internal static class NodeEncryptedColumns
             return this;
         }
 
-        public override void EncryptTracked(NodeChatDbContext context, List<TrackedEncryptedProperty> trackedProperties)
+        public override void ConfigureTracking(ModelBuilder modelBuilder)
         {
-            foreach (var entry in context.ChangeTracker.Entries<TEntity>())
+            var entity = modelBuilder.Entity<TEntity>();
+            foreach (var column in _columns)
             {
-                foreach (var column in _columns)
-                {
-                    column.Encrypt(entry, _conversationId(entry.Entity), _recordId(entry.Entity), trackedProperties);
-                }
+                entity.Property(column.PropertyName).Metadata.SetValueComparer(PayloadComparer);
+            }
+        }
+
+        public override void EncryptTracked(EntityEntry entry, List<TrackedEncryptedProperty> trackedProperties)
+        {
+            var entity = (TEntity)entry.Entity;
+            foreach (var column in _columns)
+            {
+                column.Encrypt(entry, _conversationId(entity), _recordId(entity), trackedProperties);
             }
         }
 
@@ -503,7 +517,6 @@ internal static class NodeEncryptedColumns
         private readonly Func<TEntity, string>? _columnNameOf;
         private readonly string? _fixedColumnName;
         private readonly Func<TEntity, byte[]?> _get;
-        private readonly string _propertyName;
         private readonly bool _required;
         private readonly Action<TEntity, byte[]?> _set;
 
@@ -516,7 +529,7 @@ internal static class NodeEncryptedColumns
                 throw new ArgumentException($"'{property}' is not a settable byte[] property of {typeof(TEntity).Name}.", nameof(property));
             }
 
-            _propertyName = info.Name;
+            PropertyName = info.Name;
             _get = getter.CreateDelegate<Func<TEntity, byte[]?>>();
             _set = setter.CreateDelegate<Action<TEntity, byte[]?>>();
             _required = required;
@@ -525,16 +538,37 @@ internal static class NodeEncryptedColumns
             _cipher = cipher;
         }
 
-        public void Encrypt(EntityEntry<TEntity> entry, Guid conversationId, Guid recordId, List<TrackedEncryptedProperty> trackedProperties)
+        public string PropertyName { get; }
+
+        public void Encrypt(EntityEntry entry, Guid conversationId, Guid recordId, List<TrackedEncryptedProperty> trackedProperties)
         {
-            if (_required)
+            var property = entry.Property(PropertyName);
+            var written = entry.State == EntityState.Added || (entry.State == EntityState.Modified && property.IsModified);
+            if (!written)
             {
-                EncryptRequired(entry, entry.Property<byte[]>(_propertyName), conversationId, recordId, ColumnName(entry.Entity), trackedProperties, _cipher.Protect);
+                return;
             }
-            else
+
+            var plaintext = (byte[]?)property.CurrentValue;
+            if (plaintext is null)
             {
-                EncryptOptional(entry, entry.Property<byte[]?>(_propertyName), conversationId, recordId, ColumnName(entry.Entity), trackedProperties, _cipher.Protect);
+                if (_required)
+                {
+                    throw new InvalidOperationException($"Required encrypted property '{PropertyName}' has no value.");
+                }
+
+                return;
             }
+
+            var copy = plaintext.ToArray();
+            var context = (NodeChatDbContext)entry.Context;
+            var ciphertext = _cipher.Protect(copy, context.NodeEncryptionKey.Span, conversationId, recordId, ColumnName((TEntity)entry.Entity));
+            trackedProperties.Add(new TrackedEncryptedProperty
+            {
+                PropertyEntry = property,
+                Plaintext = copy
+            });
+            property.CurrentValue = ciphertext;
         }
 
         /// <summary>A required column passes its value through even when null; an optional one keeps a null as null.</summary>
@@ -555,82 +589,6 @@ internal static class NodeEncryptedColumns
         private string ColumnName(TEntity entity)
         {
             return _fixedColumnName ?? _columnNameOf!(entity);
-        }
-
-        private static void EncryptRequired(EntityEntry<TEntity> entry,
-            PropertyEntry<TEntity, byte[]> propertyEntry,
-            Guid conversationId,
-            Guid recordId,
-            string columnName,
-            List<TrackedEncryptedProperty> trackedProperties,
-            PayloadTransform protect)
-        {
-            if (!IsWritten(entry, propertyEntry))
-            {
-                return;
-            }
-
-            var plaintext = propertyEntry.CurrentValue;
-            var context = (NodeChatDbContext)entry.Context;
-            var plaintextCopy = plaintext.ToArray();
-
-            propertyEntry.CurrentValue = protect(plaintextCopy,
-                context.NodeEncryptionKey.Span,
-                conversationId,
-                recordId,
-                columnName);
-
-            trackedProperties.Add(new TrackedEncryptedProperty
-            {
-                PropertyEntry = propertyEntry,
-                Plaintext = plaintextCopy
-            });
-        }
-
-        private static void EncryptOptional(EntityEntry<TEntity> entry,
-            PropertyEntry<TEntity, byte[]?> propertyEntry,
-            Guid conversationId,
-            Guid recordId,
-            string columnName,
-            List<TrackedEncryptedProperty> trackedProperties,
-            PayloadTransform protect)
-        {
-            if (!IsWritten(entry, propertyEntry))
-            {
-                return;
-            }
-
-            var plaintext = propertyEntry.CurrentValue;
-            if (plaintext is null)
-            {
-                return;
-            }
-
-            var context = (NodeChatDbContext)entry.Context;
-            var plaintextCopy = plaintext.ToArray();
-
-            propertyEntry.CurrentValue = protect(plaintextCopy,
-                context.NodeEncryptionKey.Span,
-                conversationId,
-                recordId,
-                columnName);
-
-            trackedProperties.Add(new TrackedEncryptedProperty
-            {
-                PropertyEntry = propertyEntry,
-                Plaintext = plaintextCopy
-            });
-        }
-
-        /// <summary>The save writes this column: the row is inserted, or updated with this property among the modified ones.</summary>
-        private static bool IsWritten(EntityEntry<TEntity> entry, PropertyEntry propertyEntry)
-        {
-            if (entry.State is not EntityState.Added and not EntityState.Modified)
-            {
-                return false;
-            }
-
-            return entry.State != EntityState.Modified || propertyEntry.IsModified;
         }
     }
 }

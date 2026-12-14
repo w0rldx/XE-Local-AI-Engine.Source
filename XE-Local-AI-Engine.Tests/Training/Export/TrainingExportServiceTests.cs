@@ -98,13 +98,19 @@ public sealed class TrainingExportServiceTests : IDisposable
     public async Task Export_WhenTheMergeFails_RecordsTheReasonOnTheArtifactAndLeavesTheRunSucceeded()
     {
         using var harness = Harness.Create(this);
-        _ = harness.Spawner.Then(exitCode: 1, effect: null, """{"event":"error","category":"OutOfMemoryError","message":"CUDA out of memory"}""");
+        _ = harness.Spawner.Then(exitCode: 1, effect: null, """{"event":"error","category":"OutOfMemoryError","message":"CUDA out of memory in /opt/private/merge.py"}""");
 
         _ = await harness.StartAsync(TrainingArtifactKind.MergedGguf);
         await harness.DrainAsync();
 
         AssertEx.Equal(TrainingArtifactSmokeState.Failed, harness.RecordedSmokeState);
         AssertEx.Contains(harness.RecordedSmokeReason ?? string.Empty, "CUDA out of memory", StringComparison.Ordinal);
+
+        AssertEx.Contains(harness.RecordedSmokeReason ?? string.Empty, "in merge.py", StringComparison.Ordinal);
+        await harness.Store.Received(1).AppendLogTailAsync(harness.RunId,
+            Arg.Is<string>(chunk => chunk.Contains("CUDA out of memory in merge.py", StringComparison.Ordinal)
+                                    && !chunk.Contains("/opt/private", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
 
         // The training itself succeeded. An export is a separate, retryable step and must never be able to rewrite
         // that verdict — the store could not even express it, and pretending otherwise would lose the adapter.
@@ -143,7 +149,9 @@ public sealed class TrainingExportServiceTests : IDisposable
     public async Task Export_AdapterMode_ConvertsWithoutAMergeStep()
     {
         using var harness = Harness.Create(this);
-        _ = harness.Spawner.Then(exitCode: 0, request => File.WriteAllText(request.Arguments[6], "gguf"));
+        _ = harness.Spawner.Then(exitCode: 0,
+            request => File.WriteAllText(request.Arguments[6], "gguf"),
+            "INFO:gguf.gguf_writer:/opt/private/run/staged/adapter-F16.gguf: n_tensors = 192");
 
         _ = await harness.StartAsync(TrainingArtifactKind.AdapterGguf);
         await harness.DrainAsync();
@@ -152,6 +160,10 @@ public sealed class TrainingExportServiceTests : IDisposable
         var arguments = harness.Spawner.Requests[0].Arguments;
         AssertEx.Contains(arguments[0], "convert_lora_to_gguf.py", StringComparison.Ordinal);
         AssertEx.Equal("--base", arguments[1]);
+        await harness.Store.Received(1).AppendLogTailAsync(harness.RunId,
+            Arg.Is<string>(chunk => chunk.Contains("INFO:gguf.gguf_writer:adapter-F16.gguf: n_tensors = 192", StringComparison.Ordinal)
+                                    && !chunk.Contains("/opt/private", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
         AssertEx.Equal(TrainingArtifactSmokeState.Passed, harness.RecordedSmokeState);
     }
 

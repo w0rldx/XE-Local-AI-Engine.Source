@@ -226,7 +226,17 @@ assert_tool_call "$(records 'toolsRequested\tCalculate\ntoolsCompleted\t\n')" >/
 check "requested but never completed fails" "1" "$?"
 
 assert_tool_call "$(records 'toolsRequested\tCalculate\ntoolsCompleted\tCalculate\n')" >/dev/null 2>&1
-check "requested and completed passes" "0" "$?"
+check "names alone are insufficient" "1" "$?"
+
+calculation="$(records 'toolsRequested\tCalculate\ntoolsCompleted\tCalculate\ncalculationResults\t391\ncontentLength\t3\nerror\t\nevents\ttool-call-requested:1,tool-call-completed:1,assistant-completed:1\n')"
+assert_tool_call "${calculation}" >/dev/null 2>&1
+check "matched calculation and completed turn pass" "0" "$?"
+for invalid in "${calculation/391/390}" "${calculation/391/}" "${calculation/Calculate/Other}" \
+  "${calculation/assistant-completed/assistant-cancelled}" "${calculation/assistant-completed/assistant-interrupted}" \
+  "${calculation},assistant-failed:1" "${calculation},approval-requested:1" "${calculation/contentLength$'\t'3/contentLength$'\t'0}"; do
+  assert_tool_call "${invalid}" >/dev/null 2>&1
+  check "invalid tool evidence fails" "1" "$?"
+done
 
 echo "== image =="
 

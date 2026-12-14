@@ -19,11 +19,7 @@ using XE_Local_AI_Engine.Client.Services.Agents;
 /// </remarks>
 public sealed class GoldenHarvestService
 {
-    // Title prefix marking a harvested candidate + the rubric seed template (judge path: the approved answer is the scoring
-    // signal). The title cap mirrors GoldenConversationService.MaxTitleLength; the rubric cap mirrors MaxRubricLength.
-    private const string TitlePrefix = "Harvested: ";
     private const string RubricSeed = "The response should be consistent with this operator-approved answer:\n\n";
-    private const int MaxTitleLength = 200;
     private const int MaxRubricLength = 20_000;
 
     // Cache the serializer options statically (CA1869). Web defaults serialize the payload as camelCase {role,text},
@@ -85,8 +81,7 @@ public sealed class GoldenHarvestService
                 continue;
             }
 
-            var firstUserTurn = source.PriorTurns.FirstOrDefault(turn => string.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase));
-            if (firstUserTurn is null)
+            if (!source.PriorTurns.Any(static turn => string.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase)))
             {
                 // No lead-up user turn: the thumbs-up is unusable as an input conversation, so skip it.
                 skipped++;
@@ -99,7 +94,7 @@ public sealed class GoldenHarvestService
                 break;
             }
 
-            var candidate = BuildCandidate(agentId, source, firstUserTurn.Text);
+            var candidate = BuildCandidate(agentId, source);
 
             try
             {
@@ -124,12 +119,13 @@ public sealed class GoldenHarvestService
         };
     }
 
-    private static GoldenConversationCreateInput BuildCandidate(Guid agentId, HarvestCandidateSource source, string firstUserTurnText)
+    private static GoldenConversationCreateInput BuildCandidate(Guid agentId, HarvestCandidateSource source)
     {
         return new GoldenConversationCreateInput
         {
             AgentDefinitionId = agentId,
-            Title = BuildTitle(source, firstUserTurnText),
+            // The label is plaintext. Keep chat text in the protected turns and rubric.
+            Title = $"Harvested: {source.MessageId:D}",
             InputTurns = SerializeTurns(source.PriorTurns),
             Assertion = null,
             Rubric = Truncate(RubricSeed + source.ApprovedAnswerText, MaxRubricLength),
@@ -138,12 +134,6 @@ public sealed class GoldenHarvestService
             SourceMessageId = source.MessageId,
             SourceConversationId = source.ConversationId
         };
-    }
-
-    private static string BuildTitle(HarvestCandidateSource source, string firstUserTurnText)
-    {
-        var label = string.IsNullOrWhiteSpace(source.ConversationTitle) ? firstUserTurnText : source.ConversationTitle;
-        return Truncate(TitlePrefix + label, MaxTitleLength);
     }
 
     private static string SerializeTurns(IReadOnlyList<HarvestTurn> priorTurns)

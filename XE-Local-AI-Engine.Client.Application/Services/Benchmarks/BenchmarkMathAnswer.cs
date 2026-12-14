@@ -22,8 +22,10 @@ public static class BenchmarkMathAnswer
             RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
             TimeSpan.FromMilliseconds(250));
 
+    private const string Scalar = @"[-+]?(?:[0-9][0-9,_]*(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?";
+
     private static readonly Regex AnyNumber =
-        new(@"[-+]?[0-9][0-9,_]*(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?(?:\s*/\s*[-+]?[0-9][0-9,_]*(?:\.[0-9]+)?)?",
+        new($@"{Scalar}(?:\s*/\s*{Scalar})?",
             RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
             TimeSpan.FromMilliseconds(250));
 
@@ -102,7 +104,8 @@ public static class BenchmarkMathAnswer
     private static string Clean(string text) =>
         string.Concat(text.Where(static character => character is not (',' or '_' or ' ')
                                                      && !CurrencyAndNoise.Contains(character, StringComparison.Ordinal)))
-              .Trim('.', ';', ':', ')', ']', '}', '*', '"', '\'');
+              .TrimStart(';', ':', ')', ']', '}', '*', '"', '\'')
+              .TrimEnd('.', ';', ':', ')', ']', '}', '*', '"', '\'');
 
     private static bool TryParseScalar(string text, out double value) =>
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);

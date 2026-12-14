@@ -16,6 +16,7 @@ import {
 	listTrainingRunsOptions,
 	listWorkSessionsOptions,
 } from "@/core/api/generated/@tanstack/react-query.gen";
+import { operationInvalidationKey } from "@/core/api/QueryKeys";
 import { acquireHubConnection } from "@/core/api/signalr/SharedHubConnection";
 import { joinHubGroup } from "@/core/api/signalr/SharedHubGroups";
 import {
@@ -383,7 +384,7 @@ export function useTrainingRunOperations({ enabled, watch, t }: JobSourceOptions
 		[enabled, data, endedRuns, t],
 	);
 	useListSourceHub(trainingRunHub, enabled && watch, runningIds(operations), setHubDown, () => {
-		queryClient.invalidateQueries({ queryKey: options.queryKey }).catch(() => undefined);
+		queryClient.invalidateQueries({ queryKey: operationInvalidationKey("listTrainingRuns") }).catch(() => undefined);
 	});
 	return operations;
 }

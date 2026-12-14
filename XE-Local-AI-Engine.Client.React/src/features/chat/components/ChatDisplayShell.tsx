@@ -84,6 +84,8 @@ export function ChatDisplayShell({
 	onToggleConversationPinned,
 	onToggleConversationArchived,
 	boundAgentMemoryEnabled = false,
+	temporaryDefault = false,
+	savingTemporary = false,
 	onToggleConversationMemoryExcluded,
 	onSetConversationPlain,
 	onSetConversationSamplingOptions,
@@ -242,9 +244,8 @@ export function ChatDisplayShell({
 					</Text>
 				)}
 				{/* Temporary-chat toggle: shown only when the bound agent has adaptive memory enabled. A temporary chat
-				    still USES existing memory; it just won't teach the agent new memory from this thread. The toggle
-				    needs a persisted conversation to PATCH, so it is suppressed until one is selected. */}
-				{boundAgentMemoryEnabled && onToggleConversationMemoryExcluded && conversation ? (
+				    still USES existing memory; it just won't teach the agent new memory from this thread. */}
+				{boundAgentMemoryEnabled && onToggleConversationMemoryExcluded && (conversation || !selectedConversationId) ? (
 					<Tooltip
 						label={t(
 							"pages.chat.temporaryChat.tooltip",
@@ -258,8 +259,9 @@ export function ChatDisplayShell({
 							size="xs"
 							labelPosition="left"
 							label={t("pages.chat.temporaryChat.label", "Temporary chat")}
-							checked={conversation.memoryExcluded ?? false}
-							onChange={(event) => onToggleConversationMemoryExcluded(conversation.id, event.currentTarget.checked)}
+							checked={conversation?.memoryExcluded || temporaryDefault}
+							disabled={savingTemporary}
+							onChange={(event) => onToggleConversationMemoryExcluded(selectedConversationId, event.currentTarget.checked)}
 							data-testid="chat-temporary-toggle"
 						/>
 					</Tooltip>

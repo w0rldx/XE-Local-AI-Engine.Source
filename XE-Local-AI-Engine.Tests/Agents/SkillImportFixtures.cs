@@ -190,6 +190,8 @@ internal sealed class SkillImportHarness : IDisposable
              .Returns(call => Task.FromResult(Record(call.Arg<AgentSkillInput>(), Guid.NewGuid())));
         store.UpdateAsync(Arg.Any<Guid>(), Arg.Any<AgentSkillInput>(), Arg.Any<CancellationToken>())
              .Returns(call => Task.FromResult<AgentSkillRecord?>(Record(call.Arg<AgentSkillInput>(), call.Arg<Guid>())));
+        store.ReplaceResourcesAsync(Arg.Any<Guid>(), Arg.Any<IReadOnlyList<AgentSkillResourceInput>>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult<IReadOnlyList<AgentSkillResourceRecord>?>([]));
         return store;
     }
 

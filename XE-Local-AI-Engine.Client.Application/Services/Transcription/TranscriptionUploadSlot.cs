@@ -95,7 +95,8 @@ public sealed partial class TranscriptionUploadSlot : IAsyncDisposable
     ///     Whether <paramref name="fileName" /> has the shape a slot mints: an N-format GUID, then nothing or a dot and one
     ///     to fifteen ASCII letters or digits (<c>TranscriptionService.NormalizeExtension</c>, or the literal <c>.wav</c>).
     /// </summary>
-    internal static bool IsMintedName(string fileName) => MintedName().IsMatch(fileName);
+    internal static bool IsMintedName(string fileName) =>
+        MintedName().IsMatch(fileName);
 
     [GeneratedRegex(@"\A[0-9a-f]{32}(?:\.[A-Za-z0-9]{1,15})?\z", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex MintedName();

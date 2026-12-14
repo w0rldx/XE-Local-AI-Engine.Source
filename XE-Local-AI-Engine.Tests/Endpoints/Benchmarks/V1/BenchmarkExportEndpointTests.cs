@@ -130,15 +130,19 @@ public sealed class BenchmarkExportEndpointTests
             TaskItemId = taskItemId,
             TaskItemIndex = 0,
             CellKey = "cell:model:1",
+            QualityScore = 84,
+            QualityScoreSource = BenchmarkQualityScoreSources.Pairwise,
             CellQuality = 84
         };
-        var full = summary with
+        var full = WithReason(summary, BenchmarkRunJudgeStates.ReasonJudgePending) with
         {
+            QualityScore = null,
+            QualityScoreSource = BenchmarkQualityScoreSources.None,
             CellQuality = 17
         };
         ArrangeProject(context);
         ArrangeRuns(context, summary);
-        context.Stores.Runs.GetRunAsync(summary.Id, Arg.Any<CancellationToken>()).Returns(full);
+        context.Stores.Runs.GetRunPayloadAsync(summary.Id, Arg.Any<CancellationToken>()).Returns(full);
         context.Stores.TaskItems.ListTaskItemsAsync(ProjectId, Arg.Any<CancellationToken>())
                .Returns([
                    new BenchmarkTaskItemRecord
@@ -232,8 +236,12 @@ public sealed class BenchmarkExportEndpointTests
         AssertEx.Equal("Export agent", root.GetProperty("cells")[0].GetProperty("agentName").GetString());
         AssertEx.Equal(expected: 4L, root.GetProperty("cells")[0].GetProperty("agentVersion").GetInt64());
         AssertEx.Equal(expected: 1, root.GetProperty("scorableItemCount").GetInt32());
-        AssertEx.Equal(expected: 84, root.GetProperty("runs")[0].GetProperty("cellQuality").GetInt32(),
-            "The export must reattach cell quality from the ranking summary rather than the full-run record.");
+        var run = root.GetProperty("runs")[0];
+        AssertEx.Equal(expected: 84, run.GetProperty("cellQuality").GetInt32());
+        AssertEx.Equal(expected: 84, run.GetProperty("qualityScore").GetInt32());
+        AssertEx.Equal(BenchmarkQualityScoreSources.Pairwise, run.GetProperty("qualityScoreSource").GetString());
+        AssertEx.False(run.TryGetProperty("rankExclusionReason", out var reason) && reason.ValueKind != JsonValueKind.Null,
+            "The ranking summary supplies both the score and its eligibility.");
     }
 
     [Test]
@@ -809,6 +817,7 @@ public sealed class BenchmarkExportEndpointTests
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertEx.Equal(expected: 0, context.Snapshots.Deserialized,
             "CSV contains only listing columns and must not deserialize a frozen runtime snapshot.");
+        _ = context.Stores.Runs.DidNotReceive().GetRunPayloadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         _ = context.Stores.Runs.DidNotReceive().GetRunAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
@@ -944,7 +953,7 @@ public sealed class BenchmarkExportEndpointTests
                });
         foreach (var run in runs)
         {
-            context.Stores.Runs.GetRunAsync(run.Id, Arg.Any<CancellationToken>()).Returns(run);
+            context.Stores.Runs.GetRunPayloadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(run);
         }
     }
 

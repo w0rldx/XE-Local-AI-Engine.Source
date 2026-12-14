@@ -4,6 +4,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using XE_Local_AI_Engine.Client.Persistence;
+using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.Agents;
+using XE_Local_AI_Engine.Client.Services.Agents.Implementation;
 using XE_Local_AI_Engine.Tests.Agents;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -189,6 +195,81 @@ public sealed class SkillImportEndpointTests
     }
 
     [Test]
+    public async Task Import_ResourceFailureRollsBackTheWholeSelectionAndAllowsRetryInAnotherScope()
+    {
+        var existing = SkillName();
+        var added = SkillName();
+        var archive = SkillImportFixtures.Zip(zip =>
+        {
+            zip.AddText($"{existing}/SKILL.md", SkillImportFixtures.SkillMarkdown(existing));
+            zip.AddText($"{existing}/references/new.md", "Updated.");
+            zip.AddText($"{added}/SKILL.md", SkillImportFixtures.SkillMarkdown(added));
+            zip.AddText($"{added}/references/blocked.md", "New.");
+        });
+
+        AgentSkillRecord original;
+        SkillImportCommitRequest request;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IAgentSkillStore>();
+            original = await store.CreateAsync(new AgentSkillInput
+            {
+                Name = existing,
+                Body = "Keep this body.",
+                Description = "Original",
+                Enabled = true
+            });
+            var service = scope.ServiceProvider.GetRequiredService<SkillImportService>();
+            var preview = await service.PreviewArchiveAsync(archive);
+            request = new SkillImportCommitRequest
+            {
+                Token = preview.Token,
+                SkillNames = [existing, added],
+                ConflictResolution = SkillImportConflictResolution.Replace,
+                Acknowledged = true
+            };
+
+            // Only this connection rejects the last resource, even when sibling tests share the database.
+            var db = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+            await db.Database.OpenConnectionAsync();
+            _ = await db.Database.ExecuteSqlRawAsync("""
+                                                     CREATE TEMP TRIGGER reject_resource BEFORE INSERT ON agent_skill_resources
+                                                     WHEN NEW.name = 'references/blocked.md'
+                                                     BEGIN SELECT RAISE(ABORT, 'resource refused'); END;
+                                                     """);
+            try
+            {
+                var error = await AssertEx.ThrowsAsync<DbUpdateException>(() => service.CommitAsync(request));
+                AssertEx.Contains(AssertEx.NotNull(error.InnerException).Message, "resource refused");
+            }
+            finally
+            {
+                _ = await db.Database.ExecuteSqlRawAsync("DROP TRIGGER temp.reject_resource;");
+            }
+        }
+
+        await using var retry = Factory.Services.CreateAsyncScope();
+        var library = retry.ServiceProvider.GetRequiredService<IAgentSkillStore>();
+        var unchanged = AssertEx.NotNull(await library.GetByIdAsync(original.Id));
+        AssertEx.Equal(original.Body, unchanged.Body);
+        AssertEx.Equal(original.Version, unchanged.Version);
+        AssertEx.True(unchanged.Enabled);
+        AssertEx.Null(unchanged.ContentSha256);
+        AssertEx.Empty(AssertEx.NotNull(unchanged.Resources));
+        AssertEx.False((await library.ListAsync()).Any(skill => skill.Name == added));
+
+        var result = await retry.ServiceProvider.GetRequiredService<SkillImportService>().CommitAsync(request);
+        AssertEx.Equal(SkillImportStatus.Replaced, result.Outcomes[0].Status);
+        AssertEx.Equal(SkillImportStatus.Imported, result.Outcomes[1].Status);
+        var replaced = AssertEx.NotNull(await library.GetByIdAsync(original.Id));
+        AssertEx.False(replaced.Enabled);
+        AssertEx.Equal("Updated.", AssertEx.NotNull(replaced.Resources).Single().Content);
+        var created = (await library.ListAsync()).Single(skill => skill.Name == added);
+        AssertEx.False(created.Enabled);
+        AssertEx.Equal("New.", (await library.ListResourcesAsync(created.Id)).Single().Content);
+    }
+
+    [Test]
     public async Task Import_WhenTokenUnknown_ReturnsBadRequest()
     {
         var factory = Factory;
@@ -199,6 +280,43 @@ public sealed class SkillImportEndpointTests
 
         AssertEx.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         AssertEx.Equal(expected: 0, (await ListSkillsNamedAsync(factory, client, name)).Count);
+    }
+
+    [Test]
+    public async Task Import_WhenConflictChoiceIsUnknown_RejectsWithoutReplacingOrConsumingThePreview()
+    {
+        using var client = Factory.CreateClient();
+        var name = SkillName();
+        var id = await ImportSkillAsync(Factory, client, name);
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var library = scope.ServiceProvider.GetRequiredService<IAgentSkillStore>();
+        var original = AssertEx.NotNull(await library.GetByIdAsync(id));
+        var preview = await PreviewArchiveAsync(Factory, client, name);
+        var token = preview.GetProperty("token").GetGuid();
+        using var request = new HttpRequestMessage(HttpMethod.Post, ImportRoute)
+        {
+            Content = JsonContent.Create(new
+            {
+                token,
+                skillNames = new[]
+                {
+                    name
+                },
+                acknowledged = true,
+                conflictResolution = 27
+            })
+        };
+        Factory.AddNodeBearerToken(request);
+        using var refused = await client.SendAsync(request);
+        AssertEx.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        using var retry = await CommitAsync(Factory, client, token, name, acknowledged: true);
+        AssertEx.Equal(HttpStatusCode.OK, retry.StatusCode);
+        using var result = JsonDocument.Parse(await retry.Content.ReadAsStringAsync());
+        AssertEx.Equal("Skipped", result.RootElement.GetProperty("outcomes")[0].GetProperty("status").GetString());
+        var unchanged = AssertEx.NotNull(await library.GetByIdAsync(id));
+        AssertEx.Equal(original.Version, unchanged.Version);
+        AssertEx.Equal(AssertEx.NotNull(original.Resources).Single().Id, AssertEx.NotNull(unchanged.Resources).Single().Id);
     }
 
     [Test]

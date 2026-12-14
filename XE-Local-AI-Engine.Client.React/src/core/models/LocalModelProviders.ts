@@ -10,6 +10,7 @@
  * `externalConnectionId`). Entries carrying it are catalog registrations, not files in this node's model store.
  */
 export const EXTERNAL_PROVIDER = "external";
+export const EXTERNAL_MODEL_ID_PREFIX = "ext:";
 
 /**
  * The one provider serving every model this node runs on its own runtimes (backend `LocalModelProviders.Engine`). Which

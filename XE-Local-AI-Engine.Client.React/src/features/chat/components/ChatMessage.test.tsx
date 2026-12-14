@@ -294,6 +294,18 @@ describe("ChatMessage actions", () => {
 		expect(attribution).not.toContain("Model:");
 	});
 
+	it("labels a stored external effort as a request even when the provider returned thoughts", () => {
+		renderKeepingProviders(
+			<ChatMessage
+				message={assistantMessage({ model: "ext:local/model", reasoningEffort: "none", reasoning: "still reasoning" })}
+			/>,
+		);
+
+		const attribution = screen.getByTestId("chat-message-agent-assistant-1").textContent ?? "";
+		expect(attribution).toContain("Requested effort: None");
+		expect(attribution).not.toContain("Reasoning: Off");
+	});
+
 	it("includes the reasoning label for effort 'none' — it is never silently omitted", () => {
 		// "none" (reasoning off) is a valid persisted value and must appear in the attribution row just
 		// like any other effort. The label key "pages.chat.reasoning.effort.none" maps to "Off" in the

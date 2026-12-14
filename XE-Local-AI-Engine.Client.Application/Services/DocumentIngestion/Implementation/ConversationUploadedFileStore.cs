@@ -48,41 +48,49 @@ public sealed class ConversationUploadedFileStore : IConversationUploadedFileSto
             throw new ArgumentException("The uploaded file must have a display name.", nameof(input));
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var extension = NormalizeExtension(input.Extension);
         var conversationDirectory = ConversationDirectory(input.ConversationId);
         Directory.CreateDirectory(conversationDirectory);
 
-        var bytesPath = BytesPath(conversationDirectory, input.FileId, extension);
-        var encryptedBytes = _blobProtector.Encrypt(input.ConversationId, input.FileId, UploadedFileBlobProtector.FileBytesColumn, input.Content.Span);
-        await File.WriteAllBytesAsync(bytesPath, encryptedBytes, cancellationToken);
-
-        if (input.ExtractedMarkdown is not null)
-        {
-            var markdownPath = MarkdownPath(conversationDirectory, input.FileId);
-            var encryptedMarkdown = _blobProtector.Encrypt(input.ConversationId, input.FileId, UploadedFileBlobProtector.FileMarkdownColumn, Encoding.UTF8.GetBytes(input.ExtractedMarkdown));
-            await File.WriteAllBytesAsync(markdownPath, encryptedMarkdown, cancellationToken);
-        }
-
-        var createdAtUtc = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
-        var storagePath = string.Concat(input.ConversationId.ToString("D"), "/", input.FileId.ToString("D"), extension);
-
         await using var scope = _scopeFactory.CreateAsyncScope();
         var rows = scope.ServiceProvider.GetRequiredService<IConversationUploadedFileRowStore>();
-
-        await rows.InsertAsync(new ConversationUploadedFileRow
+        var created = new List<string>(capacity: 2);
+        long createdAtUtc;
+        try
+        {
+            await WriteBlobAsync(BytesPath(conversationDirectory, input.FileId, extension), UploadedFileBlobProtector.FileBytesColumn, input.Content);
+            if (input.ExtractedMarkdown is not null)
             {
-                FileId = input.FileId,
-                ConversationId = input.ConversationId,
-                OriginalFileName = input.OriginalFileName,
-                MimeType = input.MimeType,
-                Extension = extension,
-                SizeBytes = input.SizeBytes,
-                ExtractionStatus = input.ExtractionStatus.ToString(),
-                ExtractedChars = input.ExtractedChars,
-                CreatedAtUtc = createdAtUtc
-            },
-            storagePath,
-            cancellationToken);
+                await WriteBlobAsync(MarkdownPath(conversationDirectory, input.FileId), UploadedFileBlobProtector.FileMarkdownColumn, Encoding.UTF8.GetBytes(input.ExtractedMarkdown));
+            }
+
+            createdAtUtc = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+            var storagePath = string.Concat(input.ConversationId.ToString("D"), "/", input.FileId.ToString("D"), extension);
+            await rows.InsertAsync(new ConversationUploadedFileRow
+                {
+                    FileId = input.FileId,
+                    ConversationId = input.ConversationId,
+                    OriginalFileName = input.OriginalFileName,
+                    MimeType = input.MimeType,
+                    Extension = extension,
+                    SizeBytes = input.SizeBytes,
+                    ExtractionStatus = input.ExtractionStatus.ToString(),
+                    ExtractedChars = input.ExtractedChars,
+                    CreatedAtUtc = createdAtUtc
+                },
+                storagePath,
+                cancellationToken);
+        }
+        catch
+        {
+            foreach (var path in created)
+            {
+                BestEffortFile.TryDeleteFile(path);
+            }
+
+            throw;
+        }
 
         return new ConversationUploadedFileInfo
         {
@@ -96,6 +104,15 @@ public sealed class ConversationUploadedFileStore : IConversationUploadedFileSto
             ExtractedChars = input.ExtractedChars,
             CreatedAtUtc = createdAtUtc
         };
+
+        async Task WriteBlobAsync(string path, string column, ReadOnlyMemory<byte> content)
+        {
+            var encrypted = _blobProtector.Encrypt(input.ConversationId, input.FileId, column, content.Span);
+            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 4096, useAsync: true);
+            // Roll back a partial write, but never a file that already belonged to another upload.
+            created.Add(path);
+            await stream.WriteAsync(encrypted, cancellationToken);
+        }
     }
 
     public async Task<IReadOnlyList<ConversationUploadedFileInfo>> ListAsync(Guid conversationId, CancellationToken cancellationToken)
@@ -171,8 +188,7 @@ public sealed class ConversationUploadedFileStore : IConversationUploadedFileSto
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Disk-only: the metadata rows are removed by the caller's conversation-delete path (the node-sqlite runtime
-        // connection does not enforce the FK cascade), so this only tears down the on-disk upload directory.
+        // The conversation delete commits the metadata removal before this disk-only cleanup.
         var conversationDirectory = ConversationDirectory(conversationId);
         try
         {
@@ -214,7 +230,7 @@ public sealed class ConversationUploadedFileStore : IConversationUploadedFileSto
         return ids;
     }
 
-    public async Task<IConversationStagingSnapshot> CreateStagingSnapshotAsync(Guid conversationId, CancellationToken cancellationToken)
+    public async Task<IConversationStagingSnapshot> CreateStagingSnapshotAsync(Guid conversationId, IReadOnlySet<Guid>? selectedFileIds, CancellationToken cancellationToken)
     {
         var files = await ListAsync(conversationId, cancellationToken);
         var stagingDirectory = Directory.CreateTempSubdirectory("xe-attachments-").FullName;
@@ -223,8 +239,13 @@ public sealed class ConversationUploadedFileStore : IConversationUploadedFileSto
         {
             var stagedNames = new List<string>();
             var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in files.Where(static file => file.ExtractionStatus == DocumentExtractionStatus.Extracted))
+            foreach (var file in files)
             {
+                if (file.ExtractionStatus != DocumentExtractionStatus.Extracted || selectedFileIds?.Contains(file.FileId) == false)
+                {
+                    continue;
+                }
+
                 var markdown = await ReadExtractedMarkdownAsync(conversationId, file.FileId, cancellationToken);
                 if (markdown is null)
                 {

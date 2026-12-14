@@ -29,7 +29,7 @@ const maxRepairsPerStream = 3;
 
 /** The opening hub call for a stream: a local send, a server-driven regenerate, or a re-attach to a run. */
 export interface NodeChatStreamOpening {
-	method: "SendMessage" | "RegenerateMessage" | "ResumeMessage" | "ResumeConversation";
+	method: "SendMessage" | "RegenerateMessage" | "RegenerateMessageWithAttachments" | "ResumeMessage" | "ResumeConversation";
 	args: unknown[];
 	// The assistant message id the caller renders into. Known up front for a send; for a regenerate it is the
 	// server-minted variant id, latched from the first event; for a resume it is the target id that resume
@@ -125,11 +125,7 @@ export function streamNodeChatEvents(opening: NodeChatStreamOpening, signal: Abo
 				notify();
 			};
 
-			const subscribe = (
-				methodName: "SendMessage" | "RegenerateMessage" | "ResumeMessage" | "ResumeConversation",
-				args: unknown[],
-				isResume: boolean,
-			): void => {
+			const subscribe = (methodName: NodeChatStreamOpening["method"], args: unknown[], isResume: boolean): void => {
 				const connection = nodeChatConnection.current();
 				if (!connection) {
 					return;

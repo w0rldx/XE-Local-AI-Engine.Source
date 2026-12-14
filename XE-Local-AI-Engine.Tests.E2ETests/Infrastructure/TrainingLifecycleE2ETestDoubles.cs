@@ -183,6 +183,7 @@ public static class TrainingLifecycleE2ETestDoubles
                 var adapter = Path.Combine(output, "adapter");
                 Directory.CreateDirectory(adapter);
                 File.WriteAllText(Path.Combine(adapter, "adapter_config.json"), "{}");
+                File.WriteAllBytes(Path.Combine(adapter, "adapter_model.safetensors"), [1, 2, 3]);
                 lines =
                 [
                     $"{{\"event\":\"handshake\",\"contractVersion\":{TrainJobContractVersion}}}",
@@ -190,6 +191,7 @@ public static class TrainingLifecycleE2ETestDoubles
                     JsonSerializer.Serialize(new
                     {
                         @event = "artifact",
+                        kind = "HfAdapterDir",
                         path = adapter
                     }),
                     "{\"event\":\"done\",\"cancelled\":false}"

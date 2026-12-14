@@ -26,6 +26,19 @@ public sealed class KnowledgeCompanionReserveTests
     private const string Embedder = "nomic-ai/nomic-embed-text-v1.5-GGUF:F16";
 
     [Test]
+    public async Task CombinedFootprints_CannotWrapIntoANegativeReserve()
+    {
+        var harness = new Harness
+        {
+            RerankerFootprint = ModelFootprint.Known(new ResourceFootprint(long.MaxValue, RamBytes: 0))
+        };
+
+        var reserve = await harness.ResolveAsync();
+
+        AssertEx.Equal(long.MaxValue, reserve);
+    }
+
+    [Test]
     public async Task NonResidentReranker_AndEmbedder_AreBothReserved()
     {
         var harness = new Harness();

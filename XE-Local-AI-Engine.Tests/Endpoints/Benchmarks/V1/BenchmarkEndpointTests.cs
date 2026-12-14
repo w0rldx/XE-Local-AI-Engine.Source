@@ -1596,8 +1596,23 @@ public sealed class BenchmarkEndpointTests
         AssertEx.False(document.RootElement.GetProperty("judge").GetProperty("promptVersionOutdated").GetBoolean());
     }
 
-    /// <summary>A project whose CURRENT judge revision was stored under <paramref name="promptVersion" />.</summary>
-    private static void ArrangeOutdatedJudgePolicy(Context context, int? promptVersion = null)
+    [Test]
+    public async Task GetProject_StalePairwiseSchemaStillReadsAndOffersAnUpgrade()
+    {
+        await using var context = CreateContext();
+        ArrangeOutdatedJudgePolicy(context, BenchmarkJudgePolicyVersions.PromptVersion, pairwiseSchema: 0);
+        using var client = context.Factory.CreateClient();
+        using var request = Authorized(context.Factory, HttpMethod.Get, Api + $"/projects/{ProjectId}");
+        using var response = await client.SendAsync(request);
+
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var judge = document.RootElement.GetProperty("judge");
+        AssertEx.Equal(BenchmarkJudgePolicyVersions.PromptVersion, judge.GetProperty("promptVersion").GetInt32());
+        AssertEx.True(judge.GetProperty("promptVersionOutdated").GetBoolean());
+    }
+
+    private static void ArrangeOutdatedJudgePolicy(Context context, int? promptVersion = null, int pairwiseSchema = BenchmarkJudgePolicyVersions.PairwiseOutputSchemaVersion)
     {
         var policy = new BenchmarkJudgePolicyV1(new BenchmarkJudgePolicyModelV1("judge.gguf", "v1:" + new string('a', 64), ["aaa"]),
             4096,
@@ -1605,7 +1620,8 @@ public sealed class BenchmarkEndpointTests
             BenchmarkJudgePolicyVersions.OutputSchemaVersion,
             BenchmarkJudgePolicySamplingV1.FromSnapshot(BenchmarkFrozenPolicies.DeterministicSampling()),
             BenchmarkJudgeRubricDefaults.Default(),
-            ReferenceAnswer: null);
+            ReferenceAnswer: null,
+            PairwiseOutputSchemaVersion: pairwiseSchema);
         context.Stores.Projects.GetProjectAsync(ProjectId, Arg.Any<CancellationToken>()).Returns(Project(isFrozen: false));
         context.Stores.Judging.GetCurrentJudgePolicyRevisionAsync(ProjectId, Arg.Any<CancellationToken>())
                .Returns(new BenchmarkJudgePolicyRevisionRecord

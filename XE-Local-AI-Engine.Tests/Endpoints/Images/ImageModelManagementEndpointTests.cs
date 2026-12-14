@@ -327,6 +327,8 @@ public sealed class ImageModelManagementEndpointTests
         "Each weight part requires a file name.")]
     [Arguments("{\"modelName\":\"model\",\"repoId\":\"repo/model\",\"family\":\"Sd15\",\"parts\":[{\"role\":\"Vae\",\"fileName\":\"vae.safetensors\"}]}",
         "The file-set must include a diffusion part.")]
+    [Arguments("""{"modelName":"model","repoId":"repo/model","family":"Flux","parts":[{"role":"Diffusion","fileName":"a.gguf"},{"role":"Vae","fileName":"a.gguf","repoId":"other/vae"}]}""",
+        "Each image model part needs a distinct file name within the model directory.")]
     public async Task StartDownload_WithInvalidWireInput_ReturnsTheExactGeneralErrorAndNeverStarts(string json, string expectedError)
     {
         var coordinator = new RecordingImageModelDownloadCoordinator();

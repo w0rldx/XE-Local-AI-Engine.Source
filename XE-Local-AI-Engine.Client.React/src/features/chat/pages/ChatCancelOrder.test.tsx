@@ -682,7 +682,7 @@ describe("Chat cancel ordering", () => {
 							selectedAgentId: "",
 							agentOptions: [],
 							activeRevisionByGroup: {},
-							attachmentFileIds: [],
+							attachmentFileIds: ["visible-file"],
 							toolsEnabled: false,
 							knowledgeBaseEnabled: false,
 							knowledgeCollectionId: "DEFAULT",
@@ -700,6 +700,7 @@ describe("Chat cancel ordering", () => {
 				expect(adapter.regenerateMessage).toHaveBeenCalledTimes(1);
 				// Arguments: id, message, effort, tools, knowledge base, revision path, sampling.
 				expect(adapter.regenerateMessage.mock.calls[0]?.[6]).toEqual(expect.objectContaining({ temperature: 0.2 }));
+				expect(adapter.regenerateMessage.mock.calls[0]?.[10]).toEqual(["visible-file"]);
 			} finally {
 				useDeveloperModeStore.getState().actions.setDeveloperMode(false);
 			}

@@ -78,7 +78,7 @@ public sealed class BenchmarkJudgePolicyResponse
     /// <summary>The judge prompt version this revision was stored under.</summary>
     public int? PromptVersion { get; init; }
 
-    /// <summary>True when <see cref="PromptVersion" /> is not the one this build judges under.</summary>
+    /// <summary>True when any judge policy version needs an upgrade. The wire name is retained for existing clients.</summary>
     /// <remarks>
     ///     The revision still READS — the project opens, the export works, existing scores stay ranked — but no NEW
     ///     judging will run against it until the operator re-saves the judge, which mints a revision under the current

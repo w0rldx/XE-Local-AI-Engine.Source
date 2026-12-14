@@ -122,18 +122,23 @@ automatic backup (and why not, when it was skipped or failed).
 
 - **Take a snapshot:** click **Take snapshot**. If another backup is running or the disk is too full, the card says so.
 - **Restore a snapshot:** click **Restore** on its row and confirm. The node checks the file first and refuses one that
-  is damaged or comes from a newer version of the app. While a backup is running, try again once it has finished.
+  is damaged, comes from a newer version of the app or lacks a matching administrator account. While a backup is
+  running, try again once it has finished.
 
-After you confirm, the node stops and does not start again by itself; on the desktop app the window closes. Start the
-app again: before it opens anything, it puts the snapshot in place of `node.sqlite` and keeps the database it replaced
-next to it as `node.sqlite.prerestore-<time>`.
+After you confirm, the node stops and the desktop window closes. Start the app again. It installs a copy of the
+snapshot in place of `node.sqlite` and keeps the database it replaced next to it as `node.sqlite.prerestore-<time>`.
+
+**Sign in again with your current password.** A restore from Diagnostics or the local API keeps the current
+administrator’s password, failed sign-in count and lockout. It ends the saved sessions on every device. The snapshot
+file stays unchanged. Copying an old database into place by hand skips these protections and can bring back old
+login state that no longer matches the vault.
 
 Keep in mind:
 
 - A snapshot holds the **database only**. `node.key`, `node-settings.json`, the encrypted credential files and files
   stored on disk (images, uploads, models) are not part of it and are not changed by a restore.
 - A snapshot opens only with the **same `node.key`** that was in use when it was taken.
-- Everything written after the snapshot was taken is not in the restored database; it stays in the `prerestore` copy.
+- Chats and other work saved after the snapshot was taken remain in the `prerestore` copy.
 - If the restore cannot be applied, the app does not start (exit code 9) and says why. Fix the cause and start it
   again, or delete `backups/restore-pending.json` in the data directory to cancel the restore.
 

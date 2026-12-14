@@ -67,13 +67,28 @@ public sealed class LocalModelsExternalMappingTests
     {
         var graded = LocalModelsMapper.ToExternalProviderModelResponses([Registration(ExternalProviderLocality.Local, supportsReasoning: true, supportsReasoningEffort: true)],
             selectedModelName: null);
-        var binaryOnly = LocalModelsMapper.ToExternalProviderModelResponses([Registration(ExternalProviderLocality.Local, supportsReasoning: true)],
+        var ungraded = LocalModelsMapper.ToExternalProviderModelResponses([Registration(ExternalProviderLocality.Local, supportsReasoning: true)],
             selectedModelName: null);
 
         // Both models reason; only one honors reasoning_effort. Without this pair the composer offers a graded menu
         // of levels to an endpoint that ignores every one of them.
         AssertEx.Equal(expected: true, graded.Single().IsReasoningEffortCapable);
-        AssertEx.Equal(expected: false, binaryOnly.Single().IsReasoningEffortCapable);
+        AssertEx.Equal(expected: false, ungraded.Single().IsReasoningEffortCapable);
+    }
+
+    [Test]
+    [Arguments(ExternalProviderApiSurface.ChatCompletions, true, true)]
+    [Arguments(ExternalProviderApiSurface.ChatCompletions, false, false)]
+    [Arguments(ExternalProviderApiSurface.Responses, true, false)]
+    [Arguments(ExternalProviderApiSurface.Responses, false, false)]
+    public void ThinkingSwitch_ListAndDetailsReportOnlySupportedSwitches(ExternalProviderApiSurface surface, bool declared, bool expected)
+    {
+        var registration = Registration(ExternalProviderLocality.Local, supportsReasoning: true, surface: surface, thinkingSwitch: declared);
+
+        var listed = LocalModelsMapper.ToExternalProviderModelResponses([registration], selectedModelName: null).Single();
+
+        AssertEx.Equal(expected, listed.IsThinkingSwitchCapable);
+        AssertEx.Equal(expected, registration.ToDetailsResponse().IsThinkingSwitchCapable);
     }
 
     [Test]
@@ -123,6 +138,7 @@ public sealed class LocalModelsExternalMappingTests
         // Undeclared, not false: a local model's graded control follows its template's `thinking` capability, and this
         // field must never be read as an answer for a provider that never declared one.
         AssertEx.Null(response.Items[0].IsReasoningEffortCapable);
+        AssertEx.Null(response.Items[0].IsThinkingSwitchCapable);
         AssertEx.Equal(LocalModelProviders.External, response.Items[^1].Provider);
         AssertEx.Equal(expected: 1, response.Items.Count(static item => item.Provider == LocalModelProviders.External));
     }
@@ -169,7 +185,9 @@ public sealed class LocalModelsExternalMappingTests
         bool supportsTools = false,
         bool supportsVision = false,
         bool supportsReasoning = false,
-        bool supportsReasoningEffort = false)
+        bool supportsReasoningEffort = false,
+        ExternalProviderApiSurface surface = ExternalProviderApiSurface.ChatCompletions,
+        bool thinkingSwitch = false)
     {
         return new ExternalProviderModelRegistration
         {
@@ -189,6 +207,8 @@ public sealed class LocalModelsExternalMappingTests
                 SupportsTools = supportsTools,
                 SupportsVision = supportsVision,
                 SupportsReasoning = supportsReasoning,
+                ApiSurface = surface,
+                ThinkingSwitch = thinkingSwitch,
                 SupportsReasoningEffort = supportsReasoningEffort
             }
         };

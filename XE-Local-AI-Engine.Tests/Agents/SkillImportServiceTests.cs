@@ -279,6 +279,73 @@ public sealed class SkillImportServiceTests
     }
 
     [Test]
+    public async Task Commit_RefusesASecondClaimWhileTheFirstIsPending_ButAllowsRetryAfterCancellation()
+    {
+        using var harness = new SkillImportHarness();
+        var preview = await harness.Service.PreviewMarkdownAsync(SkillImportFixtures.SkillMarkdown("pdf-tools"));
+        var request = new SkillImportCommitRequest
+        {
+            Token = preview.Token,
+            SkillNames = ["pdf-tools"],
+            Acknowledged = true
+        };
+        var pending = new TaskCompletionSource<IReadOnlyList<AgentSkillRecord>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Store.ListAsync(Arg.Any<CancellationToken>()).Returns(pending.Task, Task.FromResult<IReadOnlyList<AgentSkillRecord>>([]));
+
+        using var cancellation = new CancellationTokenSource();
+        var first = harness.Service.CommitAsync(request, cancellation.Token);
+        try
+        {
+            AssertEx.False(first.IsCompleted);
+            _ = await AssertEx.ThrowsAsync<SkillImportException>(() => harness.Service.CommitAsync(request));
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            pending.SetCanceled(cancellation.Token);
+            _ = await AssertEx.ThrowsAsync<OperationCanceledException>(() => first);
+        }
+
+        var result = await harness.Service.CommitAsync(request);
+        AssertEx.Equal(SkillImportStatus.Imported, result.Outcomes.Single().Status);
+        await harness.Store.Received(1).CreateAsync(Arg.Any<AgentSkillInput>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Commit_WhenResourceReplacementFindsNoParent_DoesNotReportSuccessOrConsumeThePreview()
+    {
+        using var harness = new SkillImportHarness();
+        var preview = await harness.Service.PreviewMarkdownAsync(SkillImportFixtures.SkillMarkdown("pdf-tools"));
+        var request = new SkillImportCommitRequest
+        {
+            Token = preview.Token,
+            SkillNames = ["pdf-tools"],
+            Acknowledged = true
+        };
+        harness.Store.ReplaceResourcesAsync(Arg.Any<Guid>(), Arg.Any<IReadOnlyList<AgentSkillResourceInput>>(), Arg.Any<CancellationToken>())
+               .Returns(Task.FromResult<IReadOnlyList<AgentSkillResourceRecord>?>(null), Task.FromResult<IReadOnlyList<AgentSkillResourceRecord>?>([]));
+
+        _ = await AssertEx.ThrowsAsync<SkillImportException>(() => harness.Service.CommitAsync(request));
+        var retry = await harness.Service.CommitAsync(request);
+        AssertEx.Equal(SkillImportStatus.Imported, retry.Outcomes.Single().Status);
+    }
+
+    [Test]
+    public async Task Commit_RejectsTheSameSkillTwiceInOneSelectionBeforeWriting()
+    {
+        using var harness = new SkillImportHarness();
+        var preview = await harness.Service.PreviewMarkdownAsync(SkillImportFixtures.SkillMarkdown("pdf-tools"));
+        _ = await AssertEx.ThrowsAsync<SkillImportException>(() => harness.Service.CommitAsync(new SkillImportCommitRequest
+        {
+            Token = preview.Token,
+            SkillNames = ["pdf-tools", "PDF-TOOLS"],
+            Acknowledged = true
+        }));
+
+        await harness.Store.DidNotReceive().CreateAsync(Arg.Any<AgentSkillInput>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task Commit_RejectsASelectionThatIsNotInTheApprovedPreview()
     {
         using var harness = new SkillImportHarness();

@@ -228,7 +228,8 @@ public sealed class OnboardingTourE2ETests : XESerialE2ETestBase
         await AssertTourStepAsync("setDefaultModel", "[data-tour='set-default-model']", QuickStartProgressKey);
         await Page.RunAndWaitForResponseAsync(async () => await Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions
             {
-                Name = $"Set {DefaultChatModel} as default"
+                Name = $"Set {FakeGatewayLocalModelProvider.ChatModelKey} as default",
+                Exact = true
             }).ClickAsync(),
             response => response.Url.Contains("/api/local/v1/models/select", StringComparison.OrdinalIgnoreCase)
                         && string.Equals(response.Request.Method, "POST", StringComparison.OrdinalIgnoreCase));

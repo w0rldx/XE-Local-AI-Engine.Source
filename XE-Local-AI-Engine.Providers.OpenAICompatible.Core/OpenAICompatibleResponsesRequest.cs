@@ -3,7 +3,7 @@ namespace XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
 using Microsoft.Extensions.AI;
 using OpenAI.Responses;
 
-/// <summary>Builds the per-call options that send a Responses request statelessly.</summary>
+/// <summary>Prepares history and options for a stateless Responses request.</summary>
 /// <remarks>
 ///     MEAI's Responses adapter uses the <see cref="ChatOptions.RawRepresentationFactory" /> result as its base
 ///     <see cref="CreateResponseOptions" /> and fills only what that leaves unset, so a reasoning block set here wins over
@@ -12,6 +12,37 @@ using OpenAI.Responses;
 /// </remarks>
 public static class OpenAICompatibleResponsesRequest
 {
+    /// <summary>Omits stored reasoning text while retaining provider-issued tool continuations.</summary>
+    public static IEnumerable<ChatMessage> WithoutStoredReasoning(IEnumerable<ChatMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        return FilterHistory(messages);
+    }
+
+    private static IEnumerable<ChatMessage> FilterHistory(IEnumerable<ChatMessage> messages)
+    {
+        foreach (var message in messages)
+        {
+            if (!message.Contents.Any(IsStoredReasoning))
+            {
+                yield return message;
+                continue;
+            }
+
+            var contents = message.Contents.Where(static item => !IsStoredReasoning(item)).ToList();
+            if (contents.Count > 0)
+            {
+                var copy = message.Clone();
+                copy.Contents = contents;
+                yield return copy;
+            }
+        }
+
+        // Tool loops retain the raw item or, after stream coalescing, just its protected data.
+        static bool IsStoredReasoning(AIContent item) =>
+            item is TextReasoningContent { RawRepresentation: null } reasoning && string.IsNullOrEmpty(reasoning.ProtectedData);
+    }
+
     /// <summary>
     ///     Returns <paramref name="options" />, or a new instance, whose raw factory sends <c>store=false</c> and, when
     ///     <paramref name="includeReasoning" />, an auto reasoning summary, the encrypted-reasoning include and the effort.

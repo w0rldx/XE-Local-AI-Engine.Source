@@ -32,6 +32,17 @@ public sealed class ProcessContextAllocationResolverTests
     private const long ChatSlotStateAllowanceBytes = 256L * 1024 * 1024;
 
     [Test]
+    public async Task Resolve_ChatSlotAllowanceCannotWrapAnOversizedReservation()
+    {
+        var resolver = BuildResolver(Profile(32 * Gb, vram: 0, vramKnown: false), facts: Facts(fileSizeBytes: long.MaxValue, paramCount: null));
+
+        var allocation = await ResolveChatAsync(resolver);
+
+        AssertEx.Equal(ProcessPlacementMode.Cpu, allocation.Placement);
+        AssertEx.Equal(long.MaxValue, allocation.Footprint.RamBytes);
+    }
+
+    [Test]
     public async Task Resolve_CpuOrPhantomVram_UsesCpuRamOnly()
     {
         var resolver = BuildResolver(Profile(32 * Gb, vram: 32 * Gb, vramKnown: false));
@@ -217,6 +228,20 @@ public sealed class ProcessContextAllocationResolverTests
                 CancellationToken.None));
 
         AssertEx.NotEqual(baseline.CacheKey, changed.CacheKey);
+    }
+
+    [Test]
+    public async Task Resolve_PerLayerKvHeads_ReservesTheSameBytesAsTheEquivalentAttentionStack()
+    {
+        var profile = Profile(64 * Gb, 32 * Gb, vramKnown: true);
+        var hybrid = Facts(blockCount: 24, attentionHeadCountKv: null, totalKvHeads: 48);
+        var dense = Facts(blockCount: 6, attentionHeadCountKv: 8);
+        var frozen = ResolvedLaunchArguments.Replay(ctxSize: 32768);
+
+        var actual = AssertEx.NotNull(await Resolve(BuildResolver(profile, processBudget: 32 * Gb, facts: hybrid), frozen, "q8_0"));
+        var expected = AssertEx.NotNull(await Resolve(BuildResolver(profile, processBudget: 32 * Gb, facts: dense), frozen, "q8_0"));
+
+        AssertEx.Equal(expected.Footprint, actual.Footprint);
     }
 
     [Test]
@@ -1533,7 +1558,8 @@ public sealed class ProcessContextAllocationResolverTests
         long? attentionHeadCountKv = 8,
         long? embeddingLength = 4096,
         long? attentionKeyLengthMla = null,
-        long? attentionValueLengthMla = null) =>
+        long? attentionValueLengthMla = null,
+        long? totalKvHeads = null) =>
         new()
         {
             Quant = quant,
@@ -1542,6 +1568,7 @@ public sealed class ProcessContextAllocationResolverTests
             BlockCount = blockCount,
             AttentionHeadCount = attentionHeadCount,
             AttentionHeadCountKV = attentionHeadCountKv,
+            TotalKvHeads = totalKvHeads,
             EmbeddingLength = embeddingLength,
             ContextLength = contextLength,
             ContentIdentity = "sha256:model",

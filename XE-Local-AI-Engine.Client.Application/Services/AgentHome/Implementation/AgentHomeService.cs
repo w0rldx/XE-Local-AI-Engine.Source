@@ -403,13 +403,14 @@ internal sealed class AgentHomeService : IAgentHomeService, IConversationSandbox
             return null;
         }
 
-        var files = await _uploadedFileStore.ListAsync(resolvedConversationId, cancellationToken);
-        if (files.Count == 0)
+        var selectedFileIds = AgentRunConversationContext.AttachmentFileIds;
+        if (selectedFileIds is { Count: 0 } ||
+            (selectedFileIds is null && (await _uploadedFileStore.ListAsync(resolvedConversationId, cancellationToken)).Count == 0))
         {
             return null;
         }
 
-        var snapshot = await _uploadedFileStore.CreateStagingSnapshotAsync(resolvedConversationId, cancellationToken);
+        var snapshot = await _uploadedFileStore.CreateStagingSnapshotAsync(resolvedConversationId, selectedFileIds, cancellationToken);
         if (snapshot.FileCount == 0)
         {
             // No extracted Markdown was cached (e.g. every file was unsupported/failed): nothing to stage. Dispose the

@@ -10,7 +10,6 @@ using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Testing.Git;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
 using XE_Local_AI_Engine.Tests.E2ETests.Common;
-using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
 ///     Focused offline RAG journey over the real authenticated browser surface and the fake gateway's embedding/chat server.
@@ -289,7 +288,7 @@ public sealed class KnowledgeBaseRagE2ETests : XESerialE2ETestBase
         });
         await Expect(newConversation).ToBeVisibleAsync();
         await newConversation.ClickAsync();
-        await SelectComposerModelAsync(FakeGatewayLocalModelProvider.ChatModel);
+        await SelectComposerModelAsync();
 
         var knowledgeToggle = Page.GetByTestId("chat-knowledge-base-toggle");
         await Expect(knowledgeToggle).ToBeEnabledAsync(new LocatorAssertionsToBeEnabledOptions
@@ -300,6 +299,10 @@ public sealed class KnowledgeBaseRagE2ETests : XESerialE2ETestBase
         {
             await knowledgeToggle.ClickAsync();
         }
+
+        // Chat defaults to all collections independently of the knowledge page. Both snapshots contain shared.md.
+        await Page.GetByTestId("chat-knowledge-collection-trigger").ClickAsync();
+        await Page.GetByTestId($"chat-knowledge-collection-option-{DefaultCollection}").ClickAsync();
 
         var input = Page.GetByPlaceholder("Type your message");
         var send = Page.GetByTestId("chat-send-button");
@@ -320,6 +323,7 @@ public sealed class KnowledgeBaseRagE2ETests : XESerialE2ETestBase
             Timeout = 10_000
         });
         await Page.GetByTestId("chat-sources-toggle").ClickAsync();
+        await Expect(Page.GetByTestId("chat-source-card")).ToHaveCountAsync(1);
         var sourceCard = Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions
         {
             Name = $"Open source: {SharedDocument}",
@@ -372,7 +376,10 @@ public sealed class KnowledgeBaseRagE2ETests : XESerialE2ETestBase
     private static string GroundedReply(FakeOpenAiGatewayChatTurn turn, string expectedToken)
     {
         var prompt = string.Join('\n', turn.Messages.Select(static message => message.Text));
-        return prompt.Contains(expectedToken, StringComparison.Ordinal)
+        // The question already contains the token. Only the indexed excerpt contains the complete fact.
+        return prompt.Contains($"The deterministic repository fact is {expectedToken}", StringComparison.Ordinal)
+               && !prompt.Contains(BetaToken, StringComparison.Ordinal)
+               && !prompt.Contains(AlphaToken, StringComparison.Ordinal)
                && prompt.Contains(SharedDocument, StringComparison.Ordinal)
             ? GroundedReplyMarker
             : "GROUNDING-CONTEXT-MISSING";

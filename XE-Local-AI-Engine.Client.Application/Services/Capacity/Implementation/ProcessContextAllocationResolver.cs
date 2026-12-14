@@ -840,7 +840,7 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
         }
 
         var slotStateBytes = backgroundSlot ? BackgroundSlotStateAllowanceBytes : 0;
-        var estimatedBytes = estimate.EstimatedBytes + slotStateBytes;
+        var estimatedBytes = MemoryFitEstimator.AddBytes(estimate.EstimatedBytes, slotStateBytes);
         ResourceFootprint footprint;
         ProcessPlacementMode placement;
         if (!useGpu)
@@ -850,7 +850,7 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
         }
         else if (estimate.MoeVerdict == MoeFitVerdict.FitsWithExpertOffload && forcedPlacement != ProcessPlacementMode.Hybrid)
         {
-            footprint = new ResourceFootprint((estimate.GpuBytes ?? gpuBudget) + slotStateBytes,
+            footprint = new ResourceFootprint(MemoryFitEstimator.AddBytes(estimate.GpuBytes ?? gpuBudget, slotStateBytes),
                 Math.Max(estimate.CpuBytes ?? 0, facts.FileSizeBytes));
             placement = ProcessPlacementMode.ExpertOffload;
         }
@@ -927,7 +927,7 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
             kvCacheQuantized: false,
             kvCacheQuant: kvCacheQuant,
             moeFacts: ToMoeFacts(facts),
-            attention: ToAttentionShape(facts),
+            attention: MemoryFitEstimator.AttentionShapeOf(facts),
             nativeQuantFormat: QuantLadder.IsNativeFormat(quant));
     }
 
@@ -945,7 +945,7 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
             profile,
             ToMoeFacts(facts),
             kvCacheQuant,
-            ToAttentionShape(facts),
+            MemoryFitEstimator.AttentionShapeOf(facts),
             QuantLadder.IsNativeFormat(quant));
     }
 
@@ -955,18 +955,6 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
             ActiveParamCount = null,
             ExpertCount = facts.ExpertCount,
             ExpertUsedCount = facts.ExpertUsedCount
-        };
-
-    private static GgufAttentionShape ToAttentionShape(GgufModelFootprintFacts facts) =>
-        new()
-        {
-            KeyLength = facts.AttentionKeyLength,
-            ValueLength = facts.AttentionValueLength,
-            SlidingWindow = facts.SlidingWindow,
-            SlidingWindowPattern = facts.SlidingWindowPattern,
-            KeyLengthMla = facts.AttentionKeyLengthMla,
-            ValueLengthMla = facts.AttentionValueLengthMla,
-            FullAttentionInterval = facts.FullAttentionInterval
         };
 
     private async Task<long?> ResolveProcessGpuBudgetAsync(GpuVariant variant, HardwareProfile profile, CancellationToken ct)

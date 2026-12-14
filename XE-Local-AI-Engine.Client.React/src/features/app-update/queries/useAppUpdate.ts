@@ -61,11 +61,11 @@ export function useApplyAppUpdate() {
 	const statusKey = getAppUpdateStatusQueryKey({ query: { refresh: null } });
 	return useMutation({
 		...applyAppUpdateMutation(),
-		onSuccess: (result) => {
+		onSuccess: async (result) => {
 			if (!result.applying) {
-				queryClient.setQueryData<GetAppUpdateStatusResponse>(statusKey, (current) =>
-					current ? { ...current, availableVersion: null, updateAvailable: false, checkStatus: "ready" } : current,
-				);
+				// The live check can also report offline or failed. Re-read the local snapshot.
+				invalidateReleaseNotes(queryClient);
+				await queryClient.invalidateQueries({ queryKey: statusKey });
 			}
 		},
 	});

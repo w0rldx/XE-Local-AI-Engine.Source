@@ -77,6 +77,7 @@ export function ExternalProviderModelFields({ values, errors, modelRowIds, dispa
 			</Text>
 
 			{values.models.map((model, index) => {
+				const templateControls = model.apiSurface === "ChatCompletions";
 				const effortEnabled = model.supportsReasoning === true && model.supportsReasoningEffort === true;
 				const samplingInput = (
 					field: "temperature" | "topP" | "topK" | "presencePenalty",
@@ -199,13 +200,13 @@ export function ExternalProviderModelFields({ values, errors, modelRowIds, dispa
 								"thinkingSwitch",
 								"thinking-switch",
 								t("pages.externalProviders.models.thinkingSwitch", "Thinking switch"),
-								model.supportsReasoning !== true,
+								!templateControls || model.supportsReasoning !== true,
 							)}
 							{capability(
 								"thinkingBudget",
 								"thinking-budget",
 								t("pages.externalProviders.models.thinkingBudget", "Thinking budget"),
-								model.thinkingSwitch !== true,
+								!templateControls || model.thinkingSwitch !== true,
 							)}
 							<Select
 								size="xs"

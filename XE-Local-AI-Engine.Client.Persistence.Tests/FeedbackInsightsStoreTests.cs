@@ -62,6 +62,9 @@ public sealed class FeedbackInsightsStoreTests : IDisposable
         // Unbound message: no per-message agent → must not leak into any named agent's aggregate.
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cUnbound, Down, "unbound", createdAtUtc: 130, agentDefinitionId: null);
 
+        // A legacy vote with two real but unrelated IDs must not count in totals, tools or exemplars.
+        await InsertFeedbackAsync(connection, Guid.NewGuid(), cA1, Down, "mismatched", createdAtUtc: 350, agentA, messageConversationId: cA2);
+
         // "search" fires three times in cA1: COUNT(DISTINCT message_id) must keep search at 2 up / 2 down (the rated
         // messages), NOT inflate by the conversation x tool cartesian. This makes the DISTINCT load-bearing.
         await InsertToolEventAsync(connection, cA1, "search");
@@ -244,12 +247,19 @@ public sealed class FeedbackInsightsStoreTests : IDisposable
         _ = await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task InsertFeedbackAsync(DbConnection connection, Guid messageId, Guid conversationId, string rating, string? comment, long createdAtUtc, Guid? agentDefinitionId)
+    private static async Task InsertFeedbackAsync(DbConnection connection,
+        Guid messageId,
+        Guid conversationId,
+        string rating,
+        string? comment,
+        long createdAtUtc,
+        Guid? agentDefinitionId,
+        Guid? messageConversationId = null)
     {
         // A feedback row FKs to its message (FK enforcement is on for this context), so the rated message must exist
         // first — mirroring production, where the assistant placeholder precedes the feedback upsert. The per-message
         // agent id (not the conversation's) is what attribution keys on, so each rated message carries it explicitly.
-        await InsertMessageAsync(connection, messageId, conversationId, createdAtUtc, agentDefinitionId);
+        await InsertMessageAsync(connection, messageId, messageConversationId ?? conversationId, createdAtUtc, agentDefinitionId);
 
         await using var command = connection.CreateCommand();
         command.CommandText = """

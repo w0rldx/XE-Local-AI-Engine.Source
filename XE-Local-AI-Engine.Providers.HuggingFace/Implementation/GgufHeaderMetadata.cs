@@ -30,6 +30,8 @@ internal sealed record GgufHeaderMetadata
 
     public required long? AttentionHeadCountKV { get; init; }
 
+    public long? TotalKvHeads { get; init; }
+
     public required long? EmbeddingLength { get; init; }
 
     public required long? ContextLength { get; init; }

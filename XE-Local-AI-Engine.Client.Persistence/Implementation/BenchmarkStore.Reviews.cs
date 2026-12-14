@@ -155,21 +155,6 @@ public sealed partial class BenchmarkStore
             ? ToRecord(review)
             : null;
 
-    /// <summary>The comparison <see cref="LoadReviewGatesAsync" /> makes for staleness; <see langword="null" /> when there is no review.</summary>
-    private async Task<bool?> LoadReviewPolicyCurrentAsync(Guid projectId, BenchmarkRunReviewRecord? review, CancellationToken cancellationToken)
-    {
-        if (review is null)
-        {
-            return null;
-        }
-
-        var current = await _dbContext.BenchmarkProjects.AsNoTracking()
-                                      .Where(entity => entity.Id == projectId)
-                                      .Select(static entity => entity.CurrentJudgePolicyRevisionId)
-                                      .SingleOrDefaultAsync(cancellationToken);
-        return review.PolicyRevisionId == current;
-    }
-
     /// <summary>Everything about the run the store can check; the rubric and the judging outcome are the application layer's.</summary>
     private async Task EnsureReviewableAsync(BenchmarkRun run, CancellationToken cancellationToken)
     {

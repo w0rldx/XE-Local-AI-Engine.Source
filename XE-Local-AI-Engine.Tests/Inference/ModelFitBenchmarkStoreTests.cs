@@ -46,6 +46,13 @@ public sealed class ModelFitBenchmarkStoreTests : IDisposable
         time.Advance(TimeSpan.FromSeconds(1));
         var newerSnapshotId = await CreateBenchmarkAsync(snapshots, benchmarks, time, ModelFitRunStatus.Succeeded, profileId, ctxSize: 4096);
 
+        var otherId = Guid.NewGuid();
+        var otherSnapshotId = await CreateBenchmarkAsync(snapshots, benchmarks, time, ModelFitRunStatus.Succeeded, otherId, ctxSize: 2048);
+        var latest = await benchmarks.GetLatestSuccessfulForProfilesAsync([profileId, otherId, Guid.NewGuid()]);
+        AssertEx.Equal(2, latest.Count);
+        AssertEx.Equal(newerSnapshotId, latest[profileId].SnapshotId);
+        AssertEx.Equal(otherSnapshotId, latest[otherId].SnapshotId);
+
         var result = await benchmarks.GetLatestSuccessfulForProfileAsync(profileId, CancellationToken.None);
 
         var row = AssertEx.NotNull(result);

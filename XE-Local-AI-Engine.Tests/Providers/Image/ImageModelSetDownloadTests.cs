@@ -3,8 +3,11 @@ namespace XE_Local_AI_Engine.Tests.Providers.Image;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Core.Enums;
+using XE_Local_AI_Engine.Client.Common;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.Abstractions.Image;
@@ -119,14 +122,159 @@ public sealed class ImageModelSetDownloadTests
         AssertEx.Equal(expected: 2, handle.Parts.Count);
         var reused = handle.Parts.Single(part => part.FileName == FirstFile);
         AssertEx.Equal(expected: 10L, reused.SizeBytes, "The reused part's size must come from the file actually on disk.");
+        AssertEx.Null(reused.Sha256);
+    }
+
+    [Test]
+    public async Task DeleteDuringDownload_RemovesThePublishedSet()
+    {
+        using var models = new TempDirectory("xe-image-race");
+        using var handler = FileServingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var store = Store(http, models.Path, registry);
+        Task? deletion = null;
+        var progress = new SynchronousProgress<PullProgress>(_ => deletion ??= store.DeleteModelAsync(ModelName, CancellationToken.None));
+
+        var downloaded = await store.EnsureModelAsync(SizedRequest(), progress, CancellationToken.None);
+        await AssertEx.NotNull(deletion);
+
+        AssertEx.Equal(2, downloaded.Parts.Count);
+        AssertEx.True(downloaded.Parts.All(part => !File.Exists(part.LocalPath)));
+        AssertEx.Null(await registry.FindAsync(ModelName, CancellationToken.None));
+    }
+
+    [Test]
+    [Arguments(FirstFile, FirstFile)]
+    [Arguments("vae/model.gguf", "vae//model.gguf")]
+    [Arguments(FirstFile, FirstFile + ".part")]
+    [Arguments(FirstFile + ".part.ranges.part", FirstFile)]
+    public async Task EnsureModel_ConflictingFilesAcrossRepositories_RefusesBeforeTransfer(string first, string second)
+    {
+        using var models = new TempDirectory("xe-image-collision");
+        using var handler = FileServingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var store = Store(http, models.Path, registry);
+        var request = Request(Part(first, FirstBytes.Length) with
+            {
+                Role = ImageModelPartRole.Diffusion
+            },
+            Part(second, FirstBytes.Length) with
+            {
+                Role = ImageModelPartRole.Vae,
+                RepoId = "other/weights"
+            });
+
+        await AssertEx.ThrowsAsync<ArgumentException>(() => store.EnsureModelAsync(request, null, CancellationToken.None));
+
+        AssertEx.Equal(0, handler.CallCount);
+        AssertEx.Empty(Directory.EnumerateFileSystemEntries(models.Path));
+    }
+
+    [Test]
+    public async Task EnsureModel_ChangingAnInstalledPartSize_PreservesTheRegisteredFiles()
+    {
+        using var models = new TempDirectory("xe-image-installed");
+        using var handler = FileServingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var store = Store(http, models.Path, registry);
+        var installed = await store.EnsureModelAsync(SizedRequest(), null, CancellationToken.None);
+        var changed = Request(Part(FirstFile, FirstBytes.Length + 1), Part(SecondFile, SecondBytes.Length));
+
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.EnsureModelAsync(changed, null, CancellationToken.None));
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.EnsureModelAsync(SizedRequest() with
+        {
+            RepoId = "other/weights"
+        }, null, CancellationToken.None));
+
+        AssertEx.Equal(2, handler.CallCount);
+        var current = AssertEx.NotNull(await registry.FindAsync(ModelName, CancellationToken.None));
+        AssertEx.True(current.Parts.SequenceEqual(installed.Parts));
+        AssertEx.True((await File.ReadAllBytesAsync(installed.Parts[0].LocalPath)).SequenceEqual(FirstBytes));
+    }
+
+    [Test]
+    public async Task EnsureModel_AddingARoleWithoutRestatingTheOriginalSize_KeepsTheVerifiedPart()
+    {
+        using var models = new TempDirectory("xe-image-add");
+        using var handler = FileServingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var store = Store(http, models.Path, registry);
+        var first = Part(FirstFile, FirstBytes.Length) with
+        {
+            Sha256 = Convert.ToHexString(SHA256.HashData(FirstBytes))
+        };
+        var installed = await store.EnsureModelAsync(Request(first), null, CancellationToken.None);
+
+        var expanded = await store.EnsureModelAsync(Request(Part(FirstFile, null), Part(SecondFile, SecondBytes.Length)), null, CancellationToken.None);
+
+        AssertEx.Equal(2, handler.CallCount);
+        AssertEx.Equal(installed.Parts.Single(), expanded.Parts.Single(part => part.Role == first.Role));
+        AssertEx.True(expanded.Parts.Any(static part => part.Role == ImageModelPartRole.Vae));
+    }
+
+    [Test]
+    public async Task EnsureModel_VerifiesDeclaredHashDuringResumeAndOfflineReuse()
+    {
+        using var models = new TempDirectory("xe-image-digest");
+        using var handler = FileServingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var store = Store(http, models.Path, registry);
+        var digest = SHA256.HashData(FirstBytes);
+        var request = Request(Part(FirstFile, FirstBytes.Length) with
+        {
+            Sha256 = Convert.ToHexString(digest)
+        });
+        var changed = Encoding.ASCII.GetBytes("ABCDEFGHIJ");
+        await SeedPartAsync(models.Path, FirstFile, changed);
+
+        var failure = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.EnsureModelAsync(request, null, CancellationToken.None));
+        AssertEx.Equal(HuggingFaceDownloadFailure.HashMismatch, failure.Reason);
+        AssertEx.Null(await registry.FindAsync(ModelName, CancellationToken.None));
+        var path = Path.Combine(models.Path, HuggingFaceImageModelStore.SafeModelDirectorySegment(ModelName), FirstFile);
+        AssertEx.True((await File.ReadAllBytesAsync(path)).SequenceEqual(changed));
+
+        await File.WriteAllBytesAsync(path, FirstBytes);
+        var resumed = await store.EnsureModelAsync(request, null, CancellationToken.None);
+        AssertEx.Equal(Convert.ToHexStringLower(digest), resumed.Parts.Single().Sha256);
+        var offline = await store.EnsureModelAsync(request, null, CancellationToken.None);
+        AssertEx.Equal(resumed.Parts.Single(), offline.Parts.Single());
+        await File.WriteAllBytesAsync(path, changed);
+        await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.EnsureModelAsync(request, null, CancellationToken.None));
+        AssertEx.Equal(0, handler.CallCount);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments("")]
+    [Arguments(".part")]
+    [Arguments(".part.ranges.part")]
+    public async Task EnsureModel_RefusesLinkedDestinationsBeforeDownloading(string suffix)
+    {
+        using var models = new TempDirectory("xe-image-link");
+        using var handler = FileServingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        var directory = Directory.CreateDirectory(Path.Combine(models.Path, HuggingFaceImageModelStore.SafeModelDirectorySegment(ModelName)));
+        var other = Path.Combine(models.Path, "unrelated");
+        await File.WriteAllBytesAsync(other, FirstBytes);
+        File.CreateSymbolicLink(Path.Combine(directory.FullName, FirstFile + suffix), other);
+
+        var store = Store(http, models.Path, registry);
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.EnsureModelAsync(SizedRequest(), null, CancellationToken.None));
+        AssertEx.Equal(0, handler.CallCount);
+        AssertEx.True((await File.ReadAllBytesAsync(other)).SequenceEqual(FirstBytes));
+        AssertEx.Empty(await registry.ListAsync(CancellationToken.None));
     }
 
     [Test]
     public async Task EnsureModel_WhenTheExistingPartHasADifferentSize_RedownloadsItRatherThanTrustingIt()
     {
-        // Length is the only cheap check available (hashing a 13 GB weight would cost a large fraction of the transfer
-        // it avoids), so a length that disagrees with the declared size means the file is truncated or stale — the one
-        // case where reusing it would silently install a corrupt model.
+        // A part with no declared digest and the wrong length must be fetched again.
         using var models = new TempDirectory("xe-hf-test");
         using var handler = FileServingHandler();
         using var http = new HttpClient(handler, disposeHandler: false);

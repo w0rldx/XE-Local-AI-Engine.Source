@@ -141,6 +141,10 @@ internal sealed class LocalModel
 
     public string Provider { get; init; } = string.Empty;
 
+    public string? RuntimeId { get; init; }
+
+    public string? ArtifactKey { get; init; }
+
     public string? DisplayLabel { get; init; }
 
     public long? SizeBytes { get; init; }

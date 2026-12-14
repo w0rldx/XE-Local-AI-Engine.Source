@@ -152,7 +152,7 @@ describe("useApplyAppUpdate", () => {
 		} as never);
 		const { wrapper, queryClient } = makeWrapper();
 		const key = getAppUpdateStatusQueryKey({ query: { refresh: null } });
-		queryClient.setQueryData(key, {
+		const offer = {
 			currentVersion: "1.0.0",
 			availableVersion: "1.1.0",
 			updateAvailable: true,
@@ -160,16 +160,24 @@ describe("useApplyAppUpdate", () => {
 			isDesktop: true,
 			checkStatus: "ready",
 			lastCheckedUtc: 1_700_000_000_000,
-		});
-		const { result } = renderHook(() => useApplyAppUpdate(), { wrapper });
+		};
+		const checked = { ...offer, availableVersion: null, updateAvailable: false, lastCheckedUtc: 1_700_000_100_000 };
+		const readStatus = vi.fn().mockResolvedValueOnce(offer).mockResolvedValue(checked);
+		statusMock.mockReturnValue({ queryKey: key, queryFn: readStatus } as never);
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const { result } = renderHook(() => ({ status: useAppUpdateStatus(), apply: useApplyAppUpdate() }), { wrapper });
+		await waitFor(() => expect(result.current.status.data).toMatchObject(offer));
 
-		result.current.mutate({} as never);
+		result.current.apply.mutate({} as never);
 
-		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		await waitFor(() => expect(result.current.apply.isSuccess).toBe(true));
+		expect(readStatus).toHaveBeenCalledTimes(2);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: releaseNotesKey });
 		expect(queryClient.getQueryData(key)).toMatchObject({
 			availableVersion: null,
 			updateAvailable: false,
 			checkStatus: "ready",
+			lastCheckedUtc: checked.lastCheckedUtc,
 		});
 	});
 });

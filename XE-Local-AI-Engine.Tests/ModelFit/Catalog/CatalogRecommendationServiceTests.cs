@@ -296,6 +296,20 @@ public sealed class CatalogRecommendationServiceTests
     }
 
     [Test]
+    public async Task PerLayerKvHeads_PriceBothTheRecommendationAndTheQuantizedAdvisory()
+    {
+        var entry = Entry("hybrid", useCases: ["general"], tier: "S");
+        var file = File("Q4_K_M", paramCountB: 1, attentionHeadCountKV: null, totalKvHeads: 3);
+
+        var result = await RecommendSingleFileAsync(entry, file);
+
+        var candidate = result.Recommended.Single();
+        AssertEx.Equal(24L, candidate.KvBytesPerTokenAtCtx);
+        var advisory = AssertEx.NotNull(candidate.KvQuantAdvisory);
+        AssertEx.True(advisory.EstimatedBytes < candidate.Estimate.EstimatedBytes);
+    }
+
+    [Test]
     public async Task BuildRecommendationsAsync_IncompleteMetadata_OmitsKvBytesPerTokenButStillTags()
     {
         // No BlockCount ⇒ the KV term cannot be sized ⇒ null, so the candidate sorts LAST on the tiebreak rather than
@@ -515,7 +529,8 @@ public sealed class CatalogRecommendationServiceTests
         long? blockCount = 4,
         long? attentionHeadCount = 4,
         long? attentionHeadCountKV = 2,
-        long? embeddingLength = 16)
+        long? embeddingLength = 16,
+        long? totalKvHeads = null)
     {
         // Default: a small, fits-anywhere geometry (4 layers, 2 kv-heads, embedding 16 over 4 heads) so only param-count
         // drives weights. Callers override the geometry to force a large KV term or to null a header field (insufficient
@@ -534,6 +549,7 @@ public sealed class CatalogRecommendationServiceTests
             BlockCount = blockCount,
             AttentionHeadCount = attentionHeadCount,
             AttentionHeadCountKV = attentionHeadCountKV,
+            TotalKvHeads = totalKvHeads,
             EmbeddingLength = embeddingLength,
             ContextLength = 8192
         };

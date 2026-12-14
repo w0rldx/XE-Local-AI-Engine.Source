@@ -122,6 +122,11 @@ public static class ImageModelCatalogValidator
         {
             errors.Add($"{prefix}.parts must include exactly one Diffusion part.");
         }
+
+        if (ImageWeightLayout.HasConflictingFiles(entry.Parts.Select(static part => part?.FileName)))
+        {
+            errors.Add($"{prefix}.parts: {ImageWeightLayout.ConflictingFilesMessage}");
+        }
     }
 
     // Returns whether this part is the diffusion part, so the caller can enforce that every set has one.

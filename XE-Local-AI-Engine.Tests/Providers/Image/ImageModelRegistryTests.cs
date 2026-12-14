@@ -73,13 +73,16 @@ public sealed class ImageModelRegistryTests
     }
 
     [Test]
-    public async Task ImageModelRegistry_UpsertOverAnUnreadableManifest_RefusesAndLeavesItUntouched()
+    [Arguments(null)]
+    [Arguments("{}")]
+    [Arguments("""{"Models":[null]}""")]
+    public async Task ImageModelRegistry_UpsertOverAnUnreadableManifest_RefusesAndLeavesItUntouched(string? invalidManifest)
     {
         using var dir = new TempDirectory("xe-image-reg");
         using var registry = new ImageModelRegistry(Options(dir.Path), NullLogger<ImageModelRegistry>.Instance);
         await registry.UpsertAsync(WriteSinglePartModel(dir.Path, "a"), CancellationToken.None);
         var manifestPath = Path.Combine(dir.Path, ImageModelRegistry.ManifestFileName);
-        var corrupt = (await File.ReadAllTextAsync(manifestPath))[..20];
+        var corrupt = invalidManifest ?? (await File.ReadAllTextAsync(manifestPath))[..20];
         await File.WriteAllTextAsync(manifestPath, corrupt);
 
         await AssertEx.ThrowsAsync<IOException>(() =>
@@ -88,6 +91,28 @@ public sealed class ImageModelRegistryTests
         // Writing the tolerant empty read back would have dropped model "a" for good; the damaged file stays for repair.
         AssertEx.Equal(corrupt, await File.ReadAllTextAsync(manifestPath));
         AssertEx.Empty(await registry.ListAsync(CancellationToken.None));
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => registry.FindForWriteAsync("a", CancellationToken.None));
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task LinkedManifest_NeverReadsOrReplacesTheTarget()
+    {
+        using var dir = new TempDirectory("xe-image-reg");
+        using var registry = new ImageModelRegistry(Options(dir.Path), NullLogger<ImageModelRegistry>.Instance);
+        await registry.UpsertAsync(WriteSinglePartModel(dir.Path, "a"), CancellationToken.None);
+        var manifest = Path.Combine(dir.Path, ImageModelRegistry.ManifestFileName);
+        var original = manifest + ".original";
+        File.Move(manifest, original);
+        File.CreateSymbolicLink(manifest, original);
+
+        AssertEx.Empty(await registry.ListAsync(CancellationToken.None));
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => registry.FindForWriteAsync("a", CancellationToken.None));
+        await AssertEx.ThrowsAsync<IOException>(() => registry.RemoveAsync("a", CancellationToken.None));
+        AssertEx.Equal(original, new FileInfo(manifest).LinkTarget);
+        File.Delete(manifest);
+        File.Move(original, manifest);
+        AssertEx.NotNull(await registry.FindAsync("a", CancellationToken.None));
     }
 
     [Test]
@@ -112,11 +137,13 @@ public sealed class ImageModelRegistryTests
 
     private static ImageModelRegistryEntry WriteFileSet(string root, params (string FileName, ImageModelPartRole Role)[] files)
     {
+        const string modelName = "leejet/FLUX.1-schnell-gguf";
+        var directory = Directory.CreateDirectory(Path.Combine(root, HuggingFaceImageModelStore.SafeModelDirectorySegment(modelName)));
         var parts = new List<ImageModelPart>(files.Length);
         long total = 0;
         foreach (var (fileName, role) in files)
         {
-            var localPath = Path.Combine(root, fileName);
+            var localPath = Path.Combine(directory.FullName, fileName);
             File.WriteAllText(localPath, $"weights-of-{fileName}");
             var size = new FileInfo(localPath).Length;
             total += size;
@@ -131,7 +158,7 @@ public sealed class ImageModelRegistryTests
 
         return new ImageModelRegistryEntry
         {
-            ModelName = "leejet/FLUX.1-schnell-gguf",
+            ModelName = modelName,
             RepoId = "leejet/FLUX.1-schnell-gguf",
             Family = ImageModelFamily.Flux,
             Kind = ImageModelKind.Txt2Img,
@@ -145,7 +172,8 @@ public sealed class ImageModelRegistryTests
     private static ImageModelRegistryEntry WriteSinglePartModel(string root, string modelName)
     {
         var fileName = modelName + ".gguf";
-        var localPath = Path.Combine(root, fileName);
+        var directory = Directory.CreateDirectory(Path.Combine(root, HuggingFaceImageModelStore.SafeModelDirectorySegment(modelName)));
+        var localPath = Path.Combine(directory.FullName, fileName);
         File.WriteAllText(localPath, $"weights-of-{fileName}");
         var size = new FileInfo(localPath).Length;
         return new ImageModelRegistryEntry

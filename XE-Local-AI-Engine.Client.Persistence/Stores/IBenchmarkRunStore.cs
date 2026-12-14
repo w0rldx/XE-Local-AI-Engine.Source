@@ -31,6 +31,9 @@ public interface IBenchmarkRunStore
 
     Task<BenchmarkRunRecord?> GetRunAsync(Guid runId, CancellationToken cancellationToken = default);
 
+    /// <summary>Loads the payload, review and artifacts for an export that already has the ranked summary.</summary>
+    Task<BenchmarkRunRecord?> GetRunPayloadAsync(Guid runId, CancellationToken cancellationToken = default);
+
     /// <summary>
     ///     One page of a project's runs, newest first, carrying only what a summary needs. The encrypted payload
     ///     columns are NOT read: a list of runs must not decrypt every snapshot, output and receipt on the way to

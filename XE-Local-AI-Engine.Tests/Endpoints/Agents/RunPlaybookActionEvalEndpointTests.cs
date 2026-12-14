@@ -179,6 +179,17 @@ public sealed class RunPlaybookActionEvalEndpointTests
         AssertEx.False(evalResult.GetProperty("passed").GetBoolean(), "An empty golden set can never prove no-regression.");
         AssertEx.Equal(expected: 0, evalResult.GetProperty("goldenCaseCount").GetInt32());
         AssertEx.Equal(expected: 0, evalResult.GetProperty("cases").GetArrayLength());
+        AssertEx.Equal(expected: 0, evalResult.GetProperty("regressedCaseCount").GetInt32());
+
+        using var promote = new HttpRequestMessage(HttpMethod.Post, $"/api/local/v1/agents/{agentId}/playbook/{actionId}/promote");
+        factory.AddNodeBearerToken(promote);
+        using var blocked = await client.SendAsync(promote);
+        AssertEx.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        using var conflict = JsonDocument.Parse(await blocked.Content.ReadAsStringAsync());
+        AssertEx.Equal("EvalRegressed", conflict.RootElement.GetProperty("status").GetString());
+        var reason = AssertEx.NotNull(conflict.RootElement.GetProperty("reason").GetString());
+        AssertEx.Contains(reason, "at least one passing");
+        AssertEx.Contains(reason, "no regressed cases");
     }
 
     private static async Task<Guid> SeedAgentAsync(TestServerWebAppFactory factory, string name)

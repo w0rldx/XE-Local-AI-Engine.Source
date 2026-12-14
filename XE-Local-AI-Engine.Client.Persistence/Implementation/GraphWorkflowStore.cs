@@ -124,6 +124,7 @@ public sealed partial class GraphWorkflowStore : IGraphWorkflowStore
         CancellationToken cancellationToken,
         bool bumpVersion = true)
     {
+        DetachRunState(runId);
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -134,15 +135,14 @@ public sealed partial class GraphWorkflowStore : IGraphWorkflowStore
             var outcome = await mutate(run);
             if (outcome.DeclinedBy is { } reason)
             {
-                await RollbackAsync(transaction);
+                await RollbackAsync(transaction, runId);
                 return new GraphWorkflowConditionalWriteResult.Declined
                 {
                     Reason = reason
                 };
             }
 
-            // The watermark is allocated per COMMIT, not per event row: a mutation that records no event — the settle from Cancelling to Cancelled is the only one —
-            // still MOVED the run. The events feed pages WHERE seq > afterSeq over event ROWS, so the number this skips is simply a number no row ever carried.
+            // Steering intent and the final cancellation settle advance the watermark without writing an event.
             var sequence = outcome.EventType is { } eventType ? AddEvent(run, eventType, outcome.NodeKey, outcome.DetailJson) : ++run.Seq;
             if (bumpVersion)
             {
@@ -164,12 +164,12 @@ public sealed partial class GraphWorkflowStore : IGraphWorkflowStore
         {
             // The version check above answers the caller that read a stale number. This is the other half: two writers that each read version N both pass it, and
             // only the token stops the later one from overwriting the earlier without either learning of the other.
-            await RollbackAsync(transaction);
+            await RollbackAsync(transaction, runId);
             throw new GraphWorkflowInvalidTransitionException($"A concurrent writer moved graph workflow run '{runId}' before this write could commit.", exception);
         }
         catch
         {
-            await RollbackAsync(transaction);
+            await RollbackAsync(transaction, runId);
             throw;
         }
     }
@@ -310,10 +310,34 @@ public sealed partial class GraphWorkflowStore : IGraphWorkflowStore
             DevelopmentTaskId = nodeRun.DevelopmentTaskId
         };
 
-    private async Task RollbackAsync(IDbContextTransaction transaction)
+    private async Task RollbackAsync(IDbContextTransaction transaction, Guid? runId = null)
     {
         await transaction.RollbackAsync(CancellationToken.None);
-        _dbContext.ChangeTracker.Clear();
+        DetachRunState(runId, discardChanges: true);
+    }
+
+    private void DetachRunState(Guid? runId = null, bool discardChanges = false)
+    {
+        // Another scope can advance a node or event sequence without changing the run version.
+        foreach (var entry in _dbContext.ChangeTracker.Entries().ToArray())
+        {
+            if (!discardChanges && entry.State != EntityState.Unchanged)
+            {
+                continue;
+            }
+
+            var owner = entry.Entity switch
+            {
+                GraphWorkflowRun run => run.Id,
+                GraphWorkflowNodeRun node => node.RunId,
+                GraphWorkflowRunEvent item => item.RunId,
+                _ => (Guid?)null
+            };
+            if (owner.HasValue && (runId is null || owner == runId))
+            {
+                entry.State = EntityState.Detached;
+            }
+        }
     }
 
     private static byte[]? Utf8OrNull(string? value) =>

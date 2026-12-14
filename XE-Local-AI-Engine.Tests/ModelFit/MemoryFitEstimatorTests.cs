@@ -25,6 +25,22 @@ public sealed class MemoryFitEstimatorTests
     private const long CtxTarget = 2048L;
 
     [Test]
+    public void PerLayerKvHeads_ChargeOnlyTheAttentionLayersOnce()
+    {
+        var attention = new GgufAttentionShape
+        {
+            TotalKvHeads = 48,
+            FullAttentionInterval = 4
+        };
+
+        var kv = MemoryFitEstimator.EstimateKvCacheFootprint(24, 0, 2048, 32, 65536, KvCacheQuant.F16, attention);
+
+        AssertEx.Equal(768L * 1024 * 1024, kv.BytesAtContext);
+        AssertEx.Equal(12288d, kv.BytesPerToken);
+        AssertEx.True(kv.HeadDimDerived);
+    }
+
+    [Test]
     public void MemoryFit_Estimates_WeightsPlusKvPlusOverhead()
     {
         var profile = GpuProfile(64 * Gb);
@@ -52,6 +68,75 @@ public sealed class MemoryFitEstimatorTests
         AssertEx.True(estimate.Fits, "the small model must fit a 64 GB budget.");
         AssertEx.Equal(FitMode.Gpu, estimate.Mode);
         AssertEx.Equal(profile.VramBytes!.Value - expected, estimate.HeadroomBytes);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public void OversizedKvCache_CannotFitResidentOrWithExpertOffload(bool perLayer)
+    {
+        var estimator = new MemoryFitEstimator();
+        var profile = GpuProfile(16 * Gb);
+        var moe = new MoeFacts
+        {
+            ActiveParamCount = null,
+            ExpertCount = 8,
+            ExpertUsedCount = 2
+        };
+        var attention = new GgufAttentionShape
+        {
+            TotalKvHeads = perLayer ? 1_024_000 : null
+        };
+        var heads = perLayer ? 0 : 8;
+
+        var estimate = estimator.Estimate("Q4_K_M", null, 4 * Gb, 128000, heads, 1_000_000_000, 32, 65536, profile, false, moe, attention: attention);
+        var split = estimator.EstimateExpertOffload("Q4_K_M", null, 4 * Gb, 128000, heads, 1_000_000_000, 32, 65536, profile, moe, attention: attention);
+
+        AssertEx.False(estimate.Fits);
+        AssertEx.False(split.Fits);
+        AssertEx.Equal(long.MaxValue, estimate.EstimatedBytes);
+        AssertEx.Equal(long.MaxValue, split.GpuBytes);
+        AssertEx.Equal(long.MaxValue, split.EstimatedBytes);
+        AssertEx.True(estimate.HeadroomBytes < 0 && split.HeadroomBytes < 0);
+    }
+
+    [Test]
+    public void SizeFallback_ChargesExactBudgetAndClampsOnlyOnOverflow()
+    {
+        var estimator = new MemoryFitEstimator(overheadBytes: 1, safetyMarginFraction: 0);
+        var cpu = GpuProfile(0) with
+        {
+            GpuAccelAvailable = false,
+            AvailableRamBytes = 16 * Gb
+        };
+
+        var fits = estimator.Estimate("Q4_K_M", null, (16 * Gb) - 1, 0, 0, 0, 0, 0, cpu, false);
+        var tooLarge = estimator.Estimate("Q4_K_M", null, long.MaxValue, 0, 0, 0, 0, 0, cpu, false);
+
+        AssertEx.True(fits.Fits);
+        AssertEx.Equal(0L, fits.HeadroomBytes);
+        AssertEx.False(tooLarge.Fits);
+        AssertEx.Equal(long.MaxValue, tooLarge.EstimatedBytes);
+    }
+
+    [Test]
+    public void LongStrides_RoundUpWithoutLosingTheFirstFullLayer()
+    {
+        var hybrid = new GgufAttentionShape
+        {
+            FullAttentionInterval = long.MaxValue
+        };
+        var sliding = new GgufAttentionShape
+        {
+            SlidingWindow = 1,
+            SlidingWindowPattern = long.MaxValue
+        };
+
+        var recurrent = MemoryFitEstimator.EstimateKvCacheFootprint(4, 1, 1, 1, 8, KvCacheQuant.F16, hybrid);
+        var windowed = MemoryFitEstimator.EstimateKvCacheFootprint(4, 1, 1, 1, 8, KvCacheQuant.F16, sliding);
+
+        AssertEx.Equal(32L, recurrent.BytesAtContext);
+        AssertEx.Equal(44L, windowed.BytesAtContext);
     }
 
     [Test]

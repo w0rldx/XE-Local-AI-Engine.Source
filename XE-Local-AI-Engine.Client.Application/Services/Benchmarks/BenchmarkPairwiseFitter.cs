@@ -47,13 +47,8 @@ public sealed class BenchmarkPairwiseFitter : IBenchmarkPairwiseFitter
     public async Task<bool> TryPublishAsync(Guid projectId, CancellationToken cancellationToken)
     {
         var revision = await _judgeStore.GetCurrentJudgePolicyRevisionAsync(projectId, cancellationToken);
-        if (revision?.PolicyJson is not { } policyJson)
-        {
-            return false;
-        }
-
-        var policy = BenchmarkJudgeSerialization.DeserializePolicy(policyJson.Span);
-        if (!string.Equals(BenchmarkJudgePolicyModes.Normalize(policy.Mode), BenchmarkJudgePolicyModes.Pairwise, StringComparison.Ordinal))
+        var policy = BenchmarkJudgeSerialization.DeserializeRevisionPolicy(revision);
+        if (policy?.Mode != BenchmarkJudgePolicyModes.Pairwise || !BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy))
         {
             return false;
         }
@@ -64,7 +59,8 @@ public sealed class BenchmarkPairwiseFitter : IBenchmarkPairwiseFitter
         // so the cohort publishes a refusal instead of reading pending forever behind a fit from an older rule.
         var plan = BenchmarkPairwisePlanner.Plan(cohort.Candidates, BenchmarkPairwisePolicy.MaximumRuns);
         var nothingToCompare = plan.Slots.Count == 0 && plan.PairedRunIds.Count > 1;
-        if (cohort.PolicyRevisionId is not { } revisionId || (!nothingToCompare && !IsComplete(cohort)))
+        if (cohort.PolicyRevisionId is not { } revisionId || revision is null || revisionId != revision.Id
+            || cohort.CohortGeneration != revision.CohortGeneration || (!nothingToCompare && !IsComplete(cohort)))
         {
             return false;
         }

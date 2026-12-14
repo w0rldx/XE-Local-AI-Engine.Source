@@ -3,7 +3,6 @@ namespace XE_Local_AI_Engine.Tests.E2ETests.Tests;
 using Microsoft.Playwright;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
 using XE_Local_AI_Engine.Tests.E2ETests.Common;
-using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
 ///     Browser-driven E2E tests for the node Chat page (<c>/chat</c>), mirroring the manual
@@ -213,7 +212,7 @@ public sealed class ChatPageE2ETests : XESerialE2ETestBase
             };
         };
         var (chatInput, sendButton) = await NavigateAndWaitForChatAsync();
-        await SelectComposerModelAsync(FakeGatewayLocalModelProvider.ChatModel);
+        await SelectComposerModelAsync();
 
         await chatInput.FillAsync("Stream then cancel");
         await Expect(sendButton).ToBeEnabledAsync();

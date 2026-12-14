@@ -86,8 +86,8 @@ public interface IIntegrationExecutionEventBuffer
     long Floor(Guid executionId);
 
     /// <summary>
-    ///     Replays everything above <paramref name="sinceSequence" /> and then stays live, ending when it yields a
-    ///     terminal event.
+    ///     Replays events above <paramref name="sinceSequence" /> and stays live until the terminal event.
+    ///     A cursor at or beyond an already published terminal in the retained window ends immediately.
     /// </summary>
     /// <remarks>
     ///     <paramref name="sinceSequence" /> is EXCLUSIVE and is a watermark, not a counter: resuming at a hole's own

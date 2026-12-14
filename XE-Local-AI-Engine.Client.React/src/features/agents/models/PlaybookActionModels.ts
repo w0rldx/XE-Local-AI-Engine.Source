@@ -42,10 +42,7 @@ export interface EvalCase {
 	readonly regressed: boolean;
 }
 
-// The regression-gate outcome recorded on a Suggested action before it may be promoted. Ids +
-// pass/fail flags + counts only (no transcripts). `passed` is `goldenCaseCount > 0 && regressedCaseCount === 0`;
-// an empty golden set never passes (you cannot prove no-regression with zero cases). Null until an eval runs;
-// cleared when the action is edited.
+// Scoring requires a candidate pass and no regressions. Promotion also needs full coverage and fresh evidence.
 export interface EvalResult {
 	readonly passed: boolean;
 	readonly evaluatedAtUtc: number;
@@ -88,8 +85,7 @@ export interface PlaybookAction {
 	readonly sourceFeedbackIds: readonly string[] | null;
 	// Analysis-agent confidence in [0,1] (null for manual actions).
 	readonly confidence: number | null;
-	// The latest regression-gate outcome. Null until an eval has run for this action (and cleared
-	// when the action is edited). Gates the Approve/Promote control: promote is blocked until evalResult.passed.
+	// Cleared when the action is edited.
 	readonly evalResult: EvalResult | null;
 }
 

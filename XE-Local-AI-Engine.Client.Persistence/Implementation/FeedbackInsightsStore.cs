@@ -65,7 +65,7 @@ public sealed class FeedbackInsightsStore : IFeedbackInsightsStore
         command.CommandText = """
                               SELECT f.rating, COUNT(*) AS cnt
                               FROM message_feedback f
-                              JOIN messages m ON m.message_id = f.message_id
+                              JOIN messages m ON m.message_id = f.message_id AND m.conversation_id = f.conversation_id
                               JOIN conversations c ON c.conversation_id = f.conversation_id
                               WHERE m.agent_definition_id = $agent_id AND c.purged = 0
                               GROUP BY f.rating;
@@ -98,7 +98,7 @@ public sealed class FeedbackInsightsStore : IFeedbackInsightsStore
         command.CommandText = """
                               SELECT te.tool_name, f.rating, COUNT(DISTINCT f.message_id) AS cnt
                               FROM message_feedback f
-                              JOIN messages m ON m.message_id = f.message_id
+                              JOIN messages m ON m.message_id = f.message_id AND m.conversation_id = f.conversation_id
                               JOIN conversations c ON c.conversation_id = f.conversation_id
                               JOIN tool_events te ON te.conversation_id = c.conversation_id
                               WHERE m.agent_definition_id = $agent_id AND c.purged = 0
@@ -144,7 +144,7 @@ public sealed class FeedbackInsightsStore : IFeedbackInsightsStore
         command.CommandText = """
                               SELECT f.rating, f.comment, f.message_id, f.conversation_id, f.created_at_utc
                               FROM message_feedback f
-                              JOIN messages m ON m.message_id = f.message_id
+                              JOIN messages m ON m.message_id = f.message_id AND m.conversation_id = f.conversation_id
                               JOIN conversations c ON c.conversation_id = f.conversation_id
                               WHERE m.agent_definition_id = $agent_id AND c.purged = 0
                                 AND f.comment IS NOT NULL AND TRIM(f.comment) <> ''

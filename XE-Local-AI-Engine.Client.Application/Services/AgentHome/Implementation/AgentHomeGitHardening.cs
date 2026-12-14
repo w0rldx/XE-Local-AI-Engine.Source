@@ -15,6 +15,14 @@ using XE_Local_AI_Engine.Client.Services.Sandbox;
 /// </remarks>
 internal static class AgentHomeGitHardening
 {
+    // Match scripts/lib/git-env.sh. Discovery ceilings and trusted policy files remain in effect.
+    private static readonly string[] HostOverrides =
+    [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+        "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_TEMPLATE_DIR"
+    ];
+
     /// <summary>
     ///     The null device, as the value for <c>GIT_CONFIG_GLOBAL</c>.
     /// </summary>
@@ -40,6 +48,20 @@ internal static class AgentHomeGitHardening
         // refusing a prompt outright keeps a future command from blocking on one.
         ["GIT_TERMINAL_PROMPT"] = "0"
     };
+
+    /// <summary>Keeps host commands on their selected checkout, including the operator policy reads.</summary>
+    public static void ConfigureHostEnvironment(IDictionary<string, string?> environment, IReadOnlyDictionary<string, string> settings)
+    {
+        foreach (var name in HostOverrides)
+        {
+            environment.Remove(name);
+        }
+
+        foreach (var (name, value) in settings)
+        {
+            environment[name] = value;
+        }
+    }
 
     /// <summary>
     ///     Rewrites the workspace repository's configuration to the node's minimal allow-list, and fails closed when

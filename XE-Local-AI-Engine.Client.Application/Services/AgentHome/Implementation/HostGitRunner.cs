@@ -69,23 +69,20 @@ internal sealed class HostGitRunner
             startInfo.ArgumentList.Add(argument);
         }
 
-        // This git runs against the OPERATOR's checkout, where global and system configuration is reachable and `git
-        // apply` reads .gitattributes drivers; their names are arbitrary, so the files leave git's search entirely.
-        foreach (var (key, value) in AgentHomeGitHardening.Environment)
+        if (environment is not null)
         {
-            startInfo.Environment[key] = value;
-        }
-
-        // Per-call additions, which never replace the hardening above: only a key it does not set may be passed.
-        foreach (var (key, value) in environment ?? new Dictionary<string, string>(StringComparer.Ordinal))
-        {
-            if (AgentHomeGitHardening.Environment.ContainsKey(key))
+            foreach (var (key, value) in environment)
             {
-                throw new ArgumentException($"'{key}' is part of the hardened git environment and cannot be overridden.", nameof(environment));
-            }
+                if (AgentHomeGitHardening.Environment.ContainsKey(key))
+                {
+                    throw new ArgumentException($"'{key}' is part of the hardened git environment and cannot be overridden.", nameof(environment));
+                }
 
-            startInfo.Environment[key] = value;
+                startInfo.Environment[key] = value;
+            }
         }
+
+        AgentHomeGitHardening.ConfigureHostEnvironment(startInfo.Environment, AgentHomeGitHardening.Environment);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(_timeoutSeconds));

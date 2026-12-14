@@ -140,6 +140,32 @@ public sealed class LocalChatHub : Hub
         string? knowledgeCollectionId,
         CancellationToken cancellationToken)
     {
+        return RegenerateMessageWithAttachments(conversationId,
+            originalMessageId,
+            reasoningEffort,
+            useLocalTools,
+            useKnowledgeBase,
+            selectedPath,
+            samplingOptions,
+            autoAcceptWebContent,
+            knowledgeCollectionId,
+            attachmentFileIds: null,
+            cancellationToken);
+    }
+
+    /// <summary>Regenerates with the visible uploads. A separate method preserves the original SignalR argument count.</summary>
+    public IAsyncEnumerable<ChatStreamEvent> RegenerateMessageWithAttachments(Guid conversationId,
+        Guid originalMessageId,
+        string? reasoningEffort,
+        bool useLocalTools,
+        bool useKnowledgeBase,
+        IReadOnlyDictionary<Guid, Guid>? selectedPath,
+        SamplingOptions? samplingOptions,
+        bool autoAcceptWebContent,
+        string? knowledgeCollectionId,
+        IReadOnlyList<Guid>? attachmentFileIds,
+        CancellationToken cancellationToken)
+    {
         return TrackAttachment(RejectInvalidRequest(() =>
                 _regenerationService.RegenerateAsync(conversationId,
                     originalMessageId,
@@ -150,6 +176,7 @@ public sealed class LocalChatHub : Hub
                     samplingOptions,
                     autoAcceptWebContent,
                     knowledgeCollectionId,
+                    attachmentFileIds,
                     cancellationToken)),
             sourceOwnsRun: true,
             cancellationToken);

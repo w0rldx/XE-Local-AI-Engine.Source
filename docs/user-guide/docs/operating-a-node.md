@@ -29,7 +29,9 @@ the database migration failed, or a staged snapshot restore could not be applied
 
 The node keeps database snapshots in `backups/` inside the data folder. One is taken automatically before an update
 changes the database, and you can take one on the **Diagnostics** page. A restore is staged: the node stops, and the
-next start puts the snapshot in place and keeps the replaced database as `node.sqlite.prerestore-<time>`.
+next start installs a copy of the snapshot and keeps the replaced database as `node.sqlite.prerestore-<time>`.
+The administrator account must match. Sign in again with the current password. The restore keeps the current
+lockout state and ends the saved login sessions.
 
 - A snapshot holds the database only. It opens only with the same `node.key`, so back up the key and the settings
   file yourself.
@@ -49,11 +51,10 @@ database a newer one already migrated. Before a downgrade, run the knowledge pre
 
 ## What phones home
 
-Nothing sends telemetry, and the node opens no connection to a control plane. What leaves the machine does so because
-an operator enabled it: model downloads from Hugging Face, engine and update checks against GitHub, cloud and
-OpenAI-compatible providers, outbound MCP servers, and web search and page fetches. With **Offline / Manual** chosen at
-first run, the app makes none of the automatic ones. Which release channel a node follows is a node setting, not a
-build-time fact.
+The node has no control-plane connection. **Offline / Manual** disables automatic setup downloads and update
+checks. Opening **Models → Installed** can still contact Hugging Face for the model catalog before you type
+a search. Manual downloads, configured providers, outbound MCP servers and web tools can also use the network.
+You can choose the release channel in **Node Settings**.
 
 → [What connects to the internet](privacy-and-data.md#what-connects-to-the-internet),
 [egress table](../../wiki/12-security-and-privacy.md#1-egress-invariant-the-node-has-no-control-plane-channel),

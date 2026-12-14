@@ -22,6 +22,28 @@ internal static class ConversationContextBuilder
     /// </summary>
     public const string UnansweredNotice = "[This request failed and was not answered. Answer only the latest message unless the user asks for this again.]";
 
+    internal static List<ConversationMessageDto> CreateLeadingContext(ConversationMessageDto? attachmentContext,
+        ConversationMessageDto? imageContext,
+        ConversationMessageDto? knowledgeContext)
+    {
+        var leadingContext = new List<ConversationMessageDto>(capacity: 4);
+        Add(attachmentContext);
+        Add(imageContext);
+        Add(knowledgeContext);
+        return leadingContext;
+
+        void Add(ConversationMessageDto? message)
+        {
+            if (message is not null)
+            {
+                leadingContext.Add(message with
+                {
+                    SortOrder = leadingContext.Count
+                });
+            }
+        }
+    }
+
     public static IReadOnlyList<ConversationMessageDto> Build(NodeChatConversationDto conversation,
         NodeChatPersistedMessageDto userMessage,
         IReadOnlyDictionary<Guid, Guid>? selectedPath,
@@ -43,34 +65,7 @@ internal static class ConversationContextBuilder
             selected = [.. selected.Where(message => !abandoned.Contains(message.MessageId))];
         }
 
-        // The synthetic context messages are plain-chat only and take the first slots, so the history shifts down by
-        // their count: attachments, then knowledge, then the synopsis, which sits nearest the verbatim turns.
-        var leadingContext = new List<ConversationMessageDto>(capacity: 4);
-        if (attachmentContext is not null)
-        {
-            leadingContext.Add(attachmentContext with
-            {
-                SortOrder = leadingContext.Count
-            });
-        }
-
-        // Image parts ride their own synthetic User message, right after any inlined attachment text, so a vision model
-        // reads the images ahead of the recent conversation history (same placement rationale as the text attachments).
-        if (imageContext is not null)
-        {
-            leadingContext.Add(imageContext with
-            {
-                SortOrder = leadingContext.Count
-            });
-        }
-
-        if (knowledgeContext is not null)
-        {
-            leadingContext.Add(knowledgeContext with
-            {
-                SortOrder = leadingContext.Count
-            });
-        }
+        var leadingContext = CreateLeadingContext(attachmentContext, imageContext, knowledgeContext);
 
         // The ids of turns kept below the compaction cutoff ONLY for their tool exchanges: such a turn contributes its
         // actions and nothing else, since the synopsis already carries its prose. Null while nothing is compacted.

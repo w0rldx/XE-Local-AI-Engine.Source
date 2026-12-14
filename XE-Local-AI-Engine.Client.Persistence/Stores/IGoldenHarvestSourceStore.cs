@@ -38,8 +38,6 @@ public sealed class HarvestCandidateSource
 
     public required Guid ConversationId { get; init; }
 
-    public required string? ConversationTitle { get; init; }
-
     public required IReadOnlyList<HarvestTurn> PriorTurns { get; init; }
 
     public required string ApprovedAnswerText { get; init; }

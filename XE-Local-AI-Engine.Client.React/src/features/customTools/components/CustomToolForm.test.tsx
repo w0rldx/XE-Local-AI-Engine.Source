@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CustomToolForm, type CustomToolFormHandle } from "@/features/customTools/components/CustomToolForm";
 import { CUSTOM_TOOL_SECRET_SENTINEL, type CustomToolFormValues } from "@/features/customTools/models/CustomToolModels";
 import { renderWithProviders } from "@/test/RenderWithProviders";
+
+const validateExecutable = vi.hoisted(() => vi.fn());
+
+vi.mock("@/core/api/generated/@tanstack/react-query.gen", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/core/api/generated/@tanstack/react-query.gen")>()),
+	validateExecutableMutation: () => ({ mutationFn: validateExecutable }),
+}));
 
 // Save lives in the host dialog's sticky footer and reaches the form through an imperative handle, so "pressing Save"
 // in a test means calling ref.submit(). These cases cover the seams the page depends on: validate-then-submit, the
@@ -46,7 +53,51 @@ function renderForm(overrides: Partial<CustomToolFormValues> = {}, props: Record
 }
 
 describe("CustomToolForm", () => {
-	afterEach(cleanup);
+	afterEach(() => {
+		cleanup();
+		validateExecutable.mockReset();
+	});
+
+	it("shows a verdict or transport error only for the path that was checked", async () => {
+		validateExecutable.mockResolvedValueOnce({ ok: true, path: "/first" }).mockRejectedValueOnce(new Error("Probe unavailable"));
+		renderForm({ kind: "Command" });
+		const input = screen.getByTestId("custom-tool-form-command-executable");
+		const validate = screen.getByTestId("custom-tool-form-program-launch-validate");
+
+		fireEvent.change(input, { target: { value: "/first" } });
+		fireEvent.click(validate);
+		expect(await screen.findByText("Looks good.")).toBeTruthy();
+		fireEvent.change(input, { target: { value: "/second" } });
+		expect(screen.queryByTestId("custom-tool-form-program-launch-result")).toBeNull();
+		fireEvent.click(validate);
+		expect(await screen.findByText("Probe unavailable")).toBeTruthy();
+		fireEvent.change(input, { target: { value: "" } });
+		expect(validate.hasAttribute("disabled")).toBe(true);
+		expect(screen.queryByText("Probe unavailable")).toBeNull();
+		expect(screen.getByText("Validate the path to confirm it resolves on this host.")).toBeTruthy();
+	});
+
+	it("keeps a late validation result attached to the submitted path", async () => {
+		let finish!: () => void;
+		validateExecutable.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = () => resolve({ ok: false, reason: "Missing program" });
+			}),
+		);
+		const { queryClient } = renderForm({ kind: "Command" });
+		const input = screen.getByTestId("custom-tool-form-command-executable");
+		fireEvent.change(input, { target: { value: "/old" } });
+		fireEvent.click(screen.getByTestId("custom-tool-form-program-launch-validate"));
+		await waitFor(() => expect(queryClient.isMutating()).toBe(1));
+		fireEvent.change(input, { target: { value: "/new" } });
+		finish();
+		await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+		expect(screen.queryByText("Missing program")).toBeNull();
+		fireEvent.change(input, { target: { value: "/old" } });
+		expect(await screen.findByText("Missing program")).toBeTruthy();
+		fireEvent.change(input, { target: { value: "/new" } });
+		expect(screen.queryByText("Missing program")).toBeNull();
+	});
 
 	it("always shows the host-execution danger note", () => {
 		renderForm();

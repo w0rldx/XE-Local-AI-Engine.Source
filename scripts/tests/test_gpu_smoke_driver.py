@@ -66,6 +66,54 @@ class MultipartTests(unittest.TestCase):
         self.assertEqual(part.get_payload(decode=True), payload)
 
 
+class ChatEvidenceTests(unittest.TestCase):
+    def test_only_a_successful_matched_calculation_returns_numeric_evidence(self) -> None:
+        args = argparse.Namespace(
+            base_url="http://127.0.0.1:1",
+            token="",
+            timeout=1,
+            title="t",
+            prompt="p",
+            model="m",
+            tools=True,
+            stream_timeout=1,
+        )
+        request = {"type": "tool-call-requested", "toolCallId": "a", "toolName": "Calculate", "requiresApproval": False}
+        completion = {
+            "type": "tool-call-completed",
+            "toolCallId": "a",
+            "toolName": "Calculate",
+            "isError": False,
+            "isDenied": False,
+            "result": "17 * 23 = 391",
+        }
+        cases = [
+            (request, completion, "391"),
+            (request, {**completion, "result": "17 * 23 = 390"}, "390"),
+            (request, {**completion, "toolCallId": "b"}, ""),
+            (request, {**completion, "toolName": "Other"}, ""),
+            ({**request, "toolName": "Other"}, completion, ""),
+            ({**request, "toolCallId": ""}, {**completion, "toolCallId": ""}, ""),
+            ({**request, "requiresApproval": True}, completion, ""),
+            (request, {**completion, "isError": True}, ""),
+            (request, {**completion, "isDenied": True}, ""),
+            (request, {**completion, "isError": None}, ""),
+            (request, {**completion, "result": "Unable to evaluate '391'"}, ""),
+            (completion, request, ""),
+        ]
+        for first, last, expected in cases:
+            with (
+                self.subTest(first=first, last=last),
+                mock.patch.object(driver.NodeClient, "request", return_value=(200, {"conversationId": "c"})),
+                mock.patch.object(driver, "HubStream") as stream,
+                contextlib.redirect_stdout(io.StringIO()) as buffer,
+            ):
+                stream.return_value.__enter__.return_value.invoke_stream.return_value = [first, last]
+                self.assertEqual(driver.command_chat(args), 0)
+                self.assertEqual(records(buffer.getvalue())["calculationResults"], expected)
+                self.assertNotIn("17 * 23", buffer.getvalue())
+
+
 class NegativeControlTests(unittest.TestCase):
     def run_negative(self, outcome: object) -> dict[str, str]:
         args = argparse.Namespace(

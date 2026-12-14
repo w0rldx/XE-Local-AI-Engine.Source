@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SQLitePCL;
 using XE_Local_AI_Engine.Client.Persistence;
+using XE_Local_AI_Engine.Client.Persistence.Sqlite;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions;
 
@@ -198,8 +199,12 @@ public sealed class NodeDbBackupService : INodeDbBackupService
             var snapshotPath = ResolveSnapshotPath(name) ?? throw new NodeBackupNotFoundException(name);
 
             var backupDirectory = ResolveBackupDirectory();
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var databasePath = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>().Database.GetDbConnection().DataSource;
             var refusal = NodeDbRestoreStaging.DescribeLinkedSnapshot(backupDirectory, snapshotPath)
-                          ?? await NodeDbRestoreStaging.CheckSnapshotIntegrityAsync(snapshotPath, NodeDbRestoreStaging.ShippedMigrationIds, cancellationToken);
+                          ?? (NodeDbRestoreStaging.HasLinkedFile(databasePath) ? "the database or a sidecar is a link" : null)
+                          ?? await NodeDbRestoreStaging.CheckSnapshotIntegrityAsync(snapshotPath, NodeDbRestoreStaging.ShippedMigrationIds, cancellationToken)
+                          ?? await NodeRestoreIdentity.ReconcileAsync(databasePath, snapshotPath, restoreUtc: null, cancellationToken);
             if (refusal is not null)
             {
                 return new NodeDbRestoreStageResult

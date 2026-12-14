@@ -25,7 +25,7 @@ public sealed record BenchmarkJudgeAttemptSeed
     public BenchmarkRunLaunchIntent? LaunchIntent { get; init; }
 
     /// <summary>
-    ///     Whether a cohort-wide reset inserts one POINTWISE attempt per eligible run.
+    ///     Whether a primary completion or cohort reset inserts one pointwise attempt per eligible run.
     /// </summary>
     /// <remarks>
     ///     False for a pairwise policy, whose cohort is judged by comparisons the planner enqueues instead: a pairwise

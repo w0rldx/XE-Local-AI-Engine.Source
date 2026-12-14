@@ -85,7 +85,7 @@ public sealed class FakeConversationUploadedFileStore : IConversationUploadedFil
         throw new NotSupportedException();
     }
 
-    public async Task<IConversationStagingSnapshot> CreateStagingSnapshotAsync(Guid conversationId, CancellationToken cancellationToken)
+    public async Task<IConversationStagingSnapshot> CreateStagingSnapshotAsync(Guid conversationId, IReadOnlySet<Guid>? selectedFileIds, CancellationToken cancellationToken)
     {
         var hostPath = Path.Combine(Path.GetTempPath(), "fake-attachments-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(hostPath);
@@ -95,6 +95,11 @@ public sealed class FakeConversationUploadedFileStore : IConversationUploadedFil
         var stagedNames = new List<string>();
         foreach (var file in files)
         {
+            if (selectedFileIds?.Contains(file.Info.FileId) == false)
+            {
+                continue;
+            }
+
             var fileName = Path.GetFileNameWithoutExtension(file.Info.OriginalFileName) + ".md";
             await File.WriteAllTextAsync(Path.Combine(hostPath, fileName), file.Markdown, cancellationToken);
             stagedNames.Add(fileName);

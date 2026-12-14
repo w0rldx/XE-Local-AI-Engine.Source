@@ -249,19 +249,23 @@ public sealed partial class BenchmarkStore
 
             // The runtime was resolved for one specific revision. If the project moved on meanwhile, abandoning the
             // transaction rolls primary success back with it, and the caller re-resolves and retries.
-            if (seed?.ExpectedJudgePolicyRevisionId is { } expectedRevisionId && expectedRevisionId != revisionId)
+            if (seed is not null && seed.ExpectedJudgePolicyRevisionId != revisionId)
             {
                 throw new BenchmarkJudgePolicyChangedException("The project's judge policy changed while the run was executing.");
             }
 
             var revision = await RequireJudgePolicyRevisionAsync(revisionId, cancellationToken);
-            _ = await InsertJudgeAttemptAsync(run,
-                revision,
-                seed?.RuntimeJson,
-                seed?.RuntimeUnresolvedReason,
-                seed?.LaunchIntent,
-                now,
-                cancellationToken);
+            seed ??= command.JudgePolicyChangeFallback?.Invoke(revision.PolicyJson);
+            if (seed is not { SeedPointwiseAttempts: false })
+            {
+                _ = await InsertJudgeAttemptAsync(run,
+                    revision,
+                    seed?.RuntimeJson,
+                    seed?.RuntimeUnresolvedReason,
+                    seed?.LaunchIntent,
+                    now,
+                    cancellationToken);
+            }
         }
 
         // Seeded here rather than at freeze, for the judge attempt's own reason: a measurement is queued against an answer, so it must not exist until there IS one.

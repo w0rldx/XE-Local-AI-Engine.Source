@@ -17,8 +17,8 @@ Subcommands:
   download         install a GGUF through the node's own model-fit/download and poll it to a terminal phase
   first-turn       one canned chat turn over the chat hub; wire events and the answer land in the evidence dir
   manifest         write the handoff manifest JSON (pure file I/O)
-  model-link       hard-link an installed model (weights, projector, sidecars) from another models dir, typically the
-                   user-level store, into the lab's and merge its index.json entry; exit 3 when the source lacks it
+  model-link       reuse, link or copy weights and projector into the lab, copy sidecars and merge the index entry
+                   from another models dir, typically the user-level store. Exit 3 when the source lacks the model.
 
 Every REST call is appended to ``<evidence>/http.jsonl`` when it happens (hub long polls excepted, like the model
 matrix driver). Request bodies have password fields redacted. Selecting a model writes the node default only; it does
@@ -371,6 +371,8 @@ def command_model_link(args: argparse.Namespace) -> int:
     entry = next((m for m in models if isinstance(m, dict) and m.get("ModelName") == args.model), None)
     if entry is None:
         raise NotInSourceError(f"{source_dir}/index.json has no entry named {args.model}")
+    if not entry.get("LocalPath"):
+        raise NotInSourceError(f"{args.model}: the source entry has no weights path")
     members = []
     for key, size, sha in LINK_MEMBERS:
         if entry.get(key):
@@ -387,9 +389,7 @@ def command_model_link(args: argparse.Namespace) -> int:
     methods: set[str] = set()
     for key, path, size, sha in members:
         target = target_dir / path.name
-        if already_linked(path, target, size, sha):
-            methods.add("existing")
-        else:
+        if not already_linked(path, target, size, sha):
             methods.add(link_or_copy(path, target))
         linked[key] = str(target)
         # The sidecar is copied, never linked: the registry may rewrite it in place.
@@ -406,7 +406,8 @@ def command_model_link(args: argparse.Namespace) -> int:
         print(f"[lab-driver] model-link: {source_dir} and {target_dir} are on different filesystems; copied instead.")
     emit("linked", args.model)
     emit("members", len(members))
-    emit("method", "copy" if "copy" in methods else "link")
+    method = "link" if methods else "existing"
+    emit("method", "copy" if "copy" in methods else method)
     return 0
 
 

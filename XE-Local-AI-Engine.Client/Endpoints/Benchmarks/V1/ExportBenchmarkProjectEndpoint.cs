@@ -34,11 +34,7 @@ public sealed class ExportBenchmarkProjectEndpoint : Endpoint<BenchmarkProjectRo
     {
         var export = await _exports.GetJsonAsync(req.ProjectId, ct);
         var now = _timeProvider.GetUtcNow();
-        var runs = export.Runs.Select(item => (item.Full with
-                         {
-                             Rank = item.Summary.Rank,
-                             CellQuality = item.Summary.CellQuality
-                         }).ToDetail(item.Verdict, export.Fidelity.ExpectedKldDigest, export.Project.CurrentJudgePolicyRevisionId))
+        var runs = export.Runs.Select(item => item.Full.ToDetail(item.Verdict, export.Fidelity.ExpectedKldDigest, export.Project.CurrentJudgePolicyRevisionId))
                          .ToArray();
         var groups = BenchmarkExportStatistics.Groups(export.Summaries);
 

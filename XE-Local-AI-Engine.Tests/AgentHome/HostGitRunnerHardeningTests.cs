@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.AgentHome;
 
 using System.Diagnostics;
 using XE_Local_AI_Engine.Client.Services.AgentHome.Implementation;
+using XE_Local_AI_Engine.Client.Testing.Git;
 using XE_Local_AI_Engine.Tests.Testing;
 using Win32Exception = System.ComponentModel.Win32Exception;
 
@@ -35,6 +36,63 @@ public sealed class HostGitRunnerHardeningTests : IDisposable
         catch (IOException)
         {
             // Best-effort test cleanup.
+        }
+    }
+
+    [Test]
+    public void ConfigureHostEnvironment_DropsFixtureOverridesAndKeepsDiscoveryBoundaries()
+    {
+        var environment = new ProcessStartInfo().Environment;
+        var overrides = TestGitEnvironment.RepositorySelectors.Concat(TestGitEnvironment.ConfigOverrides).ToArray();
+        foreach (var name in overrides)
+        {
+            environment[name] = "other";
+        }
+
+        environment["GIT_CEILING_DIRECTORIES"] = _root;
+        AgentHomeGitHardening.ConfigureHostEnvironment(environment, AgentHomeGitHardening.Environment);
+
+        foreach (var name in overrides)
+        {
+            AssertEx.False(environment.ContainsKey(name), name);
+        }
+
+        AssertEx.Equal(_root, environment["GIT_CEILING_DIRECTORIES"]);
+        AssertEx.Equal("1", environment["GIT_CONFIG_NOSYSTEM"]);
+    }
+
+    [Test]
+    [Arguments("GIT_DIR")]
+    [Arguments("GIT_CONFIG")]
+    [Arguments("GIT_CONFIG_PARAMETERS")]
+    public async Task RunAsync_ResolvesConfigurationInTheRequestedRepository(string variable)
+    {
+        Directory.CreateDirectory(_root);
+        await TestGit.RunAsync(_root, "init", "--quiet", ".");
+        await TestGit.RunAsync(_root, "config", MarkerKey, "requested");
+        using var other = new TempDirectory();
+        await TestGit.RunAsync(other.Path, "init", "--quiet", ".");
+        await TestGit.RunAsync(other.Path, "config", MarkerKey, "other");
+        var value = variable switch
+        {
+            "GIT_DIR" => other.FilePath(".git"),
+            "GIT_CONFIG" => other.FilePath(Path.Combine(".git", "config")),
+            _ => $"'{MarkerKey}'='other'"
+        };
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, value);
+            var runner = new HostGitRunner(timeoutSeconds: 30);
+            var result = await runner.RunAsync(_root, AgentHomeGit.Arguments("config", "--get", MarkerKey), CancellationToken.None);
+
+            AssertEx.Equal(expected: 0, result.ExitCode, result.StandardError);
+            AssertEx.Equal("requested", result.StandardOutput.Trim());
+            AssertEx.Equal(value, Environment.GetEnvironmentVariable(variable));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
         }
     }
 

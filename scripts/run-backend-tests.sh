@@ -155,7 +155,7 @@
 #   NO_BUILD_LOCK or when the lock-holding instance was not started by this script); a run that never got the
 #   lock (69, a cancel while waiting) records all its time there.
 #   tip is HEAD when the lock was taken, before the build ("-" outside git), suffixed "+dirty" when the
-#   tree had changes (untracked included) then and "+moved" when HEAD differed at exit; a suffixed tip
+#   tree had changes (untracked included) then or at exit, and "+moved" when HEAD differed at exit. A suffixed tip
 #   certifies nothing. scope is full only when this invocation built and ran every lane unsharded;
 #   otherwise the first of no-build (NO_BUILD, or the build never ran), shard (TEST_SHARD/TEST_GROUPS),
 #   siblings-only, contracts-skipped (the release contract lane was needed, by the diff or because it
@@ -430,6 +430,14 @@ selector_shadow() {
 }
 # Set just before the exits that a bare exit code cannot tell apart (all three are 1); see "Gate history".
 GATE_REASON=""
+gate_tree_clean() {
+  local changes
+  if ! changes="$(git -C "$REPO" status --porcelain --untracked-files=all 2>/dev/null)"; then
+    echo "WARN: git status failed; gate history records the tip as +dirty." >&2
+    return 1
+  fi
+  [[ -z "$changes" ]]
+}
 gate_history_on_exit() {
   local rc=$? file sha now contracts scope reason failed lockwait="$GATE_LOCKWAIT" worktree="$REPO"
   # The unlocked instance owns the line unless the locked one appended its token (see "Gate history").
@@ -439,7 +447,10 @@ gate_history_on_exit() {
     now="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" || now=""
     # The unlocked instance never captured a tip (nothing ran under it): HEAD now, for information only.
     sha="${GATE_TIP:-${now:--}}"
-    [[ -n "$GATE_TIP" && "${GATE_TIP%%+*}" != - && "${GATE_TIP%%+*}" != "$now" ]] && sha+="+moved"
+    if [[ -n "$GATE_TIP" && "${GATE_TIP%%+*}" != - ]]; then
+      [[ "$sha" == *+dirty ]] || gate_tree_clean || sha+="+dirty"
+      [[ "${GATE_TIP%%+*}" == "$now" ]] || sha+="+moved"
+    fi
     if [[ -n "${NO_BUILD:-}" || -z "$GATE_BUILT" ]]; then scope=no-build
     elif [[ -n "${TEST_SHARD:-}${TEST_GROUPS:-}" ]]; then scope=shard
     elif [[ -n "$SIBLINGS_ONLY" ]]; then scope=siblings-only
@@ -543,12 +554,7 @@ fi
 # The tip this run certifies: taken under the lock, before the build. See "Gate history". A status that
 # fails (corrupt index, unreadable tree) proves nothing clean, so it marks the tip dirty.
 if GATE_TIP="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"; then
-  if ! gate_status="$(git -C "$REPO" status --porcelain --untracked-files=all 2>/dev/null)"; then
-    echo "WARN: git status failed; gate history records the tip as +dirty." >&2
-    GATE_TIP+="+dirty"
-  elif [[ -n "$gate_status" ]]; then
-    GATE_TIP+="+dirty"
-  fi
+  gate_tree_clean || GATE_TIP+="+dirty"
 else
   GATE_TIP="-"
 fi

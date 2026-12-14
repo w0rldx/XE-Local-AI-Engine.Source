@@ -65,20 +65,19 @@ public sealed class LlamaPerplexityRunnerLiveTests : IDisposable
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         try
         {
-            _ = await new LlamaPerplexityRunner().RunAsync(executable, arguments, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // The expected path: the runner kills the tree rather than leaving a child writing to a file the caller
-            // is about to delete.
+            var thrown = await AssertEx.ThrowsAsync<OperationCanceledException>(() =>
+                new LlamaPerplexityRunner().RunAsync(executable, arguments, cancellation.Token));
+            AssertEx.True(cancellation.IsCancellationRequested);
+            AssertEx.Equal(cancellation.Token, thrown.CancellationToken);
+            AssertEx.Null(cache.FindExisting(key), "A killed base phase must publish nothing that resolves as a cached measurement.");
+            AssertEx.Empty(Directory.EnumerateFiles(cache.Root, "*.logits"));
         }
         finally
         {
             BestEffortFile.TryDeleteFile(temp);
         }
 
-        AssertEx.Null(cache.FindExisting(key), "A killed base phase must publish nothing that resolves as a cached measurement.");
-        AssertEx.Empty(Directory.EnumerateFiles(cache.Root, "*.logits"));
+        AssertEx.False(File.Exists(temp), "The cancelled base phase must release its temporary file for cleanup.");
     }
 
     /// <summary>

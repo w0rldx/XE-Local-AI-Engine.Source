@@ -13,6 +13,10 @@ using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 /// </remarks>
 internal static class HfDeclaredSize
 {
+    // Length is sufficient for a staging estimate. Adopting a file also requires verifying any declared digest.
+    public static bool MatchesFile(string path, long? sizeBytes) =>
+        sizeBytes is > 0 && new FileInfo(path) is { Exists: true } file && file.Length == sizeBytes;
+
     /// <summary>Throws when <paramref name="bytes" /> (a write position or an announced total) would pass <paramref name="declaredSizeBytes" />.</summary>
     /// <exception cref="HuggingFaceDownloadException">The ceiling would be passed.</exception>
     public static void EnsureWithin(long? bytes, long declaredSizeBytes)

@@ -138,6 +138,7 @@ public sealed class LocalChatHubDomainRejectionTests
                                Arg.Any<SamplingOptions?>(),
                                Arg.Any<bool>(),
                                Arg.Any<string?>(),
+                               Arg.Is<IReadOnlyList<Guid>?>(ids => ids == null),
                                Arg.Any<CancellationToken>())
                            .Returns(_ => ThrowsReadOnly(conversationId));
 
@@ -217,6 +218,23 @@ public sealed class LocalChatHubDomainRejectionTests
     }
 
     [Test]
+    public async Task RegenerateMessageWithAttachments_ForwardsTheSelectionAndReportsRejectedFiles()
+    {
+        var service = Substitute.For<INodeChatRegenerationService>();
+        var conversationId = Guid.NewGuid();
+        var originalId = Guid.NewGuid();
+        Guid[] fileIds = [Guid.NewGuid(), Guid.NewGuid()];
+        service.RegenerateAsync(conversationId, originalId, "low", true, true, null, null, false, "project", fileIds, CancellationToken.None)
+               .Returns(_ => ThrowsAsync(new NodeChatInvalidRequestException("attachment removed")));
+
+        using var hub = CreateHub(Substitute.For<INodeChatStreamService>(), service);
+        var exception = await AssertEx.ThrowsAsync<HubException>(() =>
+            hub.RegenerateMessageWithAttachments(conversationId, originalId, "low", true, true, null, null, false, "project", fileIds, CancellationToken.None).ToListAsync().AsTask());
+
+        AssertEx.Equal("attachment removed", exception.Message);
+    }
+
+    [Test]
     public async Task RegenerateMessage_WhenTheRequestIsInvalid_SurfacesTheSentenceInsteadOfSignalRsGenericError()
     {
         var regenerationService = Substitute.For<INodeChatRegenerationService>();
@@ -229,6 +247,7 @@ public sealed class LocalChatHubDomainRejectionTests
                                Arg.Any<SamplingOptions?>(),
                                Arg.Any<bool>(),
                                Arg.Any<string?>(),
+                               Arg.Is<IReadOnlyList<Guid>?>(ids => ids == null),
                                Arg.Any<CancellationToken>())
                            .Returns(_ => throw new NodeChatInvalidRequestException("bad seed"));
 
@@ -288,6 +307,7 @@ public sealed class LocalChatHubDomainRejectionTests
                                Arg.Any<SamplingOptions?>(),
                                Arg.Any<bool>(),
                                Arg.Any<string?>(),
+                               Arg.Is<IReadOnlyList<Guid>?>(ids => ids == null),
                                Arg.Any<CancellationToken>())
                            .Returns(_ => ThrowsAsync(rejection));
 

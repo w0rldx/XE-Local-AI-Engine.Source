@@ -105,9 +105,11 @@ public sealed class BenchmarkInvocationCaptureTests
 
     private static string GradedAnswer(BenchmarkInvocationCapture capture)
     {
-        // The stored round trip and the judge projection, exactly as the run executor and the judge executor apply them.
         var stored = BenchmarkExecutionSerialization.SerializeParts(BenchmarkOutputParts.Coalesce(capture.Parts));
-        return BenchmarkJudgeVerifiers.AnswerText(BenchmarkOutputParts.ForJudge(BenchmarkExecutionSerialization.DeserializeParts(stored), JudgeContextTokens));
+        var parts = BenchmarkExecutionSerialization.DeserializeParts(stored);
+        var answer = BenchmarkJudgeVerifiers.AnswerText(parts);
+        AssertEx.Equal(answer, BenchmarkJudgeVerifiers.AnswerText(BenchmarkOutputParts.ForJudge(parts, JudgeContextTokens)));
+        return answer;
     }
 
     private static string Describe(BenchmarkInvocationCapture capture) =>

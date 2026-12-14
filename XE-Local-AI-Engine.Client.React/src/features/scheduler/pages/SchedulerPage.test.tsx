@@ -250,7 +250,8 @@ describe("SchedulerPage", () => {
 		expect(enableMutation.mutate).toHaveBeenCalledWith({ id: "job-1", enabled: true }, { onError: expect.any(Function) });
 	});
 
-	it("triggers a job through the row action", () => {
+	it("triggers an enabled job through the row action", () => {
+		hooksMock.useScheduledJobs.mockReturnValue(makeQuery([{ ...cronJob, enabled: true }]));
 		const triggerMutation = makeMutation();
 		hooksMock.useTriggerScheduledJob.mockReturnValue(triggerMutation);
 

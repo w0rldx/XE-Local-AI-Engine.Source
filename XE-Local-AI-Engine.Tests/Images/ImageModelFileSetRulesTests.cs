@@ -14,7 +14,10 @@ public sealed class ImageModelFileSetRulesTests
     [Test]
     public void OneFilePerRole_WithADiffusionPart_IsAccepted()
     {
-        var error = ImageModelFileSetRules.Validate([Part(ImageModelPartRole.Diffusion), Part(ImageModelPartRole.Vae)]);
+        var error = ImageModelFileSetRules.Validate([
+            Part(ImageModelPartRole.Diffusion, "main/weights.gguf"),
+            Part(ImageModelPartRole.Vae, "vae/weights.gguf")
+        ]);
 
         AssertEx.Null(error);
     }

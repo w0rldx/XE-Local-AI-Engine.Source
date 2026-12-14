@@ -23,6 +23,7 @@ const longAgent: AgentOption = {
 	kind: "Single",
 	modelProfile: null,
 	playbookEnabled: false,
+	defaultTemporaryChat: false,
 };
 
 function baseProps() {

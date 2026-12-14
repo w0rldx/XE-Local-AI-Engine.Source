@@ -1,7 +1,9 @@
 namespace XE_Local_AI_Engine.Client.Services.Training.BaseArtifacts;
 
 using System.Text.Json;
+using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
 
 /// <summary>
@@ -36,18 +38,46 @@ internal static class BaseArtifactManifest
         return JsonSerializer.SerializeToUtf8Bytes(manifest, SerializerOptions);
     }
 
-    public static IReadOnlyList<BaseArtifactFileView> DeserializeFiles(ReadOnlyMemory<byte> filesJson)
+    public static IReadOnlyList<BaseArtifactFileView> DeserializeFiles(INodeDataDirectory dataDirectory, TrainingBaseArtifactRecord artifact)
     {
-        if (filesJson.IsEmpty)
+        if (artifact.FilesJson.IsEmpty)
         {
             return [];
         }
 
         try
         {
-            return JsonSerializer.Deserialize<BaseArtifactFileView[]>(filesJson.Span, SerializerOptions) ?? [];
+            var files = JsonSerializer.Deserialize<BaseArtifactFileView[]>(artifact.FilesJson.Span, SerializerOptions);
+            var directory = ResolveDirectory(dataDirectory, artifact.Id);
+            if (files is null || PathContainment.HasLinkBelow(dataDirectory.Root, directory))
+            {
+                return [];
+            }
+
+            for (var index = 0; index < files.Length; index++)
+            {
+                var file = files[index];
+                // The checkpoint store downloads root-level files only.
+                if (file is null || !GgufFilePath.IsSafeRelativePath(file.FileName) || file.FileName.AsSpan().IndexOfAny("/\\:\0") >= 0)
+                {
+                    return [];
+                }
+
+                var path = Path.Combine(directory, file.FileName);
+                if (PathContainment.IsLink(path))
+                {
+                    return [];
+                }
+
+                files[index] = file with
+                {
+                    LocalPath = path
+                };
+            }
+
+            return files;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
             // A manifest that cannot be read means the artifact's files cannot be trusted to be the ones recorded; an
             // empty list makes the row visibly incomplete instead of silently claiming files it cannot name.

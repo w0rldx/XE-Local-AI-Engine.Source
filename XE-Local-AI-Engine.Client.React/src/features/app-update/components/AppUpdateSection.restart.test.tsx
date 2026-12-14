@@ -20,6 +20,7 @@ const statusQuery = vi.hoisted(() => vi.fn());
 const applyResult = vi.hoisted(() => vi.fn());
 
 vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
+	getAppReleaseNotesQueryKey: () => [{ _id: "getAppReleaseNotes" }],
 	getAppUpdateStatusQueryKey: vi.fn((options) => [{ _id: "getAppUpdateStatus", query: options?.query }]),
 	getAppUpdateStatusOptions: vi.fn((options) => ({
 		queryKey: [{ _id: "getAppUpdateStatus", query: options?.query }],
@@ -67,12 +68,7 @@ describe("AppUpdateSection restart polling", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("keeps polling when the old healthy host reports a cleared update, then reloads for the target version", async () => {
-		vi.mocked(getAppUpdateStatus)
-			.mockResolvedValueOnce({ data: { ...baseStatus, availableVersion: null, updateAvailable: false } } as never)
-			.mockResolvedValueOnce({
-				data: { ...baseStatus, currentVersion: "0.1.1", availableVersion: null, updateAvailable: false },
-			} as never);
+	async function renderUpdateOffer() {
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 		});
@@ -84,6 +80,31 @@ describe("AppUpdateSection restart polling", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(screen.getByRole("button", { name: /update now/i })).toBeTruthy());
+		return queryClient;
+	}
+
+	it.each([
+		["offline", /couldn't reach the update service/i],
+		["failed", /couldn't process the update information/i],
+	] as const)("shows %s when the live apply check cannot verify a release", async (checkStatus, message) => {
+		applyResult.mockResolvedValue({ applying: false });
+		await renderUpdateOffer();
+		statusQuery.mockResolvedValue({ ...baseStatus, availableVersion: null, updateAvailable: false, checkStatus });
+
+		fireEvent.click(screen.getByRole("button", { name: /update now/i }));
+
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(screen.queryByText(/you are up to date/i)).toBeNull();
+		expect(getAppUpdateStatus).not.toHaveBeenCalled();
+	});
+
+	it("keeps polling when the old healthy host reports a cleared update, then reloads for the target version", async () => {
+		vi.mocked(getAppUpdateStatus)
+			.mockResolvedValueOnce({ data: { ...baseStatus, availableVersion: null, updateAvailable: false } } as never)
+			.mockResolvedValueOnce({
+				data: { ...baseStatus, currentVersion: "0.1.1", availableVersion: null, updateAvailable: false },
+			} as never);
+		const queryClient = await renderUpdateOffer();
 
 		vi.useFakeTimers();
 		await act(async () => {
@@ -122,17 +143,7 @@ describe("AppUpdateSection restart polling", () => {
 		vi.mocked(getAppUpdateStatus).mockResolvedValue({
 			data: { ...baseStatus, currentVersion: "0.1.2", availableVersion: null, updateAvailable: false },
 		} as never);
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		render(
-			<QueryClientProvider client={queryClient}>
-				<MantineProvider env="test" theme={testMantineTheme}>
-					<AppUpdateSection />
-				</MantineProvider>
-			</QueryClientProvider>,
-		);
-		await waitFor(() => expect(screen.getByRole("button", { name: /update now/i })).toBeTruthy());
+		await renderUpdateOffer();
 
 		vi.useFakeTimers();
 		await act(async () => {

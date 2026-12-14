@@ -150,6 +150,27 @@ public sealed class DesktopLifecycleTests
     }
 
     [Test]
+    public void CommandLine_SetupAndMcpKeyOnlyServeWithAnExplicitMode()
+    {
+        string[][] commands =
+        [
+            ["--setup", "--admin-password-stdin"],
+            ["--mcp-key", "agentic"],
+            ["--MCP-KEY=delegate", "--no-browser"],
+            ["--SETUP", "--mcp-key=agentic"]
+        ];
+        foreach (var command in commands)
+        {
+            AssertEx.True(DesktopCommandLine.RunsEngine(command, launchMode: null));
+            AssertEx.True(DesktopCommandLine.EngineArguments(command, launchMode: null).SequenceEqual(command));
+            string[] combined = [.. command, "--desktop"];
+            AssertEx.True(DesktopCommandLine.EngineArguments(combined, launchMode: null).SequenceEqual(combined));
+        }
+
+        AssertEx.True(DesktopCommandLine.EngineArguments(["--no-browser"], launchMode: null).SequenceEqual(["--no-browser", "--desktop"]));
+    }
+
+    [Test]
     public void CommandLine_EnvironmentSelectedMcpOnlyBypassesTheWindowUnlessAnArgumentAsksForIt()
     {
         // The packaged default binary must keep the engine's unattended contract: XE_LAUNCH_MODE=mcp-only with no

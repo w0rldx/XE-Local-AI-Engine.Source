@@ -368,7 +368,7 @@ public sealed partial class InvocationRunner
 
         // ToolArgumentRepairAIFunction returns this structured result instead of throwing once repeated invalid-argument calls disable
         // a tool for the rest of the run; without this it is visible only in the tool-result JSON. Once per tool — every further call returns the same marker.
-        if (IsToolDisabledResult(toolResultText) && loop.NotifiedDisabledTools.Add(toolName))
+        if (ToolArgumentRepairResult.Read(toolResultText) is { Disabled: true } && loop.NotifiedDisabledTools.Add(toolName))
         {
             await transport.EmitNoticeAsync(TurnNoticeKind.ToolDisabled,
                 BuildToolDisabledNoticeMessage(toolName),

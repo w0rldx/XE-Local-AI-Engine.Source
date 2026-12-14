@@ -13,13 +13,14 @@ import type {
 } from "@/features/benchmarks/models/BenchmarkModels";
 import { benchmarkErrorCode } from "@/features/benchmarks/models/BenchmarkModels";
 import { hasActiveJudgeAttempt, succeededRunCount } from "@/features/benchmarks/models/BenchmarkRanking";
-import { useBenchmarkRubricPresets } from "@/features/benchmarks/queries/useBenchmarks";
+import { isVerifiableCriterionKind, toBenchmarkCriterionKind } from "@/features/benchmarks/models/BenchmarkVerifier";
 import {
 	useCreateBenchmarkProject,
 	useRejudgeBenchmarkProject,
 	useUpdateBenchmarkJudgePolicy,
 	useUpdateBenchmarkProject,
 } from "@/features/benchmarks/queries/useBenchmarkProjectMutations";
+import { useBenchmarkRubricPresets } from "@/features/benchmarks/queries/useBenchmarks";
 
 const emptyProject: BenchmarkProjectDraft = {
 	name: "",
@@ -102,16 +103,24 @@ export function useBenchmarkProjectEditor({ detail, runs, onProjectCreated }: Be
 	const editorDraft = editorMode === "edit" ? editDraft : emptyProject;
 	const judgeAttemptsActive = hasActiveJudgeAttempt(runs);
 	const affectedRunCount = succeededRunCount(runs);
-	const judgeFamilyOverlap = useMemo(
-		() =>
-			detail?.judge.enabled === true
-				? benchmarkJudgeFamilyOverlap(
-						detail.judge.modelName,
-						runs.map((run) => run.primaryModelName),
-					)
-				: null,
-		[detail, runs],
-	);
+	const judgeFamilyOverlap = useMemo(() => {
+		const judge = detail?.judge;
+		if (!judge?.enabled) {
+			return null;
+		}
+		const criteria = judge.rubric?.criteria;
+		if (
+			judge.mode === "pointwise" &&
+			criteria?.length &&
+			criteria.every((criterion) => isVerifiableCriterionKind(toBenchmarkCriterionKind(criterion.kind)))
+		) {
+			return null;
+		}
+		return benchmarkJudgeFamilyOverlap(
+			judge.modelName,
+			runs.map((run) => run.primaryModelName),
+		);
+	}, [detail, runs]);
 
 	// The node re-checks every rule with numbers the form cannot see, and answers with a machine-readable `code` beside
 	// its sentence. Both are shown: the sentence is what the operator acts on, the code is what they can quote.

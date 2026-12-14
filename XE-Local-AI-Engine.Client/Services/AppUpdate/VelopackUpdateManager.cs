@@ -60,8 +60,7 @@ public sealed class VelopackUpdateManager : IVelopackUpdateManager
 
         try
         {
-            // Velopack 1.2.0's CheckForUpdatesAsync is parameterless — it takes no CancellationToken, so `ct` cannot be
-            // flowed into the check itself (do not "fix" this by passing ct; the overload does not exist).
+            // The pinned Velopack feed check is parameterless.
             var updateInfo = await _updateManager.CheckForUpdatesAsync();
 
             // Read AFTER the check: the source only captures the feed while serving it, and no extra request is made.
@@ -103,27 +102,28 @@ public sealed class VelopackUpdateManager : IVelopackUpdateManager
         }
     }
 
-    public async Task<bool> PrepareUpdateAndRestartAsync(IReadOnlyList<string> restartArgs, CancellationToken ct)
+    public async Task<string?> PrepareUpdateAndRestartAsync(IReadOnlyList<string> restartArgs, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(restartArgs);
 
         if (!_updateManager.IsInstalled)
         {
-            return false;
+            return null;
         }
 
         var updateInfo = await _updateManager.CheckForUpdatesAsync();
         if (updateInfo is null)
         {
-            return false;
+            return null;
         }
 
         await _updateManager.DownloadUpdatesAsync(updateInfo, progress: null, ct);
 
-        // Start the updater in wait-for-exit mode, but do NOT terminate this host here: ApplyUpdatesAndRestart exits the process
-        // synchronously in Velopack 1.2.0, aborting the response that tells React to poll. The endpoint answers first, then stops the host.
-        _scheduleApplyAfterExit(_updateManager, updateInfo.TargetFullRelease, [.. restartArgs]);
-        return true;
+        // The endpoint must finish its response before the host exits. Schedule the exact downloaded asset.
+        var release = updateInfo.TargetFullRelease;
+        var version = release.Version.ToString();
+        _scheduleApplyAfterExit(_updateManager, release, [.. restartArgs]);
+        return version;
     }
 
     internal static ClassifiedFailure ClassifyFailure(Exception exception)

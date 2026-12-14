@@ -323,6 +323,49 @@ run_red() {
 }
 refute() { if grep -Fq "$@"; then echo "unexpected: grep -F $*" >&2; exit 1; fi; }
 
+# A partial copy can leave a runnable test host. Fail one numbered copy of slot 0 with that exact condition.
+mkdir -p "$TMP/copy-bin"
+cat >"$TMP/copy-bin/cp" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+dest="${!#}"
+if [[ "$dest" == */cov-slots/* ]]; then
+  trace="$FAKE_LOG.copy-${dest##*/}"
+  echo copy >>"$trace"
+  if [[ "$dest" == */cov-slots/0 && "$(wc -l <"$trace")" -eq "$FAIL_COPY" ]]; then
+    mkdir -p "$dest"
+    "$REAL_CP" -a "$2/XE-Local-AI-Engine.Tests" "$dest/"
+    exit 74
+  fi
+fi
+exec "$REAL_CP" "$@"
+EOF
+chmod +x "$TMP/copy-bin/cp"
+copy_env=(env "REAL_CP=$(command -v cp)" "PATH=$TMP/copy-bin:$PATH" "COVERAGE_DIR=$TMP/cov-copy")
+
+run_red empty-pool env JOBS=0 COVERAGE_DIR="$TMP/cov-empty" timeout 10s
+[[ "$status" -eq 2 && ! -s "$TMP/empty-pool.log" ]]
+grep -Fq 'coverage needs a positive integer JOBS value' <<<"$output"
+
+run_red prepare-copy "${copy_env[@]}" FAIL_COPY=1 JOBS=2
+[[ "$status" -eq 1 && -s "$TMP/prepare-copy.log.copy-1" ]]
+grep -Fq 'coverage slot 0 copy failed (exit=74)' <<<"$output"
+[[ "$(wc -l <"$TMP/prepare-copy.log")" -eq 1 ]] # Only the template pre-warm.
+
+# The failed replacement must keep the original reports. The next group needs a fresh copy before it can run.
+write_namespaces XE_Local_AI_Engine.Tests.GraphWorkflows XE_Local_AI_Engine.Tests.Ordinary
+run_red retry-copy "${copy_env[@]}" FAIL_COPY=2 TEST_GROUPS=2 FAKE_COVERAGE=lossy-once
+[[ "$status" -eq 1 ]]
+grep -Fq 'FAILED namespaces: group0[GraphWorkflows+0](slot-copy-failed,exit=74)' <<<"$output"
+unit_dir="$TMP/cov-copy/group0[GraphWorkflows+0]"
+grep -Fq 'line-rate="0"' "$unit_dir/coverage.cobertura.xml"
+grep -Fq '"attempt": 1' "$unit_dir"/*.tunit-report.json
+[[ -s "$unit_dir/fake.trx" && -d "$unit_dir/coverage-logs" ]]
+[[ "$(grep -c 'GraphWorkflows)/' "$TMP/retry-copy.log")" -eq 1 ]]
+[[ "$(grep -c 'Ordinary)/' "$TMP/retry-copy.log")" -eq 2 ]]
+[[ "$(wc -l <"$TMP/retry-copy.log.copy-0")" -eq 4 ]]
+write_namespaces XE_Local_AI_Engine.Tests.Ordinary
+
 # --- red paths: failed tests, no summary, all skipped (HOLLOW), contamination ---
 run_red failed env FAKE_SUMMARY=failed
 [[ "$status" -eq 1 ]] || { echo "failed case exited $status" >&2; exit 1; }

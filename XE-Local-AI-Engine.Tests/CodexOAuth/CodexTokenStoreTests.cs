@@ -83,6 +83,31 @@ public sealed class CodexTokenStoreTests : IDisposable
     }
 
     [Test]
+    public async Task TrySaveRefreshAsync_RequiresBothTheOriginalLoginAndTheLatestTokens()
+    {
+        using var store = CreateStore(new EphemeralDataProtectionProvider());
+        var first = CreateTokens();
+        var next = first with
+        {
+            RefreshToken = "rotated"
+        };
+        await store.SaveAsync(first);
+        var version = store.SessionVersion;
+
+        AssertEx.True(await store.TrySaveRefreshAsync(version, first, next));
+        AssertEx.False(await store.TrySaveRefreshAsync(version, first, first));
+        AssertEx.Equal(next, await store.LoadAsync());
+
+        await store.ClearAsync();
+        AssertEx.False(await store.TrySaveRefreshAsync(version, next, first));
+        AssertEx.Null(await store.LoadAsync());
+
+        await store.SaveAsync(next);
+        AssertEx.False(await store.TrySaveRefreshAsync(version, next, first));
+        AssertEx.Equal(next, await store.LoadAsync());
+    }
+
+    [Test]
     public async Task LoadAsync_WhenTokenFileIsTampered_ReturnsNullFailingClosed()
     {
         Directory.CreateDirectory(_contentRootPath);

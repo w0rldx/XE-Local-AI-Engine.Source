@@ -16,8 +16,7 @@ internal static class DesktopCommandLine
     {
         ArgumentNullException.ThrowIfNull(args);
         return args.Any(argument => Is(argument, "--browser") || Is(argument, "--headless") || Is(argument, "--mcp-only")
-                                    || Is(argument, "--help") || Is(argument, "--status") || Is(argument, "--setup") || Is(argument, "--mcp-key")
-                                    || argument.StartsWith("--mcp-key=", StringComparison.OrdinalIgnoreCase)
+                                    || Is(argument, "--help") || Is(argument, "--status") || IsSetupOrMcpKey(argument)
                                     || Is(argument, "--reset-admin-password") || Is(argument, "--knowledge-downgrade-preflight") || Is(argument, "--knowledge-downgrade-export"))
                || args.Any(argument => Is(argument, "--no-browser"))
                || (IsMcpOnly(launchMode) && !args.Any(argument => Is(argument, "--desktop")));
@@ -36,16 +35,18 @@ internal static class DesktopCommandLine
             throw new ArgumentException("Choose either browser or headless mode.", nameof(args));
         }
 
-        var forwarded = args.ToList();
-        // An environment-selected MCP-only run is left to the engine's own resolver: adding --desktop would override it.
-        if (!browser && !headless && !IsMcpOnly(launchMode)
-            && !forwarded.Any(argument => Is(argument, "--desktop") || Is(argument, "--mcp-only")))
+        // An implicit --desktop would keep setup and key commands serving or override an unattended MCP-only launch.
+        if (browser || headless || IsMcpOnly(launchMode)
+            || args.Any(argument => Is(argument, "--desktop") || Is(argument, "--mcp-only") || IsSetupOrMcpKey(argument)))
         {
-            forwarded.Add("--desktop");
+            return [.. args];
         }
 
-        return [.. forwarded];
+        return [.. args, "--desktop"];
     }
+
+    private static bool IsSetupOrMcpKey(string argument) =>
+        Is(argument, "--setup") || Is(argument, "--mcp-key") || argument.StartsWith("--mcp-key=", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsMcpOnly(string? launchMode) =>
         Is(launchMode ?? string.Empty, McpOnlyModeValue);

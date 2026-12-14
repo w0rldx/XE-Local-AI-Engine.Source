@@ -66,7 +66,7 @@ public sealed class InferenceProfileStoreTests : IDisposable
         AssertEx.Equal(InferenceProfileStatus.Explored, explored.Status);
 
         var benchmarkSnapshotId = Guid.NewGuid();
-        var frozen = AssertEx.NotNull(await store.MarkFrozenAsync(explored.Id,
+        var frozen = AssertEx.NotNull(await store.MarkFrozenAsync(explored,
             benchmarkSnapshotId,
             globalFreeVramAtFreezeBytes: 6_200_000_000,
             processBudgetVramAtFreezeBytes: 7_000_000_000) as InferenceProfileFreezeResult.Frozen).Profile;
@@ -77,16 +77,64 @@ public sealed class InferenceProfileStoreTests : IDisposable
         AssertEx.Equal(expected: 7_000_000_000L, frozen.ProcessBudgetVramAtFreezeBytes);
 
         // The freeze gate only promotes an Explored row — a second freeze of an already-frozen row is rejected.
-        _ = AssertEx.NotNull(await store.MarkFrozenAsync(explored.Id,
+        _ = AssertEx.NotNull(await store.MarkFrozenAsync(explored,
             Guid.NewGuid(),
             globalFreeVramAtFreezeBytes: 1,
             processBudgetVramAtFreezeBytes: 2) as InferenceProfileFreezeResult.NotExplored);
 
         // Freezing an unknown id says so, apart from the wrong-state answer above.
-        _ = AssertEx.NotNull(await store.MarkFrozenAsync(Guid.NewGuid(),
+        _ = AssertEx.NotNull(await store.MarkFrozenAsync(explored with
+            {
+                Id = Guid.NewGuid()
+            },
             Guid.NewGuid(),
             globalFreeVramAtFreezeBytes: null,
             processBudgetVramAtFreezeBytes: null) as InferenceProfileFreezeResult.NotFound);
+    }
+
+    [Test]
+    public async Task Profile_FreezeRefusesAReplacementDraftInAnotherContext()
+    {
+        var path = GetDatabasePath("replacement.sqlite");
+        using var key = CreateKeyHolder();
+        await using var first = CreateContext(path, key);
+        await first.Database.EnsureCreatedAsync();
+        var store = new InferenceProfileStore(first, TimeProvider.System);
+        var original = await store.CreateOrUpdateExploredAsync(CreateInput(ctxSize: 4_096));
+        await using var other = CreateContext(path, key);
+        var current = await new InferenceProfileStore(other, TimeProvider.System).CreateOrUpdateExploredAsync(CreateInput(ctxSize: 8_192));
+
+        AssertEx.Equal(original.Id, current.Id);
+        var result = await store.MarkFrozenAsync(original, Guid.NewGuid(), 2_000, 3_000);
+        var saved = (await store.ListAsync()).Single();
+        AssertEx.Equal(8_192, saved.CtxSize);
+        AssertEx.Equal(InferenceProfileStatus.Explored, saved.Status);
+        AssertEx.Null(saved.BenchmarkSnapshotId);
+        AssertEx.True(result is InferenceProfileFreezeResult.DraftChanged);
+    }
+
+    [Test]
+    public async Task Profile_ReExploreAfterAnotherContextFrozeClearsAllFreezeEvidence()
+    {
+        var path = GetDatabasePath("reexplore.sqlite");
+        using var key = CreateKeyHolder();
+        await using var first = CreateContext(path, key);
+        await first.Database.EnsureCreatedAsync();
+        var store = new InferenceProfileStore(first, TimeProvider.System);
+        var original = await store.CreateOrUpdateExploredAsync(CreateInput(ctxSize: 4_096));
+        await using var other = CreateContext(path, key);
+        var second = new InferenceProfileStore(other, TimeProvider.System);
+        var result = await second.MarkFrozenAsync(original, Guid.NewGuid(), 2_000, 3_000);
+        AssertEx.True(result is InferenceProfileFreezeResult.Frozen);
+
+        var next = await store.CreateOrUpdateExploredAsync(CreateInput(ctxSize: 8_192));
+        var saved = (await second.ListAsync()).Single();
+        AssertEx.Equal(next, saved);
+        AssertEx.Equal(8_192, saved.CtxSize);
+        AssertEx.Equal(InferenceProfileStatus.Explored, saved.Status);
+        AssertEx.Null(saved.BenchmarkSnapshotId);
+        AssertEx.Null(saved.GlobalFreeVramAtFreezeBytes);
+        AssertEx.Null(saved.ProcessBudgetVramAtFreezeBytes);
     }
 
     [Test]
@@ -101,7 +149,7 @@ public sealed class InferenceProfileStoreTests : IDisposable
 
         var store = new InferenceProfileStore(context, TimeProvider.System);
         var explored = await store.CreateOrUpdateExploredAsync(CreateInput(ctxSize: 4_096));
-        _ = await store.MarkFrozenAsync(explored.Id,
+        _ = await store.MarkFrozenAsync(explored,
             Guid.NewGuid(),
             globalFreeVramAtFreezeBytes: 5_000_000_000,
             processBudgetVramAtFreezeBytes: 5_500_000_000);

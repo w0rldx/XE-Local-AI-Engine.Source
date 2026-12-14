@@ -101,8 +101,11 @@ public sealed class AgentHomeRunListServiceTests : IDisposable
     [Arguments("patch_apply_rejected", "rejected")]
     public async Task ListAsync_ReadsTheApplyStateFromTheRunsOwnApplyEvent(string eventName, string expected)
     {
-        var run = SeedRun(Now.AddDays(-1));
+        var conversationId = Guid.NewGuid();
+        var run = SeedRun(Now.AddDays(-1), conversationId);
         WriteEvent(run, "run_completed", "status=Completed");
+        // Opening the run log to record a patch decision adds a second start without a chat.
+        WriteEvent(run, "started", detail: null);
         // The apply service writes the changed paths into this event's detail; only the NAME may be read.
         WriteEvent(run, eventName, $"repo-01/{Marker}.cs");
         WritePatch(run, changedFiles: 1);
@@ -110,6 +113,7 @@ public sealed class AgentHomeRunListServiceTests : IDisposable
         var item = (await Service().ListAsync(limit: 10, offset: 0)).Items[0];
 
         AssertEx.Equal(expected, item.ApplyState);
+        AssertEx.Equal(conversationId, item.ConversationId ?? Guid.Empty);
         AssertEx.False(Serialize(item).Contains(Marker, StringComparison.Ordinal),
             "the apply event's detail carries real paths; naming the event must not carry them with it.");
     }

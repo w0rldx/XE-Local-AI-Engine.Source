@@ -11,17 +11,14 @@ using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.AgentHome;
-using XE_Local_AI_Engine.Client.Services.AgentHome.Tools;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction;
-using XE_Local_AI_Engine.Client.Services.Coder.Tools;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Memory;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
-using XE_Local_AI_Engine.Providers.Abstractions.External;
 
 public sealed class NodeChatStreamService : INodeChatStreamService
 {
@@ -31,26 +28,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
     // it and the Streaming transition. Distinct from the runner's terminals so a queue stop never reads as a timeout.
     private const string PreRunCancelledMessage = "Stopped before the response started (cancelled while queued).";
 
-    // Fixed text so the SPA localizes it by exact match; the file names ride the notice's Detail.
-    private const string AttachmentsNotSentNoticeMessage =
-        "Some attached files were not sent to the model: no text could be read from them, or the model cannot see images.";
-
-    private const string AttachmentsTruncatedNoticeMessage =
-        "Some attached files were too long for the attachment limit, so the model received only their beginning.";
-
-    private const string AttachmentsNotSentWithoutFileToolsNoticeMessage =
-        "Some attached files were not sent to the model: this turn offers tools but not the file tools, so attachment text is left out, or the model cannot see images.";
-
-    // The tools whose presence in an offer means the agent can read files through the AgentHome sandbox. When any is
-    // offered AND the conversation has attachments, the sandbox is re-staged with them before the tool loop runs.
-    private static readonly HashSet<string> AgentHomeCapableToolNames = new(StringComparer.Ordinal)
-    {
-        CoderToolDefinition.ListFilesToolName,
-        CoderToolDefinition.ReadFileToolName,
-        CoderToolDefinition.SearchTextToolName,
-        AgentHomeToolDefinition.ToolName
-    };
-
     private readonly INodeChatPersistenceService _persistence;
     private readonly ChatInvocationStatePump _invocationStatePump;
     private readonly ChatTurnResolver _turnResolver;
@@ -59,22 +36,17 @@ public sealed class NodeChatStreamService : INodeChatStreamService
     private readonly IInvocationRunner _invocationRunner;
     private readonly IWorkerEventDispatcher _eventDispatcher;
     private readonly IOptions<LocalChatAgentOptions> _localChatOptions;
-    private readonly INodeRuntimeSettings _runtimeSettings;
     private readonly INodeChatStreamCancellationRegistry _cancellationRegistry;
-    private readonly ILocalToolOfferProvider _localToolOfferProvider;
     private readonly IDefaultAgentProvider _defaultAgentProvider;
     private readonly INodeSettingsStore _nodeSettingsStore;
     private readonly ILocalDefaultChatModelResolver _localDefaultChatModelResolver;
     private readonly IMemoryExtractionDispatcher _memoryExtractionDispatcher;
     private readonly IConversationMaintenanceDispatcher _conversationMaintenanceDispatcher;
-    private readonly IChatTurnContextBuilder _turnContextBuilder;
-    private readonly IConversationSandboxStager _conversationSandboxStager;
+    private readonly ChatTurnPreparation _preparation;
     private readonly IOptions<ChatStreamBudgetOptions> _streamBudgetOptions;
     private readonly TimeProvider _timeProvider;
-    private readonly IToolApprovalPolicy _toolApprovalPolicy;
     private readonly IGraphWorkflowStore _graphWorkflows;
     private readonly ILogger<NodeChatStreamService> _logger;
-    private readonly IGpuWorkGate _gpuWorkGate;
     private readonly IHostApplicationLifetime? _applicationLifetime;
 
     public NodeChatStreamService(INodeChatPersistenceService persistence,
@@ -104,7 +76,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         IHostApplicationLifetime? applicationLifetime = null)
     {
         ArgumentNullException.ThrowIfNull(gpuWorkGate);
-        _gpuWorkGate = gpuWorkGate;
         _applicationLifetime = applicationLifetime;
         _persistence = persistence;
         _invocationStatePump = invocationStatePump;
@@ -114,19 +85,16 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         _invocationRunner = invocationRunner;
         _eventDispatcher = eventDispatcher;
         _localChatOptions = localChatOptions;
-        _runtimeSettings = runtimeSettings;
         _cancellationRegistry = cancellationRegistry;
-        _localToolOfferProvider = localToolOfferProvider;
         _defaultAgentProvider = defaultAgentProvider;
         _nodeSettingsStore = nodeSettingsStore;
         _localDefaultChatModelResolver = localDefaultChatModelResolver;
         _memoryExtractionDispatcher = memoryExtractionDispatcher;
         _conversationMaintenanceDispatcher = conversationMaintenanceDispatcher;
-        _turnContextBuilder = turnContextBuilder;
-        _conversationSandboxStager = conversationSandboxStager;
+        _preparation = new ChatTurnPreparation(persistence, eventDispatcher, runtimeSettings, localToolOfferProvider, turnContextBuilder,
+            conversationSandboxStager, toolApprovalPolicy, gpuWorkGate, logger);
         _streamBudgetOptions = streamBudgetOptions;
         _timeProvider = timeProvider;
-        _toolApprovalPolicy = toolApprovalPolicy;
         _graphWorkflows = graphWorkflows;
         _logger = logger;
     }
@@ -231,14 +199,12 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         // covers every pre-ownership exit, so a staging or package-construction failure cannot leak handlers.
         using var eventSubscription = new ChatStreamEventForwarder(_eventDispatcher, correlation, requestId, stateChannel.Writer, eventSink, sequence, parts, _timeProvider);
 
-        // Staging is the offer's LAST step, so the lease is owned by the await using below the moment it exists.
-        var offer = await PrepareTurnOfferAsync(request, turn.Conversation, resolution, requestId, runCancellation, cancellationToken);
-        var staging = offer.Staging;
-
+        var offer = await _preparation.PrepareTurnOfferAsync(request, turn.Conversation, resolution, requestId, isRegeneratedTurn: false, cancellationToken);
+        var staging = await _preparation.StageConversationAttachmentsAsync(request.ConversationId, offer, runCancellation.Token);
         await using var sandboxPreparationLease = staging?.Preparation;
         if (staging?.Error is { } sandboxPreparationError)
         {
-            var failedMessage = await TerminalizeAssistantFailureAsync(correlation, sandboxPreparationError);
+            var failedMessage = await _preparation.TerminalizeAssistantFailureAsync(correlation, sandboxPreparationError, NowUnixMilliseconds());
             preOwnershipGuard.TerminalizationHandled();
             yield return ToMessageEvent(ChatStreamEventTypes.AssistantFailed, correlation, failedMessage, sequence.Next());
             yield break;
@@ -248,6 +214,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
             turn,
             resolution,
             offer,
+            sandboxPreparationLease,
             runtimeNodeSettings.MaxMessageRequestTimeoutSeconds,
             harnessStartedTimestamp,
             runCancellation,
@@ -255,7 +222,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
 
         Task pumpTask;
         Task runTask;
-        using var invocationScope = staging?.Preparation?.EnterInvocationScope();
+        using var invocationScope = sandboxPreparationLease?.EnterInvocationScope();
         // Seeded before both tasks start, so the run's search-tool hits reach the pump's terminal row as sources and the
         // knowledge-base tools see the turn's hard-picked collection.
         using var knowledgeSourceScope = TurnKnowledgeSourceCollector.BeginScope(request.KnowledgeCollectionId);
@@ -275,7 +242,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
             request.ExecutionParent);
         // The sandbox is touched only by the run's tool calls, so the workspace goes back when the run ends rather than
         // when this stream unwinds; the lease never queues, so holding it longer fails the next turn as "busy".
-        runTask = ReleaseSandboxAfterAsync(RunInvocationAsync(prepared.Package,
+        runTask = ChatTurnPreparation.ReleaseSandboxAfterAsync(RunInvocationAsync(prepared.Package,
                 assistantMessageId,
                 stateChannel.Writer,
                 eventSink,
@@ -286,7 +253,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
                 harnessStartedTimestamp,
                 prepared.PreRunDurationMs,
                 runCancellation.Token),
-            staging?.Preparation);
+            sandboxPreparationLease);
 
         // Ownership is established: the pump and runner drive every row to the runner's true terminal, so the
         // pre-ownership guard stands down — a disconnect from here on must NOT terminalize.
@@ -351,50 +318,12 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         };
     }
 
-    // Settles the offer and the attachment gate, emits the pre-run notices, then stages the sandbox as its last step.
-    private async Task<PreparedTurnOffer> PrepareTurnOfferAsync(NodeChatStreamRequest request,
-        NodeChatConversationDto conversation,
-        ChatTurnResolution resolution,
-        Guid requestId,
-        CancellationTokenSource runCancellation,
-        CancellationToken cancellationToken)
-    {
-        var toolOffer = await ResolveToolOfferAsync(request, resolution, cancellationToken);
-        var offerTools = toolOffer.OfferTools;
-        var allowedTools = toolOffer.AllowedTools;
-
-        var attachmentsAllowed = await AreAttachmentsAllowedAsync(resolution, cancellationToken);
-        await ReportPreRunNoticesAsync(request, resolution, toolOffer, attachmentsAllowed, requestId, cancellationToken);
-        await WorkSessionSlotHolderNotice.ReportIfQueuedBehindAsync(_eventDispatcher, _persistence, request.ConversationId, requestId, cancellationToken);
-        await GpuWorkHolderNotice.ReportIfQueuedBehindBenchmarkAsync(_gpuWorkGate, _eventDispatcher, _persistence, request.ConversationId, requestId, cancellationToken);
-
-        if (!attachmentsAllowed &&
-            conversation.Messages.Any(static message => message.Parts?.Any(static part => string.Equals(part.Kind, NodeChatMessagePartKinds.Tool, StringComparison.Ordinal)) == true))
-        {
-            await ReportToolHistoryWithheldAsync(resolution.EffectiveModel, requestId, cancellationToken);
-        }
-
-        // Agent mode: when the offer includes the sandbox file tools, re-stage the sandbox with THIS conversation's
-        // attachments BEFORE building the turn context, so the file tools see them under attachments/.
-        var isAgentHomeTurn = offerTools && OffersAgentHomeTools(allowedTools);
-        var staging = isAgentHomeTurn && attachmentsAllowed
-            ? await StageConversationAttachmentsAsync(request.ConversationId, runCancellation.Token)
-            : null;
-
-        return new PreparedTurnOffer
-        {
-            OfferTools = offerTools,
-            AllowedTools = allowedTools,
-            AttachmentsAllowed = attachmentsAllowed,
-            Staging = staging
-        };
-    }
-
     // Builds the turn context, the runtime package and the terminal hook: everything the run needs, and nothing it owns.
     private async Task<PreparedTurn> PrepareTurnAsync(NodeChatStreamRequest request,
         ChatTurnStart turn,
         ChatTurnResolution resolution,
-        PreparedTurnOffer offer,
+        ChatTurnPreparation.PreparedTurnOffer offer,
+        ConversationSandboxPreparation? sandbox,
         int invocationTimeoutSeconds,
         long harnessStartedTimestamp,
         CancellationTokenSource runCancellation,
@@ -403,15 +332,14 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         var conversation = turn.Conversation;
         var userMessage = turn.UserMessage;
         var selectedPath = turn.SelectedPath;
-        var stagedAttachmentPaths = offer.Staging?.Preparation?.StagedPaths ?? [];
 
-        var turnContext = await BuildTurnContextAsync(request,
+        var turnContext = await _preparation.BuildTurnContextAsync(request,
             resolution,
-            offer.OfferTools,
-            offer.AttachmentsAllowed,
-            stagedAttachmentPaths,
+            offer,
+            sandbox,
             userMessage.Content,
-            runCancellation,
+            isRegeneratedTurn: false,
+            runCancellation.Token,
             cancellationToken);
 
         // Earlier turns' tool calls are replayed (each result capped at the historical excerpt) so a follow-up can build on
@@ -424,9 +352,9 @@ public sealed class NodeChatStreamService : INodeChatStreamService
                 selectedPath,
                 turnContext.Attachment,
                 turnContext.Image,
-                turnContext.Knowledge,
+                turnContext.Knowledge?.Message,
                 includeToolHistory: offer.AttachmentsAllowed),
-            offer.AllowedTools,
+            offer.Tools.AllowedTools,
             invocationTimeoutSeconds,
             turn.RequestId);
         var preRunDurationMs = Stopwatch.GetElapsedTime(harnessStartedTimestamp).TotalMilliseconds;
@@ -439,7 +367,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         return new PreparedTurn
         {
             Package = package,
-            KnowledgeSources = turnContext.KnowledgeSources,
+            KnowledgeSources = turnContext.Knowledge?.Sources,
             PreRunDurationMs = preRunDurationMs,
             OnTerminal = onTerminal
         };
@@ -559,59 +487,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
                .ToArray();
     }
 
-    // Emits the AttachmentsWithheld notice when a cloud effective model would have received attachment content without
-    // the operator's opt-in, but only when there is something to withhold, so a plain cloud chat stays silent.
-    private async Task ReportAttachmentsWithheldIfPresentAsync(NodeChatStreamRequest request,
-        string? effectiveModel,
-        Guid requestId,
-        CancellationToken cancellationToken)
-    {
-        var hasAttachments = await _turnContextBuilder.HasAttachmentContentAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken);
-        if (!hasAttachments)
-        {
-            return;
-        }
-
-        await _eventDispatcher.ReportTurnNoticeAsync(new TurnNoticePayload
-        {
-            InvocationId = requestId,
-            Kind = TurnNoticeKind.AttachmentsWithheld,
-            Message =
-                "Your uploaded files were not shared with the cloud model handling this message. Enable cloud data access for this node, or grant local data on the model's external connection when it has one, to allow attachments and file tools to reach a cloud model.",
-            Detail = effectiveModel
-        });
-    }
-
-    // Emits the KnowledgeWithheld notice when a plain-chat turn opted into grounding but a cloud effective model would
-    // have received it without the operator's opt-in. The turn still runs, just without knowledge-base context.
-    private async Task ReportKnowledgeWithheldAsync(string? effectiveModel, Guid requestId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await _eventDispatcher.ReportTurnNoticeAsync(new TurnNoticePayload
-        {
-            InvocationId = requestId,
-            Kind = TurnNoticeKind.KnowledgeWithheld,
-            Message =
-                "Your knowledge base was not searched for this message because it is handled by a cloud model. Enable cloud data access for this node, or grant local data on the model's external connection when it has one, to allow knowledge-base grounding to reach a cloud model.",
-            Detail = effectiveModel
-        });
-    }
-
-    // Emits the ToolHistoryWithheld notice when earlier tool exchanges exist but a cloud model would receive them without
-    // the operator's opt-in. The turn still runs, just without that history.
-    private async Task ReportToolHistoryWithheldAsync(string? effectiveModel, Guid requestId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await _eventDispatcher.ReportTurnNoticeAsync(new TurnNoticePayload
-        {
-            InvocationId = requestId,
-            Kind = TurnNoticeKind.ToolHistoryWithheld,
-            Message =
-                "Earlier tool results in this conversation were not sent because this message is handled by a cloud model. Enable cloud data access for this node, or grant local data on the model's external connection when it has one, to allow them to reach a cloud model.",
-            Detail = effectiveModel
-        });
-    }
-
     /// <summary>
     ///     Reads the conversation this send belongs to and settles which variant branch shapes its history.
     /// </summary>
@@ -630,12 +505,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         await InvocationSlotAdmission.EnsureNoLiveWorkflowRunAsync(_graphWorkflows, request.ConversationId, cancellationToken);
         InvocationSlotAdmission.EnsureNoParkedTurn(_eventDispatcher, request.ConversationId);
 
-        // A file of another conversation was dropped silently and the model answered as if nothing was attached. The ownership
-        // check stays (no cross-conversation read); the send is refused by name before anything is persisted.
-        if (await _turnContextBuilder.ListForeignAttachmentIdsAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken) is { Count: > 0 } foreign)
-        {
-            throw new NodeChatInvalidRequestException($"These attachments are not files of this conversation: {string.Join(", ", foreign)}. Upload them to this conversation and send again.");
-        }
+        await _preparation.ValidateAttachmentsAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken);
 
         var persistedSelectedPath = request.SelectedPath is not null
             ? await _persistence.SetSelectedPathAsync(new NodeChatSetSelectedPathRequest
@@ -693,219 +563,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
     /// <remarks>The pin is configuration and the send's value is the composer's selection.</remarks>
     private static string? EffectiveReasoningEffort(NodeChatStreamRequest request, string? resolvedEffort) =>
         resolvedEffort ?? request.ReasoningEffort;
-
-    // The send path's offer, resolved through the helper the Default Assistant offer read shares.
-    private Task<ChatToolOffer> ResolveToolOfferAsync(NodeChatStreamRequest request, ChatTurnResolution resolution, CancellationToken cancellationToken) =>
-        ChatToolOfferResolver.ResolveAsync(request.UseLocalTools, resolution, _runtimeSettings, _localToolOfferProvider, _toolApprovalPolicy, cancellationToken);
-
-    /// <summary>
-    ///     Whether this turn's attachments may travel, the load-bearing cloud-egress gate.
-    /// </summary>
-    /// <remarks>
-    ///     Node-local attachments are private data and reach a cloud model only under
-    ///     the <c>AllowCloudModelAccess</c> node setting or their connection's local-data grant. An orchestration
-    ///     broadcasts ONE shared seed to every participant, so a single ungranted cloud PARTICIPANT under a local root
-    ///     withholds the shared attachment context too — per-participant tool stripping cannot redact a seed. The offer
-    ///     provider additionally withholds the file and knowledge tools for a cloud model.
-    /// </remarks>
-    private async Task<bool> AreAttachmentsAllowedAsync(ChatTurnResolution resolution, CancellationToken cancellationToken)
-    {
-        // A connection's local-data grant covers only its own model: an ungranted cloud participant still forces the withhold.
-        var anyUngrantedCloudParticipant = resolution.Orchestration?.AnyParticipantNeedsCloudDataSwitch ?? false;
-        var turnReachesCloud = (resolution.EffectiveModelIsCloud && !resolution.EffectiveModelCloudGrants.LocalData) || anyUngrantedCloudParticipant;
-        return !await CloudLocalDataGate.WithholdsAsync(turnReachesCloud, ExternalProviderCloudGrants.None, _runtimeSettings, cancellationToken);
-    }
-
-    // The pre-run notices, in wire order: agent-unavailable, orchestration-degraded, playbook, tools and cloud-tools withheld, then either the
-    // cloud-egress withhold notices or knowledge-unavailable and attachments-not-sent. All ride the runner's turn-notice fan-out.
-    private async Task ReportPreRunNoticesAsync(NodeChatStreamRequest request,
-        ChatTurnResolution resolution,
-        ChatToolOffer toolOffer,
-        bool attachmentsAllowed,
-        Guid requestId,
-        CancellationToken cancellationToken)
-    {
-        await ChatPreRunNotices.ReportCommonAsync(_eventDispatcher, resolution, toolOffer, _localToolOfferProvider, requestId, cancellationToken);
-
-        if (attachmentsAllowed)
-        {
-            if (UsesKnowledgeBase(request, resolution) && !await _turnContextBuilder.IsKnowledgeEmbeddingAvailableAsync(cancellationToken))
-            {
-                await _eventDispatcher.ReportTurnNoticeAsync(KnowledgeUnavailableNotice.For(requestId));
-            }
-
-            // A tool turn delivers attachment text only through the AgentHome file tools (operator-tool withdrawal never
-            // removes those, so the offer's list decides as the final one would).
-            var textAccepted = !toolOffer.OfferTools || OffersAgentHomeTools(toolOffer.AllowedTools);
-            var unsentAttachments = await _turnContextBuilder.ListUnsentAttachmentNamesAsync(request.ConversationId,
-                request.AttachmentFileIds,
-                imagesAccepted: resolution.SupportsVision,
-                textAccepted,
-                cancellationToken);
-            if (unsentAttachments.Count > 0)
-            {
-                await _eventDispatcher.ReportTurnNoticeAsync(new TurnNoticePayload
-                {
-                    InvocationId = requestId,
-                    Kind = TurnNoticeKind.AttachmentsNotSent,
-                    Message = textAccepted ? AttachmentsNotSentNoticeMessage : AttachmentsNotSentWithoutFileToolsNoticeMessage,
-                    Detail = string.Join(", ", unsentAttachments)
-                });
-            }
-
-            // Only plain chat inlines attachment text under the node cap; a tool turn reads the files whole.
-            if (!toolOffer.OfferTools
-                && await _turnContextBuilder.ListTruncatedAttachmentNamesAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken) is { Count: > 0 } truncatedAttachments)
-            {
-                await _eventDispatcher.ReportTurnNoticeAsync(new TurnNoticePayload
-                {
-                    InvocationId = requestId,
-                    Kind = TurnNoticeKind.AttachmentsTruncated,
-                    Message = AttachmentsTruncatedNoticeMessage,
-                    Detail = string.Join(", ", truncatedAttachments)
-                });
-            }
-
-            return;
-        }
-
-        // Name the model the notice is about: the orchestrator's own cloud model when that is what reaches the
-        // cloud, otherwise the ungranted cloud participant whose presence forced the withhold on an otherwise-local root.
-        var cloudModelForNotice = resolution.EffectiveModelIsCloud && !resolution.EffectiveModelCloudGrants.LocalData
-            ? resolution.EffectiveModel
-            : resolution.Orchestration?.FirstUngrantedCloudParticipantModel ?? resolution.EffectiveModel;
-        await ReportAttachmentsWithheldIfPresentAsync(request, cloudModelForNotice, requestId, cancellationToken);
-
-        // KB grounding rides the SAME cloud-egress gate as attachments. Plain chat only — agent mode reaches the data
-        // through the gated search_knowledge_base tool, withheld by the offer provider, so the notice is not duplicated.
-        if (UsesKnowledgeBase(request, resolution) && !toolOffer.OfferTools)
-        {
-            await ReportKnowledgeWithheldAsync(cloudModelForNotice, requestId, cancellationToken);
-        }
-    }
-
-    // Re-stages the AgentHome sandbox with THIS conversation's attachments. Returns the lease the caller must dispose
-    // alongside any failure reason — a busy workspace yields BOTH — while a genuine cancel propagates untouched.
-    private async Task<SandboxStagingOutcome> StageConversationAttachmentsAsync(Guid conversationId, CancellationToken cancellationToken)
-    {
-        ConversationSandboxPreparation? preparation = null;
-        string? error = null;
-        try
-        {
-            preparation = await _conversationSandboxStager.PrepareConversationAttachmentsAsync(conversationId, cancellationToken);
-            if (preparation is null)
-            {
-                error = "The AgentHome workspace could not be prepared for this response.";
-            }
-            else if (preparation.IsBusy)
-            {
-                error = "The AgentHome workspace is busy: another conversation is using it and may be waiting for a tool approval. "
-                        + "An unanswered approval expires on its own after the \"Max pending tool-call age\" node setting. "
-                        + "Try again after that operation finishes.";
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            // This runs on every turn offering AgentHome tools. A node-authored rejection names its remedy (the sandbox
-            // security profile, say); anything else may carry a host path, so it stays generic.
-            _logger.LogWarning(exception, "AgentHome workspace preparation failed for conversation {ConversationId}.", conversationId);
-            error = exception is AgentHomeRequestRejectedException
-                ? exception.Message
-                : "The AgentHome workspace could not be prepared for this response.";
-        }
-
-        return new SandboxStagingOutcome
-        {
-            Preparation = preparation,
-            Error = error
-        };
-    }
-
-    // Terminalizes the assistant row Failed for a pre-run refusal, hence the zero-duration content-free envelope.
-    // CancellationToken.None is deliberate: the row must reach a terminal even when the caller's token already fired.
-    private Task<NodeChatPersistedMessageDto> TerminalizeAssistantFailureAsync(NodeChatMessageCorrelation correlation, string error)
-    {
-        return _persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
-            {
-                Correlation = correlation,
-                Status = NodeChatMessageStatusValues.Failed,
-                UpdatedAtUtc = NowUnixMilliseconds(),
-                Error = error,
-                Envelope = new AgentRunEnvelopeMetadata
-                {
-                    InvocationId = null,
-                    DurationMs = 0L
-                }
-            },
-            CancellationToken.None);
-    }
-
-    // Composes the synthetic context messages prepended to this turn. The attachment and image reads follow the CLIENT
-    // token, so a disconnect stops them; knowledge retrieval follows the RUN token so a user stop aborts the search.
-    private async Task<ChatTurnContext> BuildTurnContextAsync(NodeChatStreamRequest request,
-        ChatTurnResolution resolution,
-        bool offerTools,
-        bool attachmentsAllowed,
-        IReadOnlyList<string> stagedAttachmentPaths,
-        string knowledgeQuery,
-        CancellationTokenSource runCancellation,
-        CancellationToken cancellationToken)
-    {
-        // The prepended context differs by mode: plain chat inlines the extracted text, agent mode injects only a
-        // pointer naming the staged files, which is what stops a weak model from guessing a wrong file name.
-        ConversationMessageDto? attachmentContext;
-        // Knowledge grounding: a second synthetic message inlined into plain chat, plus the provenance of the inlined
-        // hits. Null on every path that does not ground (agent mode, opt-out, cloud-withheld, empty retrieval).
-        ConversationMessageDto? knowledgeContext = null;
-        IReadOnlyList<NodeChatMessageSource>? knowledgeSources = null;
-        if (offerTools)
-        {
-            attachmentContext = _turnContextBuilder.BuildAgentAttachmentHint(request.ConversationId, stagedAttachmentPaths);
-        }
-        else if (attachmentsAllowed)
-        {
-            attachmentContext = await _turnContextBuilder.BuildAttachmentContextAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken);
-
-            // Plain-chat knowledge grounding runs only for a node-local effective model (attachmentsAllowed already
-            // encodes the locality gate). Retrieval failure degrades to no context — the turn still proceeds.
-            if (UsesKnowledgeBase(request, resolution))
-            {
-                var knowledge = await _turnContextBuilder.BuildKnowledgeContextAsync(knowledgeQuery,
-                    request.KnowledgeCollectionId,
-                    isRegeneratedTurn: false,
-                    runCancellation.Token);
-                if (knowledge is not null)
-                {
-                    knowledgeContext = knowledge.Message;
-                    knowledgeSources = knowledge.Sources;
-                }
-            }
-        }
-        else
-        {
-            attachmentContext = null;
-        }
-
-        // Image parts attach INDEPENDENTLY of the tool/text branch so a vision model receives them in plain, tool-enabled
-        // and agent chat alike; images have no Markdown to stage and would otherwise be dropped. Same egress gate.
-        ConversationMessageDto? imageContext = null;
-        if (attachmentsAllowed && resolution.SupportsVision)
-        {
-            imageContext = await _turnContextBuilder.BuildImageContextAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken);
-        }
-
-        return new ChatTurnContext
-        {
-            Attachment = attachmentContext,
-            Image = imageContext,
-            Knowledge = knowledgeContext,
-            KnowledgeSources = knowledgeSources
-        };
-    }
 
     // Assembles the runtime package the invocation runs from; the active model, effective agent and orchestration spec
     // were settled by ResolveTurnAsync and are reused unchanged. Only the invocation timeout is operator-controlled.
@@ -979,23 +636,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
             : null;
     }
 
-    // Releases the AgentHome workspace as soon as the invocation is over, whatever its outcome, then lets the run's
-    // result reach DrainRunAsync unchanged. Disposal is idempotent, so the scope-level disposal remains the fallback.
-    private static async Task ReleaseSandboxAfterAsync(Task runTask, ConversationSandboxPreparation? preparation)
-    {
-        try
-        {
-            await runTask;
-        }
-        finally
-        {
-            if (preparation is not null)
-            {
-                await preparation.DisposeAsync();
-            }
-        }
-    }
-
     // Drains the run after the SSE consumer is gone. The pump is observed FIRST so a persistence fault cancels the run,
     // and the subscription is disposed only once BOTH are observed, or a late terminal would read as interrupted.
     private async Task DrainRunAsync(Task pumpTask, Task runTask, CancellationTokenSource runCancellation, IDisposable eventSubscription, Guid requestId)
@@ -1043,14 +683,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
     }
 
     // A plain conversation ignores the knowledge-base opt-in: its turns carry only what the user sent.
-    private static bool UsesKnowledgeBase(NodeChatStreamRequest request, ChatTurnResolution resolution) =>
-        request.UseKnowledgeBase && !resolution.IsPlain;
-
-    private static bool OffersAgentHomeTools(IReadOnlyList<AllowedToolDto>? allowedTools)
-    {
-        return allowedTools is not null && allowedTools.Any(tool => AgentHomeCapableToolNames.Contains(tool.Name));
-    }
-
     /// <summary>
     ///     Derives the offer-time active model and the effective agent head, then defers to the shared
     ///     <see cref="ChatTurnResolver" /> for capability, definition and orchestration resolution.
@@ -1153,18 +785,6 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         public required NodeChatPersistedMessageDto UserMessage { get; init; }
     }
 
-    // The settled offer and attachment gate. Staging is null when the turn stages nothing; its lease is the caller's.
-    private sealed class PreparedTurnOffer
-    {
-        public required bool OfferTools { get; init; }
-
-        public required IReadOnlyList<AllowedToolDto>? AllowedTools { get; init; }
-
-        public required bool AttachmentsAllowed { get; init; }
-
-        public required SandboxStagingOutcome? Staging { get; init; }
-    }
-
     // Everything the run starts from, built before the pump and runner take ownership of the turn.
     private sealed class PreparedTurn
     {
@@ -1175,26 +795,5 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         public required double PreRunDurationMs { get; init; }
 
         public required Action<InvocationState, NodeChatPumpTerminalResult> OnTerminal { get; init; }
-    }
-
-    // The outcome of staging a conversation's attachments into the AgentHome sandbox. A busy workspace yields BOTH a
-    // lease to dispose and a refusal reason, so neither field implies the other is null.
-    private sealed record SandboxStagingOutcome
-    {
-        public required ConversationSandboxPreparation? Preparation { get; init; }
-
-        public required string? Error { get; init; }
-    }
-
-    // The synthetic context messages prepended to one turn, plus the provenance of any inlined knowledge hits.
-    private sealed record ChatTurnContext
-    {
-        public required ConversationMessageDto? Attachment { get; init; }
-
-        public required ConversationMessageDto? Image { get; init; }
-
-        public required ConversationMessageDto? Knowledge { get; init; }
-
-        public required IReadOnlyList<NodeChatMessageSource>? KnowledgeSources { get; init; }
     }
 }

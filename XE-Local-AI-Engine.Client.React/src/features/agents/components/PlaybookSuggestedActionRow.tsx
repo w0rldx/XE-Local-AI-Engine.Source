@@ -11,10 +11,7 @@ function toConfidencePercent(confidence: number): string {
 	return `${Math.round(confidence * 100)}%`;
 }
 
-// Why the Approve/Promote control is gated, derived from the row's evalResult. Drives both the
-// disabled state and the tooltip copy: no eval has run, the eval is stale (ran against an older version), the
-// candidate regressed a prior-good case, or the gate is satisfied (passed).
-type PromoteGateReason = "needsEval" | "stale" | "regressed" | "passed";
+type PromoteGateReason = "needsEval" | "stale" | "incomplete" | "noCases" | "noPasses" | "failed" | "passed";
 
 function promoteGateReason(action: PlaybookAction): PromoteGateReason {
 	const result = action.evalResult;
@@ -24,31 +21,29 @@ function promoteGateReason(action: PlaybookAction): PromoteGateReason {
 	if (result.actionVersionAtEval !== action.version) {
 		return "stale";
 	}
-	return result.passed ? "passed" : "regressed";
-}
-
-// English fallback copy for the gated-Approve tooltip (the i18n key carries the localized text). Keyed by gate
-// reason; "passed" maps to empty since the tooltip is suppressed when the gate is satisfied.
-const gateReasonFallbacks: Record<PromoteGateReason, string> = {
-	needsEval: "Run the eval before approving this suggestion.",
-	stale: "This suggestion changed since the last eval. Re-run the eval before approving.",
-	regressed: "The eval regressed a prior-good case. Resolve the regression before approving.",
-	passed: "",
-};
-
-function gateReasonFallback(reason: PromoteGateReason): string {
-	return gateReasonFallbacks[reason];
+	// A subset can pass scoring without satisfying the server's promotion gate.
+	if (result.goldenCaseCount < result.goldenCaseTotal) {
+		return "incomplete";
+	}
+	if (result.goldenCaseCount === 0) {
+		return "noCases";
+	}
+	if (result.regressedCaseCount > 0) {
+		return "failed";
+	}
+	if (result.candidatePassCount <= 0) {
+		return "noPasses";
+	}
+	return result.passed ? "passed" : "failed";
 }
 
 interface EvalResultSummaryProps {
 	actionId: string;
 	evalResult: EvalResult | null;
+	gateReason: PromoteGateReason;
 }
 
-// Render the eval-gate outcome for a Suggested action: a pass/fail badge with the
-// regressed/golden case counts and an expandable list of the regressed cases (goldenCaseId + how it was scored).
-// Renders nothing until an eval has run (evalResult null) — the gated Approve tooltip already explains "run eval".
-function EvalResultSummary({ actionId, evalResult }: EvalResultSummaryProps) {
+function EvalResultSummary({ actionId, evalResult, gateReason }: EvalResultSummaryProps) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 
@@ -64,12 +59,10 @@ function EvalResultSummary({ actionId, evalResult }: EvalResultSummaryProps) {
 				<Badge
 					size="xs"
 					variant="light"
-					color={evalResult.passed ? "teal" : "red"}
+					color={gateReason === "passed" ? "teal" : "red"}
 					data-testid={`playbook-suggested-eval-status-${actionId}`}
 				>
-					{evalResult.passed
-						? t("pages.agents.playbook.eval.passed", "Eval passed")
-						: t("pages.agents.playbook.eval.failed", "Eval failed")}
+					{t(`pages.agents.playbook.eval.${gateReason}`)}
 				</Badge>
 				<Text size="xs" c="dimmed" data-testid={`playbook-suggested-eval-counts-${actionId}`}>
 					{t("pages.agents.playbook.eval.counts", "{{regressed}} regressed / {{golden}} golden cases", {
@@ -149,11 +142,9 @@ export function SuggestedActionRow({
 	const feedbackIds = action.sourceFeedbackIds ?? [];
 	const evidenceCount = feedbackIds.length;
 
-	// The eval gate. Approve is disabled until the latest eval passed against the action's current
-	// version; the tooltip explains why (no eval yet / regressed / stale).
 	const gateReason = promoteGateReason(action);
 	const canPromote = gateReason === "passed";
-	const promoteTooltip = canPromote ? null : t(`pages.agents.playbook.eval.gate.${gateReason}`, gateReasonFallback(gateReason));
+	const promoteTooltip = canPromote ? "" : t(`pages.agents.playbook.eval.gate.${gateReason}`);
 
 	// A Suggested candidate may be Analysis-proposed OR Extracted from a run; surface its real provenance + scope.
 	// A Failure-scope candidate (negative guidance) gets the red-border treatment like its enabled counterpart.
@@ -233,7 +224,7 @@ export function SuggestedActionRow({
 									</Stack>
 								</Collapse>
 							) : null}
-							<EvalResultSummary actionId={action.id} evalResult={action.evalResult} />
+							<EvalResultSummary actionId={action.id} evalResult={action.evalResult} gateReason={gateReason} />
 						</Stack>
 					</Stack>
 					<Group gap={4} wrap="nowrap">
@@ -261,10 +252,8 @@ export function SuggestedActionRow({
 					>
 						{t("pages.agents.playbook.eval.runButton", "Run eval")}
 					</Button>
-					{/* The Approve/Promote control is eval-gated: disabled until the latest eval passed for the action's
-					    current version. A Tooltip explains why when the gate blocks. */}
 					<DisabledReasonTooltip
-						label={promoteTooltip ?? ""}
+						label={promoteTooltip}
 						disabled={canPromote}
 						controlDisabled={disabled || !canPromote}
 						withArrow={true}

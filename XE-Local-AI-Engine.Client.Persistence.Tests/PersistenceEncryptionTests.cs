@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using XE_Local_AI_Engine.Client.Configuration;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Tests.Testing;
@@ -77,8 +78,12 @@ public sealed class PersistenceEncryptionTests : IDisposable
                 CreatedAtUtc = 4
             });
 
+            var fullScans = 0;
+            writeContext.ChangeTracker.DetectingAllChanges += (_, _) => fullScans++;
             await writeContext.SaveChangesAsync();
 
+            AssertEx.True(fullScans is > 0 and <= 2,
+                $"Expected at most one full scan for encryption and one for EF's save, saw {fullScans}.");
             var trackedMessage = await writeContext.Messages.SingleAsync();
             AssertBytesEqual(messageContent, trackedMessage.Content, "Tracked message content should be restored to plaintext after SaveChanges.");
         }
@@ -380,7 +385,6 @@ public sealed class PersistenceEncryptionTests : IDisposable
     [Test]
     public async Task SaveChanges_WhenTheSaveFails_RestoresPlaintextOnTheTrackedEntity()
     {
-        // SaveChangesFailed puts the plaintext back, so a caller that catches the failure never holds ciphertext in its graph.
         var databasePath = GetDatabasePath("failed-save.sqlite");
         var id = Guid.NewGuid();
         var instructions = Encoding.UTF8.GetBytes("You are a duplicate agent.");
@@ -420,6 +424,219 @@ public sealed class PersistenceEncryptionTests : IDisposable
         _ = await AssertEx.ThrowsAsync<DbUpdateException>(() => failingContext.SaveChangesAsync(), "A duplicate primary key should fail the save.");
 
         AssertBytesEqual(instructions, duplicate.Instructions, "A failed save should restore the plaintext on the tracked entity.");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SaveChanges_WhenInterruptedDuringPreparation_RestoresBothColumnsForRetry(bool cancel)
+    {
+        var path = GetDatabasePath();
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        using var stop = new CancellationTokenSource();
+        var reads = 0;
+        var interrupt = Substitute.For<INodeSqliteKeyHolder>();
+        interrupt.Key.Returns(_ =>
+        {
+            if (++reads == 2)
+            {
+                ObjectDisposedException.ThrowIf(!cancel, interrupt);
+                stop.Cancel();
+            }
+
+            return key.Key;
+        });
+
+        await using var context = AgentDefinitionTestContextFactory.Create(path, interrupt);
+        await context.Database.EnsureCreatedAsync();
+        var agent = NewAgent();
+        context.AgentDefinitions.Add(agent);
+        if (cancel)
+        {
+            _ = await AssertEx.ThrowsAsync<OperationCanceledException>(() => context.SaveChangesAsync(stop.Token));
+        }
+        else
+        {
+            _ = await AssertEx.ThrowsAsync<ObjectDisposedException>(() => context.SaveChangesAsync(stop.Token));
+        }
+
+        AssertEx.Equal(2, reads);
+        AssertAgentText(agent);
+        await using var check = AgentDefinitionTestContextFactory.Create(path, key);
+        AssertEx.False(await check.AgentDefinitions.AnyAsync());
+        AssertEx.Equal(1, await context.SaveChangesAsync());
+        AssertAgentText(await check.AgentDefinitions.SingleAsync());
+    }
+
+    [Test]
+    public void SaveChanges_WhenUpdatingAMissingRow_RestoresPlaintextBeforeTheContextIsCleared()
+    {
+        var path = GetDatabasePath();
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        using var context = AgentDefinitionTestContextFactory.Create(path, key);
+        context.Database.EnsureCreated();
+        var agent = NewAgent();
+        context.AgentDefinitions.Update(agent);
+
+        _ = AssertEx.Throws<DbUpdateConcurrencyException>(() => context.SaveChanges());
+
+        context.ChangeTracker.Clear();
+        AssertAgentText(agent);
+    }
+
+    [Test]
+    public async Task SaveChanges_AfterARefusedUpdate_PreservesTheOriginalAndRetriesTheEncryptedChanges()
+    {
+        var path = GetDatabasePath();
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = AgentDefinitionTestContextFactory.Create(path, key);
+        await context.Database.EnsureCreatedAsync();
+        var agent = NewAgent();
+        context.AgentDefinitions.Add(agent);
+        await context.SaveChangesAsync();
+        await context.Database.ExecuteSqlRawAsync("""
+                                                  CREATE TRIGGER reject_update BEFORE UPDATE ON agent_definitions WHEN NEW.name = 'hold'
+                                                  BEGIN SELECT RAISE(ABORT, 'controlled refusal'); END;
+                                                  """);
+
+        agent.Name = "hold";
+        agent.Instructions = "revised"u8.ToArray();
+        agent.Description = "note"u8.ToArray();
+        _ = await AssertEx.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+
+        var instructions = context.Entry(agent).Property(x => x.Instructions);
+        var description = context.Entry(agent).Property(x => x.Description);
+        AssertBytesEqual("revised"u8.ToArray(), instructions.CurrentValue, "Failed update lost the intended instructions.");
+        AssertBytesEqual("note"u8.ToArray(), description.CurrentValue!, "Failed update lost the intended description.");
+        AssertBytesEqual("first"u8.ToArray(), instructions.OriginalValue, "Failed update replaced the original instructions.");
+        AssertBytesEqual("initial"u8.ToArray(), description.OriginalValue!, "Failed update replaced the original description.");
+        AssertEx.True(instructions.IsModified && description.IsModified);
+
+        await using var check = AgentDefinitionTestContextFactory.Create(path, key);
+        AssertAgentText(await check.AgentDefinitions.AsNoTracking().SingleAsync());
+        agent.Name = "allowed";
+        AssertEx.Equal(1, await context.SaveChangesAsync());
+        var saved = await check.AgentDefinitions.SingleAsync();
+        AssertEx.Equal(agent.Name, saved.Name);
+        AssertBytesEqual("revised"u8.ToArray(), saved.Instructions, "The retry did not persist the instructions.");
+        AssertBytesEqual("note"u8.ToArray(), saved.Description!, "The retry did not persist the description.");
+    }
+
+    [Test]
+    public async Task SaveChanges_WithDeferredAcceptance_KeepsThePendingUpdateUntilAcceptAllChanges()
+    {
+        var path = GetDatabasePath();
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = AgentDefinitionTestContextFactory.Create(path, key);
+        await context.Database.EnsureCreatedAsync();
+        var agent = NewAgent();
+        context.AgentDefinitions.Add(agent);
+        await context.SaveChangesAsync();
+
+        agent.Instructions = "pending"u8.ToArray();
+        agent.Description = null;
+        AssertEx.Equal(1, await context.SaveChangesAsync(acceptAllChangesOnSuccess: false));
+        var field = context.Entry(agent).Property(x => x.Instructions);
+        AssertBytesEqual("pending"u8.ToArray(), field.CurrentValue, "Current text should be restored.");
+        AssertBytesEqual("first"u8.ToArray(), field.OriginalValue, "The original remains until acceptance.");
+        AssertEx.True(field.IsModified);
+        await using var check = AgentDefinitionTestContextFactory.Create(path, key);
+        var saved = await check.AgentDefinitions.SingleAsync();
+        AssertBytesEqual("pending"u8.ToArray(), saved.Instructions, "The deferred save should have written exactly one layer of encryption.");
+        AssertEx.True(saved.Description is null);
+
+        context.ChangeTracker.AcceptAllChanges();
+        AssertBytesEqual("pending"u8.ToArray(), field.OriginalValue, "Acceptance should set the plaintext snapshot.");
+        AssertEx.Equal(0, await context.SaveChangesAsync());
+
+        agent.Instructions[0] = (byte)'P';
+        AssertEx.Equal(1, await context.SaveChangesAsync());
+        check.ChangeTracker.Clear();
+        var updated = await check.AgentDefinitions.SingleAsync();
+        AssertBytesEqual("Pending"u8.ToArray(), updated.Instructions, "An in-place edit after explicit acceptance must persist.");
+        AssertEx.True(updated.Description is null);
+    }
+
+    [Test]
+    public async Task SaveChanges_WhenCancelledAfterAcceptance_ReportsTheCommittedRowAndClearsPendingChanges()
+    {
+        var path = GetDatabasePath();
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = AgentDefinitionTestContextFactory.Create(path, key);
+        await context.Database.EnsureCreatedAsync();
+        var agent = NewAgent();
+        context.AgentDefinitions.Add(agent);
+        using var stop = new CancellationTokenSource();
+        context.ChangeTracker.StateChanged += (_, change) =>
+        {
+            if (change.OldState == EntityState.Added && change.NewState == EntityState.Unchanged)
+            {
+                stop.Cancel();
+            }
+        };
+
+        AssertEx.Equal(1, await context.SaveChangesAsync(stop.Token));
+        AssertEx.True(stop.IsCancellationRequested);
+        AssertAgentText(agent);
+        AssertEx.False(context.ChangeTracker.HasChanges());
+        AssertEx.Equal(0, await context.SaveChangesAsync());
+        await using var check = AgentDefinitionTestContextFactory.Create(path, key);
+        AssertAgentText(await check.AgentDefinitions.SingleAsync());
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SaveChanges_AfterAcceptanceOrLoad_PersistsInPlaceByteChanges(bool reload)
+    {
+        var path = GetDatabasePath();
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = AgentDefinitionTestContextFactory.Create(path, key);
+        await context.Database.EnsureCreatedAsync();
+        var agent = NewAgent();
+        context.AgentDefinitions.Add(agent);
+        AssertEx.Equal(1, await context.SaveChangesAsync());
+
+        if (reload)
+        {
+            context.ChangeTracker.Clear();
+            agent = await context.AgentDefinitions.SingleAsync();
+        }
+
+        agent.Instructions[0] = (byte)'F';
+        agent.Description![0] = (byte)'I';
+        var entry = context.Entry(agent);
+        AssertBytesEqual("first"u8.ToArray(), entry.Property(x => x.Instructions).OriginalValue, "The original instructions must not alias the current bytes.");
+        AssertBytesEqual("initial"u8.ToArray(), entry.Property(x => x.Description).OriginalValue!, "The description needs its own snapshot.");
+        AssertEx.Equal(1, await context.SaveChangesAsync());
+        AssertEx.Equal(0, await context.SaveChangesAsync());
+
+        await using var check = AgentDefinitionTestContextFactory.Create(path, key);
+        var saved = await check.AgentDefinitions.SingleAsync();
+        AssertBytesEqual("First"u8.ToArray(), saved.Instructions, "The in-place edit to the instructions must persist.");
+        AssertBytesEqual("Initial"u8.ToArray(), saved.Description!, "The in-place edit to the description must persist.");
+
+        agent.Instructions = saved.Instructions;
+        agent.Description = saved.Description;
+        AssertEx.Equal(0, await context.SaveChangesAsync());
+    }
+
+    private static AgentDefinition NewAgent() =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "Agent",
+            Instructions = "first"u8.ToArray(),
+            Description = "initial"u8.ToArray(),
+            Version = 1,
+            CreatedAtUtc = 1,
+            UpdatedAtUtc = 1
+        };
+
+    private static void AssertAgentText(AgentDefinition agent)
+    {
+        AssertBytesEqual("first"u8.ToArray(), agent.Instructions, "The instructions must be plaintext.");
+        AssertBytesEqual("initial"u8.ToArray(), agent.Description!, "The description must be plaintext.");
     }
 
     [Test]

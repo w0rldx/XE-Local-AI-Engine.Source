@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text;
 
 /// <summary>Forward-only little-endian reader over untrusted GGUF bytes. Running out of bytes or an unreadable value returns <see langword="false" />; nothing throws.</summary>
@@ -52,10 +53,10 @@ internal ref struct GgufSpanReader
 
     /// <summary>Reads one value of GGUF type <paramref name="type" /> as <c>long</c> (narrow integers and INT64), <c>ulong</c> (UINT64), <c>double</c> (floats) or <c>string</c>.</summary>
     /// <remarks>
-    ///     An array is consumed to stay aligned and yields <see langword="null" />. An unknown type has no known width and
+    ///     Arrays are skipped unless the caller needs per-layer KV counts. An unknown type has no known width and
     ///     a nested array is refused, so both return <see langword="false" />.
     /// </remarks>
-    public bool TryReadValue(uint type, out object? value)
+    public bool TryReadValue(uint type, out object? value, bool sumKvHeads = false)
     {
         value = null;
         ReadOnlySpan<byte> slice;
@@ -79,7 +80,9 @@ internal ref struct GgufSpanReader
             case 8: // STRING
                 return TryReadString(out var text) && Assign(text, out value);
             case 9: // ARRAY
-                return TrySkipArray();
+                var read = TryReadArray(sumKvHeads, out var heads);
+                value = heads.Total > 0 ? heads : null;
+                return read;
             case 10: // UINT64
                 return TryTake(count: 8, out slice) && Assign(BinaryPrimitives.ReadUInt64LittleEndian(slice), out value);
             case 11: // INT64
@@ -91,8 +94,12 @@ internal ref struct GgufSpanReader
         }
     }
 
-    private bool TrySkipArray()
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct KvHeadCounts(int Layers, long Total);
+
+    private bool TryReadArray(bool sumKvHeads, out KvHeadCounts heads)
     {
+        heads = default;
         if (!TryReadUInt32(out var elementType) || !TryReadUInt64(out var length))
         {
             return false;
@@ -104,12 +111,31 @@ internal ref struct GgufSpanReader
             return false;
         }
 
+        sumKvHeads &= elementType is 4 or 5 && length <= int.MaxValue;
+        long total = 0;
         for (ulong index = 0; index < length; index++)
         {
-            if (!TryReadValue(elementType, out _))
+            if (!TryReadValue(elementType, out var item))
             {
                 return false;
             }
+
+            if (sumKvHeads)
+            {
+                if (item is long count && count >= 0 && count <= int.MaxValue - total)
+                {
+                    total += count;
+                }
+                else
+                {
+                    sumKvHeads = false;
+                }
+            }
+        }
+
+        if (sumKvHeads)
+        {
+            heads = new KvHeadCounts((int)length, total);
         }
 
         return true;

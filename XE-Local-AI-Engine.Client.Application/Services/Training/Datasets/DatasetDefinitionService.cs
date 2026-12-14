@@ -208,15 +208,30 @@ public sealed class DatasetDefinitionService : IDatasetDefinitionService
             throw new TrainingValidationException("The teacher temperature must be between 0 and 2.");
         }
 
-        if (body.SampleKinds.Count == 0)
+        ValidateSampleKinds(body.SampleKinds);
+
+        if (body.BaseSeed is { } seed && !long.TryParse(seed, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+        {
+            throw new TrainingValidationException("The base seed must be a 64-bit integer carried as a string.");
+        }
+
+        if (body.CriticEnabled && string.IsNullOrWhiteSpace(body.CriticModelName))
+        {
+            throw new TrainingValidationException("A critic-enabled definition requires a node-local critic model.");
+        }
+    }
+
+    internal static void ValidateSampleKinds(IReadOnlyList<DatasetSampleKindTargetV1> kinds)
+    {
+        if (kinds is null or { Count: 0 })
         {
             throw new TrainingValidationException("A dataset definition requires at least one sample kind.");
         }
 
-        var total = 0;
-        foreach (var kind in body.SampleKinds)
+        long total = 0;
+        foreach (var kind in kinds)
         {
-            if (string.IsNullOrWhiteSpace(kind.Kind) || kind.Kind.Length > 64)
+            if (kind is null || string.IsNullOrWhiteSpace(kind.Kind) || kind.Kind.Length > 64)
             {
                 throw new TrainingValidationException("A sample kind must be a non-empty name of at most 64 characters.");
             }
@@ -234,23 +249,13 @@ public sealed class DatasetDefinitionService : IDatasetDefinitionService
             throw new TrainingValidationException($"A dataset definition may target at most {MaxTargetSampleCount} samples.");
         }
 
-        if (body.SampleKinds.Select(kind => new
+        if (kinds.Select(kind => new
             {
                 kind.Kind,
                 kind.Label
-            }).Distinct().Count() != body.SampleKinds.Count)
+            }).Distinct().Count() != kinds.Count)
         {
             throw new TrainingValidationException("Sample kinds must be unique per label.");
-        }
-
-        if (body.BaseSeed is { } seed && !long.TryParse(seed, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-        {
-            throw new TrainingValidationException("The base seed must be a 64-bit integer carried as a string.");
-        }
-
-        if (body.CriticEnabled && string.IsNullOrWhiteSpace(body.CriticModelName))
-        {
-            throw new TrainingValidationException("A critic-enabled definition requires a node-local critic model.");
         }
     }
 

@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.E2ETests.Tests;
 
 using System.Text.Json;
 using Microsoft.Playwright;
+using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Tests.E2ETests.Common;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -146,7 +147,8 @@ public sealed class ModelsManagementE2ETests : XESerialE2ETestBase
         await Expect(Page.GetByTestId("installed-models-table")).ToBeVisibleAsync();
 
         // The operator sees it: the row's badge comes from the model list, so this proves the list reports the override.
-        await Expect(Page.GetByTestId("installed-models-table").GetByTestId($"model-kind-badge-{modelName}"))
+        var modelId = EngineRuntimeModelProvider.LlamaCppIdPrefix + modelName;
+        await Expect(Page.GetByTestId("installed-models-table").GetByTestId($"model-kind-badge-{modelId}"))
             .ToContainTextAsync("Embedding", new LocatorAssertionsToContainTextOptions
             {
                 Timeout = 5000

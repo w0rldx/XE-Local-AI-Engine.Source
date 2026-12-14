@@ -36,9 +36,7 @@ public sealed partial class GraphWorkflowStore
             throw new ArgumentException($"Node run '{duplicate.Key}' was judged more than once in one reconcile pass.", nameof(verdicts));
         }
 
-        // Every pass reads the world afresh. A caller that reconciles more than once holds one scope, and the identity map from its earlier pass would hand back run
-        // rows as they stood BEFORE whatever moved these node runs — so this would allocate watermarks that are already taken.
-        _dbContext.ChangeTracker.Clear();
+        DetachRunState();
 
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
         try

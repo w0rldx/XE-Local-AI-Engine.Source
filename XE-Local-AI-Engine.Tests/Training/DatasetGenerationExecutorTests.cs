@@ -168,6 +168,28 @@ public sealed class DatasetGenerationExecutorTests
     }
 
     [Test]
+    public async Task Generation_OverLimitPinnedTargets_FailBeforeBuildingTheTeacher()
+    {
+        var store = Substitute.For<ITrainingDatasetStore>();
+        var requestedModels = new List<string>();
+        var executor = new DatasetGenerationExecutor(store, Substitute.For<IStructuredAgentRunner>(), Substitute.For<ISampleValidationPipeline>(),
+            Resolver(requestedModels), Events(), new TrainingRunCancellationRegistry(), new FakeModelTrustResolver(),
+            NodeChatStreamServiceTestSupport.CreateFenceSeedProvider(), NullLogger<DatasetGenerationExecutor>.Instance);
+        var body = Body("rt:llamacpp/teacher.gguf", "instructions", "tool") with
+        {
+            SampleKinds = [new("tool-call", 2000, TrainingSampleLabel.Good), new("answer", 1, TrainingSampleLabel.Good)]
+        };
+
+        await executor.ExecuteAsync(Work(Dataset(body)), CancellationToken.None);
+
+        AssertEx.Empty(requestedModels);
+        _ = await store.Received(1).CompleteGenerationAsync(Arg.Any<Guid>(),
+            DatasetGenerationWorkStatus.Failed,
+            Arg.Is<string>(reason => reason.Contains("2000 samples", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task Generation_WithAnExternalTeacher_FailsTheRunWithoutBuildingAClient()
     {
         // Guarded at the EXECUTOR as well as in the runner: this is the seam that resolves a provider and constructs

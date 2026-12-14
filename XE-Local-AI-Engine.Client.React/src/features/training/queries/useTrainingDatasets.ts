@@ -27,7 +27,7 @@ import {
 	listTrainingDefinitionsQueryKey,
 	listTrainingSamplesQueryKey,
 } from "@/core/api/generated/@tanstack/react-query.gen";
-import { LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
+import { EXTERNAL_MODEL_ID_PREFIX, LLAMACPP_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import type {
 	SampleLabel,
 	SampleReviewState,
@@ -115,10 +115,6 @@ export function useGenerateDataset() {
 		},
 	});
 }
-
-// External-provider model ids are namespaced `ext:{connection}/{wireId}`. Matching the prefix is how both layers
-// recognize them, so the two agree without the frontend having to resolve a connection.
-const EXTERNAL_MODEL_ID_PREFIX = "ext:";
 
 /**
  * The models a definition may name as its teacher or critic: node-local only (invariant #5), narrowed to the

@@ -1,6 +1,5 @@
 namespace XE_Local_AI_Engine.Tests.Chat;
 
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
@@ -96,12 +95,54 @@ public sealed class ConversationMemoryExcludedTests : IDisposable
         });
         AssertEx.False(created.MemoryExcluded, "A fresh unbound conversation starts non-temporary.");
 
-        // No per-conversation override PATCH endpoint is exposed. This test writes the column directly to prove the read
-        // path carries the flag consumed by extraction services.
-        await SetMemoryExcludedAsync(provider, created.ConversationId, excluded: true);
+        await SetMemoryExcludedAsync(service, created.ConversationId, excluded: true);
 
         var loaded = AssertEx.NotNull(await service.GetConversationAsync(created.ConversationId), "Conversation should be readable.");
         AssertEx.True(loaded.MemoryExcluded, "Toggling memory_excluded to true should round-trip through the read path.");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task BranchConversation_CopiesCurrentMemoryExclusionIndependently(bool excluded)
+    {
+        await using var provider = await BuildProviderAsync("branch.sqlite");
+        var service = CreateService(provider);
+        var source = await service.CreateConversationAsync(new NodeChatCreateConversationRequest
+        {
+            Title = "Branch",
+            UserId = "node",
+            CreatedAtUtc = 10,
+            AgentDefinitionId = await SeedAgentAsync(provider, defaultTemporaryChat: !excluded)
+        });
+        await SetMemoryExcludedAsync(service, source.ConversationId, excluded);
+        var message = await service.PersistUserMessageAsync(new NodeChatPersistUserMessageRequest
+        {
+            ConversationId = source.ConversationId,
+            MessageId = Guid.NewGuid(),
+            Content = "hello",
+            CreatedAtUtc = 30
+        });
+
+        var branch = await service.BranchConversationAsync(new NodeChatBranchConversationRequest
+        {
+            ConversationId = source.ConversationId,
+            MessageId = message.MessageId,
+            CreatedAtUtc = 40
+        });
+        var copy = AssertEx.NotNull(await service.GetConversationAsync(branch.BranchedConversationId));
+        AssertEx.Equal(excluded, copy.MemoryExcluded);
+
+        var next = await service.BranchConversationAsync(new NodeChatBranchConversationRequest
+        {
+            ConversationId = copy.ConversationId,
+            MessageId = copy.Messages.Single().MessageId,
+            CreatedAtUtc = 50
+        });
+        await SetMemoryExcludedAsync(service, copy.ConversationId, !excluded);
+        AssertEx.Equal(!excluded, AssertEx.NotNull(await service.GetConversationAsync(copy.ConversationId)).MemoryExcluded);
+        AssertEx.Equal(excluded, AssertEx.NotNull(await service.GetConversationAsync(next.BranchedConversationId)).MemoryExcluded);
+        AssertEx.Equal(excluded, AssertEx.NotNull(await service.GetConversationAsync(source.ConversationId)).MemoryExcluded);
     }
 
     private static async Task<Guid> SeedAgentAsync(ServiceProvider provider, bool defaultTemporaryChat)
@@ -127,13 +168,14 @@ public sealed class ConversationMemoryExcludedTests : IDisposable
         return agent.Id;
     }
 
-    private static async Task SetMemoryExcludedAsync(ServiceProvider provider, Guid conversationId, bool excluded)
+    private static Task SetMemoryExcludedAsync(NodeChatPersistenceService service, Guid conversationId, bool excluded)
     {
-        await using var scope = provider.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
-        await dbContext.Database.ExecuteSqlRawAsync("UPDATE conversations SET memory_excluded = {0} WHERE conversation_id = {1};",
-            excluded ? 1 : 0,
-            conversationId);
+        return service.SetConversationMemoryExcludedAsync(new NodeChatSetConversationMemoryExcludedRequest
+        {
+            ConversationId = conversationId,
+            MemoryExcluded = excluded,
+            UpdatedAtUtc = 20
+        });
     }
 
     private Task<ServiceProvider> BuildProviderAsync(string fileName) =>

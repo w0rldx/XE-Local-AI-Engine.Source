@@ -29,7 +29,12 @@ import { useChatStreamController } from "@/features/chat/hooks/useChatStreamCont
 import { useConversationListPush } from "@/features/chat/hooks/useConversationListPush";
 import { inFlightAssistantMessageId } from "@/features/chat/models/ChatConversationDerivations";
 import { chatErrorMessage } from "@/features/chat/models/ChatErrorMessage";
-import type { ChatConversationListModel, KnowledgeCollectionPicker, ReasoningEffort } from "@/features/chat/models/ChatModels";
+import type {
+	ChatConversationListModel,
+	ChatConversationModel,
+	KnowledgeCollectionPicker,
+	ReasoningEffort,
+} from "@/features/chat/models/ChatModels";
 import { effectiveAgent } from "@/features/chat/models/ChatTurnResolution";
 import { toChatCommandOption } from "@/features/chat/models/SlashCommandModels";
 import { useConversationAttachments } from "@/features/chat/queries/useConversationAttachments";
@@ -148,6 +153,10 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		usedContextTokens,
 		contextWindow,
 	} = useChatConversationSelection({ scope, requestedConversationId });
+	const selected =
+		selectedConversationData?.id === selectedConversationId && !selectedConversationIsPlaceholderData
+			? selectedConversationData
+			: undefined;
 	const {
 		agentModeEnabled,
 		conversationAgentBound,
@@ -158,11 +167,7 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		pinnedAgentModelProfile,
 		scopedModelPending,
 		handleSelectAgent,
-	} = useChatAgentSelection(
-		scope,
-		chatUiCapabilities.showAgentControls,
-		selectedConversationData?.id === selectedConversationId ? selectedConversationData?.agentDefinitionId : undefined,
-	);
+	} = useChatAgentSelection(scope, chatUiCapabilities.showAgentControls, selected?.agentDefinitionId);
 	const {
 		modelOptions,
 		cloudModelOptions,
@@ -182,11 +187,10 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		scopedModelPending,
 	});
 	// A plain conversation runs no agent: the send carries no agent pick, which the server would reject.
-	const selectedConversationPlain =
-		selectedConversationData?.id === selectedConversationId && selectedConversationData?.isPlain === true;
+	const selectedConversationPlain = selected?.isPlain === true;
 	const sendAgentModeEnabled = agentModeEnabled && !selectedConversationPlain;
 	// The agent the next request resolves, by the send path's rule: agent mode on and the agent still listed.
-	const contextAgentLabel = effectiveAgent(sendAgentModeEnabled, selectedAgentId, agentOptions)?.name;
+	const selectedAgent = effectiveAgent(sendAgentModeEnabled, selectedAgentId, agentOptions);
 	const [streamError, setStreamError] = useState<string | undefined>();
 	const [conversationSearchQuery, setConversationSearchQuery] = useState("");
 	const conversationSearchResults = useConversationContentSearch(conversationSearchQuery, showArchivedConversations);
@@ -213,8 +217,7 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		},
 	});
 
-	const loadedConversation = selectedConversationData;
-	const { activeRevisionByGroup, selectRevision } = useChatRevisionSelection(selectedConversationId, loadedConversation);
+	const { activeRevisionByGroup, selectRevision } = useChatRevisionSelection(selectedConversationId, selectedConversationData);
 
 	const isLoadingInitialConversations = conversationsIsLoading && displayConversations.length === 0;
 	const isCreatingConversation = createConversationMutation.isPending;
@@ -275,7 +278,7 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 	// The conversation whose FULL payload has loaded — id-matched, so never a keepPreviousData placeholder from the
 	// thread we just switched away from. The re-attach waits for it because the resumed events are folded onto the
 	// persisted in-flight assistant row.
-	const loadedSelectedConversationId = selectedConversationData?.id === selectedConversationId ? selectedConversationId : "";
+	const loadedSelectedConversationId = selected?.id ?? "";
 
 	// Send, regenerate, cold-load resume and cancel, plus the mutable cluster those four share: the `activeStream`
 	// mutual-exclusion token every loop parks its AbortController in, the deleted-conversation guard set, and the
@@ -318,11 +321,9 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 	// A remount (or a resume that ended early) leaves no local stream while the server run goes on. The persisted in-flight
 	// row with the request id Stop cancels by still counts as sending, so Stop stays reachable and the composer stays
 	// blocked, as the server would refuse a send into the live turn anyway.
-	const loadedSelectedConversation = loadedSelectedConversationId ? selectedConversationData : undefined;
-	const inFlightMessageId = loadedSelectedConversation && inFlightAssistantMessageId(loadedSelectedConversation);
+	const inFlightMessageId = selected && inFlightAssistantMessageId(selected);
 	const hasPersistedLiveTurn = Boolean(
-		inFlightMessageId &&
-			loadedSelectedConversation?.messages.some((message) => message.id === inFlightMessageId && message.requestId),
+		inFlightMessageId && selected?.messages.some((message) => message.id === inFlightMessageId && message.requestId),
 	);
 	const isStreamingLocally = Boolean(streamingMessage?.isActive);
 	const isSending = isStreamingLocally || hasPersistedLiveTurn;
@@ -363,6 +364,9 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 
 	const {
 		mutatingConversationId,
+		prepareTemporary,
+		temporaryDefault,
+		savingTemporary,
 		handleRenameConversation,
 		handleToggleConversationPinned,
 		handleToggleConversationArchived,
@@ -371,6 +375,9 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		handleSetConversationSamplingOptions,
 		handleDeleteConversation,
 	} = useChatConversationActions({
+		selected,
+		defaultTemporaryChat: !isScoped && !workflow.active && selectedAgent?.defaultTemporaryChat,
+		resolveSendConversation,
 		cacheConversation,
 		refreshConversation,
 		setStreamError,
@@ -403,15 +410,15 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 		if (workflow.active) {
 			return workflow.send(content);
 		}
-		const normalSend = (): void => {
-			handleSend(content, effort, model).catch((error: unknown) => setStreamError(chatErrorMessage(error)));
+		const start = (prepared?: ChatConversationModel): void => {
+			handleSend(content, effort, model, prepared).catch((error: unknown) => setStreamError(chatErrorMessage(error)));
 		};
+		const normalSend = (): void | Promise<void> => (temporaryDefault ? prepareTemporary(content).then(start) : start());
 		// Not yet known whether this conversation is bound to a workflow: the send waits for that answer.
 		if (workflow.bindingUnresolved) {
 			return workflow.sendWhenResolved(content, normalSend);
 		}
-		normalSend();
-		return undefined;
+		return normalSend();
 	};
 	const handleStop = (): void => {
 		if (scope?.onStopOverride) {
@@ -423,6 +430,7 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 	// Continue after a cut-off answer is an ordinary send, offered only when the composer itself could send. Never in
 	// workflow mode (or while that is still unknown): there the label would become the workflow's input.
 	const canSendFollowUp =
+		!savingTemporary &&
 		!isSending &&
 		!isCreatingConversation &&
 		!isRemoteConversation &&
@@ -511,7 +519,7 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 						isAuthoritative: usedContextTokens !== undefined,
 						modelLabel: contextModelLabel,
 						nodeLabel: t("pages.chat.contextUsage.localNode", "Local node"),
-						agentLabel: contextAgentLabel,
+						agentLabel: selectedAgent?.name,
 						contextWindow,
 					}}
 					maxMessageSizeKb={maxMessageSizeKb}
@@ -524,7 +532,8 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 					onRetryLoadMessages={handleRetryLoadMessages}
 					inputStatus={{
 						isSending,
-						chatInputDisabled: isCreatingConversation || isRemoteConversation || scope?.composerDisabled === true,
+						chatInputDisabled:
+							savingTemporary || isCreatingConversation || isRemoteConversation || scope?.composerDisabled === true,
 						// A scoped session pins the agent, and the agent pins the model — both selectors read-only.
 						// In workflow mode the workflow's nodes pick their own models and agents.
 						modelSelectorDisabled: isRemoteConversation || isScoped || workflow.active,
@@ -566,11 +575,16 @@ export function Chat({ scope, setupDownload }: { scope?: ChatScope; setupDownloa
 					onRenameConversation={isScoped ? undefined : handleRenameConversation}
 					onToggleConversationPinned={isScoped ? undefined : handleToggleConversationPinned}
 					onToggleConversationArchived={isScoped ? undefined : handleToggleConversationArchived}
-					boundAgentMemoryEnabled={boundAgentMemoryEnabled}
+					boundAgentMemoryEnabled={
+						boundAgentMemoryEnabled &&
+						(selectedConversationId ? selected !== undefined : !isLoadingInitialConversations && !conversationsIsError)
+					}
+					temporaryDefault={temporaryDefault}
+					savingTemporary={savingTemporary || isSending}
 					onToggleConversationMemoryExcluded={handleToggleConversationMemoryExcluded}
 					onSetConversationPlain={isScoped || isRemoteConversation ? undefined : handleSetConversationPlain}
 					onSetConversationSamplingOptions={isScoped || isRemoteConversation ? undefined : handleSetConversationSamplingOptions}
-					selectedConversationLoaded={loadedSelectedConversation !== undefined && !selectedConversationIsPlaceholderData}
+					selectedConversationLoaded={selected !== undefined}
 					onDeleteConversation={isScoped ? undefined : handleDeleteConversation}
 					onExportConversation={isScoped ? undefined : chatExportImport.exportConversation}
 					onExportAllConversations={isScoped ? undefined : chatExportImport.exportAll}

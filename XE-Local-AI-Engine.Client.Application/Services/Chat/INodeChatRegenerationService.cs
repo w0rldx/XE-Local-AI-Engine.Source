@@ -29,6 +29,7 @@ public interface INodeChatRegenerationService
     /// <param name="knowledgeCollectionId">
     ///     The rerun's hard-picked collection, as a send carries it; null is "All collections" and an invalid id is refused.
     /// </param>
+    /// <param name="attachmentFileIds">Only these conversation uploads may be included in the rerun.</param>
     IAsyncEnumerable<ChatStreamEvent> RegenerateAsync(Guid conversationId,
         Guid originalMessageId,
         string? reasoningEffort = null,
@@ -38,6 +39,7 @@ public interface INodeChatRegenerationService
         SamplingOptions? samplingOptions = null,
         bool autoAcceptWebContent = false,
         string? knowledgeCollectionId = null,
+        IReadOnlyList<Guid>? attachmentFileIds = null,
         CancellationToken cancellationToken = default);
 }
 

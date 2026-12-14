@@ -242,7 +242,7 @@ public sealed class AppUpdateServiceTests
     {
         var manager = NewManager();
         manager.CurrentVersion.Returns("0.1.0");
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(false);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns((string?)null);
         var factory = FactoryReturning(manager);
         var state = new AppUpdateState();
         state.Store(new AppUpdateSnapshot
@@ -260,6 +260,7 @@ public sealed class AppUpdateServiceTests
         var result = await service.ApplyAsync(force: false, CancellationToken.None);
 
         AssertEx.False(result.Applying);
+        AssertEx.Null(result.TargetVersion);
         AssertEx.False(state.Current.UpdateAvailable);
         AssertEx.Null(state.Current.AvailableVersion);
         AssertEx.Equal(AppUpdateCheckStatus.Ready, state.Current.CheckStatus);
@@ -276,7 +277,7 @@ public sealed class AppUpdateServiceTests
                .Returns(call =>
                {
                    captured = call.ArgAt<IReadOnlyList<string>>(0);
-                   return true;
+                   return "0.2.0";
                });
         var restartArgs = DesktopLaunch.BuildRestartArguments(["--setup", "--admin-password", "secret", "--mcp-key", "agentic", "--no-browser", "--port", "41234"],
             LaunchMode.McpOnly,
@@ -292,7 +293,7 @@ public sealed class AppUpdateServiceTests
     public async Task Apply_WhileWorkIsRunning_WithoutForce_ListsTheWorkAndAppliesNothing()
     {
         var manager = NewManager();
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns("0.2.0");
         var state = AvailableUpdateState();
         var busy = new AppUpdateBusySources().WithTrainingDownloadAndSession();
         busy.SetLlamaCppSourceBuildRunning(true);
@@ -313,7 +314,7 @@ public sealed class AppUpdateServiceTests
     public async Task Apply_WhileWorkIsRunning_WithForce_Applies()
     {
         var manager = NewManager();
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns("0.2.0");
         var busy = new AppUpdateBusySources().WithTrainingDownloadAndSession();
         using var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState(), busySources: busy);
 
@@ -328,7 +329,7 @@ public sealed class AppUpdateServiceTests
     public async Task Apply_WhenIdle_AppliesWithoutForce()
     {
         var manager = NewManager();
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns("0.2.0");
         using var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState());
 
         var result = await service.ApplyAsync(force: false, CancellationToken.None);
@@ -339,21 +340,41 @@ public sealed class AppUpdateServiceTests
     }
 
     [Test]
-    public async Task Apply_WhenTheReCheckFindsANewerRelease_ReportsTheVersionItInstalls()
+    [Arguments(VelopackCheckOutcome.Offline, AppUpdateCheckStatus.Offline)]
+    [Arguments(VelopackCheckOutcome.Failed, AppUpdateCheckStatus.Failed)]
+    public async Task Apply_WhenTheOfferCannotBeVerified_PreservesTheCheckOutcome(VelopackCheckOutcome outcome, AppUpdateCheckStatus expected)
     {
-        // The browser's cached offer is 0.2.0; 0.3.0 was published before the click, and the re-check installs it.
         var manager = ManagerReturning(new VelopackCheckResult
         {
-            Outcome = VelopackCheckOutcome.UpdateAvailable,
-            AvailableVersion = "0.3.0"
+            Outcome = outcome,
+            AvailableVersion = null
         });
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        using var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState());
+
+        var result = await service.ApplyAsync(force: false, CancellationToken.None);
+        var status = await service.GetStatusAsync(CancellationToken.None);
+
+        AssertEx.False(result.Applying);
+        AssertEx.Null(result.TargetVersion);
+        AssertEx.False(status.UpdateAvailable);
+        AssertEx.Equal(expected, status.CheckStatus);
+        await manager.DidNotReceive().PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("0.3.0")]
+    [Arguments("0.4.0")]
+    public async Task Apply_WhenTheReCheckFindsANewerRelease_ReportsTheVersionItInstalls(string scheduledVersion)
+    {
+        // The adapter checks the winning feed once more before download. The offer may have changed again.
+        var manager = Offering("0.3.0");
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(scheduledVersion);
         using var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState());
 
         var result = await service.ApplyAsync(force: false, CancellationToken.None);
 
         AssertEx.True(result.Applying);
-        AssertEx.Equal("0.3.0", result.TargetVersion);
+        AssertEx.Equal(scheduledVersion, result.TargetVersion);
     }
 
     [Test]
@@ -362,7 +383,7 @@ public sealed class AppUpdateServiceTests
         const string sensitive = "download failed at /home/secret/path with token";
         var manager = NewManager();
         manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-               .Returns<Task<bool>>(_ => throw new InvalidOperationException(sensitive));
+               .Returns<Task<string?>>(_ => throw new InvalidOperationException(sensitive));
         var logger = new RecordingLogger<AppUpdateService>();
         var state = AvailableUpdateState();
         using var service = CreateService(FactoryReturning(manager), isDesktop: true, logger: logger, state: state);
@@ -379,7 +400,7 @@ public sealed class AppUpdateServiceTests
     public async Task Apply_ConcurrentRequests_RunOneVelopackOperation()
     {
         var applyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseApply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseApply = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var manager = NewManager();
         manager.CurrentVersion.Returns("0.1.0");
         manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
@@ -396,7 +417,7 @@ public sealed class AppUpdateServiceTests
         var second = service.ApplyAsync(force: false, CancellationToken.None);
         factory.Received(1).Create(Arg.Any<AppUpdateFeed>());
         await manager.Received(1).PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
-        releaseApply.SetResult(true);
+        releaseApply.SetResult("0.2.0");
 
         AssertEx.True((await first).Applying);
         AssertEx.False((await second).Applying);
@@ -408,7 +429,7 @@ public sealed class AppUpdateServiceTests
     public async Task ApplyAndCheck_UseOneExclusiveVelopackOperationGate()
     {
         var applyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseApply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseApply = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var manager = NewManager();
         manager.CurrentVersion.Returns("0.1.0");
         manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
@@ -427,7 +448,7 @@ public sealed class AppUpdateServiceTests
         // Exactly one check has run while the apply holds the gate: its OWN re-check, which is how the apply finds
         // the manager that offered the winner. The queued check must still be waiting.
         await manager.Received(1).CheckForUpdateAsync(Arg.Any<CancellationToken>());
-        releaseApply.SetResult(false);
+        releaseApply.SetResult(null);
 
         AssertEx.False((await apply).Applying);
         AssertEx.Equal(AppUpdateCheckStatus.Ready, (await check).CheckStatus);
@@ -457,7 +478,7 @@ public sealed class AppUpdateServiceTests
         using var directory = new TempDirectory("xe-update-lease");
         using var shell = OpenShellLease(directory.Path);
         var manager = NewManager();
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns("0.2.0");
         using var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState(),
             shellOwned: shellOwned, dataDirectory: directory.Path);
 
@@ -479,7 +500,7 @@ public sealed class AppUpdateServiceTests
     {
         using var directory = new TempDirectory("xe-update-lease");
         var manager = NewManager();
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns("0.2.0");
         using (var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState(),
                    shellOwned: false, dataDirectory: directory.Path))
         {
@@ -500,7 +521,7 @@ public sealed class AppUpdateServiceTests
         FileStream? retained = null;
         var transferCount = 0;
         var manager = NewManager();
-        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        manager.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns("0.2.0");
         try
         {
             using (var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState(),
@@ -554,7 +575,7 @@ public sealed class AppUpdateServiceTests
                        cancellation.Token.ThrowIfCancellationRequested();
                    }
 
-                   return false;
+                   return (string?)null;
                });
         using var service = CreateService(FactoryReturning(manager), isDesktop: true, state: AvailableUpdateState(),
             shellOwned: false, dataDirectory: directory.Path);
@@ -702,18 +723,22 @@ public sealed class AppUpdateServiceTests
     public async Task Apply_ForDevelopment_GoesThroughTheManagerThatFoundTheWinner(bool devFeedWins)
     {
         // Applying a dev-feed winner through the main-feed manager would re-check the main feed, find nothing and
-        // return false — the update would silently never install.
-        var main = Offering(devFeedWins ? "1.0.0-rc.2" : "1.0.0-rc.3");
-        var dev = Offering("1.0.0-rc.2.dev.20260922.1");
-        main.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
-        dev.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(true);
+        // never schedule the update.
+        var mainVersion = devFeedWins ? "1.0.0-rc.2" : "1.0.0-rc.3";
+        const string devVersion = "1.0.0-rc.2.dev.20260922.1";
+        var main = Offering(mainVersion);
+        var dev = Offering(devVersion);
+        main.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(mainVersion);
+        dev.PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(devVersion);
         var factory = DevelopmentFactory(main, dev);
         using var service = CreateService(factory, isDesktop: true,
             state: AvailableUpdateState(),
             settingsStore: StoreWith(AppUpdateChannelNames.Development));
 
-        AssertEx.True((await service.ApplyAsync(force: false, CancellationToken.None)).Applying);
+        var result = await service.ApplyAsync(force: false, CancellationToken.None);
 
+        AssertEx.True(result.Applying);
+        AssertEx.Equal(devFeedWins ? devVersion : mainVersion, result.TargetVersion);
         var winner = devFeedWins ? dev : main;
         var loser = devFeedWins ? main : dev;
         await winner.Received(1).PrepareUpdateAndRestartAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());

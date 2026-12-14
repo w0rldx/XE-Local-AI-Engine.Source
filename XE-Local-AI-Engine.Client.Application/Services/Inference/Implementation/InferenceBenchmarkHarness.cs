@@ -124,18 +124,25 @@ public sealed class InferenceBenchmarkHarness : IInferenceBenchmarkHarness
         Func<CancellationToken, Task> captureResources,
         CancellationToken ct)
     {
-        for (var warmup = 0; warmup < Math.Max(0, spec.WarmupRuns); warmup++)
-        {
-            _ = await RunChatPassAsync(endpoint, spec, ct);
-            await captureResources(ct);
-        }
-
         var measuredRuns = Math.Max(1, spec.MeasuredRuns);
         var passes = new List<ChatPassMetrics>(measuredRuns);
-        for (var run = 0; run < measuredRuns; run++)
+        // Warmups use the same validation, but only measured runs enter the distribution.
+        for (var run = -Math.Max(0, spec.WarmupRuns); run < measuredRuns; run++)
         {
-            passes.Add(await RunChatPassAsync(endpoint, spec, ct));
+            var pass = await RunChatPassAsync(endpoint, spec, ct);
             await captureResources(ct);
+            if (pass is null)
+            {
+                return InferenceBenchmarkMetrics.Failed("Cold chat stream returned no generated content.") with
+                {
+                    Role = ModelRole.Chat.ToString()
+                };
+            }
+
+            if (run >= 0)
+            {
+                passes.Add(pass);
+            }
         }
 
         return new InferenceBenchmarkMetrics
@@ -163,7 +170,7 @@ public sealed class InferenceBenchmarkHarness : IInferenceBenchmarkHarness
         };
     }
 
-    private async Task<ChatPassMetrics> RunChatPassAsync(LlamaServerEndpoint endpoint,
+    private async Task<ChatPassMetrics?> RunChatPassAsync(LlamaServerEndpoint endpoint,
         InferenceBenchmarkSpec spec,
         CancellationToken ct)
     {
@@ -181,6 +188,10 @@ public sealed class InferenceBenchmarkHarness : IInferenceBenchmarkHarness
             new(ChatRole.User, spec.ColdUserTurn)
         };
         var coldStage = await StreamStageAsync(chatClient, coldMessages, chatOptions, ct);
+        if (coldStage.TtftMs is not { } ttftMs)
+        {
+            return null;
+        }
 
         var warmMessages = new List<ChatMessage>(coldMessages)
         {
@@ -227,7 +238,7 @@ public sealed class InferenceBenchmarkHarness : IInferenceBenchmarkHarness
         {
             TokensPerSecond = DeriveRate(baseline, afterAll, LlamaServerMetrics.TokensPredictedTotal, LlamaServerMetrics.TokensPredictedSecondsTotal),
             PpTokensPerSecond = DeriveRate(baseline, afterAll, LlamaServerMetrics.PromptTokensTotal, LlamaServerMetrics.PromptSecondsTotal),
-            TtftMs = coldStage.TtftMs,
+            TtftMs = ttftMs,
             TotalLatencyMs = totalStopwatch.Elapsed.TotalMilliseconds,
             CacheHitRate = DeriveCacheHitRate(warmStage.Timings),
             ToolLoopMs = toolLoopMs,
@@ -657,14 +668,19 @@ public sealed class InferenceBenchmarkHarness : IInferenceBenchmarkHarness
 
         await foreach (var update in chatClient.GetStreamingResponseAsync(messages, options, ct))
         {
-            firstTokenMs ??= stopwatch.Elapsed.TotalMilliseconds;
-            builder.Append(update.Text);
+            var text = update.Text;
+            if (firstTokenMs is null && (text.Length > 0 || update.Contents.Any(static content => content is TextReasoningContent { Text.Length: > 0 })))
+            {
+                firstTokenMs = stopwatch.Elapsed.TotalMilliseconds;
+            }
+
+            builder.Append(text);
             timings = LlamaServerGenerationTimings.ReadOrNull(update.RawRepresentation) ?? timings;
         }
 
         return new StreamStageResult
         {
-            TtftMs = firstTokenMs ?? stopwatch.Elapsed.TotalMilliseconds,
+            TtftMs = firstTokenMs,
             Text = builder.ToString(),
             Timings = timings
         };
@@ -755,7 +771,7 @@ public sealed class InferenceBenchmarkHarness : IInferenceBenchmarkHarness
     // One streamed stage of the benchmark: the time to the first update, full text, and latest timing snapshot.
     private sealed record StreamStageResult
     {
-        public required double TtftMs { get; init; }
+        public required double? TtftMs { get; init; }
 
         public required string Text { get; init; }
 

@@ -804,6 +804,11 @@ public sealed class LlamaCppLoadTest : IDisposable
             {
                 ["enable_thinking"] = enabled
             };
+            if (!enabled)
+            {
+                // Match chat for templates such as LFM2.5 that honor only the zero reasoning budget.
+                request["reasoning_budget_tokens"] = 0;
+            }
         }
 
         return request;

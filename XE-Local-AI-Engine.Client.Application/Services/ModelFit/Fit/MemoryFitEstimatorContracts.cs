@@ -88,6 +88,9 @@ public readonly record struct KvCacheFootprint(long BytesAtContext, double Bytes
 /// </remarks>
 public sealed class GgufAttentionShape
 {
+    /// <summary>Sum across blocks for per-layer KV head counts. Zero-head recurrent layers are already excluded.</summary>
+    public long? TotalKvHeads { get; init; }
+
     /// <summary>
     ///     <c>{arch}.attention.key_length</c> — the per-head key dimension (e.g. 128 on Qwen3, 256 on Gemma3), overriding the
     ///     derived head_dim. Qwen3 pins head_dim independently of the embedding width, so the derivation under-estimates its KV.

@@ -145,36 +145,24 @@ public sealed partial class BenchmarkStore
         // so a repeat group does not pay N of them, and materializing it per run gave that back.
         var views = await LoadJudgeViewsAsync([.. runs.Select(static run => run.Id)], cancellationToken);
         // A just-frozen run is Queued, so it cannot have reached the review phase.
-        return [.. runs.Select(run => ToRecordWithJudge(run, views, ReviewGate.NotApplicable))];
+        return [.. runs.Select(run => ToRecordWithJudge(ToRecord(run), views, ReviewGate.NotApplicable, BenchmarkRunIdentity.Unstamped))];
     }
 
-    public async Task<BenchmarkRunRecord?> GetRunAsync(Guid runId, CancellationToken cancellationToken = default)
-    {
-        if (await _dbContext.BenchmarkRuns.AsNoTracking().SingleOrDefaultAsync(entity => entity.Id == runId, cancellationToken) is not { } entity)
-        {
-            return null;
-        }
+    public async Task<BenchmarkRunRecord?> GetRunAsync(Guid runId, CancellationToken cancellationToken = default) =>
+        await FindRunAsync(runId, cancellationToken) is { } run ? await ToRecordWithJudgeAsync(run, cancellationToken) : null;
 
-        var views = await LoadJudgeViewsAsync([runId], cancellationToken);
-        var gates = await LoadReviewGatesAsync([runId], cancellationToken);
-        var (judge, qualityScore, qualityScoreSource, _) = ApplyRunExclusions(JudgeViewFor(views, runId, entity.UserScore),
-            entity.UserScore,
-            entity.IsWarmup,
-            entity.PrimaryStopReason,
-            await LoadRunIdentityAsync(entity, cancellationToken),
-            gates.GetValueOrDefault(runId));
-        var review = await LoadReviewAsync(runId, cancellationToken);
-        return ToRecord(entity) with
+    public async Task<BenchmarkRunRecord?> GetRunPayloadAsync(Guid runId, CancellationToken cancellationToken = default) =>
+        await FindRunAsync(runId, cancellationToken) is { } run ? await LoadRunDetailsAsync(run, cancellationToken) : null;
+
+    private Task<BenchmarkRun?> FindRunAsync(Guid runId, CancellationToken cancellationToken) =>
+        _dbContext.BenchmarkRuns.AsNoTracking().SingleOrDefaultAsync(entity => entity.Id == runId, cancellationToken);
+
+    private async Task<BenchmarkRunRecord> LoadRunDetailsAsync(BenchmarkRun run, CancellationToken cancellationToken) =>
+        ToRecord(run) with
         {
-            Judge = judge,
-            QualityScore = qualityScore,
-            QualityScoreSource = qualityScoreSource,
-            ReviewState = review?.State,
-            ReviewPolicyCurrent = await LoadReviewPolicyCurrentAsync(entity.ProjectId, review, cancellationToken),
-            Review = review,
-            Artifacts = await GetRunArtifactsAsync(runId, cancellationToken)
+            Review = await LoadReviewAsync(run.Id, cancellationToken),
+            Artifacts = await GetRunArtifactsAsync(run.Id, cancellationToken)
         };
-    }
 
     public Task<BenchmarkRunPage> ListRunsAsync(Guid projectId,
         int skip,

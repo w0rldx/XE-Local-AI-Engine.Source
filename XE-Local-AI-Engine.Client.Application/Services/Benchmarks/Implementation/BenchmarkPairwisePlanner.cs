@@ -86,14 +86,15 @@ public sealed class BenchmarkPairwisePlanner : IBenchmarkPairwisePlanner
 
     public async Task<int> EnsurePairsAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        var policy = await ReadPairwisePolicyAsync(projectId, cancellationToken);
-        if (policy is null)
+        var revision = await _judgeStore.GetCurrentJudgePolicyRevisionAsync(projectId, cancellationToken);
+        var policy = BenchmarkJudgeSerialization.DeserializeRevisionPolicy(revision);
+        if (policy?.Mode != BenchmarkJudgePolicyModes.Pairwise || !BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy))
         {
             return 0;
         }
 
         var cohort = await _pairwiseStore.GetPairwiseCohortAsync(projectId, cancellationToken);
-        if (cohort.PolicyRevisionId is null)
+        if (revision is null || cohort.PolicyRevisionId != revision.Id || cohort.CohortGeneration != revision.CohortGeneration)
         {
             return 0;
         }
@@ -124,7 +125,7 @@ public sealed class BenchmarkPairwisePlanner : IBenchmarkPairwisePlanner
             return 0;
         }
 
-        var created = await _pairwiseStore.EnsureComparisonsAsync(projectId,
+        var created = await _pairwiseStore.EnsureComparisonsAsync(revision,
             plan.Slots,
             new ReadOnlyMemory<byte>(BenchmarkJudgeSerialization.SerializeRuntime(resolution.Runtime)),
             resolution.Intent,
@@ -173,20 +174,5 @@ public sealed class BenchmarkPairwisePlanner : IBenchmarkPairwisePlanner
             EstimatedSeconds = median is { } seconds ? seconds * calls : null,
             Warn = paired >= BenchmarkPairwisePolicy.WarnAtRuns
         };
-    }
-
-    /// <summary>The project's current judge policy when it judges pairwise, otherwise <see langword="null" />.</summary>
-    private async Task<BenchmarkJudgePolicyV1?> ReadPairwisePolicyAsync(Guid projectId, CancellationToken cancellationToken)
-    {
-        var revision = await _judgeStore.GetCurrentJudgePolicyRevisionAsync(projectId, cancellationToken);
-        if (revision?.PolicyJson is not { } policyJson)
-        {
-            return null;
-        }
-
-        var policy = BenchmarkJudgeSerialization.DeserializePolicy(policyJson.Span);
-        return string.Equals(BenchmarkJudgePolicyModes.Normalize(policy.Mode), BenchmarkJudgePolicyModes.Pairwise, StringComparison.Ordinal)
-            ? policy
-            : null;
     }
 }

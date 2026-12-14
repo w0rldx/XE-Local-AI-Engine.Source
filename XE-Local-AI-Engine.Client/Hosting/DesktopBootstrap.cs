@@ -9,6 +9,7 @@ using XE_Local_AI_Engine.Client.Services.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Services.Vault;
 using XE_Local_AI_Engine.Client.Services.Vault.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Fills the two configuration values a packaged desktop launch needs but that no env/Aspire source supplies: the
@@ -175,10 +176,7 @@ internal static class DesktopBootstrap
         }
     }
 
-    /// <summary>
-    ///     The canonical identity of the first-run GGUF starter model (<c>repo:quant</c>, or just <c>repo</c> when no
-    ///     quant is configured), matching what <c>FirstRunModelProvisioningService</c> installs and selects.
-    /// </summary>
+    /// <summary>The routing id selected by <c>FirstRunModelProvisioningService</c> for the GGUF starter model.</summary>
     /// <remarks>
     ///     Returns <c>null</c> when first-run provisioning is disabled or no repo id is configured, in which case the
     ///     stock default chat model is left in place.
@@ -197,7 +195,8 @@ internal static class DesktopBootstrap
         }
 
         var quant = configuration[FirstRunModelQuantKey]?.Trim();
-        return string.IsNullOrWhiteSpace(quant) ? repoId : $"{repoId}:{quant}";
+        var artifactKey = string.IsNullOrWhiteSpace(quant) ? repoId : $"{repoId}:{quant}";
+        return RuntimeModelId.Format(RuntimeIds.LlamaCpp, artifactKey);
     }
 
     /// <summary>Convenience overload reading from the real process environment. Used by <c>Program.cs</c>.</summary>

@@ -4,6 +4,9 @@ using System.Buffers;
 
 public static class BenchmarkJudgePolicyValidator
 {
+    internal const string OutdatedPolicyVersionMessage =
+        "The stored judge policy is outdated. Re-save the judge to upgrade the policy and re-judge the runs.";
+
     private static readonly SearchValues<char> CriterionIdCharacters =
         SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789-_");
 
@@ -59,6 +62,10 @@ public static class BenchmarkJudgePolicyValidator
 
         ValidateMode(policy, strictVersions);
         ValidateRubric(policy.Rubric, strictVersions);
+        if (strictVersions && !ScoringVersionIsCurrent(policy))
+        {
+            throw Invalid(BenchmarkJudgePolicyValidationCodes.ScoringVersionUnsupported, OutdatedPolicyVersionMessage);
+        }
     }
 
     /// <summary>The judging mode, and the pairwise versions that ride with it.</summary>
@@ -79,8 +86,7 @@ public static class BenchmarkJudgePolicyValidator
             throw Invalid(BenchmarkJudgePolicyValidationCodes.ModeUnsupported, "The judge policy mode is not supported.");
         }
 
-        if (policy.PairwisePromptVersion != BenchmarkJudgePolicyVersions.PairwisePromptVersion
-            || policy.PairwiseOutputSchemaVersion != BenchmarkJudgePolicyVersions.PairwiseOutputSchemaVersion)
+        if (!PairwiseVersionsAreCurrent(policy))
         {
             throw Invalid(BenchmarkJudgePolicyValidationCodes.PairwiseVersionUnsupported, "The judge policy pairwise version is unsupported.");
         }
@@ -92,8 +98,30 @@ public static class BenchmarkJudgePolicyValidator
         ArgumentNullException.ThrowIfNull(policy);
         return policy.PromptVersion == BenchmarkJudgePolicyVersions.PromptVersion
                && policy.OutputSchemaVersion == BenchmarkJudgePolicyVersions.OutputSchemaVersion
-               && policy.Rubric?.Version == BenchmarkJudgePolicyVersions.RubricVersion;
+               && policy.Rubric?.Version == BenchmarkJudgePolicyVersions.RubricVersion
+               && BenchmarkJudgePolicyModes.Normalize(policy.Mode) is BenchmarkJudgePolicyModes.Pointwise or BenchmarkJudgePolicyModes.Pairwise
+               && PairwiseVersionsAreCurrent(policy)
+               && ScoringVersionIsCurrent(policy);
     }
+
+    private static bool PairwiseVersionsAreCurrent(BenchmarkJudgePolicyV1 policy) =>
+        policy.PairwisePromptVersion == BenchmarkJudgePolicyVersions.PairwisePromptVersion
+        && policy.PairwiseOutputSchemaVersion == BenchmarkJudgePolicyVersions.PairwiseOutputSchemaVersion;
+
+    internal static int ScoringVersionFor(BenchmarkJudgeRubricV1? rubric, string? mode = null)
+    {
+        if (mode == BenchmarkJudgePolicyModes.Pairwise)
+        {
+            return BenchmarkJudgePolicyVersions.PairwiseScoringVersion;
+        }
+
+        return rubric?.Criteria?.Any(static criterion => BenchmarkJudgeCriterionKinds.IsVerifiable(criterion?.Kind)) == true
+            ? BenchmarkJudgePolicyVersions.VerifierScoringVersion
+            : 0;
+    }
+
+    private static bool ScoringVersionIsCurrent(BenchmarkJudgePolicyV1 policy) =>
+        policy.ScoringVersion == ScoringVersionFor(policy.Rubric, policy.Mode);
 
     /// <inheritdoc cref="Validate(BenchmarkJudgePolicyV1, bool)" />
     public static void ValidateRubric(BenchmarkJudgeRubricV1 rubric, bool strictVersions = true)

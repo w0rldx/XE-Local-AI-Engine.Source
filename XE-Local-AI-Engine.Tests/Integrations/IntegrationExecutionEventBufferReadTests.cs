@@ -197,6 +197,20 @@ public sealed class IntegrationExecutionEventBufferReadTests
     }
 
     [Test]
+    public async Task ReadAsync_ResumingAfterTheTerminal_EndsWithoutAnotherEvent()
+    {
+        using var buffer = CreateBuffer();
+        var executionId = Guid.NewGuid();
+        AssertEx.True(buffer.TryCreate(executionId));
+        _ = Append(buffer, executionId, IntegrationStreamEventTypes.ExecutionAccepted);
+        var terminal = Append(buffer, executionId, IntegrationStreamEventTypes.ExecutionFailed);
+
+        var replay = await DrainAsync(buffer, executionId, terminal.Sequence, TimeSpan.FromSeconds(3));
+
+        AssertEx.Empty(replay);
+    }
+
+    [Test]
     public async Task ReadAsync_WithAReservationAboveTheTerminal_StillCompletesOnTheTerminal()
     {
         using var buffer = CreateBuffer();

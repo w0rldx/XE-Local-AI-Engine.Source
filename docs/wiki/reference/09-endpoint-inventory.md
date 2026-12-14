@@ -52,7 +52,21 @@ One row per route family (`Endpoints/Common/LocalApiRoutes.<Family>.cs`); `scrip
 
 The Diagnostics family exists so a bug report can be built in one click: `diagnostics/node-info` returns the facts a maintainer needs (and the repository URL the SPA's issue link points at), and `diagnostics/support-bundle` returns one scrubbed zip of log tails and child-process output tails. Both are read-only, Operator-gated and bounded; what the zip holds and what it redacts is described in [Hosting & Deployment](../11-hosting-and-deployment.md) and [Security & Privacy](../12-security-and-privacy.md). `diagnostics/log-level` (`GetLogLevelEndpoint`, `SetLogLevelEndpoint`) reads or sets the session-only verbose switch and is the one write in the family; it changes no stored state and resets on restart. The ApiFoundation `diagnostics/*-probe` routes above are unrelated transport probes.
 
-The NodeBackups family (`ListNodeBackupsEndpoint`, `CreateNodeBackupEndpoint`, `RestoreNodeBackupEndpoint`) puts the pre-migration snapshot machinery of `INodeDbBackupService` behind the operator: an on-demand snapshot uses the same `VACUUM INTO`, name, free-space guard and retention, and one runs at a time. A restore never touches the open database. The endpoint stages through `INodeDbBackupService.StageRestoreAsync`, which shares the busy flag with snapshot creation and refuses a linked snapshot or folder, so pruning never removes a staged snapshot; it only writes `restore-pending.json` into the backups folder and stops the host once the 202 has completed, through the same `AppUpdateShutdownCoordinator` the app-update apply uses. The next local-mode start applies it in `Program` right after the single-instance lease, before the node key or the database is read (`NodeDbRestoreStaging`): the live `node.sqlite` and its `-wal`/`-shm` move aside as `node.sqlite.prerestore-<utc>` (orphaned sidecars from an interrupted attempt go aside too), the snapshot is checked again (`quick_check` and the migration ids this build ships), copied in exclusively and the marker is deleted; a marker that cannot be deleted after the copy is a logged warning, not a failed restore. A marker that cannot be applied stays in place and the start exits 9 with the reason; a headless or Aspire host logs a warning and ignores it, which is why the route refuses outside local mode.
+The operator’s NodeBackups family (`ListNodeBackupsEndpoint`, `CreateNodeBackupEndpoint`, `RestoreNodeBackupEndpoint`)
+uses the pre-migration snapshot rules for `VACUUM INTO`, naming, free space and retention.
+`NodeDbBackupService.StageRestoreAsync` shares the creation lock, checks links, integrity, migration IDs
+and the administrator, then writes `restore-pending.json`. Pruning keeps the staged file. After the 202 response,
+`AppUpdateShutdownCoordinator` stops the host.
+
+On local startup under the single-instance lease, `NodeDbRestoreStaging.ApplyPendingAsync` repeats validation and
+moves the database and sidecars to `node.sqlite.prerestore-<utc>`. Retries reuse that name. On a private copy,
+`NodeRestoreIdentity.ReconcileAsync` requires a matching administrator ID and retains the current password hash,
+failed sign-ins and lockout. Without a current database it keeps the saved login. It rotates the security stamp and
+revokes sessions and refresh tokens in one transaction before publication. The snapshot stays unchanged.
+
+A failed restore keeps the marker and exits 9. If marker deletion alone fails, a set-aside file identifies a completed
+restore. Without one, startup stops to prevent replay. Headless and Aspire hosts warn and ignore markers.
+Only local mode accepts staging.
 
 ## Design notes on the newer endpoint families
 

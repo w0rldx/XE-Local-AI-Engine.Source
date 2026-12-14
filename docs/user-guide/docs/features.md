@@ -86,7 +86,8 @@ names them above the list instead of quietly leaving them out, and refreshing ma
 
 ![Browsing Hugging Face models](../media/screenshots/model-browse@2x.png)
 
-Hugging Face is a large public library of AI models. You can search and download from it directly here.
+Hugging Face is a large public library of AI models. Opening **Models → Installed** can contact
+Hugging Face for the catalog before you search, even in **Offline / Manual**.
 
 Before you search, the panel shows **Tested by the authors**: the models that passed the authors' live
 checks, each with the file that was tested, its size, and whether it fits your machine. Picking one opens

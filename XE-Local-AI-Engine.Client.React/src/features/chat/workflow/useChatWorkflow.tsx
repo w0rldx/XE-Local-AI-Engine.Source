@@ -94,7 +94,7 @@ export interface ChatWorkflowMode {
 	 * Waits for the bound-run list, then sends to the newest run's Chat workflow or, when there is none, calls
 	 * `normalSend`. Rejects (keeping the draft) when the list cannot be read; the runs-failed notice offers Retry.
 	 */
-	readonly sendWhenResolved: (content: string, normalSend: () => void) => Promise<void>;
+	readonly sendWhenResolved: (content: string, normalSend: () => void | Promise<void>) => Promise<void>;
 	readonly slots: ChatWorkflowSlots | undefined;
 }
 
@@ -364,13 +364,12 @@ export function useChatWorkflow({
 	// The definition and attachment rule come from the list just read, never from this render's (unresolved) closure.
 	// A parked run is answered with its own definition and no attachments, as `send` does; a fresh run's attachments go
 	// along and the server's attachments-not-accepted refusal keeps the draft, since the definition's graph is not read.
-	const sendWhenResolved = (content: string, normalSend: () => void): Promise<void> =>
+	const sendWhenResolved = (content: string, normalSend: () => void | Promise<void>): Promise<void> =>
 		oneAtATime(async () => {
 			// Joins the read already in flight (the reload's or the switch's) rather than canceling it for a duplicate.
 			const result = await runsQuery.refetch({ cancelRefetch: false });
 			if (result.data === undefined && getErrorStatus(result.error) === 404) {
-				normalSend();
-				return;
+				return normalSend();
 			}
 			if (result.data === undefined) {
 				throw result.error ?? new Error("The conversation's workflow runs could not be read.");
@@ -382,8 +381,7 @@ export function useChatWorkflow({
 				(definitions === undefined ||
 					definitions.some((definition) => definition.kind === "Chat" && definition.id === bound.definitionId));
 			if (!(bound && boundIsChat)) {
-				normalSend();
-				return;
+				return normalSend();
 			}
 			const parked = isLiveWorkflowRun(bound.run.status) && bound.pendingInput != null;
 			await sendOnce(content, bound.definitionId, !parked);

@@ -31,6 +31,14 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 						? []
 						: [installedGguf(newerGguf, Date.UTC(2026, 10, 2)), installedGguf(defaultGguf, Date.UTC(2026, 10, 1))]),
 					{ modelName: "gpt-5.6-sol", provider: "CodexOAuth", isReasoningCapable: true, isToolCapable: true },
+					{
+						modelName: "ext:local/model",
+						provider: "external",
+						kind: "Chat",
+						isReasoningCapable: true,
+						isReasoningEffortCapable: false,
+						isThinkingSwitchCapable: false,
+					},
 					{ modelName: "my-azure-deployment", provider: "AzureFoundry", isReasoningCapable: false, isToolCapable: true },
 					...(listing.vllmListed
 						? [
@@ -101,6 +109,17 @@ describe("useChatModelSelection reasoning effort", () => {
 	afterEach(() => {
 		useNodeChatPreferencesStore.getState().actions.setSelectedModel(localDefaultModelValue);
 		useNodeChatPreferencesStore.getState().actions.setReasoningEffort("none");
+	});
+
+	it("keeps a graded preference while an external model without a switch loads", async () => {
+		useNodeChatPreferencesStore.getState().actions.setReasoningEffort("high");
+
+		const { result } = renderSelection("ext:local/model");
+
+		await waitFor(() => expect(result.current.cloudModelOptions.some((item) => item.value === "ext:local/model")).toBe(true));
+		expect(result.current.availableReasoningEfforts).toEqual([]);
+		expect(result.current.reasoningEffort).toBe("none");
+		expect(useNodeChatPreferencesStore.getState().reasoningEffort).toBe("high");
 	});
 
 	// A non-thinking vLLM model offers no reasoning control, so its turns must not go out as "on" either.

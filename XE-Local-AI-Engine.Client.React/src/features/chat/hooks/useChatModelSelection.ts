@@ -9,6 +9,7 @@ import {
 	resolveLocalDefaultModelName,
 	toChatModelOptions,
 } from "@/core/models/ChatModelOptions";
+import { EXTERNAL_MODEL_ID_PREFIX } from "@/core/models/LocalModelProviders";
 import type { ModelOption } from "@/core/models/ModelOption";
 import { localDefaultModelValue, toNodeChatRequestModel } from "@/core/models/NodeChatModelSelection";
 import type { ReasoningEffort } from "@/features/chat/models/ChatModels";
@@ -151,10 +152,13 @@ export function useChatModelSelection({
 	const activeModelToolCapable = selectedModelOption?.isToolCapable ?? false;
 	const activeModelMultimodal = selectedModelOption?.isMultimodal ?? false;
 	// Which effort vocabulary this model's provider actually honors — see ChatReasoningEfforts for the rule.
-	const availableReasoningEfforts = useMemo<ReasoningEffort[]>(
-		() => resolveAvailableReasoningEfforts(selectedModelOption),
-		[selectedModelOption],
-	);
+	const availableReasoningEfforts = useMemo<ReasoningEffort[]>(() => {
+		// While the catalog loads, a binary fallback would overwrite a saved graded preference.
+		if (selectedModel.startsWith(EXTERNAL_MODEL_ID_PREFIX) && !selectedModelOption?.provider) {
+			return [];
+		}
+		return resolveAvailableReasoningEfforts(selectedModelOption);
+	}, [selectedModel, selectedModelOption]);
 
 	// Keep the selected reasoning effort valid for the active model's reasoning mode so the composer never SENDS an
 	// effort the model can't honor. Graded models accept none/low/medium/high; binary models accept on/none; Codex

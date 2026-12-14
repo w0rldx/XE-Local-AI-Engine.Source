@@ -216,6 +216,33 @@ public sealed class NodeChatDbContext : DbContext
 
     internal ReadOnlyMemory<byte> NodeEncryptionKey => _nodeSqliteKeyHolder.Key;
 
+    internal List<NodeEncryptedColumns.TrackedEncryptedProperty>? PendingRestores { get; set; }
+
+    // Preparation, cancellation and concurrency errors can bypass the interceptor's completion callbacks.
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        try
+        {
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+        finally
+        {
+            NodeEncryptionSaveChangesInterceptor.RestoreTrackedPayloads(this);
+        }
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+        finally
+        {
+            NodeEncryptionSaveChangesInterceptor.RestoreTrackedPayloads(this);
+        }
+    }
+
     /// <summary>
     ///     Runs a list query, no-tracking, that drops with a warning each row whose encrypted columns fail to decrypt,
     ///     instead of failing the whole list.
@@ -706,5 +733,10 @@ public sealed class NodeChatDbContext : DbContext
         modelBuilder.ApplyConfiguration(new ExternalAppInstanceEventConfiguration());
         modelBuilder.ApplyConfiguration(new TranscriptionSessionConfiguration());
         modelBuilder.ApplyConfiguration(new TranscriptSegmentConfiguration());
+
+        foreach (var entity in NodeEncryptedColumns.Entities)
+        {
+            entity.ConfigureTracking(modelBuilder);
+        }
     }
 }

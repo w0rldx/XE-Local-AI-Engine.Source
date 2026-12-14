@@ -208,8 +208,8 @@ internal sealed class CatalogRecommendationService : ICatalogRecommendationServi
 
         var (file, estimate) = selected;
         var modelName = GgufModelName.Format(entry.GgufRepo, file.Quant);
-        var kvQuantAdvisory = BuildKvQuantAdvisory(entry, file, ctxTarget, profile);
-        var attention = BuildAttentionShape(file);
+        var attention = MemoryFitEstimator.AttentionShapeOf(file);
+        var kvQuantAdvisory = BuildKvQuantAdvisory(entry, file, attention, ctxTarget, profile);
         return new CatalogRecommendationCandidate
         {
             Entry = entry,
@@ -235,13 +235,8 @@ internal sealed class CatalogRecommendationService : ICatalogRecommendationServi
     /// </returns>
     private static long? BuildKvBytesPerTokenAtCtx(GgufRepoFile file, int ctxTarget, GgufAttentionShape attention)
     {
-        if (file.BlockCount is not > 0 || file.AttentionHeadCountKV is not > 0)
-        {
-            return null;
-        }
-
-        var footprint = MemoryFitEstimator.EstimateKvCacheFootprint(file.BlockCount.Value,
-            file.AttentionHeadCountKV.Value,
+        var footprint = MemoryFitEstimator.EstimateKvCacheFootprint(file.BlockCount ?? 0,
+            file.AttentionHeadCountKV ?? 0,
             file.EmbeddingLength ?? 0,
             file.AttentionHeadCount ?? 0,
             ctxTarget,
@@ -261,10 +256,10 @@ internal sealed class CatalogRecommendationService : ICatalogRecommendationServi
     ///     <see cref="MemoryFitEstimator" /> would then compute a zero KV term and the savings would equal fp16,
     ///     making the advisory meaningless.
     /// </remarks>
-    private KvQuantAdvisory? BuildKvQuantAdvisory(ModelCatalogEntry entry, GgufRepoFile file, int ctxTarget, HardwareProfile profile)
+    private KvQuantAdvisory? BuildKvQuantAdvisory(ModelCatalogEntry entry, GgufRepoFile file, GgufAttentionShape attention, int ctxTarget, HardwareProfile profile)
     {
         if (file.BlockCount is not > 0
-            || file.AttentionHeadCountKV is not > 0
+            || (file.AttentionHeadCountKV is not > 0 && file.TotalKvHeads is not > 0)
             || file.EmbeddingLength is not > 0
             || file.AttentionHeadCount is not > 0)
         {
@@ -275,7 +270,7 @@ internal sealed class CatalogRecommendationService : ICatalogRecommendationServi
             file.ParamCount,
             file.SizeBytes,
             file.BlockCount.Value,
-            file.AttentionHeadCountKV.Value,
+            file.AttentionHeadCountKV ?? 0,
             file.EmbeddingLength.Value,
             file.AttentionHeadCount.Value,
             ctxTarget,
@@ -283,7 +278,7 @@ internal sealed class CatalogRecommendationService : ICatalogRecommendationServi
             kvCacheQuantized: false,
             BuildMoeFacts(entry, file),
             KvCacheQuant.Q8_0,
-            BuildAttentionShape(file),
+            attention,
             QuantLadder.IsNativeFormat(file.Quant));
 
         // Quantized KV always requires flash attention per the ResolvedLaunchArguments contract (KV types force FlashAttn).
@@ -320,22 +315,6 @@ internal sealed class CatalogRecommendationService : ICatalogRecommendationServi
             ActiveParamCount = activeParamCount,
             ExpertCount = expertCount,
             ExpertUsedCount = file.ExpertUsedCount
-        };
-    }
-
-    // Explicit attention geometry from the file header for the estimator: per-head key/value lengths (preferred over the
-    // derived head_dim) plus interleaved sliding-window facts; null fields keep the legacy derived-head_dim, no-SWA path.
-    private static GgufAttentionShape BuildAttentionShape(GgufRepoFile file)
-    {
-        return new GgufAttentionShape
-        {
-            KeyLength = file.AttentionKeyLength,
-            ValueLength = file.AttentionValueLength,
-            SlidingWindow = file.SlidingWindow,
-            SlidingWindowPattern = file.SlidingWindowPattern,
-            KeyLengthMla = file.AttentionKeyLengthMla,
-            ValueLengthMla = file.AttentionValueLengthMla,
-            FullAttentionInterval = file.FullAttentionInterval
         };
     }
 }

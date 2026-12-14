@@ -174,15 +174,22 @@ internal sealed class OpenAiWireRecorder
         };
     }
 
-    /// <summary>A canned non-streaming Responses reply carrying one assistant message.</summary>
-    public static HttpResponseMessage ResponsesResult(string text)
+    /// <summary>A canned Responses reply carrying one assistant message.</summary>
+    public static HttpResponseMessage ResponsesResult(string text, bool streaming = false)
     {
         var payload = "{\"id\":\"resp_1\",\"object\":\"response\",\"created_at\":0,\"status\":\"completed\",\"model\":\"m\","
                       + "\"output\":[{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"completed\",\"role\":\"assistant\","
                       + $"\"content\":[{{\"type\":\"output_text\",\"text\":{JsonString(text)},\"annotations\":[]}}]}}]}}";
+        if (streaming)
+        {
+            payload = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,"
+                      + $"\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":{JsonString(text)}}}\n\n"
+                      + "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":" + payload + "}\n\n";
+        }
+
         return new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            Content = new StringContent(payload, Encoding.UTF8, streaming ? "text/event-stream" : "application/json")
         };
     }
 

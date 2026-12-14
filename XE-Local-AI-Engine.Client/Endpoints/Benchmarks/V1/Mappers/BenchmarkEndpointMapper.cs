@@ -495,7 +495,7 @@ internal static class BenchmarkEndpointMapper
                 CohortGeneration = revision.CohortGeneration,
                 ReferenceExecutionKey = revision.ReferenceExecutionKey,
                 PromptVersion = policy.PromptVersion,
-                PromptVersionOutdated = policy.PromptVersion != BenchmarkJudgePolicyVersions.PromptVersion
+                PromptVersionOutdated = !BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy)
             };
 
     /// <summary>Whether a pinned thinking budget applies, read straight out of the run's snapshot; null when none is pinned or unknown.</summary>

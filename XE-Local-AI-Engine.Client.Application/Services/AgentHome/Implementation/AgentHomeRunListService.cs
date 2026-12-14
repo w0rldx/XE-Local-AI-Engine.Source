@@ -242,7 +242,8 @@ internal sealed class AgentHomeRunListService : IAgentHomeRunListService
             case "started":
                 return summary with
                 {
-                    ConversationId = ReadConversationId(root)
+                    // Reopening the log for patch review adds a start without the originating conversation.
+                    ConversationId = summary.ConversationId ?? ReadConversationId(root)
                 };
             case "cancelled":
                 return summary with

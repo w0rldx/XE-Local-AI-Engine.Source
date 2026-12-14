@@ -178,30 +178,40 @@ internal sealed class GraphWorkflowRunService : IGraphWorkflowRunService
 
     public async Task<GraphWorkflowRunDetail> CancelAsync(Guid runId, CancellationToken cancellationToken = default)
     {
-        var run = await _store.GetRunAsync(runId, cancellationToken);
-        if (GraphWorkflowStateMachine.IsTerminal(run.Status))
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            throw new GraphWorkflowRunConflictException($"This run is already {run.Status}, so there is nothing to cancel.");
-        }
-
-        // A repeat cancel is the SAME ask answered again, not a conflict: the intent is already committed and the drain is already running, so this mirrors the
-        // start replay — accepted, idempotent and signaled, because a caller that never saw the first answer is exactly the caller that sends this one.
-        if (run.Status == GraphWorkflowRunStatus.Cancelling)
-        {
-            return await SignalAndComposeAsync(runId, cancellationToken);
-        }
-
-        GraphWorkflowStateMachine.EnsureLegal(run.Status, GraphWorkflowRunStatus.Cancelling);
-
-        // Against the version it was READ at, so a recomputation that landed in between loses rather than overwriting an operator's intent with a status it decided
-        // a moment earlier. Node runs are deliberately NOT settled here: the dispatcher drains them, asking each live lane to stop rather than writing over live work.
-        _ = await _store.TransitionRunAsync(new TransitionGraphWorkflowRunCommand
+            cancellationToken.ThrowIfCancellationRequested();
+            var run = await _store.GetRunAsync(runId, cancellationToken);
+            if (GraphWorkflowStateMachine.IsTerminal(run.Status))
             {
-                RunId = runId,
-                ExpectedVersion = run.Version,
-                TargetStatus = GraphWorkflowRunStatus.Cancelling
-            },
-            cancellationToken);
+                throw new GraphWorkflowRunConflictException($"This run is already {run.Status}, so there is nothing to cancel.");
+            }
+
+            // A repeat request signals the existing drain without writing another intent.
+            if (run.Status == GraphWorkflowRunStatus.Cancelling)
+            {
+                break;
+            }
+
+            GraphWorkflowStateMachine.EnsureLegal(run.Status, GraphWorkflowRunStatus.Cancelling);
+            try
+            {
+                _ = await _store.TransitionRunAsync(new TransitionGraphWorkflowRunCommand
+                    {
+                        RunId = runId,
+                        ExpectedVersion = run.Version,
+                        TargetStatus = GraphWorkflowRunStatus.Cancelling
+                    },
+                    cancellationToken);
+                break;
+            }
+            catch (GraphWorkflowInvalidTransitionException) when (attempt < maxAttempts)
+            {
+                // A dispatcher tick won the version check. Re-evaluate the new state before asking again.
+            }
+        }
+
         return await SignalAndComposeAsync(runId, cancellationToken);
     }
 

@@ -53,8 +53,8 @@ internal static class VllmModelArtifacts
         };
 
     /// <summary>
-    ///     Hashes every staged file once against the manifest. This is what catches a same-size corrupt file that the
-    ///     length-only reuse kept: with <paramref name="removeMismatch" /> it is deleted, so the next download refetches it.
+    ///     Checks staged files against the manifest. Only the owner of an unpublished staging directory may
+    ///     set <paramref name="removeMismatch" /> to discard a bad file for the next download.
     /// </summary>
     /// <exception cref="VllmModelRefusedException">A file does not match its published SHA-256.</exception>
     public static async Task<List<VllmModelFileRecord>> HashStagedFilesAsync(string directory, BaseCheckpointManifest manifest, bool removeMismatch, CancellationToken ct)

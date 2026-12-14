@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Cli.Tests.Commands;
 
+using System.Text.Json;
 using XE_Local_AI_Engine.Cli.Api;
 using XE_Local_AI_Engine.Cli.Commands;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -7,6 +8,42 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class ModelsCommandTests
 {
+    [Test]
+    public void Merge_UsesOnlyTheLlamaCppArtifactKeyAndPreservesTheRoutingId()
+    {
+        var installed = AssertEx.NotNull(JsonSerializer.Deserialize<LocalModelList>("""
+                                                                                    {
+                                                                                      "items": [
+                                                                                        {"modelName":"repo/chat:Q4","provider":"AzureFoundry"},
+                                                                                        {"modelName":"rt:vllm/other","provider":"engine","runtimeId":"vllm","artifactKey":"repo/chat:Q4"},
+                                                                                        {"modelName":"rt:llamacpp/repo/chat:Q4","provider":"engine","runtimeId":"llamacpp","artifactKey":"repo/chat:Q4"},
+                                                                                        {"modelName":"old","provider":"llamacpp"}
+                                                                                      ]
+                                                                                    }
+                                                                                    """, NodeHttp.Json));
+        var rows = ModelsCommand.Merge(installed, Running(Process("repo/chat:q4", "ready"), Process("old", "ready")));
+
+        AssertEx.Equal(4, rows.Count);
+        AssertEx.False(rows[0].Running);
+        AssertEx.False(rows[1].Running);
+        AssertEx.Equal("rt:llamacpp/repo/chat:Q4", rows[2].ModelName);
+        AssertEx.True(rows[2].Installed);
+        AssertEx.True(rows[2].Running);
+        AssertEx.True(rows[3].Running);
+    }
+
+    [Test]
+    public void Merge_OtherRuntimesDoNotHideARunningOnlyModel()
+    {
+        var installed = AssertEx.NotNull(JsonSerializer.Deserialize<LocalModelList>("""{"items":[{"modelName":"ext:box/chat","provider":"external","artifactKey":"chat"}]}""", NodeHttp.Json));
+        var rows = ModelsCommand.Merge(installed, Running(Process("chat", "ready")));
+
+        AssertEx.Equal(2, rows.Count);
+        AssertEx.False(rows[0].Running);
+        AssertEx.False(rows[1].Installed);
+        AssertEx.True(rows[1].Running);
+    }
+
     [Test]
     public void Merge_AModelRunningInTwoRoles_AppearsOnce()
     {

@@ -322,10 +322,10 @@ In the `logs` folder inside your data folder. **Open logs folder** in the tray m
 screen when the app cannot start, takes you there. → [Which files to send](feedback.md#log-files)
 
 ### Does anything get sent to the internet?
-No conversations, no documents, no telemetry. The app-managed connections are **Hugging Face**
-(models) and **GitHub** (engine components and updates) — plus any cloud provider you deliberately
-configure. Read-aloud uses your browser/operating-system speech service; its network behavior is
-outside the app's control. → [Full detail](privacy-and-data.md)
+Opening **Models → Installed** can contact **Hugging Face** for the catalog before you search, even
+in **Offline / Manual**. Model downloads use Hugging Face. Engine components and updates use **GitHub**.
+Cloud providers and web tools can send content you share with them. Read-aloud uses your browser or
+operating system's speech service, which may use the network. → [Full detail](privacy-and-data.md)
 
 ### Is my data encrypted?
 **Partly, and the distinction matters.** Chats, agent instructions, uploaded files and generated images

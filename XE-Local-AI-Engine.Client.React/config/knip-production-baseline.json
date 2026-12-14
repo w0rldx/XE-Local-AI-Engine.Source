@@ -13,7 +13,6 @@
 	"[\"src/core/diagnostics/Dedup.ts\",\"exports\",\"reset\"]",
 	"[\"src/core/diagnostics/Diagnostics.ts\",\"exports\",\"recordError\"]",
 	"[\"src/core/diagnostics/Redact.ts\",\"exports\",\"REDACTED\"]",
-	"[\"src/core/diagnostics/Redact.ts\",\"exports\",\"redactUrl\"]",
 	"[\"src/core/diagnostics/RrwebRecorder.ts\",\"exports\",\"packRrwebEvent\"]",
 	"[\"src/core/directInference/DirectInferenceApi.ts\",\"exports\",\"streamDirectInference\"]",
 	"[\"src/core/layout/constants/LayoutBreakpoints.ts\",\"exports\",\"DESKTOP_NAV_BREAKPOINT\"]",

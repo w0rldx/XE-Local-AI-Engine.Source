@@ -73,6 +73,32 @@ public sealed class MemoryFitEstimator
     /// <summary>The fixed runtime overhead this estimator adds to every estimate (the insufficient-metadata floor).</summary>
     public long OverheadBytes { get; }
 
+    internal static GgufAttentionShape AttentionShapeOf(GgufRepoFile file) =>
+        new()
+        {
+            TotalKvHeads = file.TotalKvHeads,
+            KeyLength = file.AttentionKeyLength,
+            ValueLength = file.AttentionValueLength,
+            SlidingWindow = file.SlidingWindow,
+            SlidingWindowPattern = file.SlidingWindowPattern,
+            KeyLengthMla = file.AttentionKeyLengthMla,
+            ValueLengthMla = file.AttentionValueLengthMla,
+            FullAttentionInterval = file.FullAttentionInterval
+        };
+
+    internal static GgufAttentionShape AttentionShapeOf(GgufModelFootprintFacts facts) =>
+        new()
+        {
+            TotalKvHeads = facts.TotalKvHeads,
+            KeyLength = facts.AttentionKeyLength,
+            ValueLength = facts.AttentionValueLength,
+            SlidingWindow = facts.SlidingWindow,
+            SlidingWindowPattern = facts.SlidingWindowPattern,
+            KeyLengthMla = facts.AttentionKeyLengthMla,
+            ValueLengthMla = facts.AttentionValueLengthMla,
+            FullAttentionInterval = facts.FullAttentionInterval
+        };
+
     /// <summary>
     ///     Estimates the memory footprint of a model with the given GGUF header metadata at
     ///     <paramref name="ctxTarget" /> tokens against <paramref name="profile" />.
@@ -127,8 +153,7 @@ public sealed class MemoryFitEstimator
         // Apply the safety margin to the model-driven terms (weights + KV) only, then add the fixed runtime overhead. Read once, so the
         // resident and the expert-offload branches of one estimate agree even if the setting changes mid-call.
         var safetyMarginFraction = _safetyMarginFraction();
-        var marginBytes = (long)((weightsBytes + kvBytes) * safetyMarginFraction);
-        var residentEstimatedBytes = weightsBytes + kvBytes + marginBytes + OverheadBytes;
+        var residentEstimatedBytes = EstimateWithMargin(weightsBytes, kvBytes, safetyMarginFraction);
         var residentHeadroomBytes = budgetBytes - residentEstimatedBytes;
 
         if (residentEstimatedBytes <= budgetBytes)
@@ -356,6 +381,17 @@ public sealed class MemoryFitEstimator
         return BytesPerWeight(GgufQuantParser.StripDynamicPrefix(quant.Trim()));
     }
 
+    // Untrusted GGUF dimensions must never turn an impossible reservation into a negative one.
+    internal static long AddBytes(long bytes, long extra) =>
+        bytes > long.MaxValue - extra ? long.MaxValue : bytes + extra;
+
+    private long EstimateWithMargin(long weightsBytes, long kvBytes, double safetyMarginFraction)
+    {
+        var bytes = AddBytes(weightsBytes, kvBytes);
+        var margin = (long)(bytes * safetyMarginFraction);
+        return AddBytes(bytes, AddBytes(margin, OverheadBytes));
+    }
+
     private static long EstimateWeightsBytes(string quant, long? paramCount, long fileSizeBytes)
     {
         if (paramCount is { } parameters && parameters > 0)
@@ -403,12 +439,11 @@ public sealed class MemoryFitEstimator
     {
         var expertWeightsBytes = EstimateExpertWeightsBytes(weightsBytes, paramCount, moeFacts);
         var nonExpertWeightsBytes = Math.Max(val1: 0L, weightsBytes - expertWeightsBytes);
-        var gpuMarginBytes = (long)((nonExpertWeightsBytes + kvBytes) * safetyMarginFraction);
-        var gpuBytes = nonExpertWeightsBytes + kvBytes + gpuMarginBytes + OverheadBytes;
+        var gpuBytes = EstimateWithMargin(nonExpertWeightsBytes, kvBytes, safetyMarginFraction);
         return new MemoryFitEstimate
         {
             Fits = true,
-            EstimatedBytes = gpuBytes + expertWeightsBytes,
+            EstimatedBytes = AddBytes(gpuBytes, expertWeightsBytes),
             HeadroomBytes = budgetBytes - gpuBytes,
             Mode = mode,
             MoeVerdict = MoeFitVerdict.FitsWithExpertOffload,
@@ -478,7 +513,7 @@ public sealed class MemoryFitEstimator
         double bytesPerElement,
         GgufAttentionShape? attention)
     {
-        if (blockCount <= 0 || attentionHeadCountKV <= 0 || ctxTarget <= 0)
+        if (blockCount <= 0 || (attentionHeadCountKV <= 0 && attention?.TotalKvHeads is not > 0) || ctxTarget <= 0)
         {
             return new KvCacheEstimate(Bytes: 0, HeadDimDerived: false);
         }
@@ -512,20 +547,21 @@ public sealed class MemoryFitEstimator
             return new KvCacheEstimate(Bytes: 0, HeadDimDerived: false);
         }
 
-        // Per-layer, per-token KV bytes: n_kv_heads · (key_dim + value_dim) · bytes/element. Equals the legacy
-        // 2 · n_kv_heads · head_dim · bytes when key_dim == value_dim == head_dim (symmetric derived head_dim).
-        var perLayerPerToken = attentionHeadCountKV * (keyDim + valueDim) * bytesPerElement;
+        // A per-block sum already excludes recurrent layers. Charge full context when window placement is unknown.
+        var layerTokens = TotalKvTokensAcrossLayers(blockCount, ctxTarget, attention);
+        var bytes = attention?.TotalKvHeads is > 0
+            ? attention.TotalKvHeads.Value * (keyDim + valueDim) * bytesPerElement * ctxTarget
+            : attentionHeadCountKV * (keyDim + valueDim) * bytesPerElement * layerTokens;
 
         // Multi-head Latent Attention (deepseek2). The MLA term is CLAMPED with Math.Max against the generic term: it can only ever RAISE the estimate, never lower it, because two
         // inputs to the MLA row width are ASSUMPTIONS, not facts. Why the clamp and what evidence would remove it: docs/wiki/07-model-fit.md ("The memory-fit estimator (pure core)").
         if (attention?.IsMla == true)
         {
             var mlaPerLayerPerToken = attention.KeyLengthMla!.Value * bytesPerElement;
-            perLayerPerToken = Math.Max(mlaPerLayerPerToken, perLayerPerToken);
+            bytes = Math.Max(mlaPerLayerPerToken * layerTokens, bytes);
         }
 
-        var totalTokensAcrossLayers = TotalKvTokensAcrossLayers(blockCount, ctxTarget, attention);
-        return new KvCacheEstimate((long)(perLayerPerToken * totalTokensAcrossLayers), headDimDerived);
+        return new KvCacheEstimate((long)bytes, headDimDerived);
     }
 
     // The summed per-layer context lengths the KV cache must hold. Dense or global attention holds the full context on every layer. Interleaved sliding-window attention (Gemma)
@@ -536,7 +572,7 @@ public sealed class MemoryFitEstimator
         // Rounded UP, so a block count that is not a multiple of the interval (an appended MTP layer) is never under-counted.
         if (attention?.FullAttentionInterval is { } interval && interval > 1)
         {
-            blockCount = (blockCount + interval - 1) / interval;
+            blockCount = 1 + ((blockCount - 1) / interval);
         }
 
         var window = attention?.SlidingWindow is > 0 ? attention.SlidingWindow : null;
@@ -545,7 +581,7 @@ public sealed class MemoryFitEstimator
         if (window is { } w && w < ctxTarget && pattern is { } p && p >= 1)
         {
             // ceil(blockCount / pattern) global layers — round UP so the full-context layers are never under-counted.
-            var globalLayers = (blockCount + p - 1) / p;
+            var globalLayers = 1 + ((blockCount - 1) / p);
             var swaLayers = blockCount - globalLayers;
             return (globalLayers * (double)ctxTarget) + (swaLayers * (double)w);
         }

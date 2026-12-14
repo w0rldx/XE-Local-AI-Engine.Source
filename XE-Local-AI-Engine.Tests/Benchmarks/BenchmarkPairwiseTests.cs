@@ -328,6 +328,28 @@ public sealed class BenchmarkPairwiseTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task StaleScoringOrAReplacedRevisionCannotPlanOrPublish(bool staleScoring)
+    {
+        var store = StubStore(out var published,
+            policy: PairwisePolicy() with
+            {
+                ScoringVersion = staleScoring ? 0 : BenchmarkJudgePolicyVersions.PairwiseScoringVersion
+            },
+            cohortRevisionId: staleScoring ? RevisionId : Guid.NewGuid());
+        var runtimes = Substitute.For<IBenchmarkJudgeRuntimeResolver>();
+        var fitter = Fitter(store);
+        var planner = new BenchmarkPairwisePlanner(store.Pairwise, store.Judging, runtimes, fitter, Substitute.For<IBenchmarkQueueSignal>(),
+            NullLogger<BenchmarkPairwisePlanner>.Instance);
+
+        AssertEx.Equal(expected: 0, await planner.EnsurePairsAsync(ProjectId, CancellationToken.None));
+        AssertEx.False(await fitter.TryPublishAsync(ProjectId, CancellationToken.None));
+        await runtimes.DidNotReceiveWithAnyArgs().ResolveAsync(default!, default);
+        AssertEx.Null(published.Value);
+    }
+
+    [Test]
     public async Task EnsurePairs_ForAProjectBackOnPointwise_PlansNothing()
     {
         // The other half of the mode switch: activation stops seeding pointwise attempts for a pairwise project, and
@@ -342,7 +364,8 @@ public sealed class BenchmarkPairwiseTests
                  Revision = 1,
                  PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(PairwisePolicy() with
                  {
-                     Mode = BenchmarkJudgePolicyModes.Pointwise
+                     Mode = BenchmarkJudgePolicyModes.Pointwise,
+                     ScoringVersion = 0
                  }),
                  PolicyHash = PolicyHash,
                  ReferenceExecutionKey = ExecutionKey,
@@ -357,7 +380,7 @@ public sealed class BenchmarkPairwiseTests
         AssertEx.Equal(expected: 0, await planner.EnsurePairsAsync(ProjectId, CancellationToken.None));
 
         await store.Pairwise.DidNotReceiveWithAnyArgs()
-                   .EnsureComparisonsAsync(Arg.Any<Guid>(), Arg.Any<IReadOnlyList<BenchmarkPairwiseSlot>>(), Arg.Any<ReadOnlyMemory<byte>?>(),
+                   .EnsureComparisonsAsync(Arg.Any<BenchmarkJudgePolicyRevisionRecord>(), Arg.Any<IReadOnlyList<BenchmarkPairwiseSlot>>(), Arg.Any<ReadOnlyMemory<byte>?>(),
                        Arg.Any<BenchmarkRunLaunchIntent?>(), Arg.Any<CancellationToken>());
         await runtimes.DidNotReceiveWithAnyArgs().ResolveAsync(default!, default);
     }
@@ -373,7 +396,9 @@ public sealed class BenchmarkPairwiseTests
         string? referenceExecutionKey = ExecutionKey,
         bool mismatchedKeyOnFirstComparison = false,
         bool truncateFirstComparison = false,
-        BenchmarkJudgeAttemptStatus firstComparisonStatus = BenchmarkJudgeAttemptStatus.Succeeded)
+        BenchmarkJudgeAttemptStatus firstComparisonStatus = BenchmarkJudgeAttemptStatus.Succeeded,
+        BenchmarkJudgePolicyV1? policy = null,
+        Guid? cohortRevisionId = null)
     {
         var (runA, runB) = RunA.CompareTo(RunB) < 0 ? (RunA, RunB) : (RunB, RunA);
         BenchmarkComparisonRecord[] comparisons =
@@ -382,13 +407,15 @@ public sealed class BenchmarkPairwiseTests
                 mismatchedKeyOnFirstComparison ? "other-runtime" : ExecutionKey, truncateFirstComparison),
             Comparison(runA, runB, order: 1, "a", BenchmarkJudgeAttemptStatus.Succeeded, ExecutionKey, false)
         ];
-        return StubCohort(out published, Candidates(runA, runB), comparisons, referenceExecutionKey);
+        return StubCohort(out published, Candidates(runA, runB), comparisons, referenceExecutionKey, policy, cohortRevisionId);
     }
 
     private static BenchmarkStoreSubstitutes StubCohort(out Captured<BenchmarkPairwiseFitCommand> published,
         BenchmarkPairwiseCandidate[] candidates,
         BenchmarkComparisonRecord[] comparisons,
-        string? referenceExecutionKey = ExecutionKey)
+        string? referenceExecutionKey = ExecutionKey,
+        BenchmarkJudgePolicyV1? policy = null,
+        Guid? cohortRevisionId = null)
     {
         var store = new BenchmarkStoreSubstitutes();
         var capture = new Captured<BenchmarkPairwiseFitCommand>();
@@ -399,7 +426,7 @@ public sealed class BenchmarkPairwiseTests
                  Id = RevisionId,
                  ProjectId = ProjectId,
                  Revision = 1,
-                 PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(PairwisePolicy()),
+                 PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(policy ?? PairwisePolicy()),
                  PolicyHash = PolicyHash,
                  ReferenceExecutionKey = referenceExecutionKey,
                  CohortGeneration = 1,
@@ -409,7 +436,7 @@ public sealed class BenchmarkPairwiseTests
         store.Pairwise.GetPairwiseCohortAsync(ProjectId, Arg.Any<CancellationToken>())
              .Returns(new BenchmarkPairwiseCohortState
              {
-                 PolicyRevisionId = RevisionId,
+                 PolicyRevisionId = cohortRevisionId ?? RevisionId,
                  CohortGeneration = 1,
                  ComparisonSetVersion = 7,
                  ReferenceExecutionKey = referenceExecutionKey,
@@ -517,7 +544,8 @@ public sealed class BenchmarkPairwiseTests
                 new BenchmarkJudgeRubricCriterionV1("correctness", "Correctness", "Is the answer right?", 40)
             ]),
             ReferenceAnswer: null,
-            BenchmarkJudgePolicyModes.Pairwise);
+            BenchmarkJudgePolicyModes.Pairwise,
+            ScoringVersion: BenchmarkJudgePolicyVersions.PairwiseScoringVersion);
 
     private sealed class Captured<T>
     {

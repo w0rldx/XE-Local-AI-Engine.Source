@@ -21,10 +21,6 @@ public static class BenchmarkJudgeCriterionKinds
     ///     Execution scoring: the answer's code is run against the operator's tests in the compute sandbox, and the
     ///     criterion passes iff every collected case passed.
     /// </summary>
-    /// <remarks>
-    ///     The only kind that is not a pure function of the answer text, and the only one that can be UNSCORABLE
-    ///     rather than merely failed.
-    /// </remarks>
     public const string PythonTests = "pythonTests";
 
     /// <summary>Whether this kind is decided server-side rather than by a model.</summary>

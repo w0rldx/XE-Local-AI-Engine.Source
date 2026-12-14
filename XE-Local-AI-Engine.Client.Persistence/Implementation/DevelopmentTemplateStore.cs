@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Persistence.Implementation;
 
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
@@ -79,20 +80,52 @@ public sealed class DevelopmentTemplateStore : IDevelopmentTemplateStore
         return true;
     }
 
-    public async Task RecordMaterializationAsync(DevelopmentTemplateMaterializationSnapshot materialization,
+    public async Task<Guid> RegisterMaterializationAsync(string repositoryAlias,
+        string destination,
+        DevelopmentTemplateSnapshot sourceTemplate,
+        string templateCommit,
+        Action publish,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(materialization);
-        _dbContext.DevelopmentTemplateMaterializations.Add(new DevelopmentTemplateMaterialization
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryAlias);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+        ArgumentNullException.ThrowIfNull(sourceTemplate);
+        ArgumentException.ThrowIfNullOrWhiteSpace(templateCommit);
+        ArgumentNullException.ThrowIfNull(publish);
+
+        var now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var folder = NodeSelectedFolderStore.CreateFolder(repositoryAlias, destination, SelectedFolderMode.Copy, now);
+        var provenance = new DevelopmentTemplateMaterialization
         {
-            SelectedFolderId = materialization.SelectedFolderId,
-            TemplateId = materialization.TemplateId,
-            TemplateAlias = materialization.TemplateAlias,
-            TemplatePath = Encoding.UTF8.GetBytes(materialization.TemplatePath),
-            TemplateCommit = materialization.TemplateCommit,
-            CreatedAtUtc = materialization.CreatedAtUtc
-        });
-        _ = await _dbContext.SaveChangesAsync(cancellationToken);
+            SelectedFolderId = folder.Id,
+            TemplateId = sourceTemplate.Id,
+            TemplateAlias = sourceTemplate.Alias,
+            TemplatePath = Encoding.UTF8.GetBytes(sourceTemplate.HostPath),
+            TemplateCommit = templateCommit,
+            CreatedAtUtc = now
+        };
+
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+        _dbContext.SelectedFolders.Add(folder);
+        _dbContext.DevelopmentTemplateMaterializations.Add(provenance);
+        try
+        {
+            _ = await _dbContext.SaveChangesAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            publish();
+            // Once the repository is visible, a disconnected caller must not strand it without its registration.
+            await transaction.CommitAsync(CancellationToken.None);
+            return folder.Id;
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        {
+            throw new SelectedFolderAliasConflictException($"A selected folder with alias '{repositoryAlias}' is already registered.", exception);
+        }
+        finally
+        {
+            _dbContext.Entry(provenance).State = EntityState.Detached;
+            _dbContext.Entry(folder).State = EntityState.Detached;
+        }
     }
 
     public async Task<DevelopmentTemplateMaterializationSnapshot?> FindMaterializationAsync(Guid selectedFolderId,

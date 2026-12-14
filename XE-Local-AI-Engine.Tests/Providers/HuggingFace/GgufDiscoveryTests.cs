@@ -456,6 +456,24 @@ public sealed class GgufDiscoveryTests
     }
 
     [Test]
+    public async Task InspectRepo_PreservesPerLayerKvHeadsForFit()
+    {
+        const string file = """{ "rfilename": "model-Q4_K_M.gguf", "size": 512 }""";
+        var header = new GgufHeaderBytesBuilder()
+                     .WithString("general.architecture", "lfm2moe")
+                     .WithUint32("lfm2moe.block_count", value: 3)
+                     .WithRawValue("lfm2moe.attention.head_count_kv", type: 9, Convert.FromHexString("050000000300000000000000000000000800000000000000"))
+                     .Build();
+        using var harness = BuildHarness(repoDetail: $$"""{ "id": "{{RepoId}}", "sha": "{{Commit}}", "siblings": [ {{file}} ] }""", headerBytes: header);
+
+        var result = await harness.Discovery.InspectRepoAsync(RepoId, CancellationToken.None);
+
+        var model = result.Files.Single();
+        AssertEx.Null(model.AttentionHeadCountKV);
+        AssertEx.Equal(8L, model.TotalKvHeads);
+    }
+
+    [Test]
     public async Task GgufDiscovery_InspectsRepo_ReturnsGgufHeaderMetadata_ViaRangeRead()
     {
         var detail = $$"""

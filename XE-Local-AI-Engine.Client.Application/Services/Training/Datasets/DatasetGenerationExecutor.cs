@@ -220,6 +220,7 @@ public sealed class DatasetGenerationExecutor : IDatasetGenerationExecutor
             throw new TrainingValidationException(refusal);
         }
 
+        DatasetDefinitionService.ValidateSampleKinds(definition.SampleKinds);
         var plan = BuildPlan(definition);
 
         // Both pinned ids before either client exists, so a stale critic never lets the teacher generate a sample first.

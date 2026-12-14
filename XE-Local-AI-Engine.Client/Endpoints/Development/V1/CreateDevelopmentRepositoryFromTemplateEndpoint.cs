@@ -44,7 +44,9 @@ public sealed class CreateDevelopmentRepositoryFromTemplateEndpoint : Endpoint<C
                                               or IOException
                                               or UnauthorizedAccessException)
         {
-            AddError(exception.Message);
+            AddError(exception is IOException or UnauthorizedAccessException
+                ? "The template or destination directory could not be accessed."
+                : exception.Message);
             await Send.ErrorsAsync(cancellation: ct);
         }
     }

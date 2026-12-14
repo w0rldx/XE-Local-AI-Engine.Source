@@ -26,6 +26,18 @@ using OS = TUnit.Core.Enums.OS;
 public sealed class TrainingRuntimeServiceTests
 {
     [Test]
+    public async Task AppendLog_RedactsSeparateToolchainAndRuntimeRootsBeforePublishing()
+    {
+        using var harness = new Harness(SucceedingRunner());
+        harness.Service.AppendLog($"Resolved {harness.Toolchain.PythonInstallDirectory} for {harness.CacheRoot} (torch)");
+        await harness.Service.FlushPublisherAsync();
+
+        var expected = $"Resolved {Path.Combine("<toolchain>", "pythons")} for <cache> (torch)";
+        AssertEx.Equal(expected, harness.Service.GetStatus().LogLines.Single());
+        AssertEx.Equal(expected, harness.Publisher.Events.Single().AppendedLogLines.Single());
+    }
+
+    [Test]
     [RunOn(OS.Linux)]
     public async Task Install_HappyPath_WalksEveryPhaseAndRecordsTheInstalledState()
     {

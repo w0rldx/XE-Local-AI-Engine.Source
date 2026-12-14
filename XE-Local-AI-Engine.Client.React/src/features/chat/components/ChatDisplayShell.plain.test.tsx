@@ -37,7 +37,15 @@ function shellProps(overrides: Partial<ChatDisplayShellProps> = {}): ChatDisplay
 		activeModelToolCapable: true,
 		agentControlsAvailable: true,
 		agentOptions: [
-			{ id: "agent-1", name: "Alpha Agent", description: "", kind: "Single", modelProfile: null, playbookEnabled: false },
+			{
+				id: "agent-1",
+				name: "Alpha Agent",
+				description: "",
+				kind: "Single",
+				modelProfile: null,
+				playbookEnabled: false,
+				defaultTemporaryChat: false,
+			},
 		],
 		inputStatus: { isSending: false },
 		onSelectConversation: vi.fn(),

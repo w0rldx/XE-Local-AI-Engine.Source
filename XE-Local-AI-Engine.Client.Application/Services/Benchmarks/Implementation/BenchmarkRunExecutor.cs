@@ -223,13 +223,7 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
                     CachedPromptTokens = throughput?.CachedPromptTokens,
                     SegmentCount = throughput?.SegmentCount
                 });
-            var terminalEvent = _events.Reserve(work.RunId,
-                BenchmarkRunStreamEventKind.TerminalSnapshotAvailable,
-                new BenchmarkRunStreamPayload
-                {
-                    State = BenchmarkPrimaryStatus.Succeeded.ToString(),
-                    RunVersion = work.Run.Version + 1
-                });
+            var terminalEvent = _events.Reserve(work.RunId, BenchmarkRunStreamEventKind.TerminalSnapshotAvailable, new BenchmarkRunStreamPayload());
             var persisted = await MarkPrimarySucceededAsync(work,
                 new BenchmarkPrimarySuccessCommand
                 {
@@ -252,19 +246,24 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
                     // The last round's: a tool-calling turn's earlier rounds are not recorded, which is why the at-budget read needs a single round.
                     AppliedReasoningBudgetTokens = terminal.ContextSnapshot?.ReasoningBudgetTokens
                 });
-            _events.PublishReserved(metricsEvent);
+            if (persisted.PrimaryStatus == BenchmarkPrimaryStatus.Succeeded)
+            {
+                _events.PublishReserved(metricsEvent);
+            }
+
             _events.PublishReserved(terminalEvent with
             {
-                Payload = terminalEvent.Payload with
+                Payload = new BenchmarkRunStreamPayload
                 {
+                    State = persisted.PrimaryStatus.ToString(),
                     RunVersion = persisted.Version
                 }
             });
             _events.EvictPlaintext(work.RunId);
-
-            // A newly succeeded run is newly eligible to be compared against every other one, so this is a no-op in pointwise mode.
-            // In pairwise mode it is the second of the three places a cohort grows, and it is incremental — one more run enqueues 2N comparisons, not the whole tournament again.
-            _ = await _pairwisePlanner.EnsurePairsAsync(work.Run.ProjectId, CancellationToken.None);
+            if (persisted.PrimaryStatus != BenchmarkPrimaryStatus.Succeeded)
+            {
+                return;
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -274,6 +273,7 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
         catch (OperationCanceledException)
         {
             await TerminalizeCancelledAsync(work, environment);
+            return;
         }
         catch (Exception exception)
         {
@@ -282,6 +282,17 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
                 exception is BenchmarkExecutionException or LlamaRuntimeException ? exception.Message : InvocationFailedMessage,
                 environment,
                 (exception as BenchmarkExecutionException)?.StopReason);
+            return;
+        }
+
+        // The primary is durable. A failed comparison plan can be retried on the next success or at startup.
+        try
+        {
+            _ = await _pairwisePlanner.EnsurePairsAsync(work.Run.ProjectId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Benchmark run {RunId} succeeded but pairwise planning failed.", work.RunId);
         }
     }
 
@@ -343,35 +354,51 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
         for (var round = 1; round <= JudgePolicyResolutionAttempts; round++)
         {
             var revision = await _judgeStore.GetCurrentJudgePolicyRevisionAsync(work.Run.ProjectId, CancellationToken.None);
-            if (revision is null)
-            {
-                return await _runStore.MarkPrimarySucceededAsync(command, CancellationToken.None);
-            }
-
+            var seed = revision is null
+                ? new BenchmarkJudgeAttemptSeed
+                {
+                    SeedPointwiseAttempts = false
+                }
+                : await ResolveJudgeSeedAsync(revision);
             try
             {
                 return await _runStore.MarkPrimarySucceededAsync(command with
                 {
-                    JudgeAttempt = await ResolveJudgeSeedAsync(revision)
+                    JudgeAttempt = seed
                 }, CancellationToken.None);
             }
-            catch (BenchmarkJudgePolicyChangedException) when (round < JudgePolicyResolutionAttempts)
+            catch (BenchmarkJudgePolicyChangedException)
             {
-                _logger.LogInformation("Benchmark run {RunId}: the judge policy changed while the run was executing; re-resolving.", work.RunId);
+                _logger.LogInformation("Benchmark run {RunId} changed judge policy during resolution attempt {Round}.", work.RunId, round);
             }
         }
 
-        // The bounded retry is exhausted. Still atomic: the run keeps its measurement and carries a failed first
-        // attempt the operator can re-judge, rather than losing the measurement to a judge-configuration race.
+        // Only the transaction knows which mode won the race. Never resolve a runtime under the write lock.
         return await _runStore.MarkPrimarySucceededAsync(command with
         {
-            JudgeAttempt = new BenchmarkJudgeAttemptSeed
-            {
-                ExpectedJudgePolicyRevisionId = null,
-                RuntimeJson = null,
-                RuntimeUnresolvedReason = JudgePolicyChangedMessage
-            }
+            JudgePolicyChangeFallback = UnresolvedJudgeSeed
         }, CancellationToken.None);
+    }
+
+    private static BenchmarkJudgeAttemptSeed UnresolvedJudgeSeed(ReadOnlyMemory<byte> policyJson)
+    {
+        try
+        {
+            var policy = BenchmarkJudgeSerialization.DeserializePolicy(policyJson.Span);
+            return new BenchmarkJudgeAttemptSeed
+            {
+                SeedPointwiseAttempts = BenchmarkJudgePolicyModes.Normalize(policy.Mode) == BenchmarkJudgePolicyModes.Pointwise,
+                RuntimeUnresolvedReason = JudgePolicyChangedMessage
+            };
+        }
+        catch (Exception exception) when (exception is BenchmarkSnapshotException or BenchmarkJudgePolicyValidationException)
+        {
+            // An unreadable winning revision cannot safely select a judge. Planning reports the policy error after commit.
+            return new BenchmarkJudgeAttemptSeed
+            {
+                SeedPointwiseAttempts = false
+            };
+        }
     }
 
     /// <summary>
@@ -383,6 +410,24 @@ public sealed class BenchmarkRunExecutor : IBenchmarkRunExecutor
         try
         {
             var policy = BenchmarkJudgeSerialization.DeserializePolicy(revision.PolicyJson!.Value.Span);
+            if (policy.Mode == BenchmarkJudgePolicyModes.Pairwise)
+            {
+                return new BenchmarkJudgeAttemptSeed
+                {
+                    ExpectedJudgePolicyRevisionId = revision.Id,
+                    SeedPointwiseAttempts = false
+                };
+            }
+
+            if (!BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy))
+            {
+                return new BenchmarkJudgeAttemptSeed
+                {
+                    ExpectedJudgePolicyRevisionId = revision.Id,
+                    RuntimeUnresolvedReason = BenchmarkJudgePolicyValidator.OutdatedPolicyVersionMessage
+                };
+            }
+
             var resolution = await _judgeRuntimeResolver.ResolveAsync(policy, CancellationToken.None);
             return new BenchmarkJudgeAttemptSeed
             {

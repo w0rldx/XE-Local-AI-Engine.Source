@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 
 using System.Buffers;
-using System.Data.Common;
 using System.Diagnostics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -15,11 +14,9 @@ using static Chat.Implementation.NodeChatPersistenceSql;
 ///     current embedding model, scores each one against the query vector, and keeps only the top-k.
 /// </summary>
 /// <remarks>
-///     Vectors are never compared across models. Each <c>float32</c> BLOB, in the platform's native byte order, is
-///     reinterpreted as a <see cref="ReadOnlySpan{Single}" /> over one reused pooled buffer, so no row allocates, and the
-///     top-k lives in a bounded min-heap rather than a full corpus sort; only the scalar score and identifiers are kept,
-///     never the vectors. Scoring is a dot product against the normalized query: <c>KnowledgeIndexWriter</c> stores every
-///     vector normalized, and older rows carry the <c>legacy:unversioned</c> identity the filter never matches.
+///     The vector identity and dimension restrict scoring to one model. SQLite materializes each BLOB as a byte array.
+///     Read its normalized float32 values in native byte order without another copy. The bounded heap keeps only
+///     scores and identifiers, so no vector survives the scan.
 /// </remarks>
 public sealed class ManagedCosineVectorSearch : IVectorSearch
 {
@@ -174,7 +171,7 @@ public sealed class ManagedCosineVectorSearch : IVectorSearch
 
         var topK = new BoundedTopKSelector(limit);
         var candidatesScanned = 0L;
-        byte[]? blobBuffer = null;
+        var expectedBytes = (long)scoringQuery.Length * sizeof(float);
         var startTimestamp = Stopwatch.GetTimestamp();
         try
         {
@@ -187,15 +184,13 @@ public sealed class ManagedCosineVectorSearch : IVectorSearch
                 cancellationToken.ThrowIfCancellationRequested();
                 candidatesScanned++;
 
-                // Reinterpret the BLOB over a single reused pooled buffer rather than allocating a fresh byte[] per row.
-                var candidate = ReadCandidateVector(reader, ref blobBuffer);
-
-                // A same-model, different-width vector carries no comparable signal (a same-dim, different-model vector is
-                // already excluded by the WHERE filter). Skip so it never dilutes the ranked list.
-                if (candidate.Length != scoringQuery.Length)
+                // MemoryMarshal.Cast silently drops a partial trailing float.
+                if (reader.GetValue(2) is not byte[] bytes || bytes.Length != expectedBytes)
                 {
                     continue;
                 }
+
+                var candidate = MemoryMarshal.Cast<byte, float>(bytes.AsSpan());
 
                 // Every stored vector is normalized EXCEPT a zero-magnitude one, which has no direction and stays zero;
                 // cosine would yield NaN and skip it, so skip it too rather than scoring a false 0. The scan is ~free.
@@ -208,7 +203,7 @@ public sealed class ManagedCosineVectorSearch : IVectorSearch
 
                 // Materialize the id strings and Guids only for rows that actually enter the heap: once it is full most
                 // scanned rows lose to the worst kept hit, so skipping their id reads saves two allocs and two parses each.
-                if (topK.WouldAccept(score, sequence))
+                if (float.IsFinite(score) && topK.WouldAccept(score, sequence))
                 {
                     topK.Offer(score, sequence, Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)));
                 }
@@ -220,45 +215,9 @@ public sealed class ManagedCosineVectorSearch : IVectorSearch
         }
         finally
         {
-            if (blobBuffer is not null)
-            {
-                ArrayPool<byte>.Shared.Return(blobBuffer);
-            }
-
             NodeMetrics.KnowledgeVectorSearchCandidatesScanned.Record(candidatesScanned);
             NodeMetrics.KnowledgeVectorSearchDurationMs.Record(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
         }
-    }
-
-    /// <summary>
-    ///     Reads the embedding BLOB (ordinal 2) into the reused pooled buffer via the reader's blob stream and returns it
-    ///     reinterpreted as <c>float32</c> in native byte order, the layout the embedder wrote.
-    /// </summary>
-    /// <remarks>
-    ///     No per-row <c>byte[]</c> allocation: the buffer grows only when a row is wider than any seen so far, and all
-    ///     rows for one model share a width, so it is rented once. This cannot be async — C# forbids both a <c>ref</c>
-    ///     parameter and a <c>ByRefLike</c> return in an async method — and that signature is what keeps the scan
-    ///     allocation-free, threading the pooled buffer by ref and handing the row back as a span over it. The caller
-    ///     <c>ScanAsync</c> already observes cancellation between rows.
-    /// </remarks>
-    private static ReadOnlySpan<float> ReadCandidateVector(DbDataReader reader, ref byte[]? buffer)
-    {
-#pragma warning disable MA0045 // ref parameter and ReadOnlySpan<float> return are both illegal in an async method; see the comment above.
-        using var blob = reader.GetStream(2);
-#pragma warning restore MA0045
-        var length = checked((int)blob.Length);
-        if (buffer is null || buffer.Length < length)
-        {
-            if (buffer is not null)
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-
-            buffer = ArrayPool<byte>.Shared.Rent(length);
-        }
-
-        blob.ReadExactly(buffer.AsSpan(0, length));
-        return MemoryMarshal.Cast<byte, float>(buffer.AsSpan(0, length));
     }
 
     // True when every component is zero. ContainsAnyExcept uses value equality, under which both +0.0 and -0.0 equal 0f,

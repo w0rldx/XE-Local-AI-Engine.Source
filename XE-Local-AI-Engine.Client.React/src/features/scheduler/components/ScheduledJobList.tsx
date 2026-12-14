@@ -123,7 +123,7 @@ export function ScheduledJobList({ jobs, isMutating, onEdit, onDelete, onTrigger
 						aria-label={t("pages.scheduler.list.triggerAria", "Run {{name}} now", { name: job.displayName })}
 						variant="subtle"
 						color="green"
-						disabled={isMutating}
+						disabled={isMutating || !job.enabled}
 						onClick={() => onTrigger(job)}
 						data-testid={`scheduler-job-trigger-${job.id}`}
 					>

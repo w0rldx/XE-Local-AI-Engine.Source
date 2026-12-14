@@ -1056,6 +1056,143 @@ public sealed class BenchmarkRunExecutorTests
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(3)]
+    public async Task Execute_PairwiseAndPolicyChangesPreserveOnePrimaryMeasurement(int conflicts)
+    {
+        var run = Run(BenchmarkPrimaryStatus.Running, version: 2);
+        var installed = Installed("model.gguf", 'a');
+        var runStore = Substitute.For<IBenchmarkRunStore>();
+        var judgeStore = Substitute.For<IBenchmarkJudgeStore>();
+        var policy = BenchmarkJudgeTestSupport.Policy() with
+        {
+            Mode = BenchmarkJudgePolicyModes.Pairwise,
+            ScoringVersion = BenchmarkJudgePolicyVersions.PairwiseScoringVersion
+        };
+        var revision = new BenchmarkJudgePolicyRevisionRecord
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = run.ProjectId,
+            Revision = 1,
+            PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(policy),
+            PolicyHash = BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(policy),
+            ReferenceExecutionKey = null,
+            CohortGeneration = 1,
+            CreatedAtUtc = 1
+        };
+        judgeStore.GetCurrentJudgePolicyRevisionAsync(run.ProjectId, Arg.Any<CancellationToken>()).Returns(revision);
+        var resolver = Substitute.For<IBenchmarkJudgeRuntimeResolver>();
+        var planner = Substitute.For<IBenchmarkPairwisePlanner>();
+        List<BenchmarkPrimarySuccessCommand> calls = [];
+        runStore.GetRunAsync(run.Id, Arg.Any<CancellationToken>()).Returns(run);
+        runStore.MarkPrimarySucceededAsync(Arg.Any<BenchmarkPrimarySuccessCommand>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    calls.Add(call.Arg<BenchmarkPrimarySuccessCommand>());
+                    if (calls.Count <= conflicts)
+                    {
+                        throw new BenchmarkJudgePolicyChangedException("Revision changed.");
+                    }
+
+                    return run with
+                    {
+                        PrimaryStatus = BenchmarkPrimaryStatus.Succeeded,
+                        Version = 3
+                    };
+                });
+        runStore.MarkPrimaryFailedAsync(run.Id, run.Version, Arg.Any<string>(), Arg.Any<long>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                .Returns(run with
+                {
+                    PrimaryStatus = BenchmarkPrimaryStatus.Failed,
+                    Version = 3
+                });
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        await using var assignment = new TrackingAsyncDisposable();
+        dispatcher.ReportInvocationAssignedAsync(Arg.Any<RuntimePackage>(), Arg.Any<CancellationToken>()).Returns(assignment);
+        var runner = CompletingRunner(dispatcher, static state => state);
+        await using var lease = new FakeLease(installed);
+        var executor = Executor(runStore, judgeStore, Snapshot(installed), lease, new RecordingCapacityService(), dispatcher, runner,
+            new BenchmarkCancellationRegistry(), pairwisePlanner: planner, judgeRuntimeResolver: resolver);
+
+        await executor.ExecuteAsync(PrimaryWork(run), CancellationToken.None);
+
+        AssertEx.Equal(conflicts + 1, calls.Count);
+        foreach (var command in calls)
+        {
+            AssertEx.Equal("answer", BenchmarkExecutionSerialization.DeserializeParts(command.OutputPartsJson.Span).Single().Content);
+            AssertEx.Equal<int?>(100, command.TotalTokens);
+        }
+
+        var seed = AssertEx.NotNull(calls[0].JudgeAttempt);
+        AssertEx.Equal<Guid?>(revision.Id, seed.ExpectedJudgePolicyRevisionId);
+        AssertEx.False(seed.SeedPointwiseAttempts);
+        if (conflicts == 3)
+        {
+            var fallback = AssertEx.NotNull(calls[^1].JudgePolicyChangeFallback);
+            AssertEx.False(fallback(revision.PolicyJson.Value).SeedPointwiseAttempts);
+            AssertEx.False(fallback("{"u8.ToArray()).SeedPointwiseAttempts);
+            var pointwise = fallback(BenchmarkJudgeSerialization.SerializePolicy(BenchmarkJudgeTestSupport.Policy()));
+            AssertEx.True(pointwise.SeedPointwiseAttempts);
+            AssertEx.Null(pointwise.RuntimeJson);
+            AssertEx.Equal("judge policy changed during run", pointwise.RuntimeUnresolvedReason);
+        }
+        else
+        {
+            AssertEx.Null(calls[^1].JudgePolicyChangeFallback);
+        }
+
+        await resolver.DidNotReceiveWithAnyArgs().ResolveAsync(default!, default);
+        await runner.Received(1).RunAsync(Arg.Any<InvocationExecutionContext>(), Arg.Any<CancellationToken>());
+        _ = runStore.DidNotReceiveWithAnyArgs().MarkPrimaryFailedAsync(Guid.Empty, default, default!, default, default, default);
+        _ = await planner.Received(1).EnsurePairsAsync(run.ProjectId, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(BenchmarkPrimaryStatus.Succeeded)]
+    [Arguments(BenchmarkPrimaryStatus.Cancelled)]
+    public async Task Execute_AfterPolicyRetry_PublishesOnlyTheCommittedOutcome(BenchmarkPrimaryStatus outcome)
+    {
+        var run = Run(BenchmarkPrimaryStatus.Running, version: 2);
+        var installed = Installed("model.gguf", 'a');
+        var runStore = Substitute.For<IBenchmarkRunStore>();
+        var committed = run with
+        {
+            PrimaryStatus = outcome,
+            Version = 3
+        };
+        var writes = 0;
+        runStore.MarkPrimarySucceededAsync(Arg.Any<BenchmarkPrimarySuccessCommand>(), Arg.Any<CancellationToken>())
+                .Returns(_ => ++writes == 1 ? throw new BenchmarkJudgePolicyChangedException("Revision changed.") : committed);
+        runStore.GetRunAsync(run.Id, Arg.Any<CancellationToken>()).Returns(committed);
+        var planner = Substitute.For<IBenchmarkPairwisePlanner>();
+        planner.EnsurePairsAsync(run.ProjectId, Arg.Any<CancellationToken>())
+               .Returns(Task.FromException<int>(new BenchmarkSnapshotException("Policy invalid.")));
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        await using var assignment = new TrackingAsyncDisposable();
+        dispatcher.ReportInvocationAssignedAsync(Arg.Any<RuntimePackage>(), Arg.Any<CancellationToken>()).Returns(assignment);
+        var runner = CompletingRunner(dispatcher, static state => state);
+        await using var lease = new FakeLease(installed);
+        var events = Buffer();
+        List<BenchmarkRunStreamEvent> published = [];
+        events.EventPublished += (_, args) => published.Add(args.StreamEvent);
+        var executor = Executor(runStore, Substitute.For<IBenchmarkJudgeStore>(), Snapshot(installed), lease, new RecordingCapacityService(),
+            dispatcher, runner, new BenchmarkCancellationRegistry(), pairwisePlanner: planner, events: events);
+
+        await executor.ExecuteAsync(PrimaryWork(run), CancellationToken.None);
+
+        AssertEx.Equal(2, writes);
+        var terminal = published.Single(static item => item.Kind == BenchmarkRunStreamEventKind.TerminalSnapshotAvailable);
+        AssertEx.Equal(outcome.ToString(), terminal.Payload.State);
+        AssertEx.Equal<long?>(committed.Version, terminal.Payload.RunVersion);
+        var successes = outcome == BenchmarkPrimaryStatus.Succeeded ? 1 : 0;
+        AssertEx.Equal(successes, published.Count(static item => item.Kind == BenchmarkRunStreamEventKind.Metrics));
+        AssertEx.True(events.Replay(run.Id, 0, committed.Version).ResetRequired);
+        _ = await planner.Received(successes).EnsurePairsAsync(run.ProjectId, Arg.Any<CancellationToken>());
+        _ = await runStore.DidNotReceive().GetRunAsync(run.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task Execute_GrowsThePairwiseCohortOnSuccessOnly_NotOnACancellation()
     {
         // Every other test here hands the executor a bare planner substitute, so "the planner is never called" would
@@ -1788,7 +1925,9 @@ public sealed class BenchmarkRunExecutorTests
         IRuntimeEnvironmentFactsProvider? environmentFacts = null,
         ILogger<BenchmarkRunExecutor>? logger = null,
         BenchmarkAdmissionRetry? admissionRetry = null,
-        IBenchmarkPairwisePlanner? pairwisePlanner = null) =>
+        IBenchmarkPairwisePlanner? pairwisePlanner = null,
+        IBenchmarkJudgeRuntimeResolver? judgeRuntimeResolver = null,
+        BenchmarkEventBuffer? events = null) =>
         new(runStore,
             judgeStore,
             new FixedSnapshotFactory(snapshot),
@@ -1800,10 +1939,10 @@ public sealed class BenchmarkRunExecutorTests
             supervisor ?? PassthroughSupervisor(),
             FixedVariantSelector(),
             EndpointBinding(),
-            Buffer(),
+            events ?? Buffer(),
             cancellations,
             environmentFacts ?? new RecordingEnvironmentFacts(),
-            Substitute.For<IBenchmarkJudgeRuntimeResolver>(),
+            judgeRuntimeResolver ?? Substitute.For<IBenchmarkJudgeRuntimeResolver>(),
             pairwisePlanner ?? Substitute.For<IBenchmarkPairwisePlanner>(),
             // Default: decide ONCE and never wait, so every test but the wait tests stays instant.
             admissionRetry ?? new BenchmarkAdmissionRetry

@@ -42,13 +42,20 @@ describe("resolveAvailableReasoningEfforts", () => {
 		]);
 	});
 
-	it("gives an external model that reasons without graded effort the binary control", () => {
-		// The endpoint ignores reasoning_effort, so a none/low/medium/high menu would be four inert entries.
+	it.each([
+		[true, ["on", "none"]],
+		[false, []],
+		[undefined, []],
+	] as const)("offers binary reasoning only with an external thinking switch (%s)", (isThinkingSwitchCapable, expected) => {
 		const efforts = resolveAvailableReasoningEfforts(
-			option({ provider: "external", isReasoningModel: true, isReasoningEffortCapable: false }),
+			option({ provider: "external", isReasoningModel: true, isReasoningEffortCapable: false, isThinkingSwitchCapable }),
 		);
 
-		expect(efforts).toEqual(["on", "none"]);
+		expect(efforts).toEqual(expected);
+	});
+
+	it("keeps an external effort control hidden until the capabilities are known", () => {
+		expect(resolveAvailableReasoningEfforts(option({ provider: "external", isReasoningModel: true }))).toEqual([]);
 	});
 
 	// The external provider sends no reasoning field for "on" or "none", so On/Off for a model that does not reason was a

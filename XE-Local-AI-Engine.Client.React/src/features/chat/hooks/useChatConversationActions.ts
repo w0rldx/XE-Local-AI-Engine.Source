@@ -12,7 +12,21 @@ import { type ChatSamplingOptions, toWireSamplingOptions } from "@/features/chat
 import { forgetWebContentAutoAccept } from "@/features/chat/stores/WebContentAutoAcceptStore";
 import { useChatWorkflowStore } from "@/features/chat/workflow/ChatWorkflowStore";
 
+/** Only a new, unbound chat can inherit the first selected agent's default. */
+function canDefaultToTemporary(conversation: ChatConversationModel): boolean {
+	return (
+		conversation.origin === "local" &&
+		!conversation.isPlain &&
+		!conversation.agentDefinitionId &&
+		!conversation.memoryExcluded &&
+		conversation.messages.length === 0
+	);
+}
+
 interface ChatConversationActionsInput {
+	selected?: ChatConversationModel;
+	defaultTemporaryChat?: boolean;
+	resolveSendConversation: (content: string) => Promise<ChatConversationModel>;
 	cacheConversation: (conversation: ChatConversationModel) => void;
 	refreshConversation: (conversationId: string) => Promise<void>;
 	setStreamError: (message: string | undefined) => void;
@@ -26,6 +40,9 @@ interface ChatConversationActionsInput {
 
 /** The conversation list's writes: rename, pin, archive, temporary, plain, sampling settings and delete. */
 export function useChatConversationActions({
+	selected,
+	defaultTemporaryChat,
+	resolveSendConversation,
 	cacheConversation,
 	refreshConversation,
 	setStreamError,
@@ -48,7 +65,7 @@ export function useChatConversationActions({
 			try {
 				const updated = await mutate();
 				cacheConversation(updated);
-				await refreshConversation(conversationId);
+				await refreshConversation(updated.id);
 			} catch (error) {
 				setStreamError(chatWriteErrorMessage(error, t));
 				// Remote-origin conversations are view-only; the node rejects writes with a 409. Refresh so the UI
@@ -91,17 +108,56 @@ export function useChatConversationActions({
 		[runConversationMutation, setStreamError],
 	);
 
-	// Toggle a conversation "temporary" (memory-excluded). A temporary conversation still USES existing memory; it
-	// just won't teach the agent new memory from this thread. PATCHes the conversation via the same mutation path as
-	// pin/archive so the cache + selected-conversation query refresh from authoritative server state.
+	// An unbound draft's stored false cannot distinguish an explicit choice from the initial value.
+	const [learningAllowed, setLearningAllowed] = useState<ReadonlySet<string>>(() => new Set());
+	const temporaryDefault =
+		defaultTemporaryChat === true && (!selected || (canDefaultToTemporary(selected) && !learningAllowed.has(selected.id)));
+	const [savingTemporary, setSavingTemporary] = useState(false);
+	const saveTemporary = useCallback(
+		async (id: string, value: boolean) => {
+			const saved = await nodeChatAdapter.setConversationMemoryExcluded(id, value);
+			if (saved.id !== id || saved.memoryExcluded !== value) {
+				throw new Error(t("errorMessages.unexpectedResponseShape"));
+			}
+			return saved;
+		},
+		[t],
+	);
+
 	const handleToggleConversationMemoryExcluded = useCallback(
 		(conversationId: string, memoryExcluded: boolean): void => {
-			runConversationMutation(conversationId, () =>
-				nodeChatAdapter.setConversationMemoryExcluded(conversationId, memoryExcluded),
-			).catch((error: unknown) => setStreamError(chatErrorMessage(error)));
+			setSavingTemporary(true);
+			runConversationMutation(conversationId, async () => {
+				const id = conversationId || (await resolveSendConversation("")).id;
+				const saved = await saveTemporary(id, memoryExcluded);
+				if (!memoryExcluded && canDefaultToTemporary(saved)) {
+					setLearningAllowed((previous) => new Set(previous).add(id));
+				}
+				return saved;
+			})
+				.catch((error: unknown) => setStreamError(chatErrorMessage(error)))
+				.finally(() => setSavingTemporary(false));
 		},
-		[runConversationMutation, setStreamError],
+		[resolveSendConversation, runConversationMutation, saveTemporary, setStreamError],
 	);
+
+	const prepareTemporary = async (content: string): Promise<ChatConversationModel> => {
+		setSavingTemporary(true);
+		try {
+			const target = await resolveSendConversation(content);
+			if (!canDefaultToTemporary(target) || learningAllowed.has(target.id)) {
+				return target;
+			}
+			const saved = await saveTemporary(target.id, true);
+			cacheConversation(saved);
+			return saved;
+		} catch (error) {
+			setStreamError(chatWriteErrorMessage(error, t));
+			throw error;
+		} finally {
+			setSavingTemporary(false);
+		}
+	};
 
 	// Set a conversation's plain mode and custom system prompt; later turns only. Same mutation path as pin/archive.
 	const handleSetConversationPlain = useCallback(
@@ -205,6 +261,9 @@ export function useChatConversationActions({
 	);
 
 	return {
+		temporaryDefault,
+		savingTemporary,
+		prepareTemporary,
 		mutatingConversationId,
 		handleRenameConversation,
 		handleToggleConversationPinned,

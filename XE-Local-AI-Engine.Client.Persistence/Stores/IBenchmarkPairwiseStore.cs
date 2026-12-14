@@ -30,8 +30,8 @@ public interface IBenchmarkPairwiseStore
     ///     Idempotent: a slot a concurrent caller already created violates the filtered unique index, and the violation
     ///     is swallowed — a half-created cohort never completes and therefore never publishes a score.
     /// </remarks>
-    /// <returns>How many comparison rows this call created.</returns>
-    Task<int> EnsureComparisonsAsync(Guid projectId,
+    /// <returns>Rows created, or zero when the policy or its cohort changed before insertion.</returns>
+    Task<int> EnsureComparisonsAsync(BenchmarkJudgePolicyRevisionRecord expectedPolicy,
         IReadOnlyList<BenchmarkPairwiseSlot> slots,
         ReadOnlyMemory<byte>? judgeRuntimeJson,
         BenchmarkRunLaunchIntent? launchIntent,

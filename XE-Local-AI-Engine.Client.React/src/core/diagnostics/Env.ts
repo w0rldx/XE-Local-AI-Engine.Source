@@ -1,5 +1,6 @@
 // Capture-time environment facts for a snapshot. The snapshot bundler calls `collectEnv()`.
 
+import { redactUrl } from "@/core/diagnostics/Redact";
 import type { SnapshotEnv } from "@/core/diagnostics/Types";
 import { environment } from "@/Environment";
 
@@ -8,7 +9,7 @@ export function collectEnv(): SnapshotEnv {
 	const location = globalThis.location;
 	const navigatorApi = globalThis.navigator;
 	return {
-		route: location ? `${location.pathname}${location.search}` : "",
+		route: location ? redactUrl(`${location.pathname}${location.search}`) : "",
 		appVersion: environment.VITE_APP_VERSION,
 		userAgent: navigatorApi?.userAgent ?? "",
 		viewport: {

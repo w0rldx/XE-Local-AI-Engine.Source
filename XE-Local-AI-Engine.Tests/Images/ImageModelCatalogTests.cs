@@ -141,6 +141,18 @@ public sealed class ImageModelCatalogTests
     }
 
     [Test]
+    public void Validator_RejectsTwoRepositoriesTargetingOneFile()
+    {
+        var result = ImageModelCatalogValidator.Validate(CatalogWithPart("""
+                                                                         { "role": "Diffusion", "fileName": "weights.gguf", "sizeBytes": 10 },
+                                                                         { "role": "Vae", "fileName": "weights.gguf", "repoId": "other/weights", "sizeBytes": 10 }
+                                                                         """));
+
+        AssertEx.False(result.IsValid);
+        AssertEx.True(result.Errors.Any(static error => error.Contains("distinct file", StringComparison.Ordinal)));
+    }
+
+    [Test]
     public void Validator_RejectsADuplicateRole()
     {
         // The launch argument builder emits one flag per role, so a second VAE would be silently dropped at run time —

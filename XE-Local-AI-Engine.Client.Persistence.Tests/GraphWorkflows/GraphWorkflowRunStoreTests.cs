@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Persistence.Tests.GraphWorkflows;
 
+using Microsoft.EntityFrameworkCore;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
@@ -141,12 +142,49 @@ public sealed class GraphWorkflowRunStoreTests
     }
 
     [Test]
+    public async Task TransitionRun_AfterAnotherScopeAdvanced_UsesTheVersionReadBackFromStorage()
+    {
+        using var fixture = new GraphWorkflowTestFixture();
+        await using var owner = await fixture.CreateSchemaAsync();
+        var store = GraphWorkflowTestFixture.StoreFor(owner);
+        var started = await StartAsync(store);
+        await using var worker = fixture.CreateContext();
+        var dispatcher = GraphWorkflowTestFixture.StoreFor(worker);
+        _ = await dispatcher.TransitionRunAsync(new TransitionGraphWorkflowRunCommand
+        {
+            RunId = started.Id,
+            ExpectedVersion = started.Version,
+            TargetStatus = GraphWorkflowRunStatus.Running
+        });
+
+        var current = await store.GetRunAsync(started.Id);
+        AssertEx.Equal(started.Version + 1, current.Version);
+        var cancelled = await store.TransitionRunAsync(new TransitionGraphWorkflowRunCommand
+        {
+            RunId = started.Id,
+            ExpectedVersion = current.Version,
+            TargetStatus = GraphWorkflowRunStatus.Cancelling
+        });
+
+        var saved = await dispatcher.GetRunAsync(started.Id);
+        AssertEx.Equal(GraphWorkflowRunStatus.Cancelling, saved.Status);
+        AssertEx.True(saved.CancelRequestedAtUtc.HasValue);
+        AssertEx.Equal(current.Version + 1, saved.Version);
+        var events = await dispatcher.ListEventsAsync(started.Id);
+        AssertEx.Equal(3, events.Count);
+        AssertEx.Equal(GraphWorkflowEventTypes.RunCancelled, events[^1].EventType);
+        AssertEx.Equal(cancelled.Sequence, events[^1].Seq);
+    }
+
+    [Test]
     public async Task TransitionRun_WithAStaleExpectedVersion_IsRefused()
     {
         using var fixture = new GraphWorkflowTestFixture();
         await using var context = await fixture.CreateSchemaAsync();
         var store = GraphWorkflowTestFixture.StoreFor(context);
         var run = await StartAsync(store);
+        var definition = await context.GraphWorkflowDefinitions.SingleAsync();
+        definition.Name = "Pending definition edit";
 
         _ = await AssertEx.ThrowsAsync<GraphWorkflowInvalidTransitionException>(() =>
             store.TransitionRunAsync(new TransitionGraphWorkflowRunCommand
@@ -155,6 +193,11 @@ public sealed class GraphWorkflowRunStoreTests
                 ExpectedVersion = 99,
                 TargetStatus = GraphWorkflowRunStatus.Running
             }));
+        AssertEx.Equal(EntityState.Modified, context.Entry(definition).State);
+        AssertEx.Equal(1, await context.SaveChangesAsync());
+        await using var reader = fixture.CreateContext();
+        AssertEx.Equal(definition.Name, (await reader.GraphWorkflowDefinitions.SingleAsync()).Name);
+        AssertEx.Equal(run.Version, (await GraphWorkflowTestFixture.StoreFor(reader).GetRunAsync(run.Id)).Version);
     }
 
     /// <summary>

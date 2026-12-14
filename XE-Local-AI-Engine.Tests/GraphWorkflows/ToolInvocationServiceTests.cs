@@ -88,6 +88,18 @@ public sealed class ToolInvocationServiceTests
     }
 
     [Test]
+    [Arguments("""{"expression":"(result_of_previous_1) + 98765"}""")]
+    [Arguments("""{"expression":"1 / 0"}""")]
+    public async Task Invoke_WhenCalculationFails_LeavesNoResultForTheWorkflow(string argumentsJson)
+    {
+        var outcome = await ServiceOf(Factory).InvokeAsync("Calculate", argumentsJson, Context());
+
+        AssertEx.Equal(ToolInvocationOutcomeKind.InvalidArguments, outcome.Kind);
+        AssertEx.Contains(outcome.Reason, "Unable to evaluate");
+        AssertEx.Null(outcome.Result);
+    }
+
+    [Test]
     public async Task ListInvocableTools_IsTheEightBuiltInReadToolsPlusFlaggedActions_EachWithASchema()
     {
         // The set IS the invocation envelope, so it is asserted as a set rather than a spot-check: a future category or

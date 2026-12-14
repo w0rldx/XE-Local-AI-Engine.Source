@@ -133,6 +133,144 @@ public sealed class NodeDbRestoreStagingTests : IDisposable
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ApplyPending_EndsSnapshotSessionsAndUsesCurrentLoginEvenAfterAnInterruptedMove(bool legacy, bool noCurrentDatabase)
+    {
+        await using var probe = await MigrationSchemaProbe.FromIdentityTemplateAsync("account.sqlite");
+        if (legacy)
+        {
+            await probe.MigrateIdentityToAsync("20260923211514_AllowConcurrentRefreshSessions");
+        }
+
+        await probe.ExecuteAsync("""
+                                 INSERT INTO AspNetUsers (Id, PasswordHash, SecurityStamp, AccessFailedCount, EmailConfirmed, LockoutEnabled,
+                                     PhoneNumberConfirmed, TwoFactorEnabled, setup_completed, created_at_utc)
+                                 VALUES ('owner', 'snapshot-hash', 'snapshot-stamp', 0, 0, 0, 0, 0, 1, '2026-10-25');
+                                 INSERT INTO node_refresh_tokens (id, user_id, token_hash, expires_at_utc, created_at_utc)
+                                 VALUES ('t1', 'owner', 'h1', '2099-01-01', '2026-10-25');
+                                 """);
+        if (!legacy)
+        {
+            await probe.ExecuteAsync("""
+                                     INSERT INTO node_auth_sessions (id, user_id, created_at_utc, last_used_at_utc)
+                                     VALUES ('s1', 'owner', '2026-10-25', '2026-10-25');
+                                     UPDATE node_refresh_tokens SET session_id = 's1';
+                                     """);
+        }
+
+        await probe.ExecuteAsync("VACUUM INTO $target;", command => command.Parameters.AddWithValue("$target", SnapshotPath));
+        var snapshot = await File.ReadAllBytesAsync(SnapshotPath);
+        if (noCurrentDatabase)
+        {
+            await NodeDbRestoreStaging.WriteMarkerAsync(BackupDirectory, SnapshotName, Now, CancellationToken.None);
+        }
+        else
+        {
+            // The last password and lockout are only in the WAL. The previous start moved the main file and stopped.
+            await probe.ExecuteAsync("""
+                                     PRAGMA journal_mode=WAL;
+                                     PRAGMA wal_checkpoint(TRUNCATE);
+                                     PRAGMA wal_autocheckpoint=0;
+                                     UPDATE AspNetUsers SET PasswordHash='current-hash', SecurityStamp='current-stamp',
+                                         LockoutEnabled=1, LockoutEnd='2099-01-01 00:00:00+00:00', AccessFailedCount=3;
+                                     """);
+            File.Copy(probe.DatabasePath, EarlierAside);
+            File.Copy(probe.DatabasePath + "-wal", DatabasePath + "-wal");
+            await WriteStampedMarkerAsync(EarlierStamp);
+        }
+
+        var result = await NodeDbRestoreStaging.ApplyPendingAsync(BackupDirectory, DatabasePath, Now, CancellationToken.None);
+
+        AssertEx.True(result.Applied, result.Error);
+        AssertEx.True((await File.ReadAllBytesAsync(SnapshotPath)).SequenceEqual(snapshot));
+        AssertEx.False(File.Exists(MarkerPath));
+        AssertEx.Equal("ok", await QuickCheckAsync(DatabasePath));
+        await using var restored = new SqliteConnection($"Data Source={DatabasePath}");
+        await restored.OpenAsync();
+        SqliteConnection.ClearPool(restored);
+        await using var query = restored.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM node_refresh_tokens WHERE revoked_at_utc IS NULL;";
+        AssertEx.Equal(0L, await query.ExecuteScalarAsync());
+        query.CommandText = "SELECT COUNT(*) FROM node_refresh_tokens WHERE id='t1' AND revoked_at_utc IS NOT NULL;";
+        AssertEx.Equal(1L, await query.ExecuteScalarAsync());
+        if (!legacy)
+        {
+            query.CommandText = "SELECT COUNT(*) FROM node_auth_sessions WHERE revoked_at_utc IS NULL;";
+            AssertEx.Equal(0L, await query.ExecuteScalarAsync());
+            query.CommandText = "SELECT COUNT(*) FROM node_auth_sessions WHERE id='s1' AND revoked_at_utc IS NOT NULL;";
+            AssertEx.Equal(1L, await query.ExecuteScalarAsync());
+        }
+
+        query.CommandText = """
+                            SELECT PasswordHash, SecurityStamp, LockoutEnabled, LockoutEnd, AccessFailedCount
+                            FROM AspNetUsers WHERE Id = 'owner' AND setup_completed = 1;
+                            """;
+        await using var reader = await query.ExecuteReaderAsync();
+        AssertEx.True(await reader.ReadAsync());
+        AssertEx.Equal(noCurrentDatabase ? "snapshot-hash" : "current-hash", reader.GetString(0));
+        AssertEx.False(string.IsNullOrWhiteSpace(reader.GetString(1)) || reader.GetString(1) is "snapshot-stamp" or "current-stamp");
+        AssertEx.Equal(!noCurrentDatabase, reader.GetBoolean(2));
+        AssertEx.Equal(noCurrentDatabase, await reader.IsDBNullAsync(3));
+        if (!noCurrentDatabase)
+        {
+            AssertEx.Equal(new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), await reader.GetFieldValueAsync<DateTimeOffset>(3));
+        }
+
+        AssertEx.Equal(noCurrentDatabase ? 0 : 3, reader.GetInt32(4));
+    }
+
+    [Test]
+    [Arguments("different")]
+    [Arguments("ambiguous")]
+    [Arguments("missing")]
+    [Arguments("write-failure")]
+    public async Task ApplyPending_RefusesUnsafeAccountChangesWithoutReplacingCurrentData(string fault)
+    {
+        await using var probe = await MigrationSchemaProbe.FromIdentityTemplateAsync("owner.sqlite");
+        await probe.ExecuteAsync("""
+                                 INSERT INTO AspNetUsers (Id, PasswordHash, AccessFailedCount, EmailConfirmed, LockoutEnabled,
+                                     PhoneNumberConfirmed, TwoFactorEnabled, setup_completed, created_at_utc)
+                                 VALUES ('owner', 'current-hash', 0, 0, 0, 0, 0, 1, '2026-10-25');
+                                 """);
+        await probe.ExecuteAsync("VACUUM INTO $target;", command => command.Parameters.AddWithValue("$target", DatabasePath));
+
+        switch (fault)
+        {
+            case "different":
+                await probe.ExecuteAsync("UPDATE AspNetUsers SET Id='other';");
+                break;
+            case "ambiguous":
+                await probe.ExecuteAsync("""
+                                         INSERT INTO AspNetUsers (Id, PasswordHash, AccessFailedCount, EmailConfirmed, LockoutEnabled,
+                                             PhoneNumberConfirmed, TwoFactorEnabled, setup_completed, created_at_utc)
+                                         VALUES ('other', 'other-hash', 0, 0, 0, 0, 0, 1, '2026-10-25');
+                                         """);
+                break;
+            case "missing":
+                await probe.ExecuteAsync("DELETE FROM AspNetUsers;");
+                break;
+            case "write-failure":
+                await probe.ExecuteAsync("CREATE TRIGGER stop_update BEFORE UPDATE ON AspNetUsers BEGIN SELECT RAISE(ABORT, 'private-detail'); END;");
+                break;
+        }
+
+        await probe.ExecuteAsync("VACUUM INTO $target;", command => command.Parameters.AddWithValue("$target", SnapshotPath));
+        var current = await File.ReadAllBytesAsync(DatabasePath);
+        var snapshot = await File.ReadAllBytesAsync(SnapshotPath);
+        await NodeDbRestoreStaging.WriteMarkerAsync(BackupDirectory, SnapshotName, Now, CancellationToken.None);
+
+        var result = await NodeDbRestoreStaging.ApplyPendingAsync(BackupDirectory, DatabasePath, Now, CancellationToken.None);
+
+        AssertEx.False(result.Applied || result.Installed);
+        AssertEx.False(AssertEx.NotNull(result.Error).Contains("private-detail", StringComparison.Ordinal));
+        AssertEx.True(File.Exists(MarkerPath));
+        AssertEx.True((await File.ReadAllBytesAsync(DatabasePath)).SequenceEqual(current));
+        AssertEx.True((await File.ReadAllBytesAsync(SnapshotPath)).SequenceEqual(snapshot));
+    }
+
+    [Test]
     public async Task ApplyPending_WithALiveWalDatabase_KeepsTheWalWithTheSetAsideCopy_AndTheRestoredDatabaseOpensClean()
     {
         await CreateDatabaseAsync(SnapshotPath, "snapshot");
@@ -220,6 +358,7 @@ public sealed class NodeDbRestoreStagingTests : IDisposable
     [Test]
     [Arguments("-wal")]
     [Arguments("-shm")]
+    [Arguments("-journal")]
     public async Task ApplyPending_WhenASidecarIsADirectory_RefusesToInstall_AndPutsTheDatabaseBack(string suffix)
     {
         // A sidecar that is not a file cannot be moved aside, and SQLite would trip over it beside the restored database.
@@ -313,6 +452,9 @@ public sealed class NodeDbRestoreStagingTests : IDisposable
     [Arguments("snapshot")]
     [Arguments("backups")]
     [Arguments("restoring")]
+    [Arguments("restoring-wal")]
+    [Arguments("restoring-shm")]
+    [Arguments("restoring-journal")]
     public async Task ApplyPending_WhenALinkStandsInThePath_FailsAndChangesNothing(string linked)
     {
         if (OperatingSystem.IsWindows())
@@ -336,7 +478,7 @@ public sealed class NodeDbRestoreStagingTests : IDisposable
                 break;
             default:
                 await CreateDatabaseAsync(SnapshotPath, "snapshot");
-                File.CreateSymbolicLink(DatabasePath + ".restoring", Path.Combine(outside, "target.sqlite"));
+                File.CreateSymbolicLink(DatabasePath + "." + linked, Path.Combine(outside, "target.sqlite"));
                 break;
         }
 

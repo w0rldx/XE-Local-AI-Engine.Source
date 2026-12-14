@@ -203,6 +203,106 @@ describe("KnowledgeBase document paging", () => {
 	});
 });
 
+describe("KnowledgeBase search after a write", () => {
+	async function showHit() {
+		const document = documentRow(1);
+		server.use(
+			jsonRoute("get", "knowledge-base/documents", {
+				items: [document],
+				totalCount: 1,
+				hasStaleDocuments: false,
+				hasSearchableDocuments: true,
+				embeddingModel: document.embeddingModel,
+				embeddingModelAvailable: true,
+			}),
+			jsonRoute("post", "knowledge-base/search", {
+				results: [
+					{
+						documentId: document.documentId,
+						chunkId: documentId(2),
+						title: document.documentId,
+						content: "Original extract.",
+						source: document.displayName,
+						score: 0.9,
+						scoreKind: "Fusion",
+						chunkIndex: 0,
+						documentStatus: "Indexed",
+						servingLastKnownGood: false,
+						collectionId: document.collectionId,
+						contentKind: "text",
+						startOffset: 0,
+						endOffset: 17,
+					},
+				],
+				degradations: [],
+			}),
+		);
+		const { queryClient } = renderPage();
+		const input = await screen.findByTestId("knowledge-search-input", {}, firstServerState);
+		fireEvent.change(input, { target: { value: "Original" } });
+		fireEvent.click(screen.getByRole("button", { name: en.pages.knowledgeBase.search.submit }));
+		await screen.findByText("Original extract.", {}, firstServerState);
+		await waitFor(() => expect(screen.getByTestId("knowledge-search-hit-title").textContent).toBe(document.displayName));
+		return queryClient;
+	}
+
+	it("clears the displayed extract and its source when the document is deleted", async () => {
+		const deleted = vi.fn();
+		server.use(
+			http.delete(localApiPath(`knowledge-base/documents/${documentId(1)}`), () => {
+				deleted();
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const client = await showHit();
+		fireEvent.click(screen.getByTestId(`knowledge-delete-${documentId(1)}`));
+		fireEvent.click(await screen.findByTestId("confirm-accept"));
+
+		await waitFor(() => expect(deleted).toHaveBeenCalledOnce());
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		expect(screen.queryByTestId("knowledge-search-results")).toBeNull();
+	});
+
+	it.each([
+		{ updated: 1, removed: 0, success: true, keep: false },
+		{ updated: 0, removed: 1, success: true, keep: false },
+		{ updated: 0, removed: 0, success: true, keep: true },
+		{ updated: 0, removed: 0, success: false, keep: true },
+	])("keeps hits=$keep after import %o", async ({ updated, removed, success, keep }) => {
+		const imported = vi.fn();
+		server.use(
+			jsonRoute("get", "development/repositories", {
+				items: [{ id: documentId(3), alias: "test-files", availability: "Available" }],
+			}),
+			http.post(localApiPath("knowledge-base/repositories/import"), () => {
+				imported();
+				if (!success) {
+					return new HttpResponse(null, { status: 409 });
+				}
+				return HttpResponse.json({
+					collectionId: "DEFAULT",
+					discoveredFiles: 1 - removed,
+					addedDocuments: 0,
+					updatedDocuments: updated,
+					removedDocuments: removed,
+					deduplicatedDocuments: 1 - updated - removed,
+					enqueuedDocuments: updated,
+					skippedFiles: 0,
+					queueCapacityReached: false,
+				});
+			}),
+		);
+
+		const client = await showHit();
+		fireEvent.click(screen.getByTestId("knowledge-repository-select"));
+		fireEvent.click(await screen.findByRole("option", { name: "test-files", hidden: true }));
+		fireEvent.click(screen.getByTestId("knowledge-repository-import"));
+		await waitFor(() => expect(imported).toHaveBeenCalledOnce());
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		expect(Boolean(screen.queryByText("Original extract."))).toBe(keep);
+	});
+});
+
 describe("KnowledgeBase known collections", () => {
 	it("offers the node's other collections and opens one on click", async () => {
 		server.use(

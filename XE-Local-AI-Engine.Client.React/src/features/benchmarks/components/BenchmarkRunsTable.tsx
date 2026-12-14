@@ -30,7 +30,7 @@ interface BenchmarkRunsTableProps {
 	onReload?: () => void;
 	isActionPending?: boolean;
 	onToggleRun: (runId: string) => void;
-	onRejudgeRun: (run: BenchmarkRunSummary) => void;
+	onRejudgeRun?: (run: BenchmarkRunSummary) => void;
 	onMeasureFidelity: (run: BenchmarkRunSummary) => void;
 	onDeleteRun: (run: BenchmarkRunSummary, menuButton: HTMLElement | null) => void;
 }

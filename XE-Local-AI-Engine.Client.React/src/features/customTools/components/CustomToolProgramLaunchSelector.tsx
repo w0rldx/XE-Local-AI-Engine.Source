@@ -19,7 +19,8 @@ export function CustomToolProgramLaunchSelector({
 }) {
 	const { t } = useTranslation();
 	const probe = useValidateExecutable();
-	const result = probe.data;
+	const matches = probe.variables?.body.path === value;
+	const result = matches ? probe.data : undefined;
 
 	return (
 		<Stack gap={4} data-testid="custom-tool-form-program-launch">
@@ -41,7 +42,7 @@ export function CustomToolProgramLaunchSelector({
 				<Button
 					variant="default"
 					onClick={() => probe.mutate({ body: { path: value } })}
-					loading={probe.isPending}
+					loading={matches && probe.isPending}
 					disabled={value.trim().length === 0}
 					style={{ flexShrink: 0 }}
 					data-testid="custom-tool-form-program-launch-validate"
@@ -49,7 +50,7 @@ export function CustomToolProgramLaunchSelector({
 					{t("pages.customTools.form.command.validate", "Validate")}
 				</Button>
 			</Group>
-			{probe.error ? (
+			{matches && probe.error ? (
 				<Group gap={6} c="red">
 					<IconX size={14} />
 					<Text size="xs">

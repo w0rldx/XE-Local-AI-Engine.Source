@@ -369,6 +369,8 @@ export interface ChatDisplayShellProps {
 	// Whether the bound agent has adaptive memory enabled. When true (and the handler is present) the header renders
 	// the per-conversation temporary-chat toggle; otherwise the toggle is hidden (nothing to suppress).
 	boundAgentMemoryEnabled?: boolean;
+	temporaryDefault?: boolean;
+	savingTemporary?: boolean;
 	// Toggle the selected conversation "temporary" (memory-excluded). Only wired/rendered when the bound agent has
 	// adaptive memory enabled.
 	onToggleConversationMemoryExcluded?: (conversationId: string, memoryExcluded: boolean) => void;

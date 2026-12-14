@@ -15,6 +15,7 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class EvalModelIdentityResolverTests
 {
     private const string ModelName = "publisher/Model-GGUF:Q4_K_M";
+    private const string RoutedName = "rt:llamacpp/" + ModelName;
 
     [Test]
     public async Task ResolveAsync_WhenGgufHasContentHash_UsesTheHashAndIsVerified()
@@ -30,18 +31,44 @@ public sealed class EvalModelIdentityResolverTests
     }
 
     [Test]
-    public async Task ResolveAsync_WhenGgufContentHashChanges_ProducesADifferentToken()
+    [Arguments(ModelName)]
+    [Arguments(RoutedName)]
+    public async Task ResolveAsync_WhenGgufContentHashChanges_ProducesADifferentToken(string name)
     {
         // A same-name re-download that yields different weights (new LFS OID) must change the token.
         var registry = Substitute.For<IGgufModelRegistry>();
         var resolver = CreateResolver(registry);
 
         registry.FindAsync(ModelName, Arg.Any<CancellationToken>()).Returns(Entry(sha256: "before"));
-        var before = await resolver.ResolveAsync(ModelName);
+        var before = await resolver.ResolveAsync(name);
         registry.FindAsync(ModelName, Arg.Any<CancellationToken>()).Returns(Entry(sha256: "after"));
-        var after = await resolver.ResolveAsync(ModelName);
+        var after = await resolver.ResolveAsync(name);
 
+        AssertEx.True(before.IsVerified && after.IsVerified);
         AssertEx.NotEqual(before.Token, after.Token);
+    }
+
+    [Test]
+    [Arguments("rt:vllm/" + ModelName)]
+    [Arguments("rt:llamacpp/")]
+    [Arguments("ext:studio/" + ModelName)]
+    public async Task ResolveAsync_WhenNotALlamaRoute_DoesNotUseGgufIdentity(string name)
+    {
+        var registry = Substitute.For<IGgufModelRegistry>();
+        var identity = await CreateResolver(registry).ResolveAsync(name);
+
+        AssertEx.Equal(EvalModelIdentity.UnverifiedToken, identity.Token);
+        await registry.DidNotReceive().FindAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ResolveAsync_WhenRoutedLookupIsCancelled_PropagatesCancellation()
+    {
+        var registry = Substitute.For<IGgufModelRegistry>();
+        var token = new CancellationToken(canceled: true);
+        registry.FindAsync(ModelName, token).Returns(Task.FromCanceled<GgufModelRegistryEntry?>(token));
+
+        await AssertEx.ThrowsAsync<OperationCanceledException>(() => CreateResolver(registry).ResolveAsync(RoutedName, token));
     }
 
     [Test]

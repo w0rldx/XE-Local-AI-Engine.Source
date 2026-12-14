@@ -41,7 +41,7 @@ export interface BenchmarkRunRowProps {
 	stats?: BenchmarkRepeatStats;
 	pairwise?: BenchmarkPairwiseRunScore;
 	onToggleRun: (runId: string) => void;
-	onRejudgeRun: (run: BenchmarkRunSummary) => void;
+	onRejudgeRun?: (run: BenchmarkRunSummary) => void;
 	onMeasureFidelity: (run: BenchmarkRunSummary) => void;
 	/** `menuButton` is the row's actions button, which takes the focus back once the confirmation closes. */
 	onDeleteRun: (run: BenchmarkRunSummary, menuButton: HTMLElement | null) => void;
@@ -168,13 +168,15 @@ export function BenchmarkRunRow({
 						</ActionIcon>
 					</Menu.Target>
 					<Menu.Dropdown>
-						<Menu.Item
-							leftSection={<IconRefresh size={14} />}
-							disabled={isActionPending || run.primaryStatus !== "Succeeded"}
-							onClick={() => onRejudgeRun(run)}
-						>
-							{t("pages.benchmarks.judge.rejudge", "Re-judge run")}
-						</Menu.Item>
+						{onRejudgeRun ? (
+							<Menu.Item
+								leftSection={<IconRefresh size={14} />}
+								disabled={isActionPending || run.primaryStatus !== "Succeeded"}
+								onClick={() => onRejudgeRun(run)}
+							>
+								{t("pages.benchmarks.judge.rejudge", "Re-judge run")}
+							</Menu.Item>
+						) : null}
 						{/* A re-measure inserts a new immutable attempt, so the previous numbers survive one that fails —
 						    which is what makes this safe to offer without a confirmation. */}
 						<Menu.Item

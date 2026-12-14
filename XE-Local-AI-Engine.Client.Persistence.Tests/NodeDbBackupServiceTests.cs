@@ -85,6 +85,27 @@ public sealed class NodeDbBackupServiceTests : IDisposable
     }
 
     [Test]
+    public async Task StageRestoreAsync_WhenAnAdministratorHasBeenReplaced_RefusesBeforeShutdown()
+    {
+        await using var probe = await MigrationSchemaProbe.FromIdentityTemplateAsync("stage.sqlite");
+        await probe.ExecuteAsync("""
+                                 INSERT INTO AspNetUsers (Id, PasswordHash, AccessFailedCount, EmailConfirmed, LockoutEnabled,
+                                     PhoneNumberConfirmed, TwoFactorEnabled, setup_completed, created_at_utc)
+                                 VALUES ('owner', 'original-hash', 0, 0, 0, 0, 0, 1, '2026-10-25');
+                                 """);
+        await using var provider = BuildServiceProvider(probe.DatabasePath);
+        var service = provider.GetRequiredService<INodeDbBackupService>();
+        var snapshot = AssertEx.NotNull(await service.CreateSnapshotAsync() as NodeDbSnapshotCreateResult.Created).Snapshot;
+        await probe.ExecuteAsync("UPDATE AspNetUsers SET Id='replacement';");
+
+        var result = await service.StageRestoreAsync(snapshot.Name);
+
+        AssertEx.Equal(NodeDbRestoreStageStatus.Refused, result.Status, result.Reason);
+        AssertEx.True(AssertEx.NotNull(result.Reason).Contains("administrator", StringComparison.OrdinalIgnoreCase));
+        AssertEx.False(File.Exists(Path.Combine(_rootPath, "backups", NodeDbRestoreStaging.MarkerFileName)));
+    }
+
+    [Test]
     public async Task StageRestoreAsync_WhileASnapshotIsBeingTaken_IsBusy_AndStagesAfterwards()
     {
         var databasePath = GetDatabasePath("stage-busy.sqlite");

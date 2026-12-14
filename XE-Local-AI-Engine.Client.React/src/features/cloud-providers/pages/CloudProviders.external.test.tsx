@@ -166,6 +166,30 @@ describe("CloudProviders page — OpenAI-compatible connections", () => {
 		expect(call.body.models[0]).toMatchObject({ wireId: "qwen3-27b", apiSurface: "Responses" });
 	});
 
+	it("disables template controls on Responses and keeps the settings when switching back", async () => {
+		await openStoredEditor();
+		const yes = (key: string) =>
+			within(screen.getByTestId(`external-provider-model-${key}-0`)).getByLabelText("Yes") as HTMLInputElement;
+		const setSurface = (name: string) => {
+			fireEvent.click(screen.getByTestId("external-provider-model-api-surface-0"));
+			const listbox = screen.getByRole("listbox", { name: "API surface", hidden: true });
+			fireEvent.click(within(listbox).getByRole("option", { name, hidden: true }));
+		};
+
+		fireEvent.click(yes("reasoning"));
+		fireEvent.click(yes("thinking-switch"));
+		fireEvent.click(yes("thinking-budget"));
+		setSurface("Responses");
+		expect(yes("thinking-switch").disabled).toBe(true);
+		expect(yes("thinking-budget").disabled).toBe(true);
+		expect(yes("effort").disabled).toBe(false);
+
+		setSurface("Chat Completions");
+		expect(yes("thinking-switch").disabled).toBe(false);
+		expect(yes("thinking-switch").checked).toBe(true);
+		expect(yes("thinking-budget").checked).toBe(true);
+	});
+
 	it("answers each capability Yes, No or Unknown, and sends Unknown as null", async () => {
 		await openStoredEditor();
 

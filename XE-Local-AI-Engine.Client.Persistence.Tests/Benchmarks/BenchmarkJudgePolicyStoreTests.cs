@@ -163,6 +163,95 @@ public sealed class BenchmarkJudgePolicyStoreTests : IDisposable
     }
 
     [Test]
+    public async Task MarkPrimarySucceeded_PairwiseChecksTheRevisionAndLeavesNoPointwiseWork()
+    {
+        await using var context = await CreateDatabaseAsync("primary-pairwise.sqlite");
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var (project, revision) = await CreateJudgeProjectAsync(store);
+        var run = await store.StartRunAsync(NewRun(project));
+        var primary = AssertEx.NotNull(await store.ClaimNextAsync());
+        var seed = new BenchmarkJudgeAttemptSeed
+        {
+            ExpectedJudgePolicyRevisionId = revision.Id,
+            SeedPointwiseAttempts = false
+        };
+        var command = PrimarySuccess(run.Id, primary.Run.Version) with
+        {
+            JudgeAttempt = seed
+        };
+
+        await AssertEx.ThrowsAsync<BenchmarkJudgePolicyChangedException>(() => store.MarkPrimarySucceededAsync(command with
+        {
+            JudgeAttempt = seed with
+            {
+                ExpectedJudgePolicyRevisionId = Guid.NewGuid()
+            }
+        }));
+        AssertEx.Equal(BenchmarkPrimaryStatus.Running, AssertEx.NotNull(await store.GetRunAsync(run.Id)).PrimaryStatus);
+        var succeeded = await store.MarkPrimarySucceededAsync(command);
+
+        AssertEx.Equal(BenchmarkPrimaryStatus.Succeeded, succeeded.PrimaryStatus);
+        AssertEx.Empty(await ReadAttemptsAsync(context, run.Id));
+        AssertEx.Null(await store.ClaimNextAsync());
+        AssertEx.Equal(run.Id, (await store.GetPairwiseCohortAsync(project.Id)).Candidates.Single().RunId);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task MarkPrimarySucceeded_AfterPolicyConflictsUsesTheWinningPolicyInTheTransaction(bool pointwise)
+    {
+        await using var context = await CreateDatabaseAsync("primary-conflict.sqlite");
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var project = await store.CreateProjectAsync(NewProject());
+        var run = await store.StartRunAsync(NewRun(project));
+        var primary = AssertEx.NotNull(await store.ClaimNextAsync());
+        var current = AssertEx.NotNull(await store.GetProjectAsync(project.Id));
+        var activated = await store.ActivateJudgePolicyAsync(project.Id, current.Version, PolicyB, HashB);
+        var command = PrimarySuccess(run.Id, primary.Run.Version);
+
+        await AssertEx.ThrowsAsync<BenchmarkJudgePolicyChangedException>(() => store.MarkPrimarySucceededAsync(command with
+        {
+            JudgeAttempt = new BenchmarkJudgeAttemptSeed
+            {
+                SeedPointwiseAttempts = false
+            }
+        }));
+        var called = false;
+        var saved = await store.MarkPrimarySucceededAsync(command with
+        {
+            JudgePolicyChangeFallback = policy =>
+            {
+                AssertEx.True(policy.Span.SequenceEqual(PolicyB));
+                called = true;
+                return new BenchmarkJudgeAttemptSeed
+                {
+                    SeedPointwiseAttempts = pointwise,
+                    RuntimeUnresolvedReason = "policy changed"
+                };
+            }
+        });
+
+        AssertEx.True(called);
+        AssertEx.Equal(BenchmarkPrimaryStatus.Succeeded, saved.PrimaryStatus);
+        AssertEx.True(saved.OutputPartsJson!.Value.Span.SequenceEqual(command.OutputPartsJson.Span));
+        var attempts = await ReadAttemptsAsync(context, run.Id);
+        if (pointwise)
+        {
+            var failed = attempts.Single();
+            AssertEx.Equal(activated.Revision.Id, failed.PolicyRevisionId);
+            AssertEx.Equal(BenchmarkJudgeAttemptStatus.Failed, failed.Status);
+            AssertEx.Equal("policy changed", failed.ErrorMessage);
+        }
+        else
+        {
+            AssertEx.Empty(attempts);
+        }
+
+        AssertEx.Null(await store.ClaimNextAsync());
+    }
+
+    [Test]
     public async Task MarkPrimarySucceeded_WithoutACurrentPolicy_InsertsNoAttemptAndQueuesNoJudgeWork()
     {
         await using var context = await CreateDatabaseAsync("attempt-none.sqlite");

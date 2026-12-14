@@ -1310,17 +1310,24 @@
 				"eval": {
 					"conflict": {
 						"CapReached": "Promotion blocked: this agent is at its enabled-action cap. Archive or disable an enabled action first.",
-						"EvalRegressed": "Promotion blocked: the eval regressed a prior-good case.",
+						"EvalIncomplete": "Evaluate all enabled golden cases before approving.",
+						"EvalRegressed": "Approval requires at least one passing response and no regressed cases.",
 						"EvalRequired": "Run the eval before approving this suggestion.",
-						"EvalStale": "Promotion blocked: the suggestion changed since the last eval. Re-run the eval."
+						"EvalStale": "The suggestion or its evaluation context changed. Run the eval again before approving."
 					},
 					"counts": "{{regressed}} regressed / {{golden}} golden cases",
 					"failed": "Eval failed",
 					"gate": {
+						"failed": "Approval requires at least one passing response and no regressed cases.",
+						"incomplete": "Evaluate all enabled golden cases before approving.",
 						"needsEval": "Run the eval before approving this suggestion.",
-						"regressed": "The eval regressed a prior-good case. Resolve the regression before approving.",
-						"stale": "This suggestion changed since the last eval. Re-run the eval before approving."
+						"noCases": "Enable at least one golden case and run the eval again.",
+						"noPasses": "The candidate must pass at least one golden case before approval.",
+						"stale": "The suggestion or its evaluation context changed. Run the eval again before approving."
 					},
+					"incomplete": "Eval incomplete",
+					"noCases": "No golden cases",
+					"noPasses": "No passing responses",
 					"passed": "Eval passed",
 					"regressedCase": "{{id}} (scored by {{scoredBy}})",
 					"regressedToggle": "Show {{count}} regressed cases",
@@ -1329,6 +1336,7 @@
 						"assertion": "assertion",
 						"judge": "judge"
 					},
+					"stale": "Eval out of date",
 					"truncated": "Evaluated {{evaluated}} of {{total}} golden cases."
 				},
 				"evidenceEmpty": "No cited feedback items.",
@@ -1654,7 +1662,7 @@
 				"outputLength": "· {{tokens}} output tokens",
 				"policyCurrent": "policy r{{revision}}",
 				"policyOutdated": "policy r{{revision}} — outdated",
-				"promptVersionOutdated": "Judge prompt version outdated — re-save the judge to upgrade (forces re-judge).",
+				"promptVersionOutdated": "Judge policy outdated. Save the judge again to re-judge the runs.",
 				"rejudge": "Re-judge run",
 				"runtimeDiffers": "judge runtime differs",
 				"runtimeDiffersHint": "Re-judge the project to move the cohort.",
@@ -2498,7 +2506,8 @@
 					"none": "Off",
 					"on": "On"
 				},
-				"label": "Reasoning: {{effort}}"
+				"label": "Reasoning: {{effort}}",
+				"requested": "Requested effort: {{effort}}"
 			},
 			"reasoningBudgetUpTo": "up to {{tokens}} tokens",
 			"reasoningEffortLabel": "Reasoning effort",
@@ -2786,6 +2795,7 @@
 				"authorizeUrlDescription": "If no browser opened, click or copy this link to sign in.",
 				"authorizeUrlLabel": "Authorization URL",
 				"badge": {
+					"expired": "Access expired",
 					"signedIn": "Signed in",
 					"signedOut": "Not signed in"
 				},
@@ -2862,7 +2872,8 @@
 			},
 			"loading": "Loading cloud settings…",
 			"provider": {
-				"activeEgressBanner": "Cloud (OpenAI) active — your messages leave your device. Use the sign-out button to return to local."
+				"activeEgressBanner": "Cloud (OpenAI) active — your messages leave your device. Use the sign-out button to return to local.",
+				"expiredEgressBanner": "ChatGPT access has expired. This node can renew the saved session. When you use ChatGPT, your messages leave your device and go to OpenAI. Sign out to remove the session."
 			},
 			"saved": "Cloud settings saved. Capability reporting was requested.",
 			"unexpectedError": "Unexpected cloud settings error"
@@ -3987,7 +3998,7 @@
 				"temperatureLabel": "Temperature",
 				"temperaturePlaceholder": "0 to 2",
 				"thinkingBudget": "Thinking budget",
-				"thinkingHelp": "Thinking switch: Yes sends enable_thinking to the server's chat template, so each turn can turn thinking on or off. Qwen-style models think by default, Gemma-style models do not. Thinking budget: Yes also sends thinking_token_budget, a cap on thinking tokens; set it only if the server accepts that field. Both need Reasoning at Yes, and the budget also needs the switch at Yes.",
+				"thinkingHelp": "Chat Completions uses the thinking switch to send enable_thinking on each turn. The budget also sends thinking_token_budget to cap thinking tokens. Enable these settings only if the model supports reasoning and the server accepts those fields. Responses ignores both settings.",
 				"thinkingSwitch": "Thinking switch",
 				"title": "Models",
 				"toolsHelp": "Only Yes counts as support; Unknown is treated like No. Declaring tool support makes the model tool-capable node-wide: it joins the node's tool-capable model list, which the Agents page reads too.",

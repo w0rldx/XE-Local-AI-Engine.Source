@@ -7,10 +7,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using XE_Local_AI_Engine.Client.Hosting;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
-using XE_Local_AI_Engine.Client.Hosting;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Transcription;
@@ -272,7 +272,8 @@ public sealed class TranscriptionSessionLifecycleServiceTests : IDisposable
         AssertEx.True(logger.HasEntry(LogLevel.Information, "single-instance lease"), "A skipped sweep says why.");
     }
 
-    private static string MintedName(string extension) => Guid.NewGuid().ToString("N") + extension;
+    private static string MintedName(string extension) =>
+        Guid.NewGuid().ToString("N") + extension;
 
     private async Task StartSweepAsync(string? leasedDataDirectory, RecordingLogger<TranscriptionSessionLifecycleService>? logger = null)
     {

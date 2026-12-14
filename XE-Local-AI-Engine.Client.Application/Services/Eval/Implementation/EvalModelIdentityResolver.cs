@@ -1,7 +1,9 @@
 namespace XE_Local_AI_Engine.Client.Services.Eval.Implementation;
 
 using System.Globalization;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>
 ///     Default <see cref="IEvalModelIdentityResolver" />, resolving a model's weight identity from the GGUF registry.
@@ -28,16 +30,22 @@ internal sealed class EvalModelIdentityResolver : IEvalModelIdentityResolver
 
     public async Task<EvalModelIdentity> ResolveAsync(string modelName, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(modelName))
+        if (string.IsNullOrWhiteSpace(modelName) || ExternalModelId.HasExternalScheme(modelName))
         {
             return EvalModelIdentity.Unverified;
         }
 
-        // The registry carries the identity: the content hash when the LFS OID was exposed, else revision, size and a
-        // download-time a re-download always moves.
+        // The registry indexes bare artifact keys. Keep the full routing ID in the evaluation fingerprint.
+        var key = modelName;
+        if (RuntimeModelId.HasRuntimeScheme(modelName)
+            && (!RuntimeModelId.TryParse(modelName, out var runtimeId, out key) || !string.Equals(runtimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal)))
+        {
+            return EvalModelIdentity.Unverified;
+        }
+
         try
         {
-            var entry = await _ggufRegistry.FindAsync(modelName, cancellationToken);
+            var entry = await _ggufRegistry.FindAsync(key, cancellationToken);
             if (entry is not null)
             {
                 var token = !string.IsNullOrEmpty(entry.Sha256)
@@ -60,11 +68,7 @@ internal sealed class EvalModelIdentityResolver : IEvalModelIdentityResolver
             _logger.LogDebug(exception, "GGUF registry weight-identity lookup failed for eval model {ModelName}.", modelName);
         }
 
-        // No identity resolved, so record the explicit unverified sentinel rather than trust the name. A
-        // later run that CAN resolve one produces a verified token, forcing a re-eval the moment it becomes possible.
-        _logger.LogWarning(
-            "Could not resolve a weight identity for eval model {ModelName}; the eval fingerprint records it as identity-unverified so a same-name weight swap cannot silently keep a recorded pass trusted against different weights.",
-            modelName);
+        _logger.LogWarning("Weight identity unavailable for eval model {ModelName}. Two unverified evaluations cannot distinguish same-name weight changes.", modelName);
         return EvalModelIdentity.Unverified;
     }
 }

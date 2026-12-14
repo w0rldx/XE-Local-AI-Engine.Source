@@ -157,17 +157,11 @@ public sealed class LocalModelResponse
     /// </remarks>
     public bool IsNativeReasoningCapable { get; init; }
 
-    /// <summary>
-    ///     Whether a model that reasons also accepts a GRADED effort level, or only reasons or does not.
-    /// </summary>
-    /// <remarks>
-    ///     Distinguishes the two shapes <see cref="IsReasoningCapable" /> alone conflates for an externally served
-    ///     model: an endpoint honoring <c>reasoning_effort</c> gets the graded selector, one that merely reasons gets
-    ///     the binary control, since offering levels it ignores is a menu whose entries do nothing.
-    ///     <see langword="null" /> means "not declared", which is every non-external entry: a local model's graded
-    ///     control follows its <c>thinking</c> capability and a cloud provider's its own, neither of which this field may change.
-    /// </remarks>
+    /// <summary>Whether the model accepts a graded reasoning effort, independently of a thinking switch.</summary>
     public bool? IsReasoningEffortCapable { get; init; }
+
+    /// <summary>Whether this external model accepts a per-turn thinking switch. Null for other providers.</summary>
+    public bool? IsThinkingSwitchCapable { get; init; }
 
     /// <summary>
     ///     True when llama.cpp can ENFORCE a per-request thinking budget for this model.
@@ -280,6 +274,9 @@ public sealed class LocalModelDetailsResponse
     ///     mirrored: a details view reached directly has no list entry to read it from.
     /// </summary>
     public bool? IsReasoningEffortCapable { get; init; }
+
+    /// <inheritdoc cref="LocalModelResponse.IsThinkingSwitchCapable" />
+    public bool? IsThinkingSwitchCapable { get; init; }
 
     /// <summary>Typed acquisition provenance for an installed GGUF; null for legacy and non-GGUF models.</summary>
     public LocalModelOrigin? Origin { get; init; }

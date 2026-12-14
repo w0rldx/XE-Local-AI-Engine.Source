@@ -134,7 +134,7 @@ public sealed class BenchmarkComparisonExecutor
             var policy = BenchmarkJudgeSerialization.DeserializePolicy(revision.PolicyJson!.Value.Span);
             if (!BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy))
             {
-                throw new BenchmarkExecutionException(BenchmarkJudgeExecutor.OutdatedPolicyVersionMessage);
+                throw new BenchmarkExecutionException(BenchmarkJudgePolicyValidator.OutdatedPolicyVersionMessage);
             }
 
             if (!string.Equals(BenchmarkJudgePolicyModes.Normalize(policy.Mode), BenchmarkJudgePolicyModes.Pairwise, StringComparison.Ordinal))
@@ -166,10 +166,8 @@ public sealed class BenchmarkComparisonExecutor
             // HALF the judge window each, because both answers plus the task, the reference answer and the verdict have to fit one context.
             // A long answer is therefore cut harder here than it is pointwise — itself a bias, so the cut is RECORDED and a cohort too full of them refuses to aggregate.
             var window = Math.Min(runtime.RequestedContextTokens, runtime.Runtime.ContextTokens) / 2;
-            var answerA = BenchmarkOutputParts.ForJudge(BenchmarkExecutionSerialization.DeserializeParts(runA.OutputPartsJson!.Value.Span), window);
-            var answerB = BenchmarkOutputParts.ForJudge(BenchmarkExecutionSerialization.DeserializeParts(runB.OutputPartsJson!.Value.Span), window);
-            var truncatedA = WasTruncated(answerA);
-            var truncatedB = WasTruncated(answerB);
+            var answerA = BenchmarkOutputParts.Project(BenchmarkExecutionSerialization.DeserializeParts(runA.OutputPartsJson!.Value.Span), window, pairwise: true, out var truncatedA);
+            var answerB = BenchmarkOutputParts.Project(BenchmarkExecutionSerialization.DeserializeParts(runB.OutputPartsJson!.Value.Span), window, pairwise: true, out var truncatedB);
 
             await using var modelLease = await _installedModels.AcquireAsync(runtime.Model.ModelName, token);
             if (!BenchmarkSnapshotModelComparer.Matches(runtime.Model, modelLease.Snapshot))
@@ -310,13 +308,6 @@ public sealed class BenchmarkComparisonExecutor
 
         return run;
     }
-
-    /// <summary>
-    ///     Whether the graded projection had to be cut. Read off the marker <see cref="BenchmarkOutputParts.ForJudge" />
-    ///     appends rather than re-derived from lengths, so the flag and the text the judge saw cannot disagree.
-    /// </summary>
-    private static bool WasTruncated(IReadOnlyList<BenchmarkOutputPart> graded) =>
-        graded.Count > 0 && graded[^1].Content?.EndsWith(BenchmarkOutputParts.TruncationMarker, StringComparison.Ordinal) == true;
 
     private RuntimePackage BuildComparisonPackage(BenchmarkRuntimeSnapshotV1 snapshot,
         BenchmarkJudgePolicyV1 policy,

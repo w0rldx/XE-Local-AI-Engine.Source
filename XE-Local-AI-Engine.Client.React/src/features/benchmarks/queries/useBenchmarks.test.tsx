@@ -2,11 +2,12 @@
 
 import { QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/core/api/errors/ApiError";
 import {
+	compareBenchmarkCellsQueryKey,
 	getBenchmarkProjectQueryKey,
 	getBenchmarkRunQueryKey,
 	listBenchmarkCellsQueryKey,
@@ -16,6 +17,18 @@ import {
 } from "@/core/api/generated/@tanstack/react-query.gen";
 import type { BenchmarkProjectDraft } from "@/features/benchmarks/models/BenchmarkModels";
 import {
+	useDeleteBenchmarkProject,
+	useRejudgeBenchmarkProject,
+	useUpdateBenchmarkJudgePolicy,
+	useUpdateBenchmarkProject,
+	useUpdateBenchmarkProjectFidelity,
+} from "@/features/benchmarks/queries/useBenchmarkProjectMutations";
+import {
+	useClearBenchmarkFidelityCache,
+	useClearBenchmarkRunScore,
+	useStartBenchmarkRun,
+} from "@/features/benchmarks/queries/useBenchmarkRunMutations";
+import {
 	useBenchmarkComparisons,
 	useBenchmarkProject,
 	useBenchmarkProjects,
@@ -23,18 +36,6 @@ import {
 	useBenchmarkRuns,
 	useEligibleBenchmarkModels,
 } from "@/features/benchmarks/queries/useBenchmarks";
-import {
-	useClearBenchmarkFidelityCache,
-	useClearBenchmarkRunScore,
-	useStartBenchmarkRun,
-} from "@/features/benchmarks/queries/useBenchmarkRunMutations";
-import {
-	useDeleteBenchmarkProject,
-	useRejudgeBenchmarkProject,
-	useUpdateBenchmarkJudgePolicy,
-	useUpdateBenchmarkProject,
-	useUpdateBenchmarkProjectFidelity,
-} from "@/features/benchmarks/queries/useBenchmarkProjectMutations";
 import { domainErrorRoute, jsonRoute, localApiPath } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { createProvidersWrapper } from "@/test/RenderWithProviders";
@@ -966,7 +967,12 @@ describe("benchmark queries over the real client", () => {
 		];
 		let comparisonReads = 0;
 		let listReads = 0;
+		let detailReads = 0;
 		server.use(
+			http.get(localApiPath(`benchmarks/runs/${runId}`), () => {
+				detailReads += 1;
+				return HttpResponse.json(runRow(comparisonReads < 3 ? {} : { qualityScore: 72, qualityScoreSource: "pairwise" }));
+			}),
 			http.get(localApiPath(`benchmarks/projects/${projectId}/comparisons`), () => {
 				comparisonReads += 1;
 				return HttpResponse.json(stages[Math.min(comparisonReads - 1, stages.length - 1)]);
@@ -976,7 +982,14 @@ describe("benchmark queries over the real client", () => {
 				return HttpResponse.json({ items: [runRow()], rankCohort: { rankedCount: 0, totalScored: 0 } });
 			}),
 		);
-		const { wrapper } = createProvidersWrapper();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } } });
+		const { wrapper } = createProvidersWrapper({ queryClient });
+		const otherRun = getBenchmarkRunQueryKey({ path: { runId: "other-run" } });
+		const cells = listBenchmarkCellsQueryKey({ path: { projectId } });
+		const paired = compareBenchmarkCellsQueryKey({ path: { projectId }, query: { cellKeys: ["a", "b"] } });
+		queryClient.setQueryData(otherRun, { projectId: "other-project" });
+		queryClient.setQueryData(cells, {});
+		queryClient.setQueryData(paired, {});
 
 		// Fake timers own the poll cadence for this test alone. The stages have to arrive one per poll, and the last
 		// assertion is a NEGATIVE one — that a disarmed poll fires nothing more — which a real wait can only ever answer
@@ -987,13 +1000,18 @@ describe("benchmark queries over the real client", () => {
 		vi.useFakeTimers();
 		try {
 			const { result } = renderHook(
-				() => ({ comparisons: useBenchmarkComparisons(projectId), runs: useBenchmarkRuns(projectId) }),
+				() => ({
+					comparisons: useBenchmarkComparisons(projectId),
+					runs: useBenchmarkRuns(projectId),
+					detail: useBenchmarkRun(runId),
+				}),
 				{ wrapper },
 			);
 			await vi.waitFor(
 				() => {
 					expect(result.current.runs.isSuccess).toBe(true);
 					expect(result.current.comparisons.isSuccess).toBe(true);
+					expect(result.current.detail.isSuccess).toBe(true);
 				},
 				{ interval: 1 },
 			);
@@ -1006,11 +1024,17 @@ describe("benchmark queries over the real client", () => {
 			await vi.advanceTimersByTimeAsync(activeComparisonPollMs);
 			await vi.waitFor(() => expect(comparisonReads).toBe(2), { interval: 1 });
 			expect(listReads).toBe(1);
+			expect(detailReads).toBe(1);
+			expect(queryClient.getQueryState(cells)?.isInvalidated).toBe(false);
 
 			// The next poll carries the fit, and the ranked table is refreshed with it exactly once.
 			await vi.advanceTimersByTimeAsync(activeComparisonPollMs);
 			await vi.waitFor(() => expect(listReads).toBe(2), { interval: 1 });
 			expect(result.current.comparisons.data?.fit?.fitKey).toBe("fit-1");
+			await vi.waitFor(() => expect(result.current.detail.data?.qualityScore).toBe(72), { interval: 1 });
+			expect(queryClient.getQueryState(cells)?.isInvalidated).toBe(true);
+			expect(queryClient.getQueryState(paired)?.isInvalidated).toBe(true);
+			expect(queryClient.getQueryState(otherRun)?.isInvalidated).toBe(false);
 
 			// Every comparison is terminal now, so the verdicts stop being re-read and the table stops being refreshed with
 			// them: one fit, one refresh. A predicate that fired on any change instead would keep the table on the wire.
@@ -1018,6 +1042,7 @@ describe("benchmark queries over the real client", () => {
 			await vi.advanceTimersByTimeAsync(activeComparisonPollMs + 500);
 			expect(comparisonReads).toBe(readsAtFit);
 			expect(listReads).toBe(2);
+			expect(detailReads).toBe(2);
 		} finally {
 			vi.useRealTimers();
 		}

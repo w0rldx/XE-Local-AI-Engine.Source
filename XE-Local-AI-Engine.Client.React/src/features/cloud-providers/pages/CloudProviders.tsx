@@ -64,6 +64,7 @@ export function CloudProviders() {
 	const azure = cloudSettingsQuery.data?.azureFoundry;
 	const azureConfigured = hasStoredAzureConnection(azure);
 	const codexSignedIn = codexQuery.data?.signedIn === true;
+	const hasCodexSession = codexSignedIn || codexQuery.data?.expiresAtUtc != null;
 	const templateOptions = providerTemplateOptions(nodeCapabilities, { azureFoundryConfigured: azureConfigured, codexSignedIn });
 
 	const openExternal = (target: EditorTarget, values: ExternalProviderFormValues, template?: ExternalProviderTemplateId) => {
@@ -110,11 +111,12 @@ export function CloudProviders() {
 			{connectionsQuery.error ? <InlineErrorAlert message={externalProviderErrorMessage(connectionsQuery.error)} /> : null}
 			{cloudSettingsQuery.error ? <InlineErrorAlert message={cloudSettingsErrorMessage(cloudSettingsQuery.error)} /> : null}
 
-			{/* Shown whenever a Codex session is active, wherever the operator is on this page. */}
-			{codexSignedIn ? (
+			{hasCodexSession ? (
 				<Alert color="orange" icon={<IconAlertTriangle size={16} />}>
 					<Text size="sm" fw={500}>
-						{t("pages.cloudSettings.provider.activeEgressBanner")}
+						{codexSignedIn
+							? t("pages.cloudSettings.provider.activeEgressBanner")
+							: t("pages.cloudSettings.provider.expiredEgressBanner")}
 					</Text>
 				</Alert>
 			) : null}
@@ -128,7 +130,7 @@ export function CloudProviders() {
 			<CloudProviderList
 				connections={connections}
 				azureFoundry={azureConfigured ? { endpoint: azure?.endpoint ?? null, modelCount: azure?.models?.length ?? 0 } : null}
-				codex={codexSignedIn ? { accountId: codexQuery.data?.accountId ?? null } : null}
+				codex={hasCodexSession ? { accountId: codexQuery.data?.accountId ?? null, signedIn: codexSignedIn } : null}
 				addAction={<AddProviderMenu options={templateOptions} onPick={openTemplate} />}
 				onEditExternal={(connectionId) => {
 					const connection = connections.find((entry) => entry.id === connectionId);

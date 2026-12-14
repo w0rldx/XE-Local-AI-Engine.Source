@@ -230,7 +230,7 @@ public sealed class ConversationUploadedFileStoreTests : IAsyncDisposable
         await AddSampleFileAsync(store, conversation.ConversationId, "summary.txt");
 
         string hostPath;
-        await using (var snapshot = await store.CreateStagingSnapshotAsync(conversation.ConversationId, CancellationToken.None))
+        await using (var snapshot = await store.CreateStagingSnapshotAsync(conversation.ConversationId, selectedFileIds: null, CancellationToken.None))
         {
             AssertEx.Equal(expected: 2, snapshot.FileCount);
             hostPath = snapshot.HostPath;
@@ -338,6 +338,84 @@ public sealed class ConversationUploadedFileStoreTests : IAsyncDisposable
     }
 
     [Test]
+    public async Task AddAsync_DuplicateId_PreservesTheOriginalBytesAndMarkdown()
+    {
+        var (store, conversationId, _, _) = await CreateConversationAsync("duplicate-id");
+        var fileId = Guid.NewGuid();
+        var content = Encoding.UTF8.GetBytes("original");
+        await store.AddAsync(MarkdownUpload(conversationId, fileId, content, DocumentExtractionStatus.Extracted, ExtractedMarkdown), CancellationToken.None);
+
+        var duplicate = MarkdownUpload(conversationId, fileId, [42], DocumentExtractionStatus.Extracted, "replacement");
+        _ = await AssertEx.ThrowsAsync<IOException>(() => store.AddAsync(duplicate, CancellationToken.None));
+
+        var bytes = await store.ReadBytesAsync(conversationId, fileId, CancellationToken.None);
+        AssertEx.True(bytes.HasValue && bytes.Value.Span.SequenceEqual(content));
+        AssertEx.Equal(ExtractedMarkdown, await store.ReadExtractedMarkdownAsync(conversationId, fileId, CancellationToken.None));
+        AssertEx.Equal(1, (await store.ListAsync(conversationId, CancellationToken.None)).Count);
+    }
+
+    [Test]
+    public async Task AddAsync_ExistingCompanion_RemovesOnlyTheNewBytes()
+    {
+        var (store, conversationId, uploadRoot, _) = await CreateConversationAsync("existing-companion");
+        var directory = ConversationDirectory(uploadRoot, conversationId);
+        Directory.CreateDirectory(directory);
+        var fileId = Guid.NewGuid();
+        var companion = Path.Combine(directory, $"extracted-{fileId:D}.md");
+        await File.WriteAllTextAsync(companion, "existing");
+
+        var input = MarkdownUpload(conversationId, fileId, [42], DocumentExtractionStatus.Extracted, ExtractedMarkdown);
+        _ = await AssertEx.ThrowsAsync<IOException>(() => store.AddAsync(input, CancellationToken.None));
+
+        AssertEx.Equal("existing", await File.ReadAllTextAsync(companion));
+        AssertEx.Equal(companion, Directory.GetFiles(directory).Single());
+        AssertEx.Empty(await store.ListAsync(conversationId, CancellationToken.None));
+    }
+
+    [Test]
+    public async Task AddAsync_MissingConversation_RejectedInsertLeavesNoFiles()
+    {
+        var (store, _, uploadRoot, _) = await CreateConversationAsync("rejected-insert");
+        var missing = Guid.NewGuid();
+        var input = MarkdownUpload(missing, Guid.NewGuid(), [42], DocumentExtractionStatus.Extracted, ExtractedMarkdown);
+        var error = await AssertEx.ThrowsAsync<SqliteException>(() => store.AddAsync(input, CancellationToken.None));
+        AssertEx.Equal(787, error.SqliteExtendedErrorCode, "The conversation foreign key must reject this insert.");
+        var directory = ConversationDirectory(uploadRoot, missing);
+        AssertEx.False(Directory.Exists(directory) && Directory.EnumerateFiles(directory).Any());
+    }
+
+    [Test]
+    public async Task AddAsync_CancelledUpload_LeavesNoRowOrFiles()
+    {
+        var (store, conversationId, uploadRoot, _) = await CreateConversationAsync("cancelled");
+        var input = MarkdownUpload(conversationId, Guid.NewGuid(), [42], DocumentExtractionStatus.Extracted, ExtractedMarkdown);
+        _ = await AssertEx.ThrowsAsync<OperationCanceledException>(() => store.AddAsync(input, new CancellationToken(canceled: true)));
+        AssertEx.Empty(await store.ListAsync(conversationId, CancellationToken.None));
+        var directory = ConversationDirectory(uploadRoot, conversationId);
+        AssertEx.False(Directory.Exists(directory) && Directory.EnumerateFiles(directory).Any());
+    }
+
+    [Test]
+    public async Task CreateStagingSnapshot_OnlyDecryptsTheSelectedFiles()
+    {
+        var (store, id, uploadRoot, _) = await CreateConversationAsync("selected-staging");
+        var chosen = await AddSampleFileAsync(store, id, "chosen.txt");
+        var hidden = await AddSampleFileAsync(store, id, "hidden.txt");
+        // A corrupt unselected companion must never be decrypted.
+        await File.WriteAllBytesAsync(Path.Combine(ConversationDirectory(uploadRoot, id), $"extracted-{hidden.FileId:D}.md"), new byte[]
+        {
+            0
+        });
+
+        await using var snapshot = await store.CreateStagingSnapshotAsync(id, new HashSet<Guid>
+        {
+            chosen.FileId
+        }, CancellationToken.None);
+        AssertEx.Equal("chosen.md", snapshot.FileNames.Single());
+        AssertEx.Equal(ExtractedMarkdown, await File.ReadAllTextAsync(Path.Combine(snapshot.HostPath, "chosen.md")));
+    }
+
+    [Test]
     public async Task FailedMarkdownUpload_HasNoMarkdown_AndIsNotStaged()
     {
         var (store, conversationId, _, _) = await CreateConversationAsync("md-failed");
@@ -349,7 +427,7 @@ public sealed class ConversationUploadedFileStoreTests : IAsyncDisposable
         AssertEx.Null(await store.ReadExtractedMarkdownAsync(conversationId, failedId, CancellationToken.None),
             "A failed .md upload's bytes blob must not be decrypted as Markdown.");
 
-        await using var snapshot = await store.CreateStagingSnapshotAsync(conversationId, CancellationToken.None);
+        await using var snapshot = await store.CreateStagingSnapshotAsync(conversationId, selectedFileIds: null, CancellationToken.None);
         AssertEx.Equal(expected: 1, snapshot.FileCount);
         AssertEx.Equal("notes.md", string.Join(",", Directory.GetFiles(snapshot.HostPath).Select(Path.GetFileName)), "Only the extracted file is staged.");
         AssertEx.Equal(ExtractedMarkdown, await store.ReadExtractedMarkdownAsync(conversationId, extracted.FileId, CancellationToken.None));

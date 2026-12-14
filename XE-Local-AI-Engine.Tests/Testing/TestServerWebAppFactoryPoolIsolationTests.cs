@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Testing;
 
+using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -97,6 +98,6 @@ public sealed class TestServerWebAppFactoryPoolIsolationTests
         await using var connection = await OpenAsync(connectionString);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'pool_marker';";
-        return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture) == 1;
+        return Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture) == 1;
     }
 }

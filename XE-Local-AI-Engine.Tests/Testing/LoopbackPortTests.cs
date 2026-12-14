@@ -59,8 +59,7 @@ public sealed class LoopbackPortTests
             return;
         }
 
-        throw new InvalidOperationException(
-            $"Precondition failed: another process took a refused candidate before the test could hold it in all {maxSetups} setups.");
+        throw new InvalidOperationException($"Precondition failed: another process took a refused candidate before the test could hold it in all {maxSetups} setups.");
     }
 
     [Test]

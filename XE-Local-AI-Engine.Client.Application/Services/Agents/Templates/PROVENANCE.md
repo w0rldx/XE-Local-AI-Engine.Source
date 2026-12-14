@@ -25,8 +25,9 @@ Templates/
   PROVENANCE.md                             This file.
 ```
 
-The vendored `.md` set **is** the curation: every `.md` under `sources/` becomes exactly one
-template in the seed JSON. To add/remove agents, add/remove `.md` files and re-run the generator.
+Each curated Markdown file under `sources/` should produce one template. Keep the upstream
+bytes intact, including trailing spaces and final newlines. To verify a source, compare
+`git hash-object --no-filters <file>` with the blob ID at the pinned upstream commit.
 
 ## Curated set (cut 1 — 14, all `engineering/`)
 
@@ -42,10 +43,12 @@ Chosen for broad usefulness + uniform frontmatter (lowest parser risk). Niche pe
 Reproducible build-time tool (NOT in the runtime graph, excluded from `XE-Local-AI-Engine.slnx`):
 
 ```
-tools/AgentTemplateGenerator/   # net10.0 console, YamlDotNet 18.0.0 (CPM-pinned), relaxed analyzers
+tools/AgentTemplateGenerator/   # net10.0 console, YamlDotNet pinned in Directory.Packages.props
 ```
 
-Regenerate after changing the vendored sources:
+To check reproducibility, run the generator from the repository root with a temporary
+output path. Confirm 14 templates and zero skips, then compare the output byte for
+byte with `agent-templates.seed.json`. To regenerate after changing the curated set, run
 
 ```bash
 dotnet run --project tools/AgentTemplateGenerator -- \
@@ -56,8 +59,8 @@ dotnet run --project tools/AgentTemplateGenerator -- \
 
 Transform rules:
 
-- Bodies are emitted **verbatim** (the audited base is never edited; large prompts are surfaced via an
-  estimated-token field, not condensed).
+- The generator removes frontmatter and trims the edges of each body. It preserves
+  internal whitespace, including Markdown line breaks.
 - `estimatedPromptTokens` = `ceil(bodyChars / 4)` — a heuristic, **not** a real tokenizer.
 - `originalTools` captures any upstream `tools:` frontmatter for reference only; it is **not** mapped into
   `AllowedToolNames` (those are cloud tool names; the resolver drops unknown tools). Engineering cut 1 has none.

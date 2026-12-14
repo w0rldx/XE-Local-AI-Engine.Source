@@ -332,6 +332,64 @@ public sealed class WorkSessionServiceTests
     }
 
     [Test]
+    [Arguments(AgentWorkSessionStatus.Cancelled)]
+    [Arguments(AgentWorkSessionStatus.Completed)]
+    [Arguments(AgentWorkSessionStatus.Failed)]
+    public async Task PostFollowUp_OnceTerminal_RefusesFurtherInputAndKeepsTheTranscript(AgentWorkSessionStatus terminal)
+    {
+        var factory = Host.Factory;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IWorkSessionService>();
+        var chat = scope.ServiceProvider.GetRequiredService<INodeChatPersistenceService>();
+        var session = await service.CreateAsync(new CreateWorkSessionRequestModel
+        {
+            Title = "Closed session",
+            Objective = "Check the plan.",
+            Kind = AgentWorkSessionKind.General,
+            AgentDefinitionId = await SeedAgentAsync(factory, "tool-capable-model")
+        });
+        var accepted = await service.PostFollowUpAsync(session.Id, "Before start.");
+        await TransitionFromRunningAsync(factory, session.Id, terminal);
+
+        _ = await AssertEx.ThrowsAsync<NodeChatReadOnlyConversationException>(() => service.PostFollowUpAsync(session.Id, "Too late."));
+
+        var transcript = AssertEx.NotNull(await chat.GetConversationAsync(session.ConversationId));
+        AssertEx.Equal(accepted, transcript.Messages.Single().MessageId);
+        AssertEx.Equal(terminal, (await service.GetAsync(session.Id)).Status);
+    }
+
+    [Test]
+    public async Task CreateMessageVariant_ClosedWorkSession_RefusesBeforeStampingTheOriginal()
+    {
+        var sessionId = Guid.NewGuid();
+        var session = await SeedSessionAsync(Host.Factory.Services, sessionId);
+        await using var scope = Host.Factory.Services.CreateAsyncScope();
+        var chat = scope.ServiceProvider.GetRequiredService<INodeChatPersistenceService>();
+        var original = Guid.NewGuid();
+        _ = await chat.InsertMessageIfAbsentAsync(new NodeChatInsertMessageIfAbsentRequest
+        {
+            ConversationId = session.ConversationId,
+            MessageId = original,
+            Role = "assistant",
+            Content = "Complete.",
+            CreatedAtUtc = 1
+        });
+        await TransitionFromRunningAsync(Host.Factory, sessionId, AgentWorkSessionStatus.Completed);
+
+        _ = await AssertEx.ThrowsAsync<NodeChatReadOnlyConversationException>(() => chat.CreateMessageVariantAsync(new NodeChatCreateMessageVariantRequest
+        {
+            ConversationId = session.ConversationId,
+            OriginalMessageId = original,
+            NewMessageId = Guid.NewGuid(),
+            RequestId = Guid.NewGuid(),
+            CreatedAtUtc = 2
+        }));
+
+        var transcript = AssertEx.NotNull(await chat.GetConversationAsync(session.ConversationId));
+        AssertEx.Null(transcript.Messages.Single().VariantGroupId);
+    }
+
+    [Test]
     public async Task PostFollowUp_OnAPausedSession_PersistsTheTurnAndAsksForAStep()
     {
         var publisher = new RecordingWorkSessionEventPublisher();
@@ -349,7 +407,7 @@ public sealed class WorkSessionServiceTests
             configuration: Configuration(("WorkSessions:MaxStepsPerRun", "1")));
 
         var session = await SeedSessionAsync(factory.Services, sessionId);
-        await PauseAsync(factory, sessionId);
+        await TransitionFromRunningAsync(factory, sessionId, AgentWorkSessionStatus.Paused);
         _ = factory.Services.GetRequiredService<INodeChatStreamService>();
 
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -411,7 +469,7 @@ public sealed class WorkSessionServiceTests
             services.AddSingleton<IWorkSessionEventPublisher>(publisher);
         });
         _ = await SeedSessionAsync(factory.Services, sessionId);
-        await PauseAsync(factory, sessionId);
+        await TransitionFromRunningAsync(factory, sessionId, AgentWorkSessionStatus.Paused);
 
         WorkSessionDetail cancelled;
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -463,23 +521,11 @@ public sealed class WorkSessionServiceTests
         // a follow-up queues for the next step rather than starting one.
         var factory = Host.Factory;
         var sessionId = Guid.NewGuid();
-        var session = await SeedSessionAsync(factory.Services, sessionId);
+        _ = await SeedSessionAsync(factory.Services, sessionId);
+        await TransitionFromRunningAsync(factory, sessionId, AgentWorkSessionStatus.WaitingForInput);
 
         await using var scope = factory.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IAgentWorkSessionStore>();
-        var running = await store.TransitionStatusAsync(new TransitionWorkSessionStatusCommand
-        {
-            SessionId = sessionId,
-            ExpectedVersion = session.Version,
-            TargetStatus = AgentWorkSessionStatus.Running
-        });
-        _ = await store.TransitionStatusAsync(new TransitionWorkSessionStatusCommand
-        {
-            SessionId = sessionId,
-            ExpectedVersion = running.Version,
-            TargetStatus = AgentWorkSessionStatus.WaitingForInput
-        });
-
         _ = await scope.ServiceProvider.GetRequiredService<IWorkSessionService>().PostFollowUpAsync(sessionId, "One more thing.");
 
         AssertEx.Equal(AgentWorkSessionStatus.WaitingForInput, (await store.GetAsync(sessionId)).Status);
@@ -617,7 +663,7 @@ public sealed class WorkSessionServiceTests
         AssertEx.NotNull(await service.GetAsync(sessionId), "Reads keep working so the page can explain itself.");
     }
 
-    private static async Task PauseAsync(TestServerWebAppFactory factory, Guid sessionId)
+    private static async Task TransitionFromRunningAsync(TestServerWebAppFactory factory, Guid sessionId, AgentWorkSessionStatus target)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IAgentWorkSessionStore>();
@@ -632,7 +678,7 @@ public sealed class WorkSessionServiceTests
         {
             SessionId = sessionId,
             ExpectedVersion = running.Version,
-            TargetStatus = AgentWorkSessionStatus.Paused
+            TargetStatus = target
         });
     }
 

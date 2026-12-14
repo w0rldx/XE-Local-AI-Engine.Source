@@ -47,6 +47,27 @@ public sealed class GraphWorkflowSteeringStoreTests
     }
 
     [Test]
+    public async Task Append_AcrossScopesWithTheSameRunVersion_PreservesTheOtherSteerAndWatermark()
+    {
+        using var fixture = new GraphWorkflowTestFixture();
+        await using var first = await fixture.CreateSchemaAsync();
+        var (runId, nodeId) = await SeedRunningAgentAsync(first, Guid.NewGuid());
+        var owner = GraphWorkflowTestFixture.StoreFor(first);
+        await using var second = fixture.CreateContext();
+        var other = GraphWorkflowTestFixture.StoreFor(second);
+
+        var initial = await owner.GetRunAsync(runId);
+        AssertEx.True(await owner.AppendNodeRunSteeringAsync(Steer(runId, nodeId, Guid.NewGuid(), "first")) is GraphWorkflowConditionalWriteResult.Written { Result.Sequence: 1 });
+        AssertEx.True(await other.AppendNodeRunSteeringAsync(Steer(runId, nodeId, Guid.NewGuid(), "second")) is GraphWorkflowConditionalWriteResult.Written { Result.Sequence: 2 });
+        AssertEx.True(await owner.AppendNodeRunSteeringAsync(Steer(runId, nodeId, Guid.NewGuid(), "third")) is GraphWorkflowConditionalWriteResult.Written { Result.Sequence: 3 });
+
+        AssertEx.Equal(initial.Version, (await other.GetRunAsync(runId)).Version);
+        var saved = await other.GetNodeRunAsync(runId, "analyze");
+        AssertEx.Equal("first,second,third", string.Join(',', saved.Steering.Select(static entry => entry.Message)));
+        AssertEx.Equal(0, (await other.ListEventsAsync(runId)).Count, "unjudged intent advances the watermark without claiming a steering event.");
+    }
+
+    [Test]
     public async Task Append_Declines_AReusedOperationId_AFullRow_ASettledRow_AndACancellingRun()
     {
         using var fixture = new GraphWorkflowTestFixture();

@@ -171,6 +171,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
                 BlockCount = header?.BlockCount,
                 AttentionHeadCount = header?.AttentionHeadCount,
                 AttentionHeadCountKV = header?.AttentionHeadCountKV,
+                TotalKvHeads = header?.TotalKvHeads,
                 EmbeddingLength = header?.EmbeddingLength,
                 ContextLength = header?.ContextLength,
                 ExpertCount = header?.ExpertCount,
@@ -351,6 +352,7 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
             BlockCount = own.BlockCount ?? complete.BlockCount,
             AttentionHeadCount = own.AttentionHeadCount ?? complete.AttentionHeadCount,
             AttentionHeadCountKV = own.AttentionHeadCountKV ?? complete.AttentionHeadCountKV,
+            TotalKvHeads = own.TotalKvHeads ?? complete.TotalKvHeads,
             EmbeddingLength = own.EmbeddingLength ?? complete.EmbeddingLength,
             ContextLength = own.ContextLength ?? complete.ContextLength,
             ChatTemplate = own.ChatTemplate ?? complete.ChatTemplate,
@@ -370,10 +372,10 @@ internal sealed partial class HuggingFaceGgufDiscovery : IHuggingFaceGgufDiscove
 
     private static HeaderSignature Signature(GgufHeaderMetadata header)
     {
-        return new HeaderSignature(header.Architecture, header.BlockCount, header.EmbeddingLength, header.AttentionHeadCount, header.AttentionHeadCountKV);
+        return new HeaderSignature(header.Architecture, header.BlockCount, header.EmbeddingLength, header.AttentionHeadCount, header.AttentionHeadCountKV, header.TotalKvHeads);
     }
 
-    private readonly record struct HeaderSignature(string? Architecture, long? BlockCount, long? EmbeddingLength, long? HeadCount, long? HeadCountKv);
+    private readonly record struct HeaderSignature(string? Architecture, long? BlockCount, long? EmbeddingLength, long? HeadCount, long? HeadCountKv, long? TotalKvHeads);
 
     /// <summary>
     ///     llama.cpp's split-GGUF naming convention for a model too large for one file:

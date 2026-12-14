@@ -262,7 +262,7 @@ internal sealed class GgufHeaderReader
                && metadata.BlockCount is > 0
                && metadata.EmbeddingLength is > 0
                && metadata.AttentionHeadCount is > 0
-               && metadata.AttentionHeadCountKV is > 0;
+               && (metadata.AttentionHeadCountKV is > 0 || metadata.TotalKvHeads is > 0);
     }
 
     // Reads up to count bytes from the start of the open stream. Returns null when the file is empty.
@@ -365,7 +365,7 @@ internal sealed class GgufHeaderReader
                 return new ParsedHeader(Build(values), Truncated: true, reachedTokenizer);
             }
 
-            if (!reader.TryReadValue(valueType, out var value))
+            if (!reader.TryReadValue(valueType, out var value, sumKvHeads: key.EndsWith(".attention.head_count_kv", StringComparison.Ordinal)))
             {
                 return new ParsedHeader(Build(values), Truncated: true, reachedTokenizer);
             }
@@ -409,7 +409,7 @@ internal sealed class GgufHeaderReader
 
         var blockCount = GetLongOrNull(values, Arch("block_count"));
         var headCount = GetLongOrNull(values, Arch("attention.head_count"));
-        var headCountKv = GetLongOrNull(values, Arch("attention.head_count_kv"));
+        var kvKey = Arch("attention.head_count_kv");
         var embeddingLength = GetLongOrNull(values, Arch("embedding_length"));
         var contextLength = GetLongOrNull(values, Arch("context_length"));
 
@@ -454,7 +454,11 @@ internal sealed class GgufHeaderReader
             SizeLabel = GetString(values, "general.size_label"),
             BlockCount = blockCount,
             AttentionHeadCount = headCount,
-            AttentionHeadCountKV = headCountKv,
+            AttentionHeadCountKV = GetLongOrNull(values, kvKey),
+            TotalKvHeads = kvKey is not null && values.TryGetValue(kvKey, out var counts)
+                                             && counts is GgufSpanReader.KvHeadCounts layers && layers.Layers == blockCount
+                ? layers.Total
+                : null,
             EmbeddingLength = embeddingLength,
             ContextLength = contextLength,
             ChatTemplate = chatTemplate,

@@ -1,5 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Persistence.Stores;
 
+using Microsoft.EntityFrameworkCore.Storage;
+
 /// <summary>
 ///     Node-scoped persistence for the agent skill library.
 /// </summary>
@@ -12,6 +14,9 @@ namespace XE_Local_AI_Engine.Client.Persistence.Stores;
 /// </remarks>
 public interface IAgentSkillStore
 {
+    /// <summary>Keeps the selected definitions, provenance and bundled resources in one commit.</summary>
+    Task<IDbContextTransaction> BeginImportTransactionAsync(CancellationToken cancellationToken);
+
     /// <summary>
     ///     Persists a new skill (assigning <c>Id</c>, <c>CreatedAtUtc</c>, <c>UpdatedAtUtc</c> and <c>Version = 1</c>)
     ///     and returns the stored record with free-text columns decrypted.

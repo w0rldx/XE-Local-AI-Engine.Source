@@ -28,8 +28,7 @@ export interface InferenceProfileView {
 	readonly expertCount: number | null;
 	readonly launchPolicyFingerprintVersion: number | null;
 	readonly launchPolicyFingerprint: string | null;
-	// True when the profile has a benchmark snapshot — the gate the UI uses to enable Freeze.
-	readonly hasBenchmark: boolean;
+	readonly benchmarkSnapshotId: string | null;
 	// Free VRAM (bytes) captured when the profile was frozen; null when absent / not frozen. The only VRAM figure
 	// the list DTO carries (the live benchmark metrics arrive separately from a benchmark run).
 	readonly frozenGlobalFreeVramBytes: number | null;

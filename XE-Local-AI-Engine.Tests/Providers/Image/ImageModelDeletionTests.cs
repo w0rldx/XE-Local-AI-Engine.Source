@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.Image;
 
 using System.Runtime.Versioning;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Core.Enums;
 using XE_Local_AI_Engine.Providers.Abstractions.Image;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
@@ -20,6 +21,128 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class ImageModelDeletionTests
 {
     private const string ModelName = "sd-1.5";
+
+    [Test]
+    public async Task CopiedRegistry_DoesNotResolveOrDeleteTheOriginalWeights()
+    {
+        using var original = new TempDirectory("xe-image-source");
+        using var copy = new TempDirectory("xe-image-copy");
+        using var source = new ImageModelRegistry(ImageOptions(original.Path), NullLogger<ImageModelRegistry>.Instance);
+        var path = await SeedInstalledModelAsync(original.Path, source);
+        await File.WriteAllTextAsync(path + ".part", "partial");
+        var manifest = Path.Combine(copy.Path, ImageModelRegistry.ManifestFileName);
+        File.Copy(Path.Combine(original.Path, ImageModelRegistry.ManifestFileName), manifest);
+        var before = await File.ReadAllTextAsync(manifest);
+
+        using var registry = new ImageModelRegistry(ImageOptions(copy.Path), NullLogger<ImageModelRegistry>.Instance);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => new HttpResponseMessage());
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var store = Store(http, copy.Path, registry);
+        AssertEx.Empty(await registry.ListAsync(CancellationToken.None));
+        AssertEx.Null(await store.ResolveModelPartsAsync(ModelName, CancellationToken.None));
+        AssertEx.False(await store.ExistsAsync(ModelName, CancellationToken.None));
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.DeleteModelAsync(ModelName, CancellationToken.None));
+        AssertEx.Equal("weights", await File.ReadAllTextAsync(path));
+        AssertEx.Equal("partial", await File.ReadAllTextAsync(path + ".part"));
+        AssertEx.Equal(before, await File.ReadAllTextAsync(manifest));
+    }
+
+    [Test]
+    public async Task DeleteModel_RetryAfterPartialFailure_RemovesRemainingWeights()
+    {
+        using var models = new TempDirectory("xe-image-delete");
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => new HttpResponseMessage());
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var store = Store(http, models.Path, registry);
+        var path = await SeedInstalledModelAsync(models.Path, registry);
+        var entry = AssertEx.NotNull(await registry.FindAsync(ModelName, CancellationToken.None));
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(path)!, "extra"));
+        var second = Path.Combine(folder.FullName, "vae.gguf");
+        await File.WriteAllTextAsync(second, "weights");
+        var part = entry.Parts.Single() with
+        {
+            LocalPath = second,
+            FileName = "extra/vae.gguf",
+            Role = ImageModelPartRole.Vae
+        };
+        await registry.UpsertAsync(entry with
+        {
+            Parts = [entry.Parts.Single(), part],
+            SizeBytes = 14
+        }, CancellationToken.None);
+
+        using (BlockDeletion(second, folder.FullName))
+        {
+            await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.DeleteModelAsync(ModelName, CancellationToken.None));
+            AssertEx.False(File.Exists(path));
+            AssertEx.True(File.Exists(second));
+        }
+
+        await store.DeleteModelAsync(ModelName, CancellationToken.None);
+        AssertEx.False(File.Exists(second));
+        var manifest = await File.ReadAllTextAsync(Path.Combine(models.Path, ImageModelRegistry.ManifestFileName));
+        AssertEx.False(manifest.Contains(ModelName, StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task LegacyDirectory_WorksUntilAnotherEntrySharesTheWeights()
+    {
+        using var models = new TempDirectory("xe-image-legacy");
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => new HttpResponseMessage());
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var store = Store(http, models.Path, registry);
+        var path = await SeedInstalledModelAsync(models.Path, registry);
+        var entry = AssertEx.NotNull(await registry.FindAsync(ModelName, CancellationToken.None));
+        var legacy = Path.Combine(models.Path, "test_model", Path.GetFileName(path));
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        File.Move(path, legacy);
+        var old = entry with
+        {
+            ModelName = "test/model",
+            Parts =
+            [
+                entry.Parts.Single() with
+                {
+                    LocalPath = legacy
+                }
+            ]
+        };
+        await registry.UpsertAsync(old, CancellationToken.None);
+        AssertEx.Equal(legacy, AssertEx.NotNull(await store.ResolveModelPartsAsync(old.ModelName, CancellationToken.None)).Single().LocalPath);
+        await registry.UpsertAsync(old with
+        {
+            ModelName = "test_model"
+        }, CancellationToken.None);
+
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.DeleteModelAsync(old.ModelName, CancellationToken.None));
+        AssertEx.True(File.Exists(legacy));
+        await registry.RemoveAsync("test_model", CancellationToken.None);
+        await store.DeleteModelAsync(old.ModelName, CancellationToken.None);
+        AssertEx.False(File.Exists(legacy));
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task LinkedModelDirectory_IsRejectedBeforeResolvingOrRemovingAnyParts()
+    {
+        using var models = new TempDirectory("xe-image-links");
+        using var original = new TempDirectory("xe-image-source");
+        using var registry = new ImageModelRegistry(ImageOptions(models.Path), NullLogger<ImageModelRegistry>.Instance);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => new HttpResponseMessage());
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var store = Store(http, models.Path, registry);
+        var path = await SeedInstalledModelAsync(models.Path, registry);
+        var directory = Path.GetDirectoryName(path)!;
+        var target = Path.Combine(original.Path, "weights");
+        Directory.Move(directory, target);
+        Directory.CreateSymbolicLink(directory, target);
+
+        AssertEx.Null(await registry.FindAsync(ModelName, CancellationToken.None));
+        await AssertEx.ThrowsAsync<ImageModelInUseException>(() => store.DeleteModelAsync(ModelName, CancellationToken.None));
+        AssertEx.Equal("weights", await File.ReadAllTextAsync(Path.Combine(target, Path.GetFileName(path))));
+    }
 
     [Test]
     public async Task DeleteModel_WhenAWeightFileIsLocked_KeepsTheRegistryEntryAndReportsAConflict()

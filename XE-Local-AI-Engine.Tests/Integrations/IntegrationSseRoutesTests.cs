@@ -113,6 +113,21 @@ public sealed class IntegrationSseRoutesTests
         AssertEx.True(Sequences(body).SequenceEqual([4L, 5L, 6L]), $"Expected the stream to resume at 4; got [{string.Join(", ", Sequences(body))}].");
     }
 
+    [Test]
+    public async Task Events_ResumingFromTheTerminalId_CompletesWithAnEmptyStream()
+    {
+        using var client = Factory.CreateClient();
+        var seeded = await SeedAsync(client, "events-terminal");
+        var executionId = await SeedExecutionAsync(seeded.TriggerId, seeded.PrincipalId, seeded.KeyPrefix, tracked: true);
+        AppendPhases(executionId, count: 2, terminal: true);
+
+        using var response = await SendAsync(client, HttpMethod.Get, IntegrationApiRoutes.Events(executionId),
+            seeded.BroadKey, EventStream, HttpCompletionOption.ResponseHeadersRead, lastEventId: "4");
+        AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        AssertEx.Equal(string.Empty, await response.Content.ReadAsStringAsync(deadline.Token));
+    }
+
     /// <summary>Below the retained floor, and the body has to name the way out.</summary>
     [Test]
     public async Task Events_BelowTheRetainedFloor_Answers410NamingBothFallbacks()

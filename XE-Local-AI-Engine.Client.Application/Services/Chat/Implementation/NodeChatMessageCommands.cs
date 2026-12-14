@@ -747,10 +747,14 @@ internal sealed class NodeChatMessageCommands
                     current.AgentDefinitionId, current.AgentName, current.ReasoningEffort, nextGenerationDurationMs, nextSources, nextContextWindow,
                     nextFailureCategory, nextThroughput);
 
-                // With an envelope to write, the message UPDATE, the envelope insert and the conversation touch share
-                // ONE transaction; a non-terminal update keeps the single-statement autocommit path of the hot path.
+                // Only the winning terminal write may record tool usage. Keep streaming flushes on the autocommit path.
                 var writeEnvelope = envelope is not null && IsTerminalStatus(nextStatus);
-                await using var transaction = writeEnvelope
+                var completedTools = nextStatus == NodeChatMessageStatusValues.Completed && parts is { Count: > 0 }
+                    ? parts.Where(NodeChatFeedbackStore.IsSuccessfulToolCall)
+                           .DistinctBy(static part => part.ToolCallId, StringComparer.Ordinal)
+                           .ToArray()
+                    : [];
+                await using var transaction = writeEnvelope || completedTools.Length > 0
                     ? await dbContext.Database.BeginTransactionAsync(token)
                     : null;
 
@@ -820,6 +824,13 @@ internal sealed class NodeChatMessageCommands
                         updatedAtUtc,
                         envelopeWriteMode,
                         token);
+                }
+
+                // Conversation-level feedback needs only a name and a local row ID. Keep payloads in encrypted metadata.
+                foreach (var tool in completedTools)
+                {
+                    await dbContext.Database.ExecuteSqlRawAsync("INSERT INTO tool_events (tool_call_id, conversation_id, tool_name, status, created_at_utc) VALUES ({0}, {1}, {2}, 'Completed', {3});",
+                        [Guid.NewGuid(), correlation.ConversationId, tool.Name!, updatedAtUtc], token);
                 }
 
                 if (touchConversation)

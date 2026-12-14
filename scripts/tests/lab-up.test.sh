@@ -527,6 +527,23 @@ run_lab --
 check "link again: idempotent rerun exits 0" "0" "${STATUS}"
 check "link again: same inode" "${INODE}" "$(stat -c %i "${LAB_MODELS}/${WEIGHT}" 2>/dev/null)"
 check "link again: still one index entry" "1 ${LAB_MODELS}/${WEIGHT} ${LAB_MODELS}/${PROJECTOR}" "$(lab_index)"
+check_contains "link again: reports reuse" "reused existing model files" "$(mf phases.model.reason)"
+# Replace both hard links with independent matching copies. Staging must keep them independent.
+for member in "${WEIGHT}" "${PROJECTOR}"; do
+  cp "${STORE}/${member}" "${LAB_MODELS}/${member}.copy"
+  mv "${LAB_MODELS}/${member}.copy" "${LAB_MODELS}/${member}"
+done
+COPY_INODE="$(stat -c %i "${LAB_MODELS}/${WEIGHT}")"
+run_lab --
+check "existing copies: rerun exits 0" "0" "${STATUS}"
+check "existing copies: weights untouched" "${COPY_INODE}" "$(stat -c %i "${LAB_MODELS}/${WEIGHT}")"
+check_contains "existing copies: reports reuse" "reused existing model files" "$(mf phases.model.reason)"
+check_contains "existing copies: driver method" "$(printf 'method\texisting')" "$(cat "${LAB}/evidence/lab-up.log")"
+printf '{"Models":[{"ModelName":"%s"}]}\n' "${MODEL}" >"${STORE}/index.json"
+run_lab --
+check "missing weights path cannot be staged" "2" "${STATUS}"
+check "missing weights path: no second ensure" "1" "$(calls model-ensure)"
+printf '%s\n' "${STORE_INDEX}" >"${STORE}/index.json"
 run_lab -- --no-link
 check "--no-link exits 2" "2" "${STATUS}"
 check "--no-link: no link attempted" "0" "$(calls model-link)"

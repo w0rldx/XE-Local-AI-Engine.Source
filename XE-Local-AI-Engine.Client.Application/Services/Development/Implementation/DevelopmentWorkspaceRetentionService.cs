@@ -261,9 +261,11 @@ internal sealed partial class DevelopmentWorkspaceRetentionService : BackgroundS
     private static string PairPath(string root, TaskKey pair) =>
         Path.Combine(root, pair.ProjectId.ToString("N"), pair.TaskId.ToString("N"));
 
-    private bool HasLinkBelowDataRoot(string path) => PathContainment.HasLinkBelow(_dataDirectoryRoot, path);
+    private bool HasLinkBelowDataRoot(string path) =>
+        PathContainment.HasLinkBelow(_dataDirectoryRoot, path);
 
-    private static bool IsLink(string path) => PathContainment.IsLink(path);
+    private static bool IsLink(string path) =>
+        PathContainment.IsLink(path);
 
     /// <summary>The gate in front of every delete; exposed to the tests because the sweep only ever composes paths that pass it.</summary>
     internal bool IsUnderDataRoot(string path) =>

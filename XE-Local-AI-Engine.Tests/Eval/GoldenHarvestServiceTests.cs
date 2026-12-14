@@ -47,7 +47,6 @@ public sealed class GoldenHarvestServiceTests
         {
             MessageId = sourceMessageId,
             ConversationId = sourceConversationId,
-            ConversationTitle = "Original Conversation",
             PriorTurns =
             [
                 new HarvestTurn
@@ -86,7 +85,7 @@ public sealed class GoldenHarvestServiceTests
         AssertEx.Null(input.Assertion, "Harvested candidate seeds a rubric, not an assertion.");
 
         AssertEx.NotNull(input.Title, "Harvested candidate should carry a title.");
-        AssertEx.True(input.Title.StartsWith("Harvested:", StringComparison.Ordinal), "Harvested title should be prefixed.");
+        AssertEx.Equal($"Harvested: {sourceMessageId:D}", input.Title);
 
         // InputTurns is the camelCase [{role,text}] JSON of the prior turns.
         using var document = JsonDocument.Parse(input.InputTurns);
@@ -106,7 +105,6 @@ public sealed class GoldenHarvestServiceTests
         {
             MessageId = sourceMessageId,
             ConversationId = Guid.NewGuid(),
-            ConversationTitle = "Conv",
             PriorTurns =
             [
                 new HarvestTurn
@@ -138,7 +136,6 @@ public sealed class GoldenHarvestServiceTests
         {
             MessageId = Guid.NewGuid(),
             ConversationId = Guid.NewGuid(),
-            ConversationTitle = "Conv",
             // Only an assistant prior turn (no lead-up user turn) → unusable as an input conversation.
             PriorTurns =
             [
@@ -205,7 +202,6 @@ public sealed class GoldenHarvestServiceTests
         {
             MessageId = Guid.NewGuid(),
             ConversationId = Guid.NewGuid(),
-            ConversationTitle = "Conv",
             PriorTurns =
             [
                 new HarvestTurn

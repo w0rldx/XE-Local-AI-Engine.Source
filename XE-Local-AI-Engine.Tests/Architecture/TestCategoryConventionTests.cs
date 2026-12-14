@@ -26,11 +26,12 @@ public sealed class TestCategoryConventionTests
     ///     The test projects and the test-support projects whose fixtures the closure walks through: every solution
     ///     test project unless excluded here with its reason.
     /// </summary>
-    private static string[] ScannedProjects() => SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["XE-Local-AI-Engine.Tests.E2ETests"] =
-            "Opt-in Playwright suite outside the backend gate; its classes carry suite categories (Page, Smoke, ...), not Unit/Integration/ExternalInfra."
-    });
+    private static string[] ScannedProjects() =>
+        SolutionTestProjects.Except(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XE-Local-AI-Engine.Tests.E2ETests"] =
+                "Opt-in Playwright suite outside the backend gate; its classes carry suite categories (Page, Smoke, ...), not Unit/Integration/ExternalInfra."
+        });
 
     /// <summary>
     ///     What "starts something real in-process" spells as. A name that also reads as a plain type reference is

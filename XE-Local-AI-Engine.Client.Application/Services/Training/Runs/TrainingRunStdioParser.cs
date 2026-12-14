@@ -1,6 +1,9 @@
 namespace XE_Local_AI_Engine.Client.Services.Training.Runs;
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using XE_Local_AI_Engine.Providers.Abstractions.Diagnostics;
 
 /// <summary>Every event a training-runtime script can emit on stdout. The parser reads them whatever job contract version the script speaks.</summary>
 public enum TrainingStdioEventKind
@@ -74,6 +77,20 @@ public sealed class TrainingStdioEvent
 /// </remarks>
 public static class TrainingRunStdioParser
 {
+    /// <summary>Keep paths intact for protocol parsing. Logs and operator messages only need the file name.</summary>
+    [return: NotNullIfNotNull(nameof(value))]
+    public static string? SanitizeDiagnostic(string? value)
+    {
+        try
+        {
+            return value is null ? null : AbsolutePathSanitizer.Sanitize(value);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "[training diagnostic omitted]";
+        }
+    }
+
     // Version-agnostic on purpose: training, export and Model Lab each own their job contract version.
     /// <summary>Returns the parsed event, or null when the line is banner text rather than protocol.</summary>
     public static TrainingStdioEvent? ParseOrNull(string? line)

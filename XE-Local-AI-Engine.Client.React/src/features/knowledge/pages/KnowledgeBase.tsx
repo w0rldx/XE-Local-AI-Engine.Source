@@ -123,6 +123,9 @@ export function KnowledgeBase() {
 
 	const repositoryImportMutation = useKnowledgeRepositoryImport({
 		onSuccess: (result) => {
+			if (result.updatedDocuments > 0 || result.removedDocuments > 0) {
+				search.reset(result.collectionId);
+			}
 			const message = t(
 				"pages.knowledgeBase.repository.success",
 				"Repository import queued {{count}} document(s): {{added}} added, {{updated}} updated, {{removed}} removed; {{deduplicated}} unchanged document(s) were reused.",
@@ -162,11 +165,10 @@ export function KnowledgeBase() {
 			setCollectionId(next);
 			setCollectionDraft(next);
 			pager.onPageChange(1);
-			search.reset();
 			closeDrawer();
 			setDetailDocumentId(undefined);
 		},
-		[closeDrawer, collectionId, pager.onPageChange, search],
+		[closeDrawer, collectionId, pager.onPageChange],
 	);
 
 	const openDetail = useCallback(
@@ -197,10 +199,13 @@ export function KnowledgeBase() {
 				cancellationText: t("common.cancel", "Cancel"),
 			});
 			if (confirmed) {
-				deleteMutation.mutate({ path: { documentId: document.documentId } });
+				deleteMutation.mutate(
+					{ path: { documentId: document.documentId } },
+					{ onSuccess: () => search.reset(document.collectionId) },
+				);
 			}
 		},
-		[confirm, deleteMutation, t],
+		[confirm, deleteMutation, search, t],
 	);
 
 	const importRepository = useCallback(

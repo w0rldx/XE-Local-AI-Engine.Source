@@ -164,15 +164,14 @@ internal sealed class ToolInvocationService : IToolInvocationService
             budget.Token.ThrowIfCancellationRequested();
             var result = Stringify(await executable.InvokeAsync(arguments, budget.Token));
 
-            // Step 10. A repair envelope means the wrapper's own deserialization branch answered rather than the tool.
-            // Pre-validation cannot reach that branch, so the result is inspected before it counts as a success.
-            if (ReadRepairReasonOrNull(result) is { } repairReason)
+            // Step 10. Either the wrapper or the tool itself can reject a schema-valid argument.
+            if (ToolArgumentRepairResult.Read(result) is { } repair)
             {
                 return new ToolInvocationOutcome
                 {
                     Kind = ToolInvocationOutcomeKind.InvalidArguments,
                     Result = null,
-                    Reason = repairReason
+                    Reason = repair.Reason
                 };
             }
 
@@ -433,41 +432,4 @@ internal sealed class ToolInvocationService : IToolInvocationService
             JsonElement json => json.GetRawText(),
             _ => JsonSerializer.Serialize(result, ResultSerializerOptions)
         };
-
-    /// <summary>
-    ///     The <c>reason</c> of a <c>ToolArgumentRepairResult</c> envelope, or <see langword="null" /> when the result
-    ///     is a real tool answer. <c>tool_disabled</c> cannot fire outside a repair scope and costs nothing to cover.
-    /// </summary>
-    private static string? ReadRepairReasonOrNull(string result)
-    {
-        if (string.IsNullOrWhiteSpace(result))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(result);
-            if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("error", out var error)
-                || error.ValueKind != JsonValueKind.String)
-            {
-                return null;
-            }
-
-            var code = error.GetString();
-            if (code is not ("invalid_arguments" or "tool_disabled"))
-            {
-                return null;
-            }
-
-            return document.RootElement.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String
-                ? reason.GetString() ?? code
-                : code;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
 }

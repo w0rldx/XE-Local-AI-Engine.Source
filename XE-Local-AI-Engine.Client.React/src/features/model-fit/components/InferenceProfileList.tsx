@@ -39,6 +39,13 @@ export function InferenceProfileList({
 }: InferenceProfileListProps) {
 	const { t } = useTranslation();
 
+	function metricsFor(profile: InferenceProfileView) {
+		const result = benchmarkResults[profile.id];
+		return profile.status !== "stale" && profile.benchmarkSnapshotId && result?.snapshotId === profile.benchmarkSnapshotId
+			? result.metrics
+			: null;
+	}
+
 	if (loadState.loading) {
 		return (
 			<Group gap="sm">
@@ -104,9 +111,10 @@ export function InferenceProfileList({
 					key: "outcome",
 					header: t("pages.modelFit.inferenceProfiles.columns.outcome", "Outcome"),
 					cell: (profile) => {
-						const result = benchmarkResults[profile.id];
-						const tokensPerSecond = result?.metrics?.tokensPerSecond ?? null;
-						const vramBytes = profile.frozenGlobalFreeVramBytes ?? result?.metrics?.globalFreeVramAfterBytes ?? null;
+						const metrics = metricsFor(profile);
+						const tokensPerSecond = metrics?.tokensPerSecond ?? null;
+						const vramBytes =
+							profile.status === "frozen" ? profile.frozenGlobalFreeVramBytes : (metrics?.globalFreeVramAfterBytes ?? null);
 						const summary = formatProfileOutcomeSummary(tokensPerSecond, vramBytes);
 						return (
 							<Text size="sm" c={summary ? undefined : "dimmed"} data-testid={`inference-profile-outcome-${profile.id}`}>
@@ -120,7 +128,7 @@ export function InferenceProfileList({
 			actions={(profile) => (
 				<ProfileActions
 					profile={profile}
-					canFreeze={profile.hasBenchmark || benchmarkResults[profile.id] !== undefined}
+					canFreeze={profile.status === "explored" && Boolean(profile.benchmarkSnapshotId)}
 					isBenchmarking={pending.benchmarkProfileId === profile.id}
 					isFreezing={pending.freezeProfileId === profile.id}
 					isInvalidating={pending.invalidateProfileId === profile.id}
@@ -130,7 +138,7 @@ export function InferenceProfileList({
 				/>
 			)}
 			rowDetail={(profile) => {
-				const metrics = benchmarkResults[profile.id]?.metrics;
+				const metrics = metricsFor(profile);
 				return metrics ? (
 					<div data-testid={`inference-profile-metrics-row-${profile.id}`}>
 						<ProfileMetricsCard metrics={metrics} testIdSuffix={profile.id} />
@@ -168,7 +176,8 @@ function ProfileModelCell({ profile }: { readonly profile: InferenceProfileView 
 						})}
 					</Text>
 				) : null}
-				{profile.frozenGlobalFreeVramBytes !== null || profile.frozenProcessBudgetVramBytes !== null ? (
+				{profile.status === "frozen" &&
+				(profile.frozenGlobalFreeVramBytes !== null || profile.frozenProcessBudgetVramBytes !== null) ? (
 					<Text size="xs" c="dimmed" data-testid={`inference-profile-freeze-vram-${profile.id}`}>
 						{t(
 							"pages.modelFit.inferenceProfiles.freezeVramSummary",

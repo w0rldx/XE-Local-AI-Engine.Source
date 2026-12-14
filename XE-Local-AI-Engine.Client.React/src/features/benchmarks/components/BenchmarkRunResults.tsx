@@ -91,7 +91,7 @@ export function BenchmarkRunResults({ controller }: { readonly controller: Bench
 							onReload={onReload}
 							isActionPending={rejudgeRun.isPending || deleteRun.isPending || measureFidelity.isPending}
 							onToggleRun={toggleRun}
-							onRejudgeRun={rejudgeOne}
+							onRejudgeRun={detail?.judge.mode === "pointwise" ? rejudgeOne : undefined}
 							onMeasureFidelity={measureRunFidelity}
 							onDeleteRun={removeRun}
 						/>

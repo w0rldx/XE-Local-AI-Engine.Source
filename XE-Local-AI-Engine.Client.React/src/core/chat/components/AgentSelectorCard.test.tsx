@@ -20,6 +20,7 @@ function makeOption(overrides: Partial<AgentOption> = {}): AgentOption {
 		kind: "Single",
 		modelProfile: null,
 		playbookEnabled: false,
+		defaultTemporaryChat: false,
 		...overrides,
 	};
 }

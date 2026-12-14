@@ -6,11 +6,8 @@ using XE_Local_AI_Engine.Providers.Abstractions.Image;
 ///     Shape rules for an image-model file-set, enforced before a multi-gigabyte download is started.
 /// </summary>
 /// <remarks>
-///     Both rules are dictated by the launch-argument builder (<c>ImageServerArgumentBuilder</c>): it emits ONE flag
-///     per role (<c>--diffusion-model</c>, <c>--vae</c>, <c>--clip_l</c>, …) and iterates the whole set, so a set with
-///     no diffusion part cannot start and a second file for a role would either pass its flag twice or be downloaded
-///     and then never referenced. Both are cheap to type by hand and easy to click twice in the repo file picker, so
-///     they are rejected at the boundary rather than surfacing as a model the runtime cannot start.
+///     <c>ImageServerArgumentBuilder</c> needs a diffusion model and emits one flag per role.
+///     Parts from different repositories share a directory and must keep distinct file paths.
 /// </remarks>
 public static class ImageModelFileSetRules
 {
@@ -34,6 +31,13 @@ public static class ImageModelFileSetRules
 
         var duplicateRole = parts.GroupBy(static part => part.Role).FirstOrDefault(static group => group.Count() > 1);
 
-        return duplicateRole is null ? null : $"The file-set declares the '{duplicateRole.Key}' part more than once.";
+        if (duplicateRole is not null)
+        {
+            return $"The file-set declares the '{duplicateRole.Key}' part more than once.";
+        }
+
+        return ImageWeightLayout.HasConflictingFiles(parts.Select(static part => part.FileName))
+            ? ImageWeightLayout.ConflictingFilesMessage
+            : null;
     }
 }

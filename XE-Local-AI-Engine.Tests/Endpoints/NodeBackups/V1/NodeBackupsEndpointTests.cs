@@ -127,7 +127,11 @@ public sealed class NodeBackupsEndpointTests
             var name = await CreateSnapshotAsync(factory, client);
             snapshotPath = Path.Combine(factory.NodeDataDirectoryPath, "backups", name);
             // Unpooled: the host clears only its own database's pools, and disposal must close this handle even when the INSERT throws.
-            var unpooled = new SqliteConnectionStringBuilder { DataSource = snapshotPath, Pooling = false };
+            var unpooled = new SqliteConnectionStringBuilder
+            {
+                DataSource = snapshotPath,
+                Pooling = false
+            };
             await using (var connection = new SqliteConnection(unpooled.ToString()))
             {
                 await connection.OpenAsync();

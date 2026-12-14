@@ -89,6 +89,21 @@ public sealed class TrainingOptionDefaultsCalculatorTests : IDisposable
         AssertEx.True(estimate.GpuBytes > declared.GpuBytes, "Not knowing the dtype must reserve more than knowing it is bf16.");
     }
 
+    [Test]
+    public async Task Compute_RejectsALinkedConfig_EvenWhenItsContentsAreReadable()
+    {
+        SymlinkSupport.EnsureSupported();
+        var calculator = Calculator(await SeedCheckpointAsync("{" + Shape + "}", weightBytes: 4_000_000_000), out _);
+        var config = Path.Combine(_root, "training", "base", _artifactId.ToString(), "config.json");
+        var other = Path.Combine(_root, "other.json");
+        File.Move(config, other);
+        File.CreateSymbolicLink(config, other);
+
+        var refusal = await AssertEx.ThrowsAsync<TrainingRunRejectedException>(() => calculator.ComputeAsync(_artifactId));
+
+        AssertEx.Contains(refusal.Message, "config.json");
+    }
+
     private async Task<ITrainingBaseArtifactStore> SeedCheckpointAsync(string configJson, long weightBytes)
     {
         _artifactId = Guid.NewGuid();

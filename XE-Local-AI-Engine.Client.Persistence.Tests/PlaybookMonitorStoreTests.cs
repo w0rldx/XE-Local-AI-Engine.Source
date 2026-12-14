@@ -60,6 +60,7 @@ public sealed class PlaybookMonitorStoreTests : IDisposable
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cAPurged, Down, createdAtUtc: 160);
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cB, Down, createdAtUtc: 50);
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cB, Down, createdAtUtc: 170);
+        await InsertFeedbackAsync(connection, Guid.NewGuid(), cA, Down, createdAtUtc: 180, messageConversationId: cB);
 
         var store = new PlaybookMonitorStore(context);
         var comparison = await store.GetCohortComparisonAsync(agentA, EnabledAt, toolScope: null);
@@ -117,6 +118,7 @@ public sealed class PlaybookMonitorStoreTests : IDisposable
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cSearch, Down, createdAtUtc: 130);
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cCalc, Down, createdAtUtc: 25);
         await InsertFeedbackAsync(connection, Guid.NewGuid(), cCalc, Down, createdAtUtc: 140);
+        await InsertFeedbackAsync(connection, Guid.NewGuid(), cSearch, Down, createdAtUtc: 160, messageConversationId: cCalc);
 
         // "search" fires three times in cSearch: COUNT(DISTINCT message_id) must keep the rated messages from
         // inflating via the conversation x tool cartesian, so the facet counts stay at the per-message totals.
@@ -192,11 +194,16 @@ public sealed class PlaybookMonitorStoreTests : IDisposable
         _ = await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task InsertFeedbackAsync(DbConnection connection, Guid messageId, Guid conversationId, string rating, long createdAtUtc)
+    private static async Task InsertFeedbackAsync(DbConnection connection,
+        Guid messageId,
+        Guid conversationId,
+        string rating,
+        long createdAtUtc,
+        Guid? messageConversationId = null)
     {
         // A feedback row FKs to its message (FK enforcement is on for this context), so the rated message must exist
         // first — mirroring production, where the assistant placeholder precedes the feedback upsert.
-        await InsertMessageAsync(connection, messageId, conversationId, createdAtUtc);
+        await InsertMessageAsync(connection, messageId, messageConversationId ?? conversationId, createdAtUtc);
 
         await using var command = connection.CreateCommand();
         command.CommandText = """

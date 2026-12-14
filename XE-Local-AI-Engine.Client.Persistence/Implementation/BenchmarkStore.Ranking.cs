@@ -7,41 +7,35 @@ using static BenchmarkRankingPolicy;
 
 public sealed partial class BenchmarkStore
 {
-    /// <summary>
-    ///     A run record carrying its derived judge view.
-    /// </summary>
-    /// <remarks>
-    ///     Every path that returns a run uses this: the view is how a caller reads judge state now, and a record that
-    ///     silently omitted it would read as "no judging" to a caller that had just terminalized one.
-    /// </remarks>
     private async Task<BenchmarkRunRecord> ToRecordWithJudgeAsync(BenchmarkRun run, CancellationToken cancellationToken)
     {
+        var record = await LoadRunDetailsAsync(run, cancellationToken);
+        var views = await LoadJudgeViewsAsync([run.Id], cancellationToken);
         var gates = await LoadReviewGatesAsync([run.Id], cancellationToken);
-        var review = await LoadReviewAsync(run.Id, cancellationToken);
-        return ToRecordWithJudge(run, await LoadJudgeViewsAsync([run.Id], cancellationToken), gates.GetValueOrDefault(run.Id)) with
+        var current = await CurrentRankingPolicyAsync(run.ProjectId, cancellationToken);
+        var pairwise = await LoadPairwiseRankingAsync(current, cancellationToken);
+        var identity = await LoadRunIdentityAsync(run, cancellationToken);
+        return ToRecordWithJudge(record, views, gates.GetValueOrDefault(run.Id), identity, ToPairwiseRunView(pairwise, run.Id)) with
         {
-            ReviewState = review?.State,
-            ReviewPolicyCurrent = await LoadReviewPolicyCurrentAsync(run.ProjectId, review, cancellationToken),
-            Review = review,
-            Artifacts = await GetRunArtifactsAsync(run.Id, cancellationToken)
+            ReviewState = record.Review?.State,
+            ReviewPolicyCurrent = record.Review is null ? null : record.Review.PolicyRevisionId == current?.Id
         };
     }
 
-    /// <summary>
-    ///     The same record projection against views already loaded, so a batch can read every run's judge state in one
-    ///     query and still produce records identical to the single-run path.
-    /// </summary>
-    private static BenchmarkRunRecord ToRecordWithJudge(BenchmarkRun run, IReadOnlyDictionary<Guid, BenchmarkRunJudgeView> views, ReviewGate review)
+    private static BenchmarkRunRecord ToRecordWithJudge(BenchmarkRunRecord run,
+        IReadOnlyDictionary<Guid, BenchmarkRunJudgeView> views,
+        ReviewGate review,
+        BenchmarkRunIdentity identity,
+        PairwiseRunView? pairwise = null)
     {
-        // The write paths that project a run they have just touched compare it against nothing: item edits are refused while any of the project's work is Queued or
-        // Running, so a row a write just moved cannot be stale. The ranking read and the single-run read do the real comparison.
         var (judge, qualityScore, qualityScoreSource, _) = ApplyRunExclusions(JudgeViewFor(views, run.Id, run.UserScore),
             run.UserScore,
             run.IsWarmup,
             run.PrimaryStopReason,
-            BenchmarkRunIdentity.Unstamped,
-            review);
-        return ToRecord(run) with
+            identity,
+            review,
+            pairwise);
+        return run with
         {
             Judge = judge,
             QualityScore = qualityScore,
@@ -206,7 +200,7 @@ public sealed partial class BenchmarkStore
 
         var views = await LoadJudgeViewsAsync([.. scored.Select(static run => run.Id)], cancellationToken);
         var gates = await LoadReviewGatesAsync([.. scored.Select(static run => run.Id)], cancellationToken);
-        var current = await GetCurrentJudgePolicyRevisionAsync(projectId, cancellationToken);
+        var current = await CurrentRankingPolicyAsync(projectId, cancellationToken);
         var pairwise = await LoadPairwiseRankingAsync(current, cancellationToken);
 
         return new RankingInputs

@@ -1,8 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Development;
 
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Development;
+using XE_Local_AI_Engine.Client.Services.Workspace;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -37,12 +39,17 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
         var destination = Path.Combine(_root, "created", "MyProject");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
-        var bindings = new RecordingRepositoryBindings();
-        var service = CreateService(template, bindings);
+        var store = Substitute.For<IDevelopmentTemplateStore>();
+        var service = CreateService(template, store);
 
         var result = await service.CreateFromTemplateAsync(TemplateId, destination, "my-project", "main");
 
-        AssertEx.Equal(destination, bindings.RegisteredHostPath, "The materialized destination must be what gets registered.");
+        _ = await store.Received(1).RegisterMaterializationAsync("my-project",
+            destination,
+            Arg.Is<DevelopmentTemplateSnapshot>(snapshot => snapshot.Id == TemplateId && snapshot.HostPath == template),
+            result.TemplateCommit,
+            Arg.Any<Action>(),
+            Arg.Any<CancellationToken>());
 
         // A worktree's .git is a FILE pointing into its parent repository. A directory is what proves this is a
         // standalone repository whose object store the template cannot reach and vice versa.
@@ -81,7 +88,7 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
         var template = await CreateTemplateRepositoryAsync();
         var destination = Path.Combine(_root, "created", "WithProfile");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        var service = CreateService(template, new RecordingRepositoryBindings());
+        var service = CreateService(template);
 
         _ = await service.CreateFromTemplateAsync(TemplateId, destination, "with-profile", "main");
 
@@ -105,7 +112,7 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
     public async Task CreateFromTemplate_RejectsADestinationInsideTheNodeDataDirectory()
     {
         var template = await CreateTemplateRepositoryAsync();
-        var service = CreateService(template, new RecordingRepositoryBindings());
+        var service = CreateService(template);
 
         // Node data is where the engine's managed worktrees and runtime state live. A user-created project is a
         // user artifact and must not be inside it.
@@ -119,7 +126,7 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
     public async Task CreateFromTemplate_RejectsANonEmptyDestinationAndLeavesItUntouched()
     {
         var template = await CreateTemplateRepositoryAsync();
-        var service = CreateService(template, new RecordingRepositoryBindings());
+        var service = CreateService(template);
         var destination = Path.Combine(_root, "occupied");
         Directory.CreateDirectory(destination);
         await File.WriteAllTextAsync(Path.Combine(destination, "keep.txt"), "existing");
@@ -132,7 +139,7 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
     public async Task CreateFromTemplate_RejectsAnUnsafeBaseBranch()
     {
         var template = await CreateTemplateRepositoryAsync();
-        var service = CreateService(template, new RecordingRepositoryBindings());
+        var service = CreateService(template);
         var destination = Path.Combine(_root, "unsafe-branch");
 
         _ = await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => service.CreateFromTemplateAsync(TemplateId, destination, "unsafe", "--upload-pack=touch"));
@@ -145,7 +152,7 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
         var template = await CreateTemplateRepositoryAsync();
         var destination = Path.Combine(_root, "created", "DoomedProject");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        var service = CreateService(template, new FailingRepositoryBindings());
+        var service = CreateService(template, beforePublish: static () => throw new DevelopmentWorkspaceSecurityException("Registration rejected."));
 
         _ = await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => service.CreateFromTemplateAsync(TemplateId, destination, "doomed", "main"));
 
@@ -154,19 +161,140 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
         AssertEx.False(Directory.Exists(destination), "A failed materialization must not leave its directory behind.");
     }
 
+    [Test]
+    public async Task CreateFromTemplate_FailedRegistrationPreservesAnExistingEmptyDestination()
+    {
+        var template = await CreateTemplateRepositoryAsync();
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "empty"));
+        var service = CreateService(template, beforePublish: static () => throw new DevelopmentWorkspaceSecurityException("Registration rejected."));
+
+        _ = await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => service.CreateFromTemplateAsync(TemplateId, directory.FullName, "failed", "main"));
+
+        AssertEx.True(Directory.Exists(directory.FullName));
+        AssertEx.False(directory.EnumerateFileSystemInfos().Any());
+    }
+
+    [Test]
+    public async Task CreateFromTemplate_PreservesAnEmptyDirectoryAndReportsTheClonedCommit()
+    {
+        var template = await CreateTemplateRepositoryAsync();
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "existing")).FullName;
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(destination, ownerOnly);
+        }
+
+        var service = CreateService(template);
+        var result = await service.CreateFromTemplateAsync(TemplateId, destination, "existing", "main");
+
+        AssertEx.Equal((await TestGit.RunAsync(template, "rev-parse", "HEAD")).Trim(), result.TemplateCommit);
+        AssertEx.Equal("template v2", await File.ReadAllTextAsync(Path.Combine(destination, "README.md")));
+        AssertEx.Equal("1", (await TestGit.RunAsync(destination, "rev-list", "--count", "HEAD")).Trim());
+        AssertEx.Equal(string.Empty, (await TestGit.RunAsync(destination, "status", "--porcelain")).Trim());
+        if (!OperatingSystem.IsWindows())
+        {
+            AssertEx.Equal(ownerOnly, File.GetUnixFileMode(destination));
+        }
+    }
+
+    [Test]
+    public async Task CreateFromTemplate_RejectsALinkedParentBeforeCloning()
+    {
+        SymlinkSupport.EnsureSupported();
+        var template = await CreateTemplateRepositoryAsync();
+        var actual = Directory.CreateDirectory(Path.Combine(_root, "actual"));
+        var link = Directory.CreateSymbolicLink(Path.Combine(_root, "parent"), actual.FullName);
+        var destination = Path.Combine(link.FullName, "child");
+        var service = CreateService(template);
+
+        _ = await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => service.CreateFromTemplateAsync(TemplateId, destination, "linked", "main"));
+        AssertEx.False(actual.EnumerateFileSystemInfos().Any());
+    }
+
+    [Test]
+    public async Task UnbornTemplate_IsUnavailableUntilItsFirstCommit()
+    {
+        var template = Directory.CreateDirectory(Path.Combine(_root, "template")).FullName;
+        _ = await TestGit.RunAsync(template, "init", "--initial-branch=main");
+        var service = CreateService(template);
+
+        AssertEx.Equal("Unavailable", (await service.AddTemplateAsync("fixture-template", template)).Availability);
+        AssertEx.Equal("Unavailable", (await service.ListTemplatesAsync()).Single().Availability);
+        var destination = Path.Combine(_root, "unborn");
+        _ = await AssertEx.ThrowsAsync<DevelopmentTemplateMaterializationException>(() => service.CreateFromTemplateAsync(TemplateId, destination, "unborn", "main"));
+        AssertEx.False(Directory.Exists(destination));
+
+        _ = await CreateTemplateRepositoryAsync();
+        AssertEx.Equal("Available", (await service.ListTemplatesAsync()).Single().Availability);
+    }
+
+    [Test]
+    public async Task CreateFromTemplate_AnEntryAddedDuringRegistrationSurvives()
+    {
+        var template = await CreateTemplateRepositoryAsync();
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "concurrent")).FullName;
+        var marker = Path.Combine(destination, "README.md");
+        var service = CreateService(template, beforePublish: () => File.WriteAllText(marker, "operator content"));
+
+        _ = await AssertEx.ThrowsAsync<DevelopmentWorkspaceSecurityException>(() => service.CreateFromTemplateAsync(TemplateId, destination, "concurrent", "main"));
+        AssertEx.Equal(marker, Directory.EnumerateFileSystemEntries(destination).Single());
+        AssertEx.Equal("operator content", await File.ReadAllTextAsync(marker));
+    }
+
+    [Test]
+    public async Task CreateFromTemplate_RejectsRelativeSegmentsBeforeNormalizingThePath()
+    {
+        var template = await CreateTemplateRepositoryAsync();
+        var service = CreateService(template);
+        var destination = Path.Combine(_root, "template", "..", "relative");
+
+        _ = await AssertEx.ThrowsAsync<SelectedFolderValidationException>(() => service.CreateFromTemplateAsync(TemplateId, destination, "relative", "main"));
+        AssertEx.False(Directory.Exists(Path.Combine(_root, "relative")));
+    }
+
+    [Test]
+    public async Task CreateFromTemplate_RejectsReservedSelectedFolderAliases()
+    {
+        var template = await CreateTemplateRepositoryAsync();
+        var service = CreateService(template);
+        var destination = Path.Combine(_root, "reserved");
+
+        _ = await AssertEx.ThrowsAsync<SelectedFolderValidationException>(() => service.CreateFromTemplateAsync(TemplateId, destination, " Attachments ", "main"));
+        AssertEx.False(Directory.Exists(destination));
+    }
+
     private static readonly Guid TemplateId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
     private string NodeDataRoot() =>
         Path.Combine(_root, "nodedata");
 
-    private DevelopmentTemplateService CreateService(string templateRoot, IDevelopmentRepositoryBindingService bindings)
+    private DevelopmentTemplateService CreateService(string templateRoot, IDevelopmentTemplateStore? store = null, Action? beforePublish = null)
     {
         Directory.CreateDirectory(NodeDataRoot());
-        return new DevelopmentTemplateService(new FakeTemplateStore(TemplateId, "fixture-template", templateRoot),
-            bindings,
-            new FakeNodeDataDirectory(NodeDataRoot()),
-            Options.Create(new DevelopmentOptions()),
-            TimeProvider.System);
+        var template = new DevelopmentTemplateSnapshot
+        {
+            Id = TemplateId,
+            Alias = "fixture-template",
+            HostPath = templateRoot,
+            CreatedAtUtc = 0,
+            Version = 1
+        };
+        store ??= Substitute.For<IDevelopmentTemplateStore>();
+        store.GetAsync(TemplateId, Arg.Any<CancellationToken>()).Returns(template);
+        store.ListAsync(Arg.Any<CancellationToken>()).Returns(new[]
+        {
+            template
+        });
+        store.AddAsync(template.Alias, templateRoot, Arg.Any<CancellationToken>()).Returns(template);
+        store.RegisterMaterializationAsync(Arg.Any<string>(), Arg.Any<string>(), template, Arg.Any<string>(), Arg.Any<Action>(), Arg.Any<CancellationToken>())
+             .Returns(call =>
+             {
+                 beforePublish?.Invoke();
+                 call.Arg<Action>()();
+                 return Guid.NewGuid();
+             });
+        return new DevelopmentTemplateService(store, new FakeNodeDataDirectory(NodeDataRoot()), Options.Create(new DevelopmentOptions()));
     }
 
     /// <summary>
@@ -194,101 +322,5 @@ public sealed class DevelopmentTemplateServiceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(templateRoot, "README.md"), "template v2");
         _ = await TestGit.RunAsync(templateRoot, "commit", "-am", "template second commit");
         return templateRoot;
-    }
-
-    private sealed class FakeTemplateStore : IDevelopmentTemplateStore
-    {
-        private readonly Guid _templateId;
-        private readonly string _templateAlias;
-        private readonly string _hostPath;
-
-        public FakeTemplateStore(Guid templateId, string templateAlias, string hostPath)
-        {
-            _templateId = templateId;
-            _templateAlias = templateAlias;
-            _hostPath = hostPath;
-        }
-
-        public DevelopmentTemplateMaterializationSnapshot? Recorded { get; private set; }
-
-        public Task<IReadOnlyList<DevelopmentTemplateSnapshot>> ListAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<DevelopmentTemplateSnapshot>>([Snapshot()]);
-
-        public Task<DevelopmentTemplateSnapshot> GetAsync(Guid templateId, CancellationToken cancellationToken = default) =>
-            templateId == TemplateId
-                ? Task.FromResult(Snapshot())
-                : throw new KeyNotFoundException($"Development template '{templateId}' was not found.");
-
-        public Task<DevelopmentTemplateSnapshot> AddAsync(string templateAlias, string hostPath, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<bool> RemoveAsync(Guid templateId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
-
-        public Task RecordMaterializationAsync(DevelopmentTemplateMaterializationSnapshot materialization,
-            CancellationToken cancellationToken = default)
-        {
-            Recorded = materialization;
-            return Task.CompletedTask;
-        }
-
-        public Task<DevelopmentTemplateMaterializationSnapshot?> FindMaterializationAsync(Guid selectedFolderId,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Recorded);
-
-        private DevelopmentTemplateSnapshot Snapshot() =>
-            new()
-            {
-                Id = _templateId,
-                Alias = _templateAlias,
-                HostPath = _hostPath,
-                CreatedAtUtc = 0,
-                Version = 1
-            };
-    }
-
-    private class RecordingRepositoryBindings : IDevelopmentRepositoryBindingService
-    {
-        public string? RegisteredHostPath { get; private set; }
-
-        public virtual Task<DevelopmentRepositoryReference> RegisterAsync(string displayAlias,
-            string hostPath,
-            CancellationToken cancellationToken = default)
-        {
-            RegisteredHostPath = hostPath;
-            return Task.FromResult(new DevelopmentRepositoryReference
-            {
-                Id = Guid.NewGuid().ToString(),
-                Alias = displayAlias,
-                Availability = "Available"
-            });
-        }
-
-        public Task<IReadOnlyList<DevelopmentRepositoryReference>> ListAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<DevelopmentRepositoryReference>>([]);
-
-        public Task<DevelopmentRepositoryBinding> ResolveFolderAsync(Guid selectedFolderId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<DevelopmentRepositoryBinding> ResolveProjectAsync(Guid projectId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<DevelopmentRepositoryBinding> ResolveExecutionAsync(DevelopmentExecutionSnapshot snapshot,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<DevelopmentProjectSnapshot> ReconnectAsync(Guid projectId,
-            Guid selectedFolderId,
-            long expectedVersion,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-    }
-
-    private sealed class FailingRepositoryBindings : RecordingRepositoryBindings
-    {
-        public override Task<DevelopmentRepositoryReference> RegisterAsync(string displayAlias,
-            string hostPath,
-            CancellationToken cancellationToken = default) =>
-            throw new DevelopmentWorkspaceSecurityException("The selected folder must be a Git repository root.");
     }
 }

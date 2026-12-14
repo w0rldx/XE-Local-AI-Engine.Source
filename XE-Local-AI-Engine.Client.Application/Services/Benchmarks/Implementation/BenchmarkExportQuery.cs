@@ -47,15 +47,24 @@ public sealed class BenchmarkExportQuery
         var facts = new Dictionary<Guid, BenchmarkExportRunFacts>(firstOfMeasuredGroups.Count);
         foreach (var summary in page.Items)
         {
-            var full = await _runStore.GetRunAsync(summary.Id, ct);
-            if (full is null)
+            var payload = await _runStore.GetRunPayloadAsync(summary.Id, ct);
+            if (payload is null)
             {
                 continue;
             }
 
+            // Keep the score, exclusion and rank from the same project snapshot.
+            var full = summary with
+            {
+                RuntimeSnapshotJson = payload.RuntimeSnapshotJson,
+                OutputPartsJson = payload.OutputPartsJson,
+                PrimaryLaunchIntent = payload.PrimaryLaunchIntent,
+                PrimaryLaunchEvidence = payload.PrimaryLaunchEvidence,
+                Review = payload.Review,
+                Artifacts = payload.Artifacts
+            };
             runs.Add(new BenchmarkExportRunQueryItem
             {
-                Summary = summary,
                 Full = full,
                 Verdict = await ReadVerdictAsync(full, ct)
             });

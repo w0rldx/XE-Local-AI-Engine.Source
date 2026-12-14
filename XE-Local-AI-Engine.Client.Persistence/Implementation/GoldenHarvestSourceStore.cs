@@ -63,7 +63,6 @@ public sealed class GoldenHarvestSourceStore : IGoldenHarvestSourceStore
             {
                 MessageId = row.MessageId,
                 ConversationId = row.ConversationId,
-                ConversationTitle = row.Title,
                 PriorTurns = priorTurns,
                 ApprovedAnswerText = Encoding.UTF8.GetString(target.Content)
             });
@@ -76,8 +75,9 @@ public sealed class GoldenHarvestSourceStore : IGoldenHarvestSourceStore
     {
         await using var command = _dbContext.Database.GetDbConnection().CreateCommand();
         command.CommandText = """
-                              SELECT mf.message_id, mf.conversation_id, c.title, mf.created_at_utc
+                              SELECT mf.message_id, mf.conversation_id
                               FROM message_feedback mf
+                              JOIN messages m ON m.message_id = mf.message_id AND m.conversation_id = mf.conversation_id
                               JOIN conversations c ON c.conversation_id = mf.conversation_id
                               WHERE c.agent_definition_id = $agent AND mf.rating = $rating AND c.purged = 0
                               ORDER BY mf.created_at_utc DESC
@@ -93,16 +93,10 @@ public sealed class GoldenHarvestSourceStore : IGoldenHarvestSourceStore
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var conversationId = Guid.Parse(reader.GetString(1));
-            var titleBytes = await reader.IsDBNullAsync(ordinal: 2, cancellationToken)
-                ? null
-                : (byte[])reader.GetValue(2);
-            var titleText = _dbContext.DecryptConversationTitle(titleBytes, conversationId);
             rows.Add(new ThumbsUpRow
             {
                 MessageId = Guid.Parse(reader.GetString(0)),
-                ConversationId = conversationId,
-                Title = titleText
+                ConversationId = Guid.Parse(reader.GetString(1))
             });
         }
 
@@ -128,7 +122,5 @@ public sealed class GoldenHarvestSourceStore : IGoldenHarvestSourceStore
         public required Guid MessageId { get; init; }
 
         public required Guid ConversationId { get; init; }
-
-        public required string? Title { get; init; }
     }
 }

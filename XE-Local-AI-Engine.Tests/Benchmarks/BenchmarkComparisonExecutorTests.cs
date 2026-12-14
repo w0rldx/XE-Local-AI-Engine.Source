@@ -135,6 +135,60 @@ public sealed class BenchmarkComparisonExecutorTests
     }
 
     [Test]
+    [Arguments(4096, false, false)]
+    [Arguments(4097, false, true)]
+    [Arguments(4096, true, true)]
+    public async Task Execute_TruncationFlagsFollowOmittedTextAcrossToolBoundaries(int length, bool tail, bool truncated)
+    {
+        List<BenchmarkOutputPart> parts =
+        [
+            new("output", Content: new string('x', length)),
+            new("tool_call", ToolCallId: "a", ToolName: "search", Arguments: "{}")
+        ];
+        if (tail)
+        {
+            parts.Add(new BenchmarkOutputPart("output", Content: "omitted"));
+        }
+
+        var packages = await JudgePackagesAsync(parts, truncated);
+
+        AssertEx.NotEmpty(packages);
+        foreach (var package in packages)
+        {
+            using var document = JsonDocument.Parse(package.ConversationContext[0].Content);
+            var payload = document.RootElement;
+            AssertEx.Equal(truncated, payload.TryGetProperty("answerATruncated", out var a) && a.GetBoolean());
+            AssertEx.Equal(truncated, payload.TryGetProperty("answerBTruncated", out var b) && b.GetBoolean());
+            var answer = payload.GetProperty("answerA");
+            AssertEx.Equal(2, answer.GetArrayLength());
+            AssertEx.Equal("tool_call", answer[1].GetProperty("kind").GetString());
+            AssertEx.Equal(new string('x', 4096) + (truncated ? BenchmarkOutputParts.TruncationMarker : string.Empty), answer[0].GetProperty("content").GetString());
+        }
+    }
+
+    [Test]
+    public async Task Execute_TruncatedComparisonKeepsWholeRunes()
+    {
+        var prefix = new string('x', 4095);
+        var packages = await JudgePackagesAsync([new BenchmarkOutputPart("output", Content: prefix + "\U0001F600")], expectedTruncation: true);
+
+        AssertEx.NotEmpty(packages);
+        using var document = JsonDocument.Parse(packages[0].ConversationContext[0].Content);
+        AssertEx.Equal(prefix + BenchmarkOutputParts.TruncationMarker, document.RootElement.GetProperty("answerA")[0].GetProperty("content").GetString());
+    }
+
+    [Test]
+    public async Task Execute_LiteralMarkerInACompleteAnswerCannotExcludeTheComparisonFromFitting()
+    {
+        var packages = await JudgePackagesAsync([new BenchmarkOutputPart("output", Content: "literal" + BenchmarkOutputParts.TruncationMarker)], expectedTruncation: false);
+
+        AssertEx.NotEmpty(packages);
+        using var document = JsonDocument.Parse(packages[0].ConversationContext[0].Content);
+        AssertEx.False(document.RootElement.TryGetProperty("answerATruncated", out _));
+        AssertEx.False(document.RootElement.TryGetProperty("answerBTruncated", out _));
+    }
+
+    [Test]
     public async Task Execute_AddressesTheJudgeModelByItsRoutingId()
     {
         // The bare artifact key resolves no local window, so the context admission refused every comparison before a verdict.
@@ -146,7 +200,7 @@ public sealed class BenchmarkComparisonExecutorTests
     }
 
     /// <summary>Judges every comparison of a one-item, two-model suite whose runs both stored <paramref name="parts" />; returns each judge package.</summary>
-    private static async Task<List<RuntimePackage>> JudgePackagesAsync(IReadOnlyList<BenchmarkOutputPart> parts)
+    private static async Task<List<RuntimePackage>> JudgePackagesAsync(IReadOnlyList<BenchmarkOutputPart> parts, bool expectedTruncation = false)
     {
         var installed = BenchmarkJudgeTestSupport.Installed();
         var snapshot = BenchmarkJudgeTestSupport.Snapshot(installed);
@@ -231,6 +285,9 @@ public sealed class BenchmarkComparisonExecutorTests
         }
 
         AssertEx.Empty(failures, "Every comparison reaches its judge.");
+        await pairwiseStore.Received(comparisons.Length).MarkComparisonSucceededAsync(
+            Arg.Is<BenchmarkComparisonSuccessCommand>(command => command.AnswerATruncated == expectedTruncation && command.AnswerBTruncated == expectedTruncation),
+            Arg.Any<CancellationToken>());
         return packages;
     }
 

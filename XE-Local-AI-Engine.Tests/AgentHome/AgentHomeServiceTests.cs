@@ -1066,6 +1066,44 @@ public sealed class AgentHomeServiceTests : IDisposable
     }
 
     [Test]
+    public async Task RegeneratedTurn_KeepsTheSelectedFilesThroughANestedToolRun()
+    {
+        var clock = new ManualTimeProvider(FixedNow);
+        var id = Guid.NewGuid();
+        var store = new FakeConversationUploadedFileStore();
+        store.Add(id, "chosen.md", "visible");
+        store.Add(id, "hidden.md", "hidden");
+        var chosen = (await store.ListAsync(id, CancellationToken.None))[0].FileId;
+        using var harness = CreateHarness(clock, new FakeSandboxRuntimeProvider(clock), new FakeSelectedFolderResolver(), uploadedFileStore: store, enabled: true);
+        var gateway = new AgentHomeToolGateway(harness.Service, StubNodeRuntimeSettings.Create().Build());
+
+        using (AgentRunConversationContext.BeginAttachmentScope(id, [chosen]))
+        {
+            await using var staged = await harness.Service.PrepareConversationAttachmentsAsync(id);
+            AssertEx.Equal("attachments/chosen.md", staged.StagedPaths.Single());
+            using var lease = staged.EnterInvocationScope();
+            using var invocation = AgentRunConversationContext.BeginScope(id);
+            var result = await gateway.ExecuteAsync(new AgentHomeRunToolRequest
+            {
+                Goal = "read the selected file",
+                SelectedFolderIds = ["attachments"],
+                AllowedActions = ["read_workspace"]
+            });
+            AssertEx.Contains(result, "attachments copied 1 file(s)");
+        }
+
+        using (AgentRunConversationContext.BeginAttachmentScope(id, null))
+        {
+            await using var empty = await harness.Service.PrepareConversationAttachmentsAsync(id);
+            AssertEx.Empty(empty.StagedPaths);
+        }
+
+        AssertEx.Null(AgentRunConversationContext.Current);
+        await using var all = await harness.Service.PrepareConversationAttachmentsAsync(id);
+        AssertEx.Equal(2, all.StagedPaths.Count);
+    }
+
+    [Test]
     public async Task PrepareConversationAttachmentsAsync_WhenConversationHasFiles_StagesAttachmentsIntoSandbox()
     {
         var clock = new ManualTimeProvider(FixedNow);

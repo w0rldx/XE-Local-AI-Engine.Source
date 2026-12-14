@@ -186,6 +186,9 @@ echo "test project=$project max=$max results=$results coverage=$coverage" >>"$FA
 if [[ -n "${FAKE_COMMIT_IN:-}" && "$project" == *AI.Agent.Tests* ]]; then
   git -C "$FAKE_COMMIT_IN" commit -q --allow-empty -m "moved during the gate"
 fi
+if [[ -n "${FAKE_LANE_MARKER:-}" && "$project" == *AI.Agent.Tests* ]]; then
+  touch "$FAKE_LANE_MARKER"
+fi
 if [[ -n "${FAKE_RECORD_ORDER:-}" ]]; then
   echo "test-start $project" >>"$FAKE_LOG"
   echo "test-end $project" >>"$FAKE_LOG"
@@ -1415,6 +1418,12 @@ real_git_gate real-git-moved FAKE_COMMIT_IN="$GITFAKE"
 [[ "$status" -eq 0 ]] || { echo "real-git-moved exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
 [[ "$(fixture_git rev-parse HEAD)" != "$tip_before" ]] || { echo "real-git-moved: the hook landed no commit" >&2; exit 1; }
 HISTORY_FILE="$GIT_HISTORY" assert_history "$(wc -l <"$GIT_HISTORY")" '*' '*' "$tip_before+moved" '*' '*' '*' '*' '*' '*' '*' exit=0
+# A new untracked file during the lane leaves HEAD alone, but must disqualify an otherwise full green run.
+real_git_gate real-git-dirty-end NO_BUILD= FAKE_LANE_MARKER="$GITFAKE/untracked"
+[[ "$status" -eq 0 && -f "$GITFAKE/untracked" ]] || { printf '%s\n' "$output" >&2; exit 1; }
+HISTORY_FILE="$GIT_HISTORY" assert_history "$(wc -l <"$GIT_HISTORY")" '*' '*' "$(fixture_git rev-parse HEAD)+dirty" \
+  '*' '*' '*' '*' '*' scope=full '*' exit=0
+rm "$GITFAKE/untracked"
 printf 'echo\n' >"$GITFAKE/scripts/"$'caf\xc3\xa9.sh'
 real_git_gate real-git-quoted
 [[ "$status" -eq 0 ]] || { echo "real-git-quoted exited $status" >&2; printf '%s\n' "$output" >&2; exit 1; }
@@ -1450,10 +1459,15 @@ HISTORY_FILE="$GIT_HISTORY" assert_history "$(wc -l <"$GIT_HISTORY")" '*' '*' "$
 mkdir -p "$TMP/failing-status-bin"
 cat >"$TMP/failing-status-bin/git" <<'EOF'
 #!/usr/bin/env bash
-for a; do [[ "$a" == status ]] && exit 128; done
+for a; do [[ "$a" == status && ( -z "${FAKE_LANE_MARKER:-}" || -f "$FAKE_LANE_MARKER" ) ]] && exit 128; done
 exec "$REAL_GIT" "$@"
 EOF
 chmod +x "$TMP/failing-status-bin/git"
+real_git_gate real-git-status-fails-end NO_BUILD= PATH="$TMP/failing-status-bin:$GITFAKE/bin:$REAL_PATH" FAKE_LANE_MARKER="$TMP/status-after-lane"
+[[ "$status" -eq 0 && -f "$TMP/status-after-lane" ]] || { printf '%s\n' "$output" >&2; exit 1; }
+grep -Fq 'WARN: git status failed' <<<"$output"
+HISTORY_FILE="$GIT_HISTORY" assert_history "$(wc -l <"$GIT_HISTORY")" '*' '*' "$(fixture_git rev-parse HEAD)+dirty" \
+  '*' '*' '*' '*' '*' scope=full '*' exit=0
 real_git_gate real-git-status-fails PATH="$TMP/failing-status-bin:$GITFAKE/bin:$REAL_PATH"
 grep -Fq 'WARN: git status failed' <<<"$output" \
   || { echo "a failing git status printed no WARN:" >&2; printf '%s\n' "$output" >&2; exit 1; }

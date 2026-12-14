@@ -25,6 +25,7 @@ public sealed class CodexTokenStore : ICodexTokenStore, IDisposable
     private readonly IDataProtector _protector;
 
     private readonly string _tokensPath;
+    private long _sessionVersion;
 
     public CodexTokenStore(IDataProtectionProvider dataProtectionProvider,
         INodeDataDirectory dataDirectory,
@@ -39,39 +40,14 @@ public sealed class CodexTokenStore : ICodexTokenStore, IDisposable
         _logger = logger;
     }
 
+    public long SessionVersion => Volatile.Read(ref _sessionVersion);
+
     public async Task<CodexTokens?> LoadAsync(CancellationToken cancellationToken = default)
     {
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_tokensPath))
-            {
-                return null;
-            }
-
-            try
-            {
-                var protectedPayload = await File.ReadAllBytesAsync(_tokensPath, cancellationToken).ConfigureAwait(false);
-                var payload = _protector.Unprotect(protectedPayload);
-                return DeserializeTokens(payload);
-            }
-            catch (CryptographicException exception)
-            {
-                _logger.LogWarning(exception, "Codex token decryption failed. Moving the stored Codex tokens aside.");
-                MoveTokensFileAsideBestEffort();
-                return null;
-            }
-            catch (JsonException exception)
-            {
-                _logger.LogWarning(exception, "Codex tokens could not be deserialized. Moving the stored Codex tokens aside.");
-                MoveTokensFileAsideBestEffort();
-                return null;
-            }
-            catch (IOException exception)
-            {
-                _logger.LogWarning(exception, "Codex tokens could not be read from disk.");
-                return null;
-            }
+            return await LoadLockedAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -79,18 +55,71 @@ public sealed class CodexTokenStore : ICodexTokenStore, IDisposable
         }
     }
 
-    public async Task SaveAsync(CodexTokens tokens, CancellationToken cancellationToken = default)
+    private async Task<CodexTokens?> LoadLockedAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_tokensPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var protectedPayload = await File.ReadAllBytesAsync(_tokensPath, cancellationToken).ConfigureAwait(false);
+            var payload = _protector.Unprotect(protectedPayload);
+            return DeserializeTokens(payload);
+        }
+        catch (CryptographicException exception)
+        {
+            _logger.LogWarning(exception, "Codex token decryption failed. Moving the stored Codex tokens aside.");
+            MoveTokensFileAsideBestEffort();
+            return null;
+        }
+        catch (JsonException exception)
+        {
+            _logger.LogWarning(exception, "Codex tokens could not be deserialized. Moving the stored Codex tokens aside.");
+            MoveTokensFileAsideBestEffort();
+            return null;
+        }
+        catch (IOException exception)
+        {
+            _logger.LogWarning(exception, "Codex tokens could not be read from disk.");
+            return null;
+        }
+    }
+
+    public Task SaveAsync(CodexTokens tokens, CancellationToken cancellationToken = default) =>
+        SaveCoreAsync(tokens, expected: null, sessionVersion: 0, cancellationToken);
+
+    public Task<bool> TrySaveRefreshAsync(long sessionVersion, CodexTokens expected, CodexTokens refreshed, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        return SaveCoreAsync(refreshed, expected, sessionVersion, cancellationToken);
+    }
+
+    private async Task<bool> SaveCoreAsync(CodexTokens tokens, CodexTokens? expected, long sessionVersion, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         ValidateTokens(tokens);
 
-        var payload = JsonSerializer.SerializeToUtf8Bytes(tokens, SerializerOptions);
-        var protectedPayload = _protector.Protect(payload);
-
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (expected is not null &&
+                (sessionVersion != _sessionVersion || !string.Equals(expected.AccountId, tokens.AccountId, StringComparison.Ordinal) ||
+                 await LoadLockedAsync(cancellationToken).ConfigureAwait(false) != expected))
+            {
+                return false;
+            }
+
+            var payload = JsonSerializer.SerializeToUtf8Bytes(tokens, SerializerOptions);
+            var protectedPayload = _protector.Protect(payload);
             await SecureFilePermissions.WriteAllBytesAtomicAsync(_tokensPath, protectedPayload, cancellationToken).ConfigureAwait(false);
+            if (expected is null)
+            {
+                Interlocked.Increment(ref _sessionVersion);
+            }
+
+            return true;
         }
         finally
         {
@@ -107,6 +136,8 @@ public sealed class CodexTokenStore : ICodexTokenStore, IDisposable
             {
                 File.Delete(_tokensPath);
             }
+
+            Interlocked.Increment(ref _sessionVersion);
         }
         finally
         {

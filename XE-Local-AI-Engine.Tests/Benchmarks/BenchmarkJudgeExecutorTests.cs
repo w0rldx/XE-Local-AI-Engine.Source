@@ -208,16 +208,66 @@ public sealed class BenchmarkJudgeExecutorTests
     [Test]
     public async Task Execute_ForARevisionStoredUnderAnOlderPromptVersion_RefusesAndNamesTheFix()
     {
-        // Fail CLOSED. Reads are deliberately tolerant so the project stays open and re-savable, but judging under the
-        // current prompt while the revision promises an older one would file the verdict in the same cohort as
-        // verdicts taken under the old wording — exactly what the version exists to prevent.
+        var failureMessage = await RefusalBeforeInferenceAsync(Policy(promptVersion: BenchmarkJudgePolicyVersions.PromptVersion - 1));
+
+        AssertEx.Equal(BenchmarkJudgePolicyValidator.OutdatedPolicyVersionMessage, failureMessage);
+        AssertEx.Contains(failureMessage, "Re-save the judge", StringComparison.Ordinal);
+    }
+
+    [Test]
+    public async Task Execute_PairwiseRevisionRejectsAPointwiseJobBeforeInference()
+    {
+        var failureMessage = await RefusalBeforeInferenceAsync(Policy() with
+        {
+            Mode = BenchmarkJudgePolicyModes.Pairwise,
+            ScoringVersion = BenchmarkJudgePolicyVersions.PairwiseScoringVersion
+        });
+
+        AssertEx.Contains(failureMessage, "pairwise");
+    }
+
+    [Test]
+    public async Task Execute_WithLegacyVerifierScoring_RefusesBeforeInference()
+    {
+        var message = await RefusalBeforeInferenceAsync(Policy(rubric: MixedRubric()) with
+        {
+            ScoringVersion = 0
+        });
+
+        AssertEx.Equal(BenchmarkJudgePolicyValidator.OutdatedPolicyVersionMessage, message);
+    }
+
+    [Test]
+    public async Task Execute_WhenVisibleAnswerExceedsLimit_RefusesBeforeSandboxOrModel()
+    {
+        var message = await RefusalBeforeInferenceAsync(Policy(rubric: PythonTestsRubric(withLlmCriterion: true)),
+        [
+            new BenchmarkOutputPart("output", Content: new string('x', BenchmarkJudgeVerifiers.MaximumAnswerChars)),
+            new BenchmarkOutputPart("tool_result", Content: "ignored"),
+            new BenchmarkOutputPart("output", Content: "y")
+        ]);
+
+        AssertEx.Contains(message, "verification limit");
+    }
+
+    private static async Task<string> RefusalBeforeInferenceAsync(BenchmarkJudgePolicyV1 policy, IReadOnlyList<BenchmarkOutputPart>? parts = null)
+    {
         var installed = Installed();
         var snapshot = Snapshot(installed);
         var run = Run(snapshot, BenchmarkRunJudgeStates.Running, version: 4);
+        if (parts is not null)
+        {
+            run = run with
+            {
+                OutputPartsJson = BenchmarkExecutionSerialization.SerializeParts(parts)
+            };
+        }
+
         var judgeStore = Substitute.For<IBenchmarkJudgeStore>();
         var runStore = Substitute.For<IBenchmarkRunStore>();
         var taskItemStore = Substitute.For<IBenchmarkTaskItemStore>();
-        StubJudgeAttempt(judgeStore, installed, promptVersion: BenchmarkJudgePolicyVersions.PromptVersion - 1);
+        judgeStore.GetJudgeAttemptAsync(AttemptId, Arg.Any<CancellationToken>()).Returns(Attempt(installed));
+        judgeStore.GetJudgePolicyRevisionAsync(RevisionId, Arg.Any<CancellationToken>()).Returns(Revision(policy));
         runStore.GetRunAsync(run.Id, Arg.Any<CancellationToken>()).Returns(run);
         string? failureMessage = null;
         judgeStore.MarkJudgeFailedAsync(run.Id, 2, Arg.Do<string>(message => failureMessage = message), Arg.Any<long>(), Arg.Any<CancellationToken>())
@@ -228,23 +278,18 @@ public sealed class BenchmarkJudgeExecutorTests
                   });
         var runner = Substitute.For<IInvocationRunner>();
         await using var lease = new FakeLease(installed);
-        var executor = Executor(judgeStore, runStore, taskItemStore, snapshot, lease, new JudgeCapacityService(CapacityVerdict.Allow),
-            Substitute.For<IWorkerEventDispatcher>(), runner);
+        var capacity = new JudgeCapacityService(CapacityVerdict.Allow);
+        var python = Substitute.For<IBenchmarkPythonTestsVerifier>();
+        var executor = Executor(judgeStore, runStore, taskItemStore, snapshot, lease, capacity,
+            Substitute.For<IWorkerEventDispatcher>(), runner, pythonTests: python);
 
-        await executor.ExecuteAsync(new BenchmarkClaimedWork
-        {
-            QueueSequence = 2,
-            RunId = run.Id,
-            Kind = BenchmarkWorkKind.Judge,
-            Attempt = 1,
-            Version = 2,
-            Run = run,
-            JudgeAttemptId = AttemptId
-        }, CancellationToken.None);
+        await executor.ExecuteAsync(JudgeWork(run), CancellationToken.None);
 
-        AssertEx.Equal(BenchmarkJudgeExecutor.OutdatedPolicyVersionMessage, AssertEx.NotNull(failureMessage));
-        AssertEx.Contains(failureMessage!, "Re-save the judge", StringComparison.Ordinal);
         await runner.DidNotReceiveWithAnyArgs().RunAsync(default!, default);
+        _ = await python.DidNotReceiveWithAnyArgs().VerifyAsync(default!, default!, default);
+        _ = await judgeStore.DidNotReceiveWithAnyArgs().MarkJudgeSucceededAsync(default!, default);
+        AssertEx.Equal(0, capacity.DecisionCount);
+        return AssertEx.NotNull(failureMessage);
     }
 
     [Test]
@@ -693,11 +738,13 @@ public sealed class BenchmarkJudgeExecutorTests
     // visible answer part "answer" (see Run below), so every fixture here verifies against exactly that text.
 
     [Test]
-    public async Task Execute_WhenEveryCriterionIsVerifiable_SpawnsNothingAndJoinsTheCohortOnTheSentinel()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Execute_WhenEveryCriterionIsVerifiable_SpawnsNothingAndJoinsTheCohortOnTheSentinel(bool beyondJudgeWindow)
     {
         var installed = Installed();
         var snapshot = Snapshot(installed);
-        var run = Run(snapshot, BenchmarkRunJudgeStates.Running, version: 4);
+        var run = RunWithAnswer(snapshot, beyondJudgeWindow);
         var judgeStore = Substitute.For<IBenchmarkJudgeStore>();
         var runStore = Substitute.For<IBenchmarkRunStore>();
         var taskItemStore = Substitute.For<IBenchmarkTaskItemStore>();
@@ -716,16 +763,7 @@ public sealed class BenchmarkJudgeExecutorTests
         await using var lease = new FakeLease(installed);
         var executor = Executor(judgeStore, runStore, taskItemStore, snapshot, lease, capacity, dispatcher, runner, supervisor);
 
-        await executor.ExecuteAsync(new BenchmarkClaimedWork
-        {
-            QueueSequence = 2,
-            RunId = run.Id,
-            Kind = BenchmarkWorkKind.Judge,
-            Attempt = 1,
-            Version = 2,
-            Run = run,
-            JudgeAttemptId = AttemptId
-        }, CancellationToken.None);
+        await executor.ExecuteAsync(JudgeWork(run), CancellationToken.None);
 
         _ = supervisor.DidNotReceive()
                       .RunExclusiveBenchmarkAsync(Arg.Any<string>(),
@@ -807,11 +845,13 @@ public sealed class BenchmarkJudgeExecutorTests
     }
 
     [Test]
-    public async Task Execute_ForAMixedRubric_ShowsTheModelOnlyItsOwnCriteriaAndMergesTheRest()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Execute_ForAMixedRubric_ShowsTheModelOnlyItsOwnCriteriaAndMergesTheRest(bool beyondJudgeWindow)
     {
         var installed = Installed();
         var snapshot = Snapshot(installed);
-        var run = Run(snapshot, BenchmarkRunJudgeStates.Running, version: 4);
+        var run = RunWithAnswer(snapshot, beyondJudgeWindow);
         var judgeStore = Substitute.For<IBenchmarkJudgeStore>();
         var runStore = Substitute.For<IBenchmarkRunStore>();
         var taskItemStore = Substitute.For<IBenchmarkTaskItemStore>();
@@ -840,20 +880,13 @@ public sealed class BenchmarkJudgeExecutorTests
         await using var lease = new FakeLease(installed);
         var executor = Executor(judgeStore, runStore, taskItemStore, snapshot, lease, new JudgeCapacityService(CapacityVerdict.Allow), dispatcher, runner, PassthroughSupervisor());
 
-        await executor.ExecuteAsync(new BenchmarkClaimedWork
-        {
-            QueueSequence = 2,
-            RunId = run.Id,
-            Kind = BenchmarkWorkKind.Judge,
-            Attempt = 1,
-            Version = 2,
-            Run = run,
-            JudgeAttemptId = AttemptId
-        }, CancellationToken.None);
+        await executor.ExecuteAsync(JudgeWork(run), CancellationToken.None);
 
         // The parser demands the reply's criteria array match the rubric it parses against exactly, so the model must
         // be handed the FILTERED rubric — a one-criterion reply against a two-criterion rubric is a failed judging.
         using var promptPayload = JsonDocument.Parse(AssertEx.NotNull(assignedPackage).ConversationContext[0].Content);
+        var shownAnswer = AssertEx.NotNull(promptPayload.RootElement.GetProperty("primaryOutputParts")[0].GetProperty("content").GetString());
+        AssertEx.Equal(beyondJudgeWindow, shownAnswer.EndsWith(BenchmarkOutputParts.TruncationMarker, StringComparison.Ordinal));
         var shown = promptPayload.RootElement.GetProperty("rubric").GetProperty("criteria");
         AssertEx.Equal(1, shown.GetArrayLength());
         AssertEx.Equal("correctness", shown[0].GetProperty("id").GetString());
@@ -1182,6 +1215,19 @@ public sealed class BenchmarkJudgeExecutorTests
         }
     }
 
+    private static BenchmarkRunRecord RunWithAnswer(BenchmarkRuntimeSnapshotV1 snapshot, bool beyondJudgeWindow)
+    {
+        var run = Run(snapshot, BenchmarkRunJudgeStates.Running, version: 4);
+        return beyondJudgeWindow
+            ? run with
+            {
+                OutputPartsJson = BenchmarkExecutionSerialization.SerializeParts([
+                    new BenchmarkOutputPart("output", Content: new string(' ', 8192) + "answer")
+                ])
+            }
+            : run;
+    }
+
     private static BenchmarkClaimedWork JudgeWork(BenchmarkRunRecord run) =>
         new()
         {
@@ -1358,12 +1404,11 @@ public sealed class BenchmarkJudgeExecutorTests
     private static void StubJudgeAttempt(IBenchmarkJudgeStore judgeStore,
         InstalledModelSnapshot installed,
         string? kvCacheType = null,
-        int? promptVersion = null,
         BenchmarkJudgeRubricV1? rubric = null,
         int? launchIdentityScheme = LlamaServerLaunchProjection.IdentitySchemeVersion)
     {
         judgeStore.GetJudgeAttemptAsync(AttemptId, Arg.Any<CancellationToken>()).Returns(Attempt(installed, kvCacheType, launchIdentityScheme));
-        judgeStore.GetJudgePolicyRevisionAsync(RevisionId, Arg.Any<CancellationToken>()).Returns(Revision(promptVersion, rubric));
+        judgeStore.GetJudgePolicyRevisionAsync(RevisionId, Arg.Any<CancellationToken>()).Returns(Revision(Policy(rubric: rubric)));
     }
 
     private static BenchmarkJudgeAttemptRecord Attempt(InstalledModelSnapshot installed,
@@ -1403,13 +1448,13 @@ public sealed class BenchmarkJudgeExecutorTests
             }
         };
 
-    private static BenchmarkJudgePolicyRevisionRecord Revision(int? promptVersion = null, BenchmarkJudgeRubricV1? rubric = null) =>
+    private static BenchmarkJudgePolicyRevisionRecord Revision(BenchmarkJudgePolicyV1 policy) =>
         new()
         {
             Id = RevisionId,
             ProjectId = Guid.NewGuid(),
             Revision = 1,
-            PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(Policy(promptVersion, rubric)),
+            PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(policy),
             PolicyHash = PolicyHash,
             ReferenceExecutionKey = null,
             CohortGeneration = 1,

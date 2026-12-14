@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 
 import { formatTime } from "@/core/formatting/TimeFormatting";
 import type { ChatMessagePart } from "@/core/models/ChatMessageParts";
+import { EXTERNAL_MODEL_ID_PREFIX } from "@/core/models/LocalModelProviders";
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import type { ChatFeedbackRating, ChatMessageModel, ChatMessageRevisionNav } from "@/features/chat/models/ChatModels";
 
@@ -150,14 +151,21 @@ export function deriveChatMessageDisplay({
 		assistantMessage && message.model != null && message.model.trim().length > 0
 			? t("pages.chat.messageModelLabel", "Model: {{model}}", { model: withoutRuntimeScheme(message.model) })
 			: undefined;
-	// Reasoning effort used at generation time (ground truth from persisted metadata_json). Shown on every
-	// assistant turn where it is present, including "none" → "off". Absent for legacy/user turns → omitted.
-	const reasoningLabel =
-		assistantMessage && message.reasoningEffort != null
-			? t("pages.chat.reasoning.label", "Reasoning: {{effort}}", {
-					effort: t(`pages.chat.reasoning.effort.${message.reasoningEffort}`, message.reasoningEffort),
+	// The stored choice cannot tell us whether an external endpoint supported a switch at generation time.
+	let reasoningLabel: string | undefined;
+	if (assistantMessage && message.reasoningEffort != null) {
+		const effort = message.reasoningEffort;
+		reasoningLabel = message.model?.startsWith(EXTERNAL_MODEL_ID_PREFIX)
+			? t("pages.chat.reasoning.requested", "Requested effort: {{effort}}", {
+					effort:
+						effort === "none"
+							? t("pages.externalProviders.models.effortOptions.none", "None")
+							: t(`pages.chat.reasoningEffortOptions.${effort}`, effort),
 				})
-			: undefined;
+			: t("pages.chat.reasoning.label", "Reasoning: {{effort}}", {
+					effort: t(`pages.chat.reasoning.effort.${effort}`, effort),
+				});
+	}
 	// Overall tokens/sec for the turn = output tokens / wall-clock generation seconds. Both must be present and
 	// the duration positive, and the result finite & > 0, or no figure is shown (legacy turns have no duration).
 	const tps =

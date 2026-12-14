@@ -402,6 +402,47 @@ describe("nodeChatAdapter SignalR streaming", () => {
 		await expect(first).resolves.toEqual({ value: variantEvent, done: false });
 	});
 
+	it.each([
+		{ files: ["file-a", "file-b"], method: "RegenerateMessageWithAttachments" },
+		{ files: [], method: "RegenerateMessage" },
+	])("uses $method for the visible attachment selection $files", async ({ files, method }) => {
+		const iterator = nodeChatAdapter
+			.regenerateMessage(
+				"conversation-1",
+				"assistant-1",
+				"low",
+				false,
+				false,
+				undefined,
+				undefined,
+				false,
+				undefined,
+				new AbortController().signal,
+				files,
+			)
+			[Symbol.asyncIterator]();
+		const first = iterator.next();
+		await settle();
+
+		expect(connectionMock.state.lastMethod).toBe(method);
+		expect(connectionMock.state.lastArgs).toEqual([
+			"conversation-1",
+			"assistant-1",
+			"low",
+			false,
+			false,
+			null,
+			null,
+			false,
+			null,
+			...(files.length > 0 ? [files] : []),
+		]);
+		const variant = streamEvent({ messageId: "variant-2", requestId: "request-2" });
+		connectionMock.state.currentSubscriber?.next(variant);
+		await expect(first).resolves.toEqual({ value: variant, done: false });
+		await iterator.return?.();
+	});
+
 	it("carries the developer-mode sampling overrides and the web review mode as the trailing regenerate hub args", async () => {
 		// The per-send sampling overrides were once dropped on regenerate, so the rerun silently ignored the knobs the
 		// original send used.

@@ -195,6 +195,13 @@ public sealed class VllmCustomModelStoreTests
         AssertEx.Contains(record["lastFailure"]!.GetValue<string>(), "config.json did not match its published SHA-256");
         AssertEx.False(harness.Requested.Contains("model.safetensors"), "A weight was requested after a changed small file.");
         AssertEx.False(File.Exists(Path.Combine(staging, "config.json")), "The changed file was kept for the next resume.");
+
+        var retried = await store.StartDownloadAsync(definition.Id, CancellationToken.None);
+        await WaitForEndAsync(store, definition.Id);
+        AssertEx.Equal(VllmActionOutcome.Started, retried.Outcome, retried.Message);
+        AssertEx.Contains(harness.Requested, "config.json");
+        AssertEx.Equal("Downloaded", RecordOf(harness, definition.Id)["state"]!.GetValue<string>());
+        AssertEx.Equal(0, harness.HubCalls, "The retry must use the confirmed manifest.");
     }
 
     [Test]

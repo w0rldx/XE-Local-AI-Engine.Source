@@ -364,20 +364,16 @@ public sealed partial class VllmModelStore
 
             var progress = new SynchronousProgress<PullProgress>(value => download.CompletedBytes = value.CompletedBytes ?? download.CompletedBytes);
 
-            // Configs and tokenizer first, hashed (a resume reuses a same-size file unread): staged bytes other than the confirmed
-            // ones, or a remote-code repo, are refused before any weight is fetched.
+            // Refuse changed configs, tokenizers and remote code before fetching weights.
             var smallFiles = manifest.Files.Where(static file => file.Role != BaseCheckpointFileRole.Weights).ToArray();
             var small = manifest with
             {
                 Files = smallFiles,
                 TotalBytes = smallFiles.Sum(static file => file.SizeBytes)
             };
-            _ = await _checkpoints.DownloadAsync(small, partial, progress, ct);
-            _ = await VllmModelArtifacts.HashStagedFilesAsync(partial, small, removeMismatch: true, ct);
+            _ = await DownloadAndVerifyAsync(small);
             await VllmModelArtifacts.RefuseRemoteCodeAsync(partial, small.Files, ct);
-            _ = await _checkpoints.DownloadAsync(manifest, partial, progress, ct);
-
-            var files = await VllmModelArtifacts.HashStagedFilesAsync(partial, manifest, removeMismatch: true, ct);
+            var files = await DownloadAndVerifyAsync(manifest);
             var expected = files.Select(static file => file.Path).Append(VllmModelLayout.OwnerMarkerFileName).ToHashSet(StringComparer.Ordinal);
             foreach (var extra in Directory.EnumerateFiles(partial).Where(path => !expected.Contains(Path.GetFileName(path))))
             {
@@ -405,6 +401,31 @@ public sealed partial class VllmModelStore
                 State = VllmModelState.Downloaded,
                 ArtifactDigest = VllmModelArtifacts.Digest(files)
             }, CancellationToken.None);
+
+            async Task<List<VllmModelFileRecord>> DownloadAndVerifyAsync(BaseCheckpointManifest batch)
+            {
+                try
+                {
+                    _ = await _checkpoints.DownloadAsync(batch, partial, progress, ct);
+                }
+                catch (HuggingFaceDownloadException exception) when (exception.Reason == HuggingFaceDownloadFailure.HashMismatch)
+                {
+                    // The shared downloader preserves existing files. Only this owner can discard a confirmed bad staged file.
+                    _layout.EnsureSafeTree(entry);
+                    if (RecordOf(entry.Id) is { } record && await VllmModelLayout.IsMarkedByAsync(partial, record, ct))
+                    {
+                        var present = batch.Files.TakeWhile(file => File.Exists(Path.Combine(partial, file.FileName))).ToArray();
+                        _ = await VllmModelArtifacts.HashStagedFilesAsync(partial, batch with
+                        {
+                            Files = present
+                        }, removeMismatch: true, ct);
+                    }
+
+                    throw;
+                }
+
+                return await VllmModelArtifacts.HashStagedFilesAsync(partial, batch, removeMismatch: true, ct);
+            }
         }
         catch (OperationCanceledException)
         {

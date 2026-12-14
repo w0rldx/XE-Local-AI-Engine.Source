@@ -13,8 +13,10 @@ using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
+using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
@@ -27,6 +29,7 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 public sealed class AgentFrameworkHardwareCompatibilityTests
 {
     private const string ModelName = "framework-compatibility/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M";
+    private const string ModelId = EngineRuntimeModelProvider.LlamaCppIdPrefix + ModelName;
 
     private static readonly JsonSerializerOptions EvidenceJsonOptions = new()
     {
@@ -40,7 +43,7 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
                 "true",
                 StringComparison.OrdinalIgnoreCase))
         {
-            Skip.Test("Set RUN_AGENT_FRAMEWORK_HARDWARE_COMPAT=true, XE_FRAMEWORK_COMPAT_GGUF_PATH, "
+            Skip.Test("Set RUN_AGENT_FRAMEWORK_HARDWARE_COMPAT=true, RUN_LOCAL_INTEGRATION=true, XE_FRAMEWORK_COMPAT_GGUF_PATH, "
                       + "XE_LLAMACPP_SERVER_PATH and XE_FRAMEWORK_COMPAT_EVIDENCE_PATH to run this lane.");
         }
 
@@ -64,13 +67,19 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
         };
 
         var resolver = factory.Services.GetRequiredService<ILocalModelProviderResolver>();
-        var provider = await resolver.ResolveProviderForModelAsync(ModelName);
+        var provider = await resolver.ResolveProviderForModelAsync(ModelId);
+        var registry = factory.Services.GetRequiredService<InferenceRuntimeRegistry>();
         var agentFactory = factory.Services.GetRequiredService<IInvocationAgentFactory>();
         var runner = factory.Services.GetRequiredService<IInvocationRunner>();
         var dispatcher = factory.Services.GetRequiredService<IWorkerEventDispatcher>();
 
         AssertEx.True(resolver is LocalModelProviderResolver, "The production model-provider resolver must be active.");
-        AssertEx.True(provider is LlamaServerLocalModelProvider, "The resolved provider must be the production llama-server provider.");
+        AssertEx.True(provider is EngineRuntimeModelProvider, "The production engine provider requires RUN_LOCAL_INTEGRATION=true.");
+        AssertEx.Succeeded(registry.TryFindForModel(ModelId, out var runtime, out var key));
+        AssertEx.Equal(ModelName, key);
+        var serving = runtime.Get<IRuntimeServing>();
+        AssertEx.True(serving is LlamaCppServing, "The model must route through the production llama.cpp serving facet.");
+        var llama = factory.Services.GetRequiredService<LlamaServerLocalModelProvider>();
         AssertEx.True(runner is InvocationRunner, "The production InvocationRunner must execute the turn.");
         AssertEx.Contains(agentFactory.GetType().FullName ?? string.Empty,
             "InvocationAgentFactory",
@@ -78,12 +87,13 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
             "The production MAF invocation-agent factory must build the agent.");
 
         var package = RuntimePackageBuilder.Valid()
-                                           .WithModel(ModelName)
+                                           .WithModel(ModelId)
                                            .WithSystemPrompt("Follow the user instruction exactly.")
                                            .WithUserMessage("Reply with exactly FRAMEWORK_COMPAT_OK and nothing else.")
                                            .WithTimeout(invocationSeconds: 600, streamIdleSeconds: 180)
                                            .Build();
 
+        EvidenceInput evidence;
         try
         {
             await using var invocationLease = await dispatcher.ReportInvocationAssignedAsync(package);
@@ -98,30 +108,36 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
                 StringComparison.Ordinal,
                 "The fixed compatibility prompt must survive the provider/MEAI/MAF/InvocationRunner stack.");
 
-            await WriteEvidenceAsync(evidencePath,
-                new EvidenceInput
+            var info = AssertEx.NotNull(await llama.GetRuntimeInfoAsync(key, CancellationToken.None));
+            AssertEx.True(info.EffectiveContextTokens > 0, "The production provider must have a live context for this artifact.");
+            evidence = new EvidenceInput
+            {
+                Model = new EvidenceFile
                 {
-                    Model = new EvidenceFile
-                    {
-                        SizeBytes = modelFile.Length,
-                        Sha256 = modelSha256
-                    },
-                    ServerSha256 = serverSha256,
-                    Variant = variant,
-                    Response = state.StreamedContent,
-                    Path = new EvidencePath
-                    {
-                        ResolverType = resolver.GetType().FullName,
-                        ProviderType = provider.GetType().FullName,
-                        AgentFactoryType = agentFactory.GetType().FullName,
-                        RunnerType = runner.GetType().FullName
-                    }
-                });
+                    SizeBytes = modelFile.Length,
+                    Sha256 = modelSha256
+                },
+                ServerSha256 = serverSha256,
+                Variant = variant,
+                Response = state.StreamedContent,
+                Path = new EvidencePath
+                {
+                    ResolverType = resolver.GetType().FullName,
+                    ProviderType = provider.GetType().FullName,
+                    ServingType = serving.GetType().FullName,
+                    LlamaServerType = llama.GetType().FullName,
+                    AgentFactoryType = agentFactory.GetType().FullName,
+                    RunnerType = runner.GetType().FullName
+                }
+            };
         }
         finally
         {
-            await provider.UnloadModelAsync(ModelName, CancellationToken.None);
+            await provider.UnloadModelAsync(ModelId, CancellationToken.None);
         }
+
+        AssertEx.Null(await llama.GetRuntimeInfoAsync(key, CancellationToken.None));
+        await WriteEvidenceAsync(evidencePath, evidence);
     }
 
     private static string RequireFile(string variable)
@@ -157,6 +173,8 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
             {
                 resolver = input.Path.ResolverType,
                 provider = input.Path.ProviderType,
+                serving = input.Path.ServingType,
+                llamaServer = input.Path.LlamaServerType,
                 meaiAdapter = "OpenAI.Chat.ChatClient.AsIChatClient",
                 mafFactory = input.Path.AgentFactoryType,
                 runner = input.Path.RunnerType
@@ -202,6 +220,10 @@ public sealed class AgentFrameworkHardwareCompatibilityTests
         public required string? ResolverType { get; init; }
 
         public required string? ProviderType { get; init; }
+
+        public required string? ServingType { get; init; }
+
+        public required string? LlamaServerType { get; init; }
 
         public required string? AgentFactoryType { get; init; }
 

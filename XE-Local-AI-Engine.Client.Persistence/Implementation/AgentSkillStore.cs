@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 
@@ -27,6 +28,11 @@ public sealed partial class AgentSkillStore : IAgentSkillStore
         ArgumentNullException.ThrowIfNull(timeProvider);
         _dbContext = dbContext;
         _timeProvider = timeProvider;
+    }
+
+    public Task<IDbContextTransaction> BeginImportTransactionAsync(CancellationToken cancellationToken)
+    {
+        return _dbContext.Database.BeginTransactionAsync(cancellationToken);
     }
 
     public async Task<AgentSkillRecord> CreateAsync(AgentSkillInput input, CancellationToken cancellationToken = default)

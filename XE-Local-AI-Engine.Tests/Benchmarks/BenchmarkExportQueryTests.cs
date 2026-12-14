@@ -64,7 +64,8 @@ public sealed class BenchmarkExportQueryTests
         _ = resolver.DidNotReceive().ResolveRun(Arg.Is<BenchmarkRunRecord>(run => run.Id == repeatOne.Id || run.Id == warmup.Id || run.Id == unmeasured.Id));
         _ = await store.Judging.Received(1).GetCurrentJudgePolicyRevisionAsync(ProjectId, Arg.Any<CancellationToken>());
         _ = await store.Pairwise.Received(1).GetActivePairwiseFitAsync(ProjectId, Arg.Any<CancellationToken>());
-        _ = await store.Runs.Received(5).GetRunAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        _ = await store.Runs.Received(5).GetRunPayloadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        _ = await store.Runs.DidNotReceive().GetRunAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         _ = await store.Judging.Received(1).GetJudgeAttemptAsync(AttemptId, Arg.Any<CancellationToken>());
     }
 
@@ -79,7 +80,7 @@ public sealed class BenchmarkExportQueryTests
         var result = AssertEx.NotNull(await query.GetJsonAsync(ProjectId, CancellationToken.None));
 
         AssertEx.True(result.Summaries.Select(static run => run.Id).SequenceEqual(summaries.Select(static run => run.Id)));
-        AssertEx.True(result.Runs.Select(static item => item.Summary.Id).SequenceEqual(summaries.Select(static run => run.Id)));
+        AssertEx.True(result.Runs.Select(static item => item.Full.Id).SequenceEqual(summaries.Select(static run => run.Id)));
     }
 
     [Test]
@@ -98,6 +99,7 @@ public sealed class BenchmarkExportQueryTests
 
         AssertEx.True(result.Runs.Select(static run => run.Id).SequenceEqual(summaries.Select(static run => run.Id)));
         AssertEx.Equal("expected", result.Fidelity.ExpectedKldDigest);
+        _ = await store.Runs.DidNotReceive().GetRunPayloadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         _ = await store.Runs.DidNotReceive().GetRunAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         _ = await store.Judging.DidNotReceive().GetJudgeAttemptAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         _ = await store.Judging.DidNotReceive().GetCurrentJudgePolicyRevisionAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
@@ -150,7 +152,7 @@ public sealed class BenchmarkExportQueryTests
             Items = summaries,
             TotalCount = summaries.Count
         });
-        store.Runs.GetRunAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+        store.Runs.GetRunPayloadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
              .Returns(call => summaries.SingleOrDefault(run => run.Id == call.ArgAt<Guid>(0)));
         return store;
     }

@@ -6,29 +6,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({
-		t: (_key: string, defaultValue?: string, options?: Record<string, unknown>) => {
-			let text = defaultValue ?? _key;
-			if (options) {
-				for (const [name, value] of Object.entries(options)) {
-					text = text.replace(`{{${name}}}`, String(value));
-				}
-			}
-			return text;
-		},
-	}),
-	I18nextProvider: ({ children }: { children: ReactElement }) => children,
-}));
-
 // Mock the codex query hooks so tests never hit the network.
 const { mockHooks } = vi.hoisted(() => ({
 	mockHooks: {
 		statusFn: vi.fn(),
 		loginFn: vi.fn(),
 		logoutFn: vi.fn(),
-		loginMutate: vi.fn(),
-		logoutMutate: vi.fn(),
 		loginReset: vi.fn(),
 	},
 }));
@@ -41,10 +24,9 @@ vi.mock("@/features/cloud-providers/codex/queries/useCodexAuth", () => ({
 	}),
 	useCodexLogin: (onAuthorizeUrl: (url: string) => void) => ({
 		mutate: (args: unknown) => {
-			mockHooks.loginFn(args);
-			// Simulate the onSuccess callback passing back an authorizeUrl when the mock says so.
-			if (mockHooks.loginMutate.mock.results[0]?.value) {
-				onAuthorizeUrl(mockHooks.loginMutate.mock.results[0].value as string);
+			const url: unknown = mockHooks.loginFn(args);
+			if (typeof url === "string") {
+				onAuthorizeUrl(url);
 			}
 		},
 		isPending: false,
@@ -83,7 +65,7 @@ describe("CodexSignInCard", () => {
 		installJsdomEnvironmentMocks();
 		// Default: signed out, no pending status.
 		mockHooks.statusFn.mockReturnValue({ signedIn: false, loginPending: false });
-		mockHooks.loginMutate.mockReturnValue(undefined);
+		mockHooks.loginFn.mockReturnValue(undefined);
 	});
 
 	afterEach(() => {
@@ -93,14 +75,14 @@ describe("CodexSignInCard", () => {
 
 	it("renders sign-in button in signed-out state", () => {
 		renderCard();
-		// t() returns the key in the mock; match the i18n key fragment.
-		expect(screen.getByRole("button", { name: /codex\.signIn/i })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeTruthy();
 	});
 
 	it("does not show signed-in badge when signed out", () => {
 		renderCard();
-		// Badge text comes from i18n; check no account id rendered.
-		expect(screen.queryByText(/accountId/i)).toBeNull();
+		expect(screen.getByText("Not signed in")).toBeTruthy();
+		expect(screen.queryByText("Account:")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
 	});
 
 	it("shows account id and sign-out button when signed in", () => {
@@ -110,8 +92,9 @@ describe("CodexSignInCard", () => {
 			expiresAtUtc: null,
 		});
 		renderCard();
+		expect(screen.getByText("Signed in")).toBeTruthy();
 		expect(screen.getByText("user-abc-123")).toBeTruthy();
-		expect(screen.getByRole("button", { name: /codex\.signOut/i })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
 	});
 
 	it("calls logout mutate when sign-out button clicked", () => {
@@ -121,14 +104,31 @@ describe("CodexSignInCard", () => {
 			expiresAtUtc: null,
 		});
 		renderCard();
-		fireEvent.click(screen.getByRole("button", { name: /codex\.signOut/i }));
+		fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 		expect(mockHooks.logoutFn).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps sign-out available during reauthentication and clears the pending login on sign-out", () => {
+		mockHooks.statusFn.mockReturnValue({ signedIn: false, expiresAtUtc: "2025-01-03T10:00:00Z" });
+		mockHooks.loginFn.mockReturnValue("https://example.test/authorize");
+		renderCard();
+
+		expect(screen.getByText("Access expired")).toBeTruthy();
+		expect(screen.getByText("Unknown")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Sign in with ChatGPT" }));
+		expect(screen.getByDisplayValue("https://example.test/authorize")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Sign in with ChatGPT" })).toBeNull();
+
+		mockHooks.statusFn.mockReturnValue({ signedIn: false, loginPending: false });
+		fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+		expect(mockHooks.logoutFn).toHaveBeenCalledTimes(1);
+		expect(screen.queryByDisplayValue("https://example.test/authorize")).toBeNull();
+		expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeTruthy();
 	});
 
 	it("always renders the egress notice", () => {
 		renderCard();
-		// In the i18n mock t() returns the key; check the egress key is present in the DOM.
-		expect(screen.getByText("pages.cloudSettings.codex.egressNotice")).toBeTruthy();
+		expect(screen.getByText(/Messages sent with this provider leave your device to OpenAI/)).toBeTruthy();
 	});
 
 	it("does not show sign-in button when signed in", () => {
@@ -138,6 +138,6 @@ describe("CodexSignInCard", () => {
 			expiresAtUtc: null,
 		});
 		renderCard();
-		expect(screen.queryByRole("button", { name: /codex\.signIn/i })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Sign in with ChatGPT" })).toBeNull();
 	});
 });

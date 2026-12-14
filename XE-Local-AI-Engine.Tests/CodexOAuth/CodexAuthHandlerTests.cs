@@ -19,6 +19,112 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class CodexAuthHandlerTests
 {
+    private static readonly Uri TestEndpoint = new("https://session.invalid/responses");
+
+    [Test]
+    public async Task SendAsync_AfterNewLoginAndSignOut_UsesOnlyTheActiveSession()
+    {
+        using var temp = new TempDirectory();
+        using var store = CodexTestHelpers.CreateStore(temp);
+        var original = new CodexTokens("first", "refresh", DateTimeOffset.UtcNow.AddHours(1), "first-account");
+        await store.SaveAsync(original);
+        var inner = new SequencedInnerHandler(HttpStatusCode.OK, HttpStatusCode.OK);
+        using var handler = CreateHandler(store, Substitute.For<ICodexAuthService>(), inner);
+        using var client = new HttpClient(handler, disposeHandler: false);
+
+        using var first = await client.GetAsync(TestEndpoint);
+        await store.SaveAsync(original with
+        {
+            AccountId = "second-account",
+            AccessToken = "second"
+        });
+        using var second = await client.GetAsync(TestEndpoint);
+        await store.ClearAsync();
+
+        AssertEx.Equal(HttpStatusCode.OK, first.StatusCode);
+        AssertEx.Equal(HttpStatusCode.OK, second.StatusCode);
+        AssertEx.Equal("first", inner.Requests[0].Headers.Authorization?.Parameter);
+        AssertEx.Equal("second", inner.Requests[1].Headers.Authorization?.Parameter);
+        AssertEx.Equal("second-account", inner.Requests[1].Headers.GetValues("chatgpt-account-id").Single());
+        await AssertEx.ThrowsAsync<CodexAuthException>(() => client.GetAsync(TestEndpoint));
+        AssertEx.Equal(expected: 2, inner.Requests.Count);
+    }
+
+    [Test]
+    [Arguments("acct")]
+    [Arguments("other")]
+    public async Task SendAsync_LoginDuringChallenge_NeverRetriesAcrossLogins(string accountId)
+    {
+        using var temp = new TempDirectory();
+        using var store = CodexTestHelpers.CreateStore(temp);
+        var original = new CodexTokens("access", "refresh", DateTimeOffset.UtcNow.AddHours(1), "acct");
+        await store.SaveAsync(original);
+        var authService = Substitute.For<ICodexAuthService>();
+        authService.RefreshAsync(original, Arg.Any<CancellationToken>()).Returns(original);
+        var inner = new SequencedInnerHandler(HttpStatusCode.Unauthorized, HttpStatusCode.OK)
+        {
+            BeforeFirstResponse = token => store.SaveAsync(original with
+            {
+                AccountId = accountId,
+                AccessToken = "replacement"
+            }, token)
+        };
+        using var handler = CreateHandler(store, authService, inner);
+        using var client = new HttpClient(handler, disposeHandler: false);
+
+        await AssertEx.ThrowsAsync<CodexAuthException>(() => client.GetAsync(TestEndpoint));
+
+        AssertEx.Equal(expected: 1, inner.Requests.Count);
+        await authService.DidNotReceive().RefreshAsync(Arg.Any<CodexTokens>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task SendAsync_TwoChallengesToOneToken_RefreshOnceAndRetryBoth()
+    {
+        using var temp = new TempDirectory();
+        using var store = CodexTestHelpers.CreateStore(temp);
+        var original = new CodexTokens("old", "refresh", DateTimeOffset.UtcNow.AddHours(1), "acct");
+        await store.SaveAsync(original);
+        using var tokenEndpoint = new CapturingHttpMessageHandler();
+        var access = CodexTestHelpers.BuildAccountJwt(original.AccountId);
+        tokenEndpoint.EnqueueJson(HttpStatusCode.OK, CodexTestHelpers.BuildTokenResponse(access, "rotated"));
+        tokenEndpoint.EnqueueJson(HttpStatusCode.OK, CodexTestHelpers.BuildTokenResponse(access, "again"));
+        using var tokens = new HttpClient(tokenEndpoint);
+        var service = new CodexAuthService(Options.Create(new CodexOptions()), tokens, store, NullLogger<CodexAuthService>.Instance, TimeProvider.System);
+
+        using var deadline = new CancellationTokenSource(TestBudgets.Contended);
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inner = new SequencedInnerHandler(HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.OK, HttpStatusCode.OK)
+        {
+            BeforeFirstResponse = token =>
+            {
+                arrived.SetResult();
+                return resume.Task.WaitAsync(token);
+            }
+        };
+        using var handler = CreateHandler(store, service, inner);
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var first = client.GetAsync(TestEndpoint, deadline.Token);
+        await arrived.Task.WaitAsync(deadline.Token);
+        using var second = await client.GetAsync(TestEndpoint, deadline.Token);
+        resume.SetResult();
+        using var late = await first;
+
+        AssertEx.Equal(HttpStatusCode.OK, second.StatusCode);
+        AssertEx.Equal(HttpStatusCode.OK, late.StatusCode);
+        AssertEx.Equal(expected: 1, tokenEndpoint.Requests.Count);
+        AssertEx.Equal(expected: 4, inner.Requests.Count);
+        AssertEx.Equal(access, inner.Requests[2].Headers.Authorization?.Parameter);
+        AssertEx.Equal(access, inner.Requests[3].Headers.Authorization?.Parameter);
+    }
+
+    private static CodexAuthHandler CreateHandler(ICodexTokenStore store, ICodexAuthService service, HttpMessageHandler inner) =>
+        new(Options.Create(new CodexOptions()), store, service, NullLogger<CodexAuthHandler>.Instance, TimeProvider.System)
+        {
+            InnerHandler = inner
+        };
+
     [Test]
     public async Task SendAsync_On401_RefreshesAndRetriesOnceWithAClonedRequestAndRefreshedToken()
     {
@@ -31,15 +137,8 @@ public sealed class CodexAuthHandlerTests
         authService.RefreshAsync(Arg.Any<CodexTokens>(), Arg.Any<CancellationToken>()).Returns(refreshed);
 
         var inner = new SequencedInnerHandler(HttpStatusCode.Unauthorized, HttpStatusCode.OK);
-        using var handler = new CodexAuthHandler(Options.Create(new CodexOptions()),
-            tokenStore,
-            authService,
-            NullLogger<CodexAuthHandler>.Instance,
-            TimeProvider.System)
-        {
-            InnerHandler = inner
-        };
-        using var client = new HttpClient(handler);
+        using var handler = CreateHandler(tokenStore, authService, inner);
+        using var client = new HttpClient(handler, disposeHandler: false);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://chatgpt.com/backend-api/codex/responses")
         {
@@ -70,15 +169,8 @@ public sealed class CodexAuthHandlerTests
         var authService = Substitute.For<ICodexAuthService>();
 
         var inner = new SequencedInnerHandler(HttpStatusCode.OK);
-        using var handler = new CodexAuthHandler(Options.Create(new CodexOptions()),
-            tokenStore,
-            authService,
-            NullLogger<CodexAuthHandler>.Instance,
-            TimeProvider.System)
-        {
-            InnerHandler = inner
-        };
-        using var client = new HttpClient(handler);
+        using var handler = CreateHandler(tokenStore, authService, inner);
+        using var client = new HttpClient(handler, disposeHandler: false);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://chatgpt.com/backend-api/codex/responses");
         using var response = await client.SendAsync(request);
@@ -312,6 +404,8 @@ public sealed class CodexAuthHandlerTests
 
         public List<string> Bodies { get; } = [];
 
+        public Func<CancellationToken, Task>? BeforeFirstResponse { get; init; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
@@ -320,6 +414,11 @@ public sealed class CodexAuthHandlerTests
                 : await request.Content.ReadAsStringAsync(cancellationToken));
 
             var status = _statuses.Count > 0 ? _statuses.Dequeue() : HttpStatusCode.InternalServerError;
+            if (Requests.Count == 1 && BeforeFirstResponse is not null)
+            {
+                await BeforeFirstResponse(cancellationToken);
+            }
+
             return new HttpResponseMessage(status);
         }
     }

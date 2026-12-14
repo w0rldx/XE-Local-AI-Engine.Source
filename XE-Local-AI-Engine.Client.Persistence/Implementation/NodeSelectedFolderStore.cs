@@ -26,15 +26,7 @@ public sealed class NodeSelectedFolderStore : INodeSelectedFolderStore
         ArgumentException.ThrowIfNullOrWhiteSpace(folderAlias);
         ArgumentException.ThrowIfNullOrWhiteSpace(hostPath);
 
-        var entity = new NodeSelectedFolder
-        {
-            Id = Guid.NewGuid(),
-            Alias = folderAlias,
-            HostPath = Encoding.UTF8.GetBytes(hostPath),
-            Mode = mode,
-            CreatedAtUtc = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-        };
-
+        var entity = CreateFolder(folderAlias, hostPath, mode, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds());
         _ = _dbContext.SelectedFolders.Add(entity);
         try
         {
@@ -89,6 +81,16 @@ public sealed class NodeSelectedFolderStore : INodeSelectedFolderStore
 
         return affected == 1;
     }
+
+    internal static NodeSelectedFolder CreateFolder(string folderAlias, string hostPath, SelectedFolderMode mode, long createdAtUtc) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Alias = folderAlias,
+            HostPath = Encoding.UTF8.GetBytes(hostPath),
+            Mode = mode,
+            CreatedAtUtc = createdAtUtc
+        };
 
     private static SelectedFolderRecord ToRecord(NodeSelectedFolder entity)
     {

@@ -111,6 +111,27 @@ public sealed class DevelopmentManagementServiceTests
     }
 
     [Test]
+    [Arguments("coder-model", "rt:llamacpp/qwen", "coder")]
+    [Arguments("rt:llamacpp/qwen", "reviewer-model", "reviewer")]
+    [Arguments("ext:box/qwen", "ext:xe-vllm/retired", "reviewer")]
+    public async Task CreateProject_StaleModelIsRefusedBeforeBindingOrPersistence(string coder, string reviewer, string role)
+    {
+        var coordinator = Substitute.For<IDevelopmentCoordinator>();
+        var input = ProjectInput(Guid.NewGuid(), Guid.NewGuid(), coder, reviewer);
+        var bindings = RepositoryBindings(input.SelectedFolderId);
+        var store = Substitute.For<IDevelopmentStore>();
+        store.GetProjectAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => ProjectSnapshot(call.ArgAt<Guid>(0), input.SelectedFolderId));
+        var service = CreateService(store, coordinator, Substitute.For<IDevelopmentAttemptExecutionSupervisor>(), bindings);
+
+        var error = await AssertEx.ThrowsAsync<ArgumentException>(() => service.CreateProjectAsync(input));
+
+        AssertEx.Contains(error.Message, "is not a model id this node can route");
+        AssertEx.Contains(error.Message, $"Development {role}");
+        _ = await bindings.DidNotReceive().ResolveFolderAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        _ = await coordinator.DidNotReceiveWithAnyArgs().CreateProjectAsync(default!, default);
+    }
+
+    [Test]
     public async Task CreateProject_RetryWithSameOperationId_ReusesProjectAndTaskIdentity()
     {
         var selectedFolderId = Guid.NewGuid();
@@ -146,20 +167,7 @@ public sealed class DevelopmentManagementServiceTests
             repositoryBindings: null,
             selectedFolderId: selectedFolderId);
         var operationId = Guid.Parse("8e9db44b-b50f-42c9-9bd0-3239af1eb5d8");
-        var input = new DevelopmentCreateProjectInput
-        {
-            OperationId = operationId,
-            SelectedFolderId = selectedFolderId,
-            Objective = "Implement the durable workflow",
-            BaseBranch = "main",
-            TaskTitle = "Implement task",
-            Requirements = "Keep the operation idempotent",
-            AcceptanceCriteriaJson = "[]",
-            EgressPolicy = DevelopmentEgressPolicy.LocalOnly,
-            CoderModelId = "rt:llamacpp/coder-model",
-            ReviewerModelId = "rt:llamacpp/reviewer-model",
-            TrustedRepositoryAcknowledged = true
-        };
+        var input = ProjectInput(operationId, selectedFolderId);
 
         var first = await service.CreateProjectAsync(input);
         var retry = await service.CreateProjectAsync(input);
@@ -543,6 +551,25 @@ public sealed class DevelopmentManagementServiceTests
 
         return (store, coordinator, repositoryBindings, projectId, taskId);
     }
+
+    private static DevelopmentCreateProjectInput ProjectInput(Guid operationId,
+        Guid selectedFolderId,
+        string coderModelId = "rt:llamacpp/coder-model",
+        string reviewerModelId = "rt:llamacpp/reviewer-model") =>
+        new()
+        {
+            OperationId = operationId,
+            SelectedFolderId = selectedFolderId,
+            Objective = "Implement the durable workflow",
+            BaseBranch = "main",
+            TaskTitle = "Implement task",
+            Requirements = "Keep the operation idempotent",
+            AcceptanceCriteriaJson = "[]",
+            EgressPolicy = DevelopmentEgressPolicy.LocalOnly,
+            CoderModelId = coderModelId,
+            ReviewerModelId = reviewerModelId,
+            TrustedRepositoryAcknowledged = true
+        };
 
     private static DevelopmentManagementService CreateService(IDevelopmentStore store,
         IDevelopmentCoordinator coordinator,

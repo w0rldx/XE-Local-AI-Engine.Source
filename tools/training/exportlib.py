@@ -43,7 +43,25 @@ def validate_config(config):
     base_path = _require_path(config, "basePath")
     adapter_dir = _require_path(config, "adapterDir")
     output_dir = _require_path(config, "outputDir")
+    _check_adapter_base(base_path, adapter_dir)
     return base_path, adapter_dir, merged_directory(output_dir)
+
+
+def _check_adapter_base(base_path, adapter_dir):
+    # PEFT loads the base named by the adapter. A moved run can still name the old node's checkpoint.
+    try:
+        metadata = read_config(os.path.join(adapter_dir, "adapter_config.json"))
+        recorded = metadata.get("base_model_name_or_path") if isinstance(metadata, dict) else None
+        matches = (
+            isinstance(recorded, str)
+            and os.path.isabs(recorded)
+            and os.path.isdir(base_path)
+            and os.path.samefile(recorded, base_path)
+        )
+    except OSError, ValueError, RecursionError:
+        matches = False
+    if not matches:
+        raise ExportConfigError("The adapter does not identify the selected local base checkpoint.")
 
 
 def merged_directory(output_dir):

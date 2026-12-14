@@ -299,6 +299,9 @@ public sealed class GgufRepoFile
 
     public required long? AttentionHeadCountKV { get; init; }
 
+    /// <summary>Sum across blocks when the GGUF declares per-layer KV head counts instead of a scalar.</summary>
+    public long? TotalKvHeads { get; init; }
+
     public required long? EmbeddingLength { get; init; }
 
     public required long? ContextLength { get; init; }
@@ -404,6 +407,9 @@ public sealed class GgufModelFootprintFacts
     public required long? AttentionHeadCount { get; init; }
 
     public required long? AttentionHeadCountKV { get; init; }
+
+    /// <summary>Sum across blocks when the GGUF declares per-layer KV head counts instead of a scalar.</summary>
+    public long? TotalKvHeads { get; init; }
 
     public required long? EmbeddingLength { get; init; }
 

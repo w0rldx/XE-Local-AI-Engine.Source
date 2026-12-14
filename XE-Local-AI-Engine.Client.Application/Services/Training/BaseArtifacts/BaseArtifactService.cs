@@ -171,7 +171,7 @@ internal sealed class BaseArtifactService : IBaseArtifactService
             Revision = record.Revision,
             Status = record.Status.ToString(),
             TotalBytes = record.TotalBytes,
-            Files = BaseArtifactManifest.DeserializeFiles(record.FilesJson),
+            Files = BaseArtifactManifest.DeserializeFiles(_dataDirectory, record),
             License = BaseArtifactManifest.DeserializeLicense(record.LicenseJson),
             ErrorMessage = record.ErrorMessage,
             Version = record.Version,

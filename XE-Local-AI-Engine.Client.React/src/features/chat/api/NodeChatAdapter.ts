@@ -162,6 +162,7 @@ export interface NodeChatAdapter {
 		// The rerun's hard-picked collection, as a send carries it; undefined is "All collections".
 		knowledgeCollectionId: string | undefined,
 		signal: AbortSignal,
+		attachmentFileIds?: readonly string[],
 	): AsyncIterable<NodeChatStreamEventDto>;
 	resumeConversation(conversationId: string, signal: AbortSignal): AsyncIterable<NodeChatStreamEventDto>;
 }
@@ -368,18 +369,14 @@ export const nodeChatAdapter: NodeChatAdapter = {
 		autoAcceptWebContent,
 		knowledgeCollectionId,
 		signal,
+		attachmentFileIds,
 	) {
-		// Server mints the sibling variant + drives the run (assistant revision flow); the variant messageId + requestId arrive
-		// on the stream events and are latched for reconnect/resume. Streams exactly like a send, and honors the
-		// current reasoning + local-tools + knowledge-base selection, the active conversation-tree path, and the
-		// developer-mode sampling overrides via the hub args (RegenerateMessage(conversationId, messageId, effort,
-		// useLocalTools, useKnowledgeBase, selectedPath, samplingOptions, autoAcceptWebContent, knowledgeCollectionId)).
-		// Absent selection/overrides/collection ride as null. The hub binds by position and count, so every argument is
-		// always sent; false = review, a null collection = "All collections".
+		// SignalR binds by position and count. Keep the original method for turns without files.
+		const withFiles = attachmentFileIds && attachmentFileIds.length > 0;
 		return guardNodeChatStream(
 			streamNodeChatEvents(
 				{
-					method: "RegenerateMessage",
+					method: withFiles ? "RegenerateMessageWithAttachments" : "RegenerateMessage",
 					args: [
 						conversationId,
 						originalMessageId,
@@ -390,6 +387,7 @@ export const nodeChatAdapter: NodeChatAdapter = {
 						samplingOptions ?? null,
 						autoAcceptWebContent,
 						knowledgeCollectionId ?? null,
+						...(withFiles ? [attachmentFileIds] : []),
 					],
 				},
 				signal,

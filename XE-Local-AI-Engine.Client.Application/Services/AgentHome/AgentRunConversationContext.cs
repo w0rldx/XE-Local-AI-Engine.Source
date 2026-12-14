@@ -14,41 +14,38 @@ namespace XE_Local_AI_Engine.Client.Services.AgentHome;
 /// <seealso cref="XE_Local_AI_Engine.Client.Services.Capacity.SpawnContext" />
 public static class AgentRunConversationContext
 {
-    // The single ambient slot: AsyncLocal flows the value into every continuation the root tool loop awaits, the
-    // AgentHome gateway included, so the gateway reads the conversation id without a parameter on the MAF surface.
-    private static readonly AsyncLocal<Guid?> AmbientConversationId = new();
+    private static readonly AsyncLocal<Scope?> Ambient = new();
 
-    /// <summary>The active conversation id for the current async flow, or <see langword="null" /> when none was seeded.</summary>
-    public static Guid? Current => AmbientConversationId.Value;
+    public static Guid? Current => Ambient.Value?.ConversationId;
 
-    /// <summary>
-    ///     Seeds the active conversation id for the current async flow and returns a scope whose disposal restores
-    ///     the prior ambient value.
-    /// </summary>
-    /// <remarks>
-    ///     Called once when a root agent tool loop begins. Disposal restores the prior value rather than clearing it,
-    ///     so a nested seed cannot leak into an outer turn.
-    /// </remarks>
-    public static IDisposable BeginScope(Guid conversationId)
-    {
-        var previous = AmbientConversationId.Value;
-        AmbientConversationId.Value = conversationId;
-        return new Scope(previous);
-    }
+    // A nested tool loop must keep the rerun's selection, including an explicit empty selection.
+    internal static IReadOnlySet<Guid>? AttachmentFileIds => Ambient.Value?.SelectedFileIds;
 
-    // Restores the prior ambient conversation id when disposed. Idempotent: a double-dispose re-restores the same value.
+    public static IDisposable BeginScope(Guid conversationId) =>
+        new Scope(conversationId, AttachmentFileIds);
+
+    internal static IDisposable BeginAttachmentScope(Guid conversationId, IReadOnlyList<Guid>? fileIds) =>
+        new Scope(conversationId, fileIds?.ToHashSet() ?? []);
+
     private sealed class Scope : IDisposable
     {
-        private readonly Guid? _previous;
+        private readonly Scope? _previous;
 
-        public Scope(Guid? previous)
+        public Scope(Guid conversationId, IReadOnlySet<Guid>? attachmentFileIds)
         {
-            _previous = previous;
+            ConversationId = conversationId;
+            SelectedFileIds = attachmentFileIds;
+            _previous = Ambient.Value;
+            Ambient.Value = this;
         }
+
+        public Guid ConversationId { get; }
+
+        public IReadOnlySet<Guid>? SelectedFileIds { get; }
 
         public void Dispose()
         {
-            AmbientConversationId.Value = _previous;
+            Ambient.Value = _previous;
         }
     }
 }

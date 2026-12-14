@@ -255,7 +255,7 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
     {
         await foreach (var line in handle.ReadOutputAsync(stoppingToken))
         {
-            _ = state.Log.AppendLine(line);
+            _ = state.Log.AppendLine(TrainingRunStdioParser.SanitizeDiagnostic(line));
             var parsed = TrainingRunStdioParser.ParseOrNull(line);
             if (parsed is null)
             {
@@ -268,10 +268,6 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
             watchdog.MarkEvent();
             Apply(runId, state, parsed);
             await FlushAsync(runId, state, force: parsed.Kind is TrainingStdioEventKind.Phase or TrainingStdioEventKind.Error);
-            if (parsed.Kind == TrainingStdioEventKind.Artifact)
-            {
-                await RecordArtifactAsync(runId, parsed);
-            }
         }
     }
 
@@ -285,11 +281,11 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
             case TrainingStdioEventKind.Phase:
                 state.Progress = state.Progress with
                 {
-                    Phase = parsed.Phase ?? string.Empty
+                    Phase = TrainingRunStdioParser.SanitizeDiagnostic(parsed.Phase) ?? string.Empty
                 };
                 _ = _events.Append(runId, TrainingRunEventKind.Phase, new TrainingRunPayload
                 {
-                    Phase = parsed.Phase
+                    Phase = state.Progress.Phase
                 });
                 break;
             case TrainingStdioEventKind.Progress:
@@ -319,39 +315,40 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
                 state.Cancelled |= parsed.Cancelled;
                 break;
             case TrainingStdioEventKind.Error:
-                state.ErrorMessage = parsed.Message ?? parsed.Category;
+                state.ErrorMessage = TrainingRunStdioParser.SanitizeDiagnostic(parsed.Message ?? parsed.Category) ?? "The trainer reported an error.";
                 _ = _events.Append(runId, TrainingRunEventKind.Error, new TrainingRunPayload
                 {
                     Message = state.ErrorMessage
                 });
                 break;
             case TrainingStdioEventKind.Artifact:
+                state.ArtifactCount++;
+                state.AdapterPath = parsed.ArtifactKind == nameof(TrainingArtifactKind.HfAdapterDir) ? parsed.Path : null;
+                break;
             case TrainingStdioEventKind.Heartbeat:
             case TrainingStdioEventKind.Ready:
             default:
-                // A heartbeat's only job is to have arrived; the artifact is handled outside the state fold.
+                // A heartbeat's only job is to have arrived.
                 break;
         }
     }
 
-    private async Task RecordArtifactAsync(Guid runId, TrainingStdioEvent parsed)
+    private async Task<bool> RecordArtifactAsync(Guid runId, StreamState state)
     {
-        if (parsed.Path is not { Length: > 0 } path)
+        if (state.ArtifactCount != 1 || state.AdapterPath is not { } path
+                                     || !Path.IsPathFullyQualified(path) || path.Contains('\0', StringComparison.Ordinal))
         {
-            return;
+            return false;
         }
 
         // The only kind a training run can produce. GGUF artifacts arrive with the export step.
         const TrainingArtifactKind kind = TrainingArtifactKind.HfAdapterDir;
-        var staged = _workspace.StagedDirectory(runId);
         var full = Path.GetFullPath(path);
-        var root = Path.GetFullPath(staged);
-        if (!PathContainment.IsRootOrUnderCanonical(full, root) || HoldsLink(root, full))
+        var root = Path.GetFullPath(_workspace.StagedDirectory(runId));
+        if (!PathContainment.IsRootOrUnderCanonical(full, root) || !IsCompleteAdapter(root, full))
         {
-            // The trainer names its own output path; anything outside the run's staged directory is refused rather
-            // than recorded, so a compromised or buggy script cannot register a registry candidate from anywhere.
-            _logger.LogWarning("The training run {RunId} reported an artifact outside its staged directory or through a link; it was ignored.", runId);
-            return;
+            _logger.LogWarning("The training run {RunId} reported an unsafe or incomplete adapter directory.", runId);
+            return false;
         }
 
         _ = await _store.CreateArtifactAsync(new TrainingArtifactInput
@@ -364,39 +361,35 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
         {
             Message = kind.ToString()
         });
+        return true;
     }
 
-    /// <summary>Whether a link sits on the way from the staged directory down to the artifact or inside its tree. What cannot be read counts as one.</summary>
-    /// <remarks>
-    ///     The containment check is lexical, so a link reads as contained wherever it leads. A trainer's save writes none, so one is refused, not resolved.
-    ///     Accepted ceiling: this reads the tree once, while the trainer still runs; a later reader of the artifact keeps its own guard.
-    /// </remarks>
-    private static bool HoldsLink(string stagedRoot, string artifact)
+    private static bool IsCompleteAdapter(string stagedRoot, string artifact)
     {
         try
         {
+            // Lexical containment alone cannot rule out a link on the way to the directory.
             for (var current = Path.TrimEndingDirectorySeparator(artifact); current.Length >= stagedRoot.Length; current = Path.GetDirectoryName(current)!)
             {
                 if (new FileInfo(current).LinkTarget is not null)
                 {
-                    return true;
+                    return false;
                 }
             }
 
-            // Hidden entries included, and an unreadable directory throws rather than being skipped. The first link ends the walk, so none is followed.
-            return Directory.Exists(artifact)
-                   && new DirectoryInfo(artifact)
-                      .EnumerateFileSystemInfos("*", new EnumerationOptions
-                      {
-                          RecurseSubdirectories = true,
-                          AttributesToSkip = FileAttributes.None,
-                          IgnoreInaccessible = false
-                      })
-                      .Any(static entry => entry.LinkTarget is not null);
+            var entries = new DirectoryInfo(artifact).EnumerateFileSystemInfos("*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.None,
+                IgnoreInaccessible = false
+            });
+            return !entries.Any(static entry => entry.LinkTarget is not null)
+                   && new FileInfo(Path.Combine(artifact, "adapter_config.json")) is { Exists: true, Length: > 0 }
+                   && new FileInfo(Path.Combine(artifact, "adapter_model.safetensors")) is { Exists: true, Length: > 0 };
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return true;
+            return false;
         }
     }
 
@@ -426,12 +419,16 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
 
     private async Task CompleteAsync(Guid runId, StreamState state, string? watchdogReason, int exitCode, bool cancelRequested)
     {
+        // Wait for exit so the check sees the finished tree and all artifact reports, including duplicates.
+        var recorded = await RecordArtifactAsync(runId, state);
         var cancelled = state.Cancelled || exitCode == CancelledExitCode || (cancelRequested && watchdogReason is null);
         var (status, message) = state switch
         {
             _ when watchdogReason is not null => new RunOutcome(TrainingWorkStatus.Failed, watchdogReason),
             _ when cancelled => new RunOutcome(TrainingWorkStatus.Cancelled, "The training run was cancelled."),
-            { Done: true, ErrorMessage: null } when exitCode == 0 => new RunOutcome(TrainingWorkStatus.Succeeded, null),
+            { Done: true, ErrorMessage: null } when exitCode == 0 => recorded
+                ? new RunOutcome(TrainingWorkStatus.Succeeded, null)
+                : new RunOutcome(TrainingWorkStatus.Failed, "The trainer did not produce one complete staged adapter."),
             { ErrorMessage: { } error } when !string.IsNullOrWhiteSpace(error) => new RunOutcome(TrainingWorkStatus.Failed, error),
             _ => new RunOutcome(TrainingWorkStatus.Failed, $"The trainer exited with status {exitCode}.")
         };
@@ -527,6 +524,8 @@ public sealed class TrainingRunExecutor : ITrainingRunExecutor
         public StringBuilder Log { get; } = new();
         public TrainingRunProgressV1 Progress { get; set; } = new();
         public int? ContractVersion { get; set; }
+        public int ArtifactCount { get; set; }
+        public string? AdapterPath { get; set; }
         public bool Done { get; set; }
         public bool Cancelled { get; set; }
         public string? ErrorMessage { get; set; }

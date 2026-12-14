@@ -3439,6 +3439,85 @@ public sealed class NodeChatPersistenceServiceTests : IDisposable
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SetMessageFeedbackAsync_RejectsMissingAndMisaddressedMessagesWithoutChangingTheVote(bool missing)
+    {
+        await using var provider = await BuildProviderAsync("feedback-membership.sqlite");
+        var service = CreateService(provider);
+        var owner = await SeedTurnAsync(service, "First topic");
+        var other = await SeedTurnAsync(service, "Second topic");
+        await service.SetMessageFeedbackAsync(Vote(owner.ConversationId, owner.MessageId, NodeChatFeedbackRatingValues.Up));
+
+        var invalid = Vote(other.ConversationId, missing ? Guid.NewGuid() : owner.MessageId, NodeChatFeedbackRatingValues.Down);
+        _ = await AssertEx.ThrowsAsync<NodeChatMessageNotFoundException>(() => service.SetMessageFeedbackAsync(invalid));
+
+        AssertEx.Null(await service.GetMessageFeedbackAsync(invalid.ConversationId, invalid.MessageId));
+        var stored = AssertEx.NotNull(await service.GetMessageFeedbackAsync(owner.ConversationId, owner.MessageId));
+        AssertEx.Equal(NodeChatFeedbackRatingValues.Up, stored.Rating);
+        var original = AssertEx.NotNull(await service.GetConversationAsync(owner.ConversationId));
+        AssertEx.Equal(stored.Rating, original.Messages.Single(m => m.MessageId == owner.MessageId).FeedbackRating);
+    }
+
+    [Test]
+    public async Task MessageFeedback_AfterSoftDelete_HidesAndProtectsTheRetainedVote()
+    {
+        await using var provider = await BuildProviderAsync("feedback-deleted.sqlite");
+        var service = CreateService(provider);
+        var turn = await SeedTurnAsync(service, "Deleted topic");
+        await service.SetMessageFeedbackAsync(Vote(turn.ConversationId, turn.MessageId, NodeChatFeedbackRatingValues.Up));
+        await service.DeleteConversationAsync(new NodeChatDeleteConversationRequest
+        {
+            ConversationId = turn.ConversationId,
+            DeletedAtUtc = 1200,
+            PurgeImmediately = false
+        });
+
+        AssertEx.Null(await service.GetMessageFeedbackAsync(turn.ConversationId, turn.MessageId));
+        var invalid = Vote(turn.ConversationId, turn.MessageId, NodeChatFeedbackRatingValues.Down);
+        _ = await AssertEx.ThrowsAsync<NodeChatMessageNotFoundException>(() => service.SetMessageFeedbackAsync(invalid));
+        AssertEx.Equal(NodeChatFeedbackRatingValues.Up, await ReadStoredRatingAsync(provider, turn.MessageId));
+    }
+
+    [Test]
+    public async Task MessageFeedback_WithAMismatchedHistoricalRow_IsNeitherVisibleNorCopiedToTheMessage()
+    {
+        await using var provider = await BuildProviderAsync("feedback-history.sqlite");
+        var service = CreateService(provider);
+        var owner = await SeedTurnAsync(service, "Owner");
+        var other = await SeedTurnAsync(service, "Other");
+        await service.SetMessageFeedbackAsync(Vote(owner.ConversationId, owner.MessageId, NodeChatFeedbackRatingValues.Up));
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        AssertEx.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE message_feedback SET conversation_id = {other.ConversationId} WHERE message_id = {owner.MessageId}"));
+
+        AssertEx.Null(await service.GetMessageFeedbackAsync(other.ConversationId, owner.MessageId));
+        AssertEx.Null(await service.GetMessageFeedbackAsync(owner.ConversationId, owner.MessageId));
+        var original = AssertEx.NotNull(await service.GetConversationAsync(owner.ConversationId));
+        var message = original.Messages.Single(m => m.MessageId == owner.MessageId);
+        AssertEx.Null(message.FeedbackRating);
+        AssertEx.Null(message.FeedbackComment);
+        AssertEx.Equal(NodeChatFeedbackRatingValues.Up, await ReadStoredRatingAsync(provider, owner.MessageId));
+    }
+
+    private static NodeChatSetMessageFeedbackRequest Vote(Guid conversationId, Guid messageId, string rating) =>
+        new()
+        {
+            ConversationId = conversationId,
+            MessageId = messageId,
+            Rating = rating,
+            Comment = "Vote on this turn",
+            UpdatedAtUtc = 1100
+        };
+
+    private static async Task<string?> ReadStoredRatingAsync(ServiceProvider provider, Guid messageId)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NodeChatDbContext>();
+        return await db.Database.SqlQuery<string>($"SELECT rating AS Value FROM message_feedback WHERE message_id = {messageId}").SingleOrDefaultAsync();
+    }
+
+    [Test]
     public async Task SetMessageFeedbackAsync_UpsertsRatingAndComment()
     {
         await using var provider = await BuildProviderAsync("feedback.sqlite");
@@ -3592,6 +3671,7 @@ public sealed class NodeChatPersistenceServiceTests : IDisposable
         });
 
         AssertEx.Null(await service.GetMessageFeedbackAsync(conversation.ConversationId, messageId));
+        AssertEx.Null(await ReadStoredRatingAsync(provider, messageId));
     }
 
     [Test]

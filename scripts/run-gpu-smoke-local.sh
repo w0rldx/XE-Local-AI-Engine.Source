@@ -30,8 +30,7 @@
 #   3. Model load + chat  — a real streamed turn over the SignalR hub returns non-empty content.
 #   4. GPU actually used  — nvidia-smi utilisation crossed a threshold DURING generation AND VRAM
 #                           rose above the pre-start baseline. THE load-bearing assertion.
-#   5. Tool calling       — a tool was actually offered and INVOKED (tool-call-requested plus
-#                           tool-call-completed events), not merely "the model replied".
+#   5. Tool calling       — a completed turn with a matching, successful Calculate call for 17 × 23.
 #   6. Image generation   — opt-in (--images): one small job returns real PNG bytes.
 #   7. Image edit         — opt-in (--images), ledger label 7-image-edit: two generated fixture PNGs
 #                           (a gradient and its inversion) are uploaded and each is edited img2img on
@@ -463,7 +462,7 @@ assert_gpu_was_used() {
 # withheld. Only the turn's own tool-call events therefore count.
 assert_tool_call() {
   local records="$1"
-  local requested completed
+  local requested completed events length results
   requested="$(record_value toolsRequested "${records}")"
   completed="$(record_value toolsCompleted "${records}")"
   if [[ -z "${requested}" ]]; then
@@ -471,8 +470,16 @@ assert_tool_call() {
       "no tool was offered or invoked (no tool-call-requested event). Two gates guard this: the model must be tool-capable, and the node must have tools enabled. Note the allowlist is read at startup — a saved settings change does not apply until the node restarts."
     return 1
   fi
-  if [[ -z "${completed}" ]]; then
-    step_fail "5-tool-calling" "tool '${requested}' was requested but never completed."
+  events="$(record_value events "${records}")"
+  length="$(record_value contentLength "${records}")"
+  results="$(record_value calculationResults "${records}")"
+  if [[ ",${events}," != *,assistant-completed:1,* || "${events}" =~ assistant-(failed|interrupted|cancelled):|approval-requested: \
+    || -n "$(record_value error "${records}")" || ! "${length}" =~ ^[1-9][0-9]*$ ]]; then
+    step_fail "5-tool-calling" "the unattended tool turn did not complete successfully with an answer (events=${events})."
+    return 1
+  fi
+  if [[ ",${requested}," != *,Calculate,* || ",${completed}," != *,Calculate,* || ",${results}," != *,391,* ]]; then
+    step_fail "5-tool-calling" "no matching successful Calculate call returned 391 for 17 multiplied by 23."
     return 1
   fi
   log "tools: requested=[${requested}] completed=[${completed}]"

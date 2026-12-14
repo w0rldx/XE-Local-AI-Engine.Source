@@ -220,9 +220,43 @@ describe("BenchmarksPage judge changes", () => {
 		expect(screen.queryByTestId("benchmark-rejudge-confirm-accept")).toBeNull();
 	});
 
-	// A revision stored under an older prompt version still reads — the project must stay open — but the page has to
-	// say so and hand the operator the one control that heals it.
-	it("warns about an outdated judge prompt version and opens the judge editor", async () => {
+	it.each([
+		{ mode: "pointwise", kinds: ["mathAnswer", "jsonSchema"], warn: false },
+		{ mode: "pointwise", kinds: ["exact", "llm"], warn: true },
+		{ mode: "pointwise", kinds: [undefined], warn: true },
+		{ mode: "pointwise", kinds: ["future"], warn: true },
+		{ mode: "pairwise", kinds: ["exact"], warn: true },
+	])("shows the family warning only for a model judge ($mode, $kinds)", async ({ mode, kinds, warn }) => {
+		baseRoutes(runRow({ primaryModelName: "judge-9b.gguf" }));
+		const criteria = kinds.map((kind, index) => ({ ...rubric.criteria[0], id: `check${index}`, kind }));
+		server.use(
+			jsonRoute("get", `benchmarks/projects/${projectId}`, {
+				...projectDetail,
+				judge: { ...projectDetail.judge, mode, rubric: { ...rubric, criteria } },
+			}),
+			jsonRoute("get", `benchmarks/projects/${projectId}/comparisons`, {
+				items: [],
+				fit: null,
+				cohortGeneration: 1,
+				comparisonSetVersion: 1,
+			}),
+		);
+
+		renderWithProviders(
+			<ConfirmProvider>
+				<BenchmarksPage />
+			</ConfirmProvider>,
+		);
+
+		await screen.findByRole("button", { name: "Edit judge" }, fanIn);
+		await screen.findByTestId(`benchmark-run-row-${runId}`, undefined, fanIn);
+		expect(screen.queryByTestId("benchmark-judge-family-warning") !== null).toBe(warn);
+		fireEvent.click(screen.getByTestId(`benchmark-run-actions-${runId}`));
+		await screen.findByTestId(`benchmark-measure-fidelity-${runId}`);
+		expect(screen.queryByRole("menuitem", { name: "Re-judge run" }) !== null).toBe(mode === "pointwise");
+	});
+
+	it("warns about an outdated judge policy and opens the judge editor", async () => {
 		baseRoutes();
 		server.use(
 			jsonRoute("get", `benchmarks/projects/${projectId}`, {
@@ -238,14 +272,14 @@ describe("BenchmarksPage judge changes", () => {
 		);
 
 		const banner = await screen.findByTestId("benchmark-judge-prompt-outdated", undefined, fanIn);
-		expect(banner.textContent).toContain("Judge prompt version outdated");
+		expect(banner.textContent).toContain("Judge policy outdated");
 
 		fireEvent.click(screen.getByTestId("benchmark-judge-prompt-outdated-edit"));
 
 		expect(await screen.findByRole("button", { name: "Save judge" })).toBeTruthy();
 	});
 
-	it("does not warn when the stored judge prompt version is current", async () => {
+	it("does not warn when the stored judge policy is current", async () => {
 		baseRoutes();
 
 		renderWithProviders(

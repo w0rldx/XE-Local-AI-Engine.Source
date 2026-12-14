@@ -293,12 +293,16 @@ describe("external-provider containment", () => {
 		expect(option?.displayName).toBe("Qwen3 27B");
 	});
 
-	it("carries a declared graded-effort capability, and leaves it undeclared for every other provider", () => {
+	it("carries declared effort and switch capabilities independently", () => {
 		const [graded] = toExternalModelOptions([externalModel({ isReasoningCapable: true, isReasoningEffortCapable: true })]);
-		const [binaryOnly] = toExternalModelOptions([externalModel({ isReasoningCapable: true, isReasoningEffortCapable: false })]);
+		const [binaryOnly] = toExternalModelOptions([
+			externalModel({ isReasoningCapable: true, isReasoningEffortCapable: false, isThinkingSwitchCapable: true }),
+		]);
 
 		expect(graded?.isReasoningEffortCapable).toBe(true);
 		expect(binaryOnly?.isReasoningEffortCapable).toBe(false);
+		expect(binaryOnly?.isThinkingSwitchCapable).toBe(true);
+		expect(graded?.isThinkingSwitchCapable).toBeUndefined();
 
 		// Undefined, not false: the backend reports null for a local model, and reading that as "no graded effort"
 		// would demote every thinking model to the binary control.

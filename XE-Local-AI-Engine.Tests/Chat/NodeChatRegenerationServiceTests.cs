@@ -11,6 +11,7 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.AgentHome;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
@@ -18,6 +19,7 @@ using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction.State;
 using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
+using XE_Local_AI_Engine.Client.Services.Coder.Tools;
 using XE_Local_AI_Engine.Client.Services.DocumentIngestion;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
@@ -27,6 +29,7 @@ using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
+using XE_Local_AI_Engine.Tests.Testing.Mocks;
 using static NodeChatStreamServiceTestSupport;
 
 [Category(TestCategories.Integration)]
@@ -106,6 +109,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -386,45 +390,152 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
     // Seeds a completed user + assistant turn and returns the ids needed to regenerate that assistant answer.
     private static async Task<(Guid ConversationId, Guid OriginalMessageId)> SeedRegeneratableTurnAsync(NodeChatPersistenceService persistence)
     {
-        var conversation = await persistence.CreateConversationAsync(new NodeChatCreateConversationRequest
-        {
-            Title = "Regen",
-            UserId = "node",
-            CreatedAtUtc = 10
-        });
-        await persistence.PersistUserMessageAsync(new NodeChatPersistUserMessageRequest
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = Guid.NewGuid(),
-            Content = "what is 2+2?",
-            CreatedAtUtc = 11
-        });
-
-        var originalId = Guid.NewGuid();
-        var originalCorrelation = new NodeChatMessageCorrelation
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = originalId,
-            RequestId = Guid.NewGuid()
-        };
-        await persistence.CreateAssistantPlaceholderAsync(new NodeChatCreateAssistantPlaceholderRequest
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = originalId,
-            RequestId = originalCorrelation.RequestId,
-            CreatedAtUtc = 12,
-            Model = "rt:llamacpp/model-x"
-        });
-        await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
-        {
-            Correlation = originalCorrelation,
-            Status = NodeChatMessageStatusValues.Completed,
-            UpdatedAtUtc = 13,
-            Content = "four",
-            Model = "rt:llamacpp/model-x"
-        });
-
+        var (conversation, originalId) = await SeedCompletedOriginalAsync(persistence);
         return (conversation.ConversationId, originalId);
+    }
+
+    [Test]
+    public async Task RegenerateAsync_GroundsOnlyTheVisibleFilesBeforeKnowledgeAndTheOriginalQuestion()
+    {
+        await using var provider = await BuildProviderAsync("regenerate-files.sqlite");
+        var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
+        var (id, original) = await SeedRegeneratableTurnAsync(persistence);
+        var files = new FakeConversationUploadedFileStore();
+        files.Add(id, "visible.md", "visible receipt " + new string('a', StoredNodeSettings.DefaultMaxInlinedAttachmentChars) + "trailing-marker");
+        files.Add(id, "hidden.md", "other receipt");
+        var visible = (await files.ListAsync(id, CancellationToken.None))[0].FileId;
+        var dispatcher = new RecordingWorkerEventDispatcher();
+        var runner = new RegenContextCapturingRunner(dispatcher);
+        var scope = CreateKnowledgeScopeFactory(KnowledgeHit("Runbook", "knowledge hit", score: 0.94));
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, scope, files: files);
+
+        var events = await service.RegenerateAsync(id, original, useKnowledgeBase: true, attachmentFileIds: [visible]).ToListAsync();
+
+        AssertEx.Contains(events, item => item.NoticeKind == nameof(TurnNoticeKind.AttachmentsTruncated));
+        var context = AssertEx.NotNull(runner.LastContext);
+        AssertEx.Equal(3, context.Count);
+        AssertEx.Equal(ConversationContextKind.Attachment, context[0].Kind);
+        AssertEx.Contains(context[0].Content, "visible receipt");
+        AssertEx.False(context[0].Content.Contains("trailing-marker", StringComparison.Ordinal));
+        AssertEx.False(context.Any(item => item.Content.Contains("other receipt", StringComparison.Ordinal)));
+        AssertEx.Equal(ConversationContextKind.Knowledge, context[1].Kind);
+        AssertEx.Contains(context[1].Content, "knowledge hit");
+        AssertEx.Equal("what is 2+2?", context[2].Content);
+        AssertEx.True(context.Select(item => item.SortOrder).SequenceEqual([0, 1, 2]));
+
+        _ = await service.RegenerateAsync(id, original).ToListAsync();
+        AssertEx.Equal("what is 2+2?", AssertEx.NotNull(runner.LastContext).Single().Content);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RegenerateAsync_RejectsMissingOrForeignAttachmentsBeforeSelectingOrMinting(bool foreign)
+    {
+        await using var provider = await BuildProviderAsync("regenerate-invalid-file.sqlite");
+        var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
+        var (id, original) = await SeedRegeneratableTurnAsync(persistence);
+        var files = new FakeConversationUploadedFileStore();
+        var other = Guid.NewGuid();
+        files.Add(other, "private.md", "different conversation");
+        var fileId = foreign ? (await files.ListAsync(other, CancellationToken.None)).Single().FileId : Guid.NewGuid();
+        var dispatcher = new RecordingWorkerEventDispatcher();
+        var runner = new RegenContextCapturingRunner(dispatcher);
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, CreateScopeFactory(), files: files);
+        var before = AssertEx.NotNull(await persistence.GetConversationAsync(id));
+
+        var error = await AssertEx.ThrowsAsync<NodeChatInvalidRequestException>(async () =>
+            await service.RegenerateAsync(id, original, selectedPath: new Dictionary<Guid, Guid>(), attachmentFileIds: [fileId]).ToListAsync());
+        AssertEx.Contains(error.Message, fileId.ToString());
+        var after = AssertEx.NotNull(await persistence.GetConversationAsync(id));
+        AssertEx.Equal(before.LastSeenUtc, after.LastSeenUtc);
+        AssertEx.Equal(2, after.Messages.Count);
+        AssertEx.Null(runner.LastContext);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RegenerateAsync_OnlySendsImagesToAVisionModel(bool vision)
+    {
+        await using var provider = await BuildProviderAsync("regenerate-image.sqlite");
+        var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
+        var (id, original) = await SeedRegeneratableTurnAsync(persistence);
+        var fileId = Guid.NewGuid();
+        byte[] image = [1, 3, 5];
+        var files = Substitute.For<IConversationUploadedFileStore>();
+        IReadOnlyList<ConversationUploadedFileInfo> images =
+        [
+            new ConversationUploadedFileInfo
+            {
+                FileId = fileId,
+                ConversationId = id,
+                OriginalFileName = "photo.png",
+                MimeType = "image/png",
+                Extension = ".png",
+                SizeBytes = image.Length,
+                ExtractionStatus = DocumentExtractionStatus.Image,
+                ExtractedChars = null,
+                CreatedAtUtc = 0
+            }
+        ];
+        files.ListAsync(id, Arg.Any<CancellationToken>()).Returns(images);
+        files.ReadBytesAsync(id, fileId, Arg.Any<CancellationToken>()).Returns<ReadOnlyMemory<byte>?>(image);
+        var dispatcher = new RecordingWorkerEventDispatcher();
+        var runner = new RegenContextCapturingRunner(dispatcher);
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, CreateScopeFactory(), files: files, vision: vision);
+
+        var events = await service.RegenerateAsync(id, original, attachmentFileIds: [fileId]).ToListAsync();
+        var context = AssertEx.NotNull(runner.LastContext);
+        AssertEx.Equal(vision ? 2 : 1, context.Count);
+        AssertEx.Equal(!vision, events.Any(item => item.NoticeKind == nameof(TurnNoticeKind.AttachmentsNotSent)));
+        if (vision)
+        {
+            AssertEx.True(AssertEx.NotNull(context[0].Images).Single().Data.Span.SequenceEqual(image));
+        }
+        else
+        {
+            await files.DidNotReceive().ReadBytesAsync(id, fileId, Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RegenerateAsync_FileTools_RequireAndReleaseTheWorkspace(bool busy)
+    {
+        await using var provider = await BuildProviderAsync("regenerate-workspace.sqlite");
+        var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
+        var (id, original) = await SeedRegeneratableTurnAsync(persistence);
+        var files = new FakeConversationUploadedFileStore();
+        files.Add(id, "report.md", "read through tools");
+        var fileId = (await files.ListAsync(id, CancellationToken.None)).Single().FileId;
+        var stager = Substitute.For<IConversationSandboxStager>();
+        using var lease = new TrackingAgentHomeExecutionLease();
+        await using var preparation = new ConversationSandboxPreparation(["attachments/report.md"], lease, isBusy: busy);
+        stager.PrepareConversationAttachmentsAsync(id, Arg.Any<CancellationToken>()).Returns(preparation);
+        var dispatcher = new RecordingWorkerEventDispatcher();
+        var runner = new RegenContextCapturingRunner(dispatcher);
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, CreateScopeFactory(), files: files, stager: stager);
+
+        var events = await service.RegenerateAsync(id, original, useLocalTools: true, attachmentFileIds: [fileId]).ToListAsync();
+        await stager.Received(1).PrepareConversationAttachmentsAsync(id, Arg.Any<CancellationToken>());
+        AssertEx.Equal(1, lease.DisposeCount);
+        AssertEx.Equal(busy ? 0 : 1, lease.AmbientScopeEnterCount);
+        AssertEx.Equal(lease.AmbientScopeEnterCount, lease.AmbientScopeDisposeCount);
+        if (busy)
+        {
+            AssertEx.Null(runner.LastContext);
+            AssertEx.Equal(ChatStreamEventTypes.AssistantFailed, events[^1].Type);
+            var conversation = AssertEx.NotNull(await persistence.GetConversationAsync(id));
+            AssertEx.Equal(NodeChatMessageStatusValues.Failed, conversation.Messages.Single(message => message.MessageId == events[^1].MessageId).Status);
+        }
+        else
+        {
+            var context = AssertEx.NotNull(runner.LastContext);
+            AssertEx.Contains(context[0].Content, "attachments/report.md");
+            AssertEx.False(context.Any(item => item.Content.Contains("read through tools", StringComparison.Ordinal)));
+        }
     }
 
     private static NodeChatRegenerationService CreateService(NodeChatPersistenceService persistence,
@@ -453,6 +564,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -666,6 +778,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             "the KB context block must not be composed for a cloud model without opt-in.");
         AssertEx.False(context.Any(message => message.Content.Contains("secret runbook body", StringComparison.Ordinal)),
             "a cloud model must not receive KB content without opt-in.");
+        AssertEx.False(context.Any(message => message.Content.Contains("file receipt", StringComparison.Ordinal)));
+        AssertEx.Contains(events, item => item.NoticeKind == nameof(TurnNoticeKind.AttachmentsWithheld));
         AssertEx.Contains(events, streamEvent => streamEvent.Type == ChatStreamEventTypes.AssistantNotice
                                                  && streamEvent.NoticeKind == nameof(TurnNoticeKind.KnowledgeWithheld));
         AssertEx.Contains(events.First(streamEvent => streamEvent.NoticeKind == nameof(TurnNoticeKind.KnowledgeWithheld)).NoticeMessage,
@@ -687,6 +801,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         var context = await RegenerateWithKnowledgeAsync("regeneration-kb-granted.sqlite", "ext:gateway/qwen3", trustResolver, events);
 
         AssertEx.Contains(context, message => message.Content.Contains("secret runbook body", StringComparison.Ordinal));
+        AssertEx.Contains(context, message => message.Content.Contains("file receipt", StringComparison.Ordinal));
+        AssertEx.False(events.Any(item => item.NoticeKind == nameof(TurnNoticeKind.AttachmentsWithheld)));
         AssertEx.False(events.Any(streamEvent => streamEvent.NoticeKind == nameof(TurnNoticeKind.KnowledgeWithheld)),
             "the connection's grant stands in for AllowCloudModelAccess, so nothing was withheld");
     }
@@ -740,9 +856,12 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         var dispatcher = new RecordingWorkerEventDispatcher();
         var runner = new RegenContextCapturingRunner(dispatcher);
         var scopeFactory = CreateKnowledgeScopeFactory(KnowledgeHit("Runbook", "secret runbook body", score: 0.9));
-        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, scopeFactory, allowCloudModelAccess: false, trustResolver);
+        var files = new FakeConversationUploadedFileStore();
+        files.Add(conversation.ConversationId, "receipt.md", "file receipt");
+        var file = (await files.ListAsync(conversation.ConversationId, CancellationToken.None)).Single();
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, scopeFactory, allowCloudModelAccess: false, trustResolver, files);
 
-        await foreach (var streamEvent in service.RegenerateAsync(conversation.ConversationId, originalId, reasoningEffort: null, useLocalTools: false, useKnowledgeBase: true))
+        await foreach (var streamEvent in service.RegenerateAsync(conversation.ConversationId, originalId, useKnowledgeBase: true, attachmentFileIds: [file.FileId]))
         {
             events.Add(streamEvent);
         }
@@ -817,6 +936,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -913,6 +1033,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -985,6 +1106,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             turnContextBuilder,
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1083,6 +1205,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1187,6 +1310,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1303,6 +1427,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1421,6 +1546,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1519,6 +1645,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1615,6 +1742,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1706,6 +1834,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1794,6 +1923,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1884,6 +2014,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -1994,6 +2125,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -2079,6 +2211,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -2180,6 +2313,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -2276,6 +2410,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -2369,6 +2504,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -2452,6 +2588,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -2573,6 +2710,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             extractionDispatcher,
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3292,6 +3430,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3373,6 +3512,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3427,6 +3567,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3509,6 +3650,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3593,6 +3735,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3812,6 +3955,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(),
+            Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),
@@ -3823,19 +3967,6 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
     private Task<ServiceProvider> BuildProviderAsync(string fileName) =>
         NodeChatTestProvider.BuildAsync(Path.Combine(_rootPath, fileName), pooled: true);
 
-    // The turn-context builder the regenerate shares with the send path. A regenerate reaches only its knowledge-base
-    // grounding (attachments are a send-only concern), so the attachment collaborators are bare substitutes and the
-    // scope factory is what decides whether grounding finds anything.
-    private static IChatTurnContextBuilder CreateTurnContextBuilder(IServiceScopeFactory? scopeFactory = null)
-    {
-        return new ChatTurnContextBuilder(Substitute.For<IConversationUploadedFileStore>(),
-            Substitute.For<IUntrustedContentFenceSeedProvider>(),
-            scopeFactory ?? CreateScopeFactory(),
-            Options.Create(new LocalChatAgentOptions()),
-            StubNodeRuntimeSettings.Create().Build(),
-            NullLogger<ChatTurnContextBuilder>.Instance);
-    }
-
     // Builds a regeneration service wired with the given scope factory (KB retrieval path) and cloud-egress opt-in,
     // mirroring the inline construction the other regen tests use. cloud-vs-local is chosen by the original turn's model.
     private static NodeChatRegenerationService CreateServiceWithScopeFactory(NodeChatPersistenceService persistence,
@@ -3843,27 +3974,32 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         RecordingWorkerEventDispatcher dispatcher,
         IServiceScopeFactory scopeFactory,
         bool allowCloudModelAccess = false,
-        FakeModelTrustResolver? trustResolver = null)
+        FakeModelTrustResolver? trustResolver = null,
+        IConversationUploadedFileStore? files = null,
+        IConversationSandboxStager? stager = null,
+        bool vision = false)
     {
         return new NodeChatRegenerationService(persistence,
             new ChatInvocationStatePump(ChatPumpTestFactory.Create(persistence), TimeProvider.System),
             new ChatTurnResolver(CreateAgentDefinitionResolver(), CreateAgentDefinitionStore(), CreateOrchestrationResolver(),
-                CreateModelCapabilityResolver(trustResolver: trustResolver),
+                CreateModelCapabilityResolver(CreateGgufModelCapabilityResolver(new GgufModelCapabilities(SupportsThinking: true, SupportsTools: true, SupportsVision: vision)),
+                    trustResolver: trustResolver),
                 NullLogger<ChatTurnResolver>.Instance),
             new NodeChatMutationGuard(persistence),
             new LocalChatRuntimePackageBuilder(),
             runner,
             dispatcher,
             Options.Create(new LocalChatAgentOptions()),
-            StubNodeRuntimeSettings.Create().WithAllowCloudModelAccess(allowCloudModelAccess).Build(),
+            StubNodeRuntimeSettings.Create().WithAllowCloudModelAccess(allowCloudModelAccess).WithEnableTools(stager is not null).Build(),
             new NodeChatStreamCancellationRegistry(),
-            CreateOfferProvider(),
+            stager is null ? CreateOfferProvider() : CreateOfferProvider(CreateLocalToolDto(CoderToolDefinition.ReadFileToolName, "{\"type\":\"object\"}")),
             CreateDefaultAgentProvider(),
             CreateNodeSettingsStore(),
             CreateLocalDefaultChatModelResolver(),
             CreateMemoryExtractionDispatcher(),
             Substitute.For<IConversationMaintenanceDispatcher>(),
-            CreateTurnContextBuilder(scopeFactory),
+            CreateTurnContextBuilder(files, scopeFactory: scopeFactory),
+            stager ?? Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
             TimeProvider.System,
             new PermissiveToolApprovalPolicy(),

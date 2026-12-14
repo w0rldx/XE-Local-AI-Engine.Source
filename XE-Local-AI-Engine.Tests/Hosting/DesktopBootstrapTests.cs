@@ -102,7 +102,9 @@ public sealed class DesktopBootstrapTests : IDisposable
     }
 
     [Test]
-    public void EnsureLocalDataConfiguration_PointsDefaultChatModelAtTheFirstRunGguf()
+    [Arguments("Q4_K_M", "rt:llamacpp/unsloth/granite-4.1-3b-GGUF:Q4_K_M")]
+    [Arguments("  ", "rt:llamacpp/unsloth/granite-4.1-3b-GGUF")]
+    public void EnsureLocalDataConfiguration_PointsDefaultChatModelAtTheFirstRunGguf(string quant, string expected)
     {
         using var temp = new FakeLocalAppData();
         using var configuration = new ConfigurationManager();
@@ -111,29 +113,30 @@ public sealed class DesktopBootstrapTests : IDisposable
             // A stock default that desktop mode never installs.
             [DesktopBootstrap.LocalChatDefaultModelKey] = "qwen3:0.6b",
             [DesktopBootstrap.FirstRunModelRepoIdKey] = "unsloth/granite-4.1-3b-GGUF",
-            [DesktopBootstrap.FirstRunModelQuantKey] = "Q4_K_M"
+            [DesktopBootstrap.FirstRunModelQuantKey] = quant
         });
 
         DesktopBootstrap.EnsureLocalDataConfiguration(configuration, temp.ResolveFolder);
 
-        // The desktop default must become the exact "repo:quant" identity first-run provisioning installs and selects,
-        // overriding the stock id so the chat composer never opens on an uninstalled model.
-        AssertEx.Equal("unsloth/granite-4.1-3b-GGUF:Q4_K_M", configuration[DesktopBootstrap.LocalChatDefaultModelKey]);
+        AssertEx.Equal(expected, configuration[DesktopBootstrap.LocalChatDefaultModelKey]);
     }
 
     [Test]
-    public void EnsureLocalDataConfiguration_LeavesDefaultChatModelUntouched_WhenNoFirstRunModelConfigured()
+    [Arguments(true, null)]
+    [Arguments(false, "unsloth/granite-4.1-3b-GGUF")]
+    public void EnsureLocalDataConfiguration_LeavesDefaultChatModelUntouched_WhenNoFirstRunModelConfigured(bool enabled, string? repoId)
     {
         using var temp = new FakeLocalAppData();
         using var configuration = new ConfigurationManager();
         configuration.AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            [DesktopBootstrap.LocalChatDefaultModelKey] = "qwen3:0.6b"
+            [DesktopBootstrap.LocalChatDefaultModelKey] = "qwen3:0.6b",
+            [DesktopBootstrap.FirstRunModelEnabledKey] = enabled ? "true" : "false",
+            [DesktopBootstrap.FirstRunModelRepoIdKey] = repoId
         });
 
         DesktopBootstrap.EnsureLocalDataConfiguration(configuration, temp.ResolveFolder);
 
-        // With no FirstRunModel:RepoId configured there is nothing to provision, so the stock default is left in place.
         AssertEx.Equal("qwen3:0.6b", configuration[DesktopBootstrap.LocalChatDefaultModelKey]);
     }
 

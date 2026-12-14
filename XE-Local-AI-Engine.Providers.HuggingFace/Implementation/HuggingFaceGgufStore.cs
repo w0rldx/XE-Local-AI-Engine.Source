@@ -60,7 +60,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     ///     Keyed identically to the header-facts cache so a re-download (new size/timestamp) naturally invalidates the
     ///     entry; a null-bearing result is cached too, so a header that carries no estimator inputs is read at most once (a file that could not be read is not).
     /// </remarks>
-    private readonly ConcurrentDictionary<HeaderFactsCacheKey, GgufHeaderFootprintInputs> _footprintFactsCache = new();
+    private readonly ConcurrentDictionary<HeaderFactsCacheKey, GgufHeaderMetadata> _footprintFactsCache = new();
 
     private readonly GgufHeaderReader _headerReader;
     private readonly ILogger<HuggingFaceGgufStore> _logger;
@@ -173,6 +173,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             BlockCount = inputs.BlockCount,
             AttentionHeadCount = inputs.AttentionHeadCount,
             AttentionHeadCountKV = inputs.AttentionHeadCountKV,
+            TotalKvHeads = inputs.TotalKvHeads,
             EmbeddingLength = inputs.EmbeddingLength,
             ContextLength = inputs.ContextLength,
             AttentionKeyLength = inputs.AttentionKeyLength,
@@ -647,7 +648,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     ///     size for the weights term — a model is never reported "unknown" purely for a header that could not be parsed
     ///     when its size is known. Cancellation propagates; every other failure degrades.
     /// </remarks>
-    private async Task<GgufHeaderFootprintInputs> ResolveFootprintInputsAsync(GgufModelRegistryEntry entry, CancellationToken ct)
+    private async Task<GgufHeaderMetadata> ResolveFootprintInputsAsync(GgufModelRegistryEntry entry, CancellationToken ct)
     {
         var key = HeaderFactsCacheKey.For(entry);
         if (_footprintFactsCache.TryGetValue(key, out var cached))
@@ -655,39 +656,28 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             return cached;
         }
 
-        GgufHeaderFootprintInputs resolved;
+        GgufHeaderMetadata resolved;
         try
         {
             // Unread now is answered empty but not cached, as for the header facts.
             if (await _headerReader.FindHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false) is not { } metadata)
             {
-                return GgufHeaderFootprintInputs.Empty;
+                return GgufHeaderMetadata.Empty;
             }
 
-            resolved = new GgufHeaderFootprintInputs
+            // Retain only the strings required for fit. Templates and labels can be large.
+            resolved = metadata with
             {
-                ParamCount = metadata.ParamCount,
-                BlockCount = metadata.BlockCount,
-                AttentionHeadCount = metadata.AttentionHeadCount,
-                AttentionHeadCountKV = metadata.AttentionHeadCountKV,
-                EmbeddingLength = metadata.EmbeddingLength,
-                ContextLength = metadata.ContextLength,
-                AttentionKeyLength = metadata.AttentionKeyLength,
-                AttentionValueLength = metadata.AttentionValueLength,
-                SlidingWindow = metadata.SlidingWindow,
-                SlidingWindowPattern = metadata.SlidingWindowPattern,
-                Architecture = metadata.Architecture,
-                ExpertCount = metadata.ExpertCount,
-                ExpertUsedCount = metadata.ExpertUsedCount,
-                AttentionKeyLengthMla = metadata.AttentionKeyLengthMla,
-                AttentionValueLengthMla = metadata.AttentionValueLengthMla,
-                FullAttentionInterval = metadata.FullAttentionInterval
+                ChatTemplate = null,
+                SizeLabel = null,
+                QuantType = null,
+                DecisionType = null
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Failed to read GGUF header for an installed model's footprint inputs; degrading to file-size weights.");
-            return GgufHeaderFootprintInputs.Empty;
+            return GgufHeaderMetadata.Empty;
         }
 
         _footprintFactsCache[key] = resolved;
@@ -799,63 +789,6 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         public static GgufHeaderFacts Unread { get; } = Empty with
         {
             HeaderUnread = true
-        };
-    }
-
-    // The per-file GGUF header inputs the memory-fit estimator consumes (weights param count + KV-cache dimensions),
-    // derived from one tolerant header read. All-null when the header could not be parsed → file-size weights fallback.
-    private sealed record GgufHeaderFootprintInputs
-    {
-        public required long? ParamCount { get; init; }
-
-        public required long? BlockCount { get; init; }
-
-        public required long? AttentionHeadCount { get; init; }
-
-        public required long? AttentionHeadCountKV { get; init; }
-
-        public required long? EmbeddingLength { get; init; }
-
-        public required long? ContextLength { get; init; }
-
-        public long? AttentionKeyLength { get; init; }
-
-        public long? AttentionValueLength { get; init; }
-
-        public long? SlidingWindow { get; init; }
-
-        public long? SlidingWindowPattern { get; init; }
-
-        public string? Architecture { get; init; }
-
-        public long? ExpertCount { get; init; }
-
-        public long? ExpertUsedCount { get; init; }
-
-        public long? AttentionKeyLengthMla { get; init; }
-
-        public long? AttentionValueLengthMla { get; init; }
-
-        public long? FullAttentionInterval { get; init; }
-
-        public static GgufHeaderFootprintInputs Empty { get; } = new()
-        {
-            ParamCount = null,
-            BlockCount = null,
-            AttentionHeadCount = null,
-            AttentionHeadCountKV = null,
-            EmbeddingLength = null,
-            ContextLength = null,
-            AttentionKeyLength = null,
-            AttentionValueLength = null,
-            SlidingWindow = null,
-            SlidingWindowPattern = null,
-            Architecture = null,
-            ExpertCount = null,
-            ExpertUsedCount = null,
-            AttentionKeyLengthMla = null,
-            AttentionValueLengthMla = null,
-            FullAttentionInterval = null
         };
     }
 

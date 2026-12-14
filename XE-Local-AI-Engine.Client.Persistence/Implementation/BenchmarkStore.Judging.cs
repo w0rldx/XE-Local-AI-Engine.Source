@@ -172,23 +172,30 @@ public sealed partial class BenchmarkStore
     }
 
     public async Task<IReadOnlyList<BenchmarkJudgePolicyRevisionRecord>> ListJudgePolicyRevisionsAsync(Guid projectId, CancellationToken cancellationToken = default) =>
-        await _dbContext.BenchmarkJudgePolicyRevisions.AsNoTracking()
-                        .Where(entity => entity.ProjectId == projectId)
-                        .OrderBy(entity => entity.Revision)
-                        // Column projection, not entity materialization: a history list must not decrypt one policy
-                        // blob per row to render revision numbers and hashes.
-                        .Select(entity => new BenchmarkJudgePolicyRevisionRecord
-                        {
-                            Id = entity.Id,
-                            ProjectId = entity.ProjectId,
-                            Revision = entity.Revision,
-                            PolicyJson = null,
-                            PolicyHash = entity.PolicyHash,
-                            ReferenceExecutionKey = entity.ReferenceExecutionKey,
-                            CohortGeneration = entity.CohortGeneration,
-                            CreatedAtUtc = entity.CreatedAtUtc
-                        })
-                        .ToArrayAsync(cancellationToken);
+        await JudgePolicyHeaders(projectId).OrderBy(revision => revision.Revision).ToArrayAsync(cancellationToken);
+
+    private Task<BenchmarkJudgePolicyRevisionRecord?> CurrentRankingPolicyAsync(Guid projectId, CancellationToken cancellationToken)
+    {
+        var current = _dbContext.BenchmarkProjects.Where(project => project.Id == projectId).Select(project => project.CurrentJudgePolicyRevisionId);
+        return JudgePolicyHeaders(projectId).SingleOrDefaultAsync(revision => current.Contains(revision.Id), cancellationToken);
+    }
+
+    // Keep encrypted policy bodies out of both ranking and history reads.
+    private IQueryable<BenchmarkJudgePolicyRevisionRecord> JudgePolicyHeaders(Guid projectId) =>
+        _dbContext.BenchmarkJudgePolicyRevisions.AsNoTracking()
+                  .Where(entity => entity.ProjectId == projectId)
+                  .Select(entity => new BenchmarkJudgePolicyRevisionRecord
+                  {
+                      Id = entity.Id,
+                      ProjectId = entity.ProjectId,
+                      Revision = entity.Revision,
+                      PolicyJson = null,
+                      PolicyHash = entity.PolicyHash,
+                      ReferenceExecutionKey = entity.ReferenceExecutionKey,
+                      CohortGeneration = entity.CohortGeneration,
+                      ComparisonSetVersion = entity.ComparisonSetVersion,
+                      CreatedAtUtc = entity.CreatedAtUtc
+                  });
 
     public async Task<BenchmarkJudgeAttemptRecord> EnqueueJudgeAttemptAsync(BenchmarkEnqueueJudgeAttemptCommand command, CancellationToken cancellationToken = default)
     {

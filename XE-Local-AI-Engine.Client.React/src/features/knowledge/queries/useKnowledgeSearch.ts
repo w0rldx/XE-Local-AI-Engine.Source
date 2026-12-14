@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { searchKnowledgeMutation } from "@/core/api/generated/@tanstack/react-query.gen";
 import {
@@ -27,7 +27,7 @@ export interface UseKnowledgeSearchResult {
 	// The query text of the most recently RESOLVED search (for the "no results for X" message).
 	readonly lastQuery: string;
 	search(query: string): void;
-	reset(): void;
+	reset(collectionId?: string): void;
 }
 
 // Semantic search over the indexed corpus. Search is a POST (embedding the query server-side), so it rides a
@@ -41,12 +41,7 @@ export function useKnowledgeSearch(collectionId = KNOWLEDGE_DEFAULT_COLLECTION_I
 	const [hasSearched, setHasSearched] = useState(false);
 	const [lastQuery, setLastQuery] = useState("");
 	const activeCollectionRef = useRef(collectionId);
-	const previousCollectionRef = useRef(collectionId);
 	const requestGenerationRef = useRef(0);
-	// Commit the active namespace before the browser can deliver events or query completions for the newly rendered UI.
-	useLayoutEffect(() => {
-		activeCollectionRef.current = collectionId;
-	}, [collectionId]);
 
 	const mutation = useMutation({
 		...searchKnowledgeMutation(),
@@ -54,20 +49,29 @@ export function useKnowledgeSearch(collectionId = KNOWLEDGE_DEFAULT_COLLECTION_I
 
 	const { mutate, reset: resetMutation } = mutation;
 
-	useEffect(() => {
-		if (previousCollectionRef.current === collectionId) {
-			return;
-		}
+	const reset = useCallback(
+		(affectedCollection = collectionId): void => {
+			// A delete or reimport can finish after the operator has opened another collection.
+			if (activeCollectionRef.current !== affectedCollection) {
+				return;
+			}
+			requestGenerationRef.current += 1;
+			resetMutation();
+			setResults([]);
+			setDegradations([]);
+			setWeakMatch(null);
+			setHasSearched(false);
+			setLastQuery("");
+		},
+		[collectionId, resetMutation],
+	);
 
-		previousCollectionRef.current = collectionId;
-		requestGenerationRef.current += 1;
-		resetMutation();
-		setResults([]);
-		setDegradations([]);
-		setWeakMatch(null);
-		setHasSearched(false);
-		setLastQuery("");
-	}, [collectionId, resetMutation]);
+	useLayoutEffect(() => {
+		if (activeCollectionRef.current !== collectionId) {
+			activeCollectionRef.current = collectionId;
+			reset();
+		}
+	}, [collectionId, reset]);
 
 	const search = useCallback(
 		(query: string): void => {
@@ -96,16 +100,6 @@ export function useKnowledgeSearch(collectionId = KNOWLEDGE_DEFAULT_COLLECTION_I
 		},
 		[collectionId, mutate],
 	);
-
-	const reset = useCallback((): void => {
-		requestGenerationRef.current += 1;
-		resetMutation();
-		setResults([]);
-		setDegradations([]);
-		setWeakMatch(null);
-		setHasSearched(false);
-		setLastQuery("");
-	}, [resetMutation]);
 
 	return {
 		results,

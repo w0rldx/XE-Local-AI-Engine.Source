@@ -82,8 +82,8 @@ public interface IVelopackUpdateManager
     ///     deliberately does not terminate the process: the endpoint must first complete its
     ///     <c>{ applying: true }</c> response, then stop the host gracefully.
     /// </remarks>
-    /// <returns><see langword="true" /> after the updater is waiting for host exit; <see langword="false" /> when no update was available.</returns>
-    Task<bool> PrepareUpdateAndRestartAsync(IReadOnlyList<string> restartArgs, CancellationToken ct);
+    /// <returns>The version scheduled to install on exit, or <see langword="null" /> when no update was available.</returns>
+    Task<string?> PrepareUpdateAndRestartAsync(IReadOnlyList<string> restartArgs, CancellationToken ct);
 }
 
 /// <summary>

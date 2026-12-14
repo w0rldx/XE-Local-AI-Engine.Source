@@ -31,6 +31,7 @@ public sealed class InferenceProfileStore : IInferenceProfileStore
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
         var now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
         var existing = await _dbContext.InferenceProfiles
@@ -43,22 +44,12 @@ public sealed class InferenceProfileStore : IInferenceProfileStore
 
         if (existing is null)
         {
-            var entity = new InferenceProfile
+            existing = new InferenceProfile
             {
                 Id = Guid.NewGuid(),
-                CreatedAtUtc = now,
-                Status = InferenceProfileStatus.Explored,
-                BenchmarkSnapshotId = null,
-                GlobalFreeVramAtFreezeBytes = null,
-                ProcessBudgetVramAtFreezeBytes = null
+                CreatedAtUtc = now
             };
-
-            ApplyExploredFields(entity, input, now);
-
-            _ = _dbContext.InferenceProfiles.Add(entity);
-            _ = await _dbContext.SaveChangesAsync(cancellationToken);
-
-            return ToRecord(entity);
+            _ = _dbContext.InferenceProfiles.Add(existing);
         }
 
         // Re-explore: overwrite the single config and reset to Explored, clearing any prior freeze justification so a
@@ -69,23 +60,21 @@ public sealed class InferenceProfileStore : IInferenceProfileStore
         existing.ProcessBudgetVramAtFreezeBytes = null;
         ApplyExploredFields(existing, input, now);
 
-        _ = await _dbContext.SaveChangesAsync(cancellationToken);
-
-        return ToRecord(existing);
+        var result = await SaveAsync(existing, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 
-    public async Task<InferenceProfileFreezeResult> MarkFrozenAsync(Guid id,
+    public async Task<InferenceProfileFreezeResult> MarkFrozenAsync(InferenceProfileRecord expected,
         Guid benchmarkSnapshotId,
         long? globalFreeVramAtFreezeBytes,
         long? processBudgetVramAtFreezeBytes,
         CancellationToken cancellationToken = default)
     {
-        // Freezing is the meaningful promotion (analogue of a Succeeded snapshot), so it runs inside a single transaction. The gate only promotes a row still in
-        // Explored — a successful benchmark is the sole justification, and a re-explored or already-frozen row is left untouched.
+        ArgumentNullException.ThrowIfNull(expected);
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
-
-        var entity = await _dbContext.InferenceProfiles
-                                     .FirstOrDefaultAsync(profile => profile.Id == id, cancellationToken);
+        var entity = await _dbContext.InferenceProfiles.AsNoTracking()
+                                     .FirstOrDefaultAsync(profile => profile.Id == expected.Id, cancellationToken);
 
         if (entity is null)
         {
@@ -97,18 +86,24 @@ public sealed class InferenceProfileStore : IInferenceProfileStore
             return new InferenceProfileFreezeResult.NotExplored();
         }
 
+        // A re-explore can change every launch argument while retaining both the ID and Explored status.
+        if (ToRecord(entity) != expected)
+        {
+            return new InferenceProfileFreezeResult.DraftChanged();
+        }
+
+        _dbContext.InferenceProfiles.Attach(entity);
         entity.Status = InferenceProfileStatus.Frozen;
         entity.BenchmarkSnapshotId = benchmarkSnapshotId;
         entity.GlobalFreeVramAtFreezeBytes = globalFreeVramAtFreezeBytes;
         entity.ProcessBudgetVramAtFreezeBytes = processBudgetVramAtFreezeBytes;
         entity.UpdatedAtUtc = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
-        _ = await _dbContext.SaveChangesAsync(cancellationToken);
+        var frozen = await SaveAsync(entity, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-
         return new InferenceProfileFreezeResult.Frozen
         {
-            Profile = ToRecord(entity)
+            Profile = frozen
         };
     }
 
@@ -125,9 +120,7 @@ public sealed class InferenceProfileStore : IInferenceProfileStore
         entity.Status = InferenceProfileStatus.Stale;
         entity.UpdatedAtUtc = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
-        _ = await _dbContext.SaveChangesAsync(cancellationToken);
-
-        return ToRecord(entity);
+        return await SaveAsync(entity, cancellationToken);
     }
 
     public async Task<InferenceProfileRecord?> GetByKeyAsync(string machineKey,
@@ -161,6 +154,20 @@ public sealed class InferenceProfileStore : IInferenceProfileStore
                                        .ToListAsync(cancellationToken);
 
         return entities.Select(ToRecord).ToArray();
+    }
+
+    private async Task<InferenceProfileRecord> SaveAsync(InferenceProfile entity, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await _dbContext.SaveChangesAsync(cancellationToken);
+            return ToRecord(entity);
+        }
+        finally
+        {
+            // A later operation in this scope must see transitions committed by other contexts.
+            _dbContext.Entry(entity).State = EntityState.Detached;
+        }
     }
 
     private static void ApplyExploredFields(InferenceProfile entity, InferenceProfileInput input, long now)

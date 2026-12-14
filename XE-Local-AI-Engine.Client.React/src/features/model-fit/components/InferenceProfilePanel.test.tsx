@@ -41,6 +41,7 @@ vi.mock("@/features/model-fit/queries/useInferenceProfiles", () => hooksMock);
 vi.mock("@/core/ui/notifications/Toast", () => ({ toast: toastMock }));
 
 import { InferenceProfilePanel } from "@/features/model-fit/components/InferenceProfilePanel";
+import { toBenchmarkResult, toInferenceProfileViews } from "@/features/model-fit/models/InferenceProfileMappers";
 import type { InferenceProfileView } from "@/features/model-fit/models/InferenceProfileModels";
 import { testMantineTheme } from "@/test/MantineTestRender";
 
@@ -57,7 +58,7 @@ function makeProfile(overrides: Partial<InferenceProfileView> = {}): InferencePr
 		expertCount: null,
 		launchPolicyFingerprintVersion: null,
 		launchPolicyFingerprint: null,
-		hasBenchmark: false,
+		benchmarkSnapshotId: null,
 		frozenGlobalFreeVramBytes: null,
 		frozenProcessBudgetVramBytes: null,
 		...overrides,
@@ -73,10 +74,14 @@ function makeQuery(data: readonly InferenceProfileView[], overrides: Record<stri
 }
 
 function renderPanel() {
-	return render(
+	return render(panel());
+}
+
+function panel() {
+	return (
 		<MantineProvider env="test" theme={testMantineTheme}>
 			<InferenceProfilePanel />
-		</MantineProvider>,
+		</MantineProvider>
 	);
 }
 
@@ -133,7 +138,12 @@ describe("InferenceProfilePanel", () => {
 
 	it("renders a status chip per profile reflecting its terminal status", () => {
 		const explored = makeProfile({ id: "exp1", status: "explored" });
-		const frozen = makeProfile({ id: "fro1", status: "frozen", hasBenchmark: true, frozenGlobalFreeVramBytes: 6_656_000_000 });
+		const frozen = makeProfile({
+			id: "fro1",
+			status: "frozen",
+			benchmarkSnapshotId: "previous",
+			frozenGlobalFreeVramBytes: 6_656_000_000,
+		});
 		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery([explored, frozen]));
 
 		renderPanel();
@@ -156,8 +166,69 @@ describe("InferenceProfilePanel", () => {
 		expect(badge.closest("[data-testid='inference-profile-row-sta1']")).toBeTruthy();
 	});
 
+	it("refuses a stale profile even when an earlier snapshot is present", () => {
+		const stale = makeProfile({ status: "stale", benchmarkSnapshotId: "previous", frozenGlobalFreeVramBytes: 6_656_000_000 });
+		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery([stale]));
+		renderPanel();
+		expect(screen.getByTestId("inference-profile-freeze-p1").hasAttribute("disabled")).toBe(true);
+		expect(screen.queryByTestId("inference-profile-freeze-vram-p1")).toBeNull();
+		expect(screen.getByTestId("inference-profile-outcome-p1").textContent).not.toContain("GiB");
+	});
+
+	it("shows benchmark results only while the profile still identifies that measurement", () => {
+		const profile = {
+			id: "p1",
+			modelName: "local",
+			role: "chat",
+			backend: "cuda",
+			llamacppBuild: "fixture",
+			quant: "Q4_K_M",
+			ctxSize: 8192,
+			flashAttn: true,
+			isMoe: false,
+			status: "Explored",
+			benchmarkSnapshotId: "first",
+			createdAtUtc: 1,
+			updatedAtUtc: 2,
+		};
+		const result = toBenchmarkResult({
+			profile,
+			snapshotId: "first",
+			metrics: { tokensPerSecond: 185, runs: 5, externalPressureDetected: false },
+		});
+		const benchmark = makeMutation();
+		benchmark.mutate.mockImplementation((_request, callbacks) => callbacks.onSuccess(result));
+		hooksMock.useBenchmarkInferenceProfile.mockReturnValue(benchmark);
+		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery(toInferenceProfileViews({ items: [profile] })));
+		const { rerender } = renderPanel();
+		const freeze = () => screen.getByTestId("inference-profile-freeze-p1");
+		const outcome = () => screen.getByTestId("inference-profile-outcome-p1").textContent;
+		expect(freeze().hasAttribute("disabled")).toBe(false);
+		fireEvent.click(screen.getByTestId("inference-profile-benchmark-p1"));
+		expect(outcome()).toContain("185");
+		expect(screen.getByTestId("inference-profile-metrics-row-p1")).toBeTruthy();
+
+		const replacement = { ...profile, ctxSize: 65536, benchmarkSnapshotId: null };
+		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery(toInferenceProfileViews({ items: [replacement] })));
+		rerender(panel());
+		expect(outcome()).not.toContain("185");
+		expect(screen.queryByTestId("inference-profile-metrics-row-p1")).toBeNull();
+		expect(freeze().hasAttribute("disabled")).toBe(true);
+
+		const newer = { ...replacement, benchmarkSnapshotId: "second" };
+		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery(toInferenceProfileViews({ items: [newer] })));
+		rerender(panel());
+		expect(freeze().hasAttribute("disabled")).toBe(false);
+		expect(screen.queryByTestId("inference-profile-metrics-row-p1")).toBeNull();
+	});
+
 	it("shows the frozen outcome summary (VRAM) for a frozen profile", () => {
-		const frozen = makeProfile({ id: "fro1", status: "frozen", hasBenchmark: true, frozenGlobalFreeVramBytes: 6_656_000_000 });
+		const frozen = makeProfile({
+			id: "fro1",
+			status: "frozen",
+			benchmarkSnapshotId: "previous",
+			frozenGlobalFreeVramBytes: 6_656_000_000,
+		});
 		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery([frozen]));
 
 		renderPanel();
@@ -224,7 +295,12 @@ describe("InferenceProfilePanel", () => {
 	});
 
 	it("never renders raw llama.cpp launch flags or a machine key (outcomes only)", () => {
-		const frozen = makeProfile({ id: "fro1", status: "frozen", hasBenchmark: true, frozenGlobalFreeVramBytes: 6_656_000_000 });
+		const frozen = makeProfile({
+			id: "fro1",
+			status: "frozen",
+			benchmarkSnapshotId: "previous",
+			frozenGlobalFreeVramBytes: 6_656_000_000,
+		});
 		const explored = makeProfile({ id: "exp1", status: "explored", isMoe: true, expertCount: 8 });
 		hooksMock.useInferenceProfiles.mockReturnValue(makeQuery([frozen, explored]));
 

@@ -28,13 +28,6 @@ public sealed class BenchmarkJudgeExecutor : IBenchmarkJudgeExecutor
     private const string InvocationFailedMessage = "The benchmark judge invocation failed. See local logs for details.";
 
     /// <summary>
-    ///     Refusal for a revision this build no longer judges under. Names the fix, because the operator's only route
-    ///     out is re-saving the judge — which mints a new revision under the current versions and re-judges.
-    /// </summary>
-    internal const string OutdatedPolicyVersionMessage =
-        "The judge policy was stored under an older judge version. Re-save the judge to upgrade it (this forces a re-judge).";
-
-    /// <summary>
     ///     The fixed, path-free failure text for a judging the context budget refused. Names the judge policy's own
     ///     window and the inputs the operator controls; the graded answer is already cut to fit (see ForJudge).
     /// </summary>
@@ -149,7 +142,12 @@ public sealed class BenchmarkJudgeExecutor : IBenchmarkJudgeExecutor
             // Judging under the current prompt while the revision promises an older one files the verdict in the same cohort as verdicts taken under the old wording.
             if (!BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy))
             {
-                throw new BenchmarkExecutionException(OutdatedPolicyVersionMessage);
+                throw new BenchmarkExecutionException(BenchmarkJudgePolicyValidator.OutdatedPolicyVersionMessage);
+            }
+
+            if (policy.Mode == BenchmarkJudgePolicyModes.Pairwise)
+            {
+                throw new BenchmarkExecutionException(BenchmarkJudgePolicyModes.ProjectRejudgeRequired);
             }
 
             // The rubric is the question; a task item is one instance of it, so an item may override the policy's reference answer and any criterion's verifier config.
@@ -168,15 +166,15 @@ public sealed class BenchmarkJudgeExecutor : IBenchmarkJudgeExecutor
 
             // Verifiable criteria are decided HERE — before the model lease, capacity admission and any spawn — because a rubric that needs no model must cost no GPU.
             // A verifier that cannot run throws and fails the attempt; it never contributes a 0, which is a score an answer can genuinely earn.
-            var graded = BenchmarkOutputParts.ForJudge(BenchmarkExecutionSerialization.DeserializeParts(output.Span),
-                Math.Min(runtime.RequestedContextTokens, runtime.Runtime.ContextTokens));
-            var verifierResults = await VerifyCriteriaAsync(work.RunId, attemptId, policy, graded, token);
+            var parts = BenchmarkExecutionSerialization.DeserializeParts(output.Span);
+            var verifierResults = await VerifyCriteriaAsync(work.RunId, attemptId, policy, parts, token);
             if (verifierResults.Count == policy.Rubric.Criteria.Count)
             {
                 await CompleteVerifiedAsync(work, policy, verifierResults, token);
                 return;
             }
 
+            var graded = BenchmarkOutputParts.ForJudge(parts, Math.Min(runtime.RequestedContextTokens, runtime.Runtime.ContextTokens));
             // Mixed rubric: the model is shown ONLY its own criteria, because BenchmarkJudgeResultParser.ReadCriteria demands the array length match the rubric it parses against.
             // The verified scores merge back and BenchmarkJudgeScoreCalculator.Compute re-checks the union against the FULL rubric, so the merge is checked rather than trusted.
             var judgedPolicy = policy with
@@ -286,21 +284,19 @@ public sealed class BenchmarkJudgeExecutor : IBenchmarkJudgeExecutor
         }
     }
 
-    /// <summary>Decides every verifiable criterion against the graded answer and records the evidence of the ones that executed code.</summary>
+    /// <summary>Checks the complete visible answer and records evidence from executed code.</summary>
     private async Task<IReadOnlyList<BenchmarkJudgeVerifierResultV1>> VerifyCriteriaAsync(Guid runId,
         Guid attemptId,
         BenchmarkJudgePolicyV1 policy,
-        IReadOnlyList<BenchmarkOutputPart> graded,
+        IReadOnlyList<BenchmarkOutputPart> parts,
         CancellationToken token)
     {
         var verifiable = policy.Rubric.Criteria.Where(static criterion => BenchmarkJudgeCriterionKinds.IsVerifiable(criterion.Kind)).ToArray();
-        var answerText = verifiable.Length == 0 ? string.Empty : BenchmarkJudgeVerifiers.AnswerText(graded);
+        var answerText = verifiable.Length == 0 ? string.Empty : BenchmarkJudgeVerifiers.AnswerText(parts);
         List<BenchmarkJudgeVerifierResultV1> verified = [];
         List<BenchmarkPythonTestsOutcome> executed = [];
         foreach (var criterion in verifiable)
         {
-            // Two paths, because only one of them can be unscorable: a pure verifier is a function of the answer text, while
-            // pythonTests runs the answer's code in the compute sandbox and refuses fail-closed — run left unranked — on a host that cannot be trusted to run it.
             if (BenchmarkJudgeCriterionKinds.IsExecutionVerified(criterion.Kind))
             {
                 var outcome = await _pythonTests.VerifyAsync(criterion, answerText, token);
@@ -531,10 +527,6 @@ public sealed class BenchmarkJudgeExecutor : IBenchmarkJudgeExecutor
     }
 
     /// <summary>Builds the judge turn's runtime package from the frozen snapshot, the policy and the graded answer.</summary>
-    /// <remarks>
-    ///     <paramref name="graded" /> is computed by the CALLER so the verifiers and the model grade byte-identical
-    ///     text; the raw per-delta transcript of a thinking model does not fit the frozen judge window.
-    /// </remarks>
     /// <param name="graded">
     ///     The stored transcript reduced to its visible answer (see <see cref="BenchmarkOutputParts.ForJudge" />),
     ///     bounded against the frozen judge window.

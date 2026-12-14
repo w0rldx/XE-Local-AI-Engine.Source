@@ -41,5 +41,6 @@ public interface IConversationUploadedFileStore
     ///     Decrypts the cached Markdown of each <c>Extracted</c> file into a fresh temp directory and returns a snapshot whose
     ///     disposal removes that directory. Used by the AgentHome staging step to copy attachments into the sandbox.
     /// </summary>
-    Task<IConversationStagingSnapshot> CreateStagingSnapshotAsync(Guid conversationId, CancellationToken cancellationToken);
+    /// <param name="selectedFileIds">Null stages the full conversation. An empty set stages no files.</param>
+    Task<IConversationStagingSnapshot> CreateStagingSnapshotAsync(Guid conversationId, IReadOnlySet<Guid>? selectedFileIds, CancellationToken cancellationToken);
 }

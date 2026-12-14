@@ -23,8 +23,18 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class TrainingRunExecutorTests : IDisposable
 {
+    private const string ReportAdapter = """{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__"}""";
+    private const string Done = """{"event":"done","cancelled":false}""";
+
     private readonly FixedNodeSqliteKeyHolder _keyHolder = new(RandomNumberGenerator.GetBytes(32));
     private readonly string _root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+    private static async Task StageAdapterAsync(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "adapter_config.json"), """{"peft_type":"LORA"}""");
+        await File.WriteAllBytesAsync(Path.Combine(directory, "adapter_model.safetensors"), [1, 2, 3]);
+    }
 
     public void Dispose()
     {
@@ -42,9 +52,10 @@ public sealed class TrainingRunExecutorTests : IDisposable
         [
             """{"event":"handshake","contractVersion":2}""",
             """{"event":"phase","phase":"training"}""",
-            """{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__"}""",
-            """{"event":"done","cancelled":false}"""
+            ReportAdapter,
+            Done
         ]);
+        await StageAdapterAsync(harness.Workspace.StagedDirectory(harness.RunId));
 
         await harness.ExecuteAsync();
 
@@ -63,7 +74,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
             new("weather", "Forecast", """{"type":"object"}""", RequiresApproval: true, ToolCategory.Network),
             new("clock", null, null, RequiresApproval: false, ToolCategory.ReadLocal)
         ];
-        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""], tools: tools);
+        await using var harness = await Harness.CreateAsync(this, [Done], tools: tools);
 
         await harness.ExecuteAsync();
 
@@ -89,7 +100,8 @@ public sealed class TrainingRunExecutorTests : IDisposable
     [Test]
     public async Task Execute_ANoToolV3Freeze_WritesAnEmptyToolListAndRuns()
     {
-        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""]);
+        await using var harness = await Harness.CreateAsync(this, [ReportAdapter, Done]);
+        await StageAdapterAsync(harness.Workspace.StagedDirectory(harness.RunId));
 
         await harness.ExecuteAsync();
 
@@ -103,7 +115,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
     [Arguments(2)]
     public async Task Execute_AFreezeOlderThanToolSchemas_FailsBeforeReservingCapacity(int schemaVersion)
     {
-        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""], freezeSchemaVersion: schemaVersion);
+        await using var harness = await Harness.CreateAsync(this, [Done], freezeSchemaVersion: schemaVersion);
 
         await harness.ExecuteAsync();
 
@@ -120,7 +132,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
             new("weather", "Forecast", """{"type":"object"}""", RequiresApproval: false, ToolCategory.Network),
             new("lookup", "Looks up", """{"type":["object","null"]}""", RequiresApproval: false, ToolCategory.ReadLocal)
         ];
-        await using var harness = await Harness.CreateAsync(this, ["""{"event":"done","cancelled":false}"""], tools: tools);
+        await using var harness = await Harness.CreateAsync(this, [Done], tools: tools);
 
         await harness.ExecuteAsync();
 
@@ -137,9 +149,10 @@ public sealed class TrainingRunExecutorTests : IDisposable
     {
         await using var harness = await Harness.CreateAsync(this,
         [
-            """{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__"}""",
-            """{"event":"done","cancelled":false}"""
+            ReportAdapter,
+            Done
         ]);
+        await StageAdapterAsync(harness.Workspace.StagedDirectory(harness.RunId));
 
         await harness.ExecuteAsync();
 
@@ -149,19 +162,81 @@ public sealed class TrainingRunExecutorTests : IDisposable
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(2)]
+    public async Task Execute_RequiresOneAdapterReport(int count)
+    {
+        await using var harness = await Harness.CreateAsync(this, [.. Enumerable.Repeat(ReportAdapter, count), Done]);
+        await StageAdapterAsync(harness.Workspace.StagedDirectory(harness.RunId));
+
+        await AssertAdapterRefusedAsync(harness);
+    }
+
+    [Test]
+    [Arguments("adapter_config.json")]
+    [Arguments("adapter_model.safetensors")]
+    public async Task Execute_RefusesAnIncompleteAdapter(string emptyFile)
+    {
+        await using var harness = await Harness.CreateAsync(this, [ReportAdapter, Done]);
+        var staged = harness.Workspace.StagedDirectory(harness.RunId);
+        await StageAdapterAsync(staged);
+        await File.WriteAllTextAsync(Path.Combine(staged, emptyFile), string.Empty);
+
+        await AssertAdapterRefusedAsync(harness);
+    }
+
+    [Test]
+    [Arguments("HfAdapterDir", "/missing")]
+    [Arguments("AdapterGguf", "")]
+    public async Task Execute_RefusesAMissingDirectoryOrWrongKind(string kind, string suffix)
+    {
+        await using var harness = await Harness.CreateAsync(this,
+        [
+            $$"""{"event":"artifact","kind":"{{kind}}","path":"__STAGED__{{suffix}}"}""",
+            Done
+        ]);
+        await StageAdapterAsync(harness.Workspace.StagedDirectory(harness.RunId));
+
+        await AssertAdapterRefusedAsync(harness);
+    }
+
+    [Test]
+    public async Task Execute_LogsTheLeafAndSanitizesTheFailureBeforeStorage()
+    {
+        await using var harness = await Harness.CreateAsync(this,
+        [
+            "opening /var/tmp/private-one/data.json",
+            """{"event":"error","message":"cannot load /opt/private-two/model.bin"}"""
+        ], exitCode: 1);
+
+        await harness.ExecuteAsync();
+
+        await harness.Store.Received(1).AppendLogTailAsync(harness.RunId,
+            Arg.Is<string>(chunk => chunk.Contains("opening data.json", StringComparison.Ordinal)
+                                    && chunk.Contains("cannot load model.bin", StringComparison.Ordinal)
+                                    && !chunk.Contains("private-", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+        _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId, TrainingWorkStatus.Failed, "cannot load model.bin", Arg.Any<CancellationToken>());
+    }
+
+    private static async Task AssertAdapterRefusedAsync(Harness harness)
+    {
+        await harness.ExecuteAsync();
+
+        _ = await harness.Store.DidNotReceiveWithAnyArgs().CreateArtifactAsync(default!, default);
+        _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId, TrainingWorkStatus.Failed, Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task Execute_IgnoresAnArtifactReportedOutsideTheRunsStagedDirectory()
     {
         await using var harness = await Harness.CreateAsync(this,
         [
             """{"event":"artifact","kind":"HfAdapterDir","path":"/etc"}""",
-            """{"event":"done","cancelled":false}"""
+            Done
         ]);
 
-        await harness.ExecuteAsync();
-
-        // The trainer names its own output path; a buggy or tampered script must not be able to register a registry
-        // candidate from anywhere on the filesystem.
-        _ = await harness.Store.DidNotReceiveWithAnyArgs().CreateArtifactAsync(default!, default);
+        await AssertAdapterRefusedAsync(harness);
     }
 
     [Test]
@@ -170,12 +245,12 @@ public sealed class TrainingRunExecutorTests : IDisposable
         await using var harness = await Harness.CreateAsync(this,
         [
             """{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__-other/adapter"}""",
-            """{"event":"done","cancelled":false}"""
+            Done
         ]);
 
-        await harness.ExecuteAsync();
+        await StageAdapterAsync(Path.Combine(harness.Workspace.StagedDirectory(harness.RunId) + "-other", "adapter"));
 
-        _ = await harness.Store.DidNotReceiveWithAnyArgs().CreateArtifactAsync(default!, default);
+        await AssertAdapterRefusedAsync(harness);
     }
 
     [Test]
@@ -222,9 +297,10 @@ public sealed class TrainingRunExecutorTests : IDisposable
         await using var harness = await Harness.CreateAsync(this,
         [
             """{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__/adapter"}""",
-            """{"event":"done","cancelled":false}"""
+            Done
         ]);
         var adapter = Path.Combine(harness.Workspace.StagedDirectory(harness.RunId), "adapter");
+        await StageAdapterAsync(adapter);
         Directory.CreateDirectory(Path.Combine(adapter, "nested"));
         await File.WriteAllTextAsync(Path.Combine(adapter, "nested", "adapter_config.json"), "{}");
 
@@ -240,18 +316,15 @@ public sealed class TrainingRunExecutorTests : IDisposable
         await using var harness = await Harness.CreateAsync(this,
         [
             $$"""{"event":"artifact","kind":"HfAdapterDir","path":"__STAGED__/{{artifact}}"}""",
-            """{"event":"done","cancelled":false}"""
+            Done
         ]);
         var staged = harness.Workspace.StagedDirectory(harness.RunId);
         Directory.CreateDirectory(staged);
         var outside = Directory.CreateDirectory(Path.Combine(_root, "outside-" + Guid.NewGuid().ToString("N"))).FullName;
         plant(staged, outside);
+        await StageAdapterAsync(Path.Combine(staged, artifact));
 
-        await harness.ExecuteAsync();
-
-        // Refused, not failed: the run keeps its outcome, and its log says what was ignored.
-        _ = await harness.Store.DidNotReceiveWithAnyArgs().CreateArtifactAsync(default!, default);
-        _ = await harness.Store.Received(1).CompleteRunAsync(harness.RunId, TrainingWorkStatus.Succeeded, null, Arg.Any<CancellationToken>());
+        await AssertAdapterRefusedAsync(harness);
     }
 
     [Test]
@@ -299,7 +372,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
         // holding the run's TrainingCapacityReservation and starving every later spawn decision on the node.
         await using var harness = await Harness.CreateAsync(this,
         [
-            """{"event":"done","cancelled":false}"""
+            Done
         ], exitsOnStreamClose: false);
 
         var execution = harness.ExecuteAsync();
@@ -327,8 +400,10 @@ public sealed class TrainingRunExecutorTests : IDisposable
         // had already gone. Here the stream closes first and the bound falls due afterwards; nothing may act on it.
         await using var harness = await Harness.CreateAsync(this,
         [
-            """{"event":"done","cancelled":false}"""
+            ReportAdapter,
+            Done
         ], exitsOnStreamClose: false);
+        await StageAdapterAsync(harness.Workspace.StagedDirectory(harness.RunId));
 
         var execution = harness.ExecuteAsync();
         await harness.Handle.ExitWaitEntered.WaitAsync(TestBudgets.Contended);
@@ -402,7 +477,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
         await using var harness = await Harness.CreateAsync(this,
         [
             """{"event":"error","category":"template","message":"the chat template drops tool calls"}""",
-            """{"event":"done","cancelled":false}"""
+            Done
         ], exitCode: 1);
 
         await harness.ExecuteAsync();
@@ -527,7 +602,7 @@ public sealed class TrainingRunExecutorTests : IDisposable
             await workspace.WriteFrozenDatasetAsync(datasetId, freezeId, Encoding.UTF8.GetBytes("{\"sequence\":0}\n"), CancellationToken.None);
 
             var staged = workspace.StagedDirectory(runId);
-            var scripted = lines.Select(line => line.Replace("__STAGED__", staged, StringComparison.Ordinal)).ToArray();
+            var scripted = lines.Select(line => line.Replace("__STAGED__", staged.Replace('\\', '/'), StringComparison.Ordinal)).ToArray();
 
             var receipt = new TrainingLaunchReceipt
             {

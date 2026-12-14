@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Core.Enums;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
@@ -62,14 +63,105 @@ public sealed class BaseCheckpointStoreTests : IDisposable
         {
             AssertEx.True(File.Exists(file.LocalPath), $"{file.FileName} must exist after the download.");
             AssertEx.Equal(payloads[file.FileName].Length, (int)file.SizeBytes);
+            AssertEx.Equal(Sha256Of(payloads[file.FileName]), file.Sha256);
         }
 
         var requested = handler.Requests.Count;
         AssertEx.Equal(2, requested, "The already-complete shard must be reused rather than re-requested.");
 
-        // Every fetched file was verified against the digest the Hub advertised: a mismatch is a hard failure, proven
-        // by the negative case below.
         AssertEx.True(completed.Files.All(static file => file.LocalPath.Length > 0));
+    }
+
+    [Test]
+    public async Task Download_DoesNotAdoptOrRemoveAnEqualLengthShardWithTheWrongHash()
+    {
+        const string name = "model.safetensors";
+        var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [name] = Encoding.ASCII.GetBytes("good")
+        };
+        using var handler = FileHandler(payloads);
+        var store = Store(handler, HubDetail(BaseRepo, payloads, license: null));
+        var manifest = await store.ResolveAsync(BaseRepo, revision: null, CancellationToken.None);
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, name);
+        await File.WriteAllTextAsync(path, "oops");
+
+        AssertEx.Equal(4L, await store.GetStagedBytesAsync(manifest, _root, CancellationToken.None));
+        var failure = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.DownloadAsync(manifest, _root, null, CancellationToken.None));
+        AssertEx.Equal(HuggingFaceDownloadFailure.HashMismatch, failure.Reason);
+        AssertEx.Equal("oops", await File.ReadAllTextAsync(path));
+        AssertEx.Empty(handler.Requests);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments("")]
+    [Arguments(".part")]
+    [Arguments(".part.ranges.part")]
+    [Arguments(null)]
+    public async Task Download_RejectsLinkedFilesBeforeCountingOrResuming(string? suffix)
+    {
+        const string name = "model.safetensors";
+        var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [name] = "good"u8.ToArray()
+        };
+        using var handler = FileHandler(payloads);
+        var store = Store(handler, HubDetail(BaseRepo, payloads, license: null));
+        var manifest = await store.ResolveAsync(BaseRepo, revision: null, CancellationToken.None);
+        Directory.CreateDirectory(_root);
+        var destination = Path.Combine(_root, "artifact");
+        var original = Path.Combine(_root, name);
+        await File.WriteAllBytesAsync(original, payloads[name]);
+        if (suffix is null)
+        {
+            Directory.CreateSymbolicLink(destination, _root);
+        }
+        else
+        {
+            Directory.CreateDirectory(destination);
+            File.CreateSymbolicLink(Path.Combine(destination, name + suffix), original);
+        }
+
+        await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.GetStagedBytesAsync(manifest, destination, CancellationToken.None));
+        var failure = await AssertEx.ThrowsAsync<HuggingFaceDownloadException>(() => store.DownloadAsync(manifest, destination, null, CancellationToken.None));
+        AssertEx.Equal(HuggingFaceDownloadFailure.DestinationConflict, failure.Reason);
+        AssertEx.Equal("good", await File.ReadAllTextAsync(original));
+        AssertEx.Empty(handler.Requests);
+    }
+
+    [Test]
+    public async Task Download_ReuseHonorsCancellationAndNeverInventsAMissingDigest()
+    {
+        const string name = "model.safetensors";
+        var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [name] = "good"u8.ToArray()
+        };
+        using var handler = FileHandler(payloads);
+        var store = Store(handler, HubDetail(BaseRepo, payloads, license: null));
+        var manifest = await store.ResolveAsync(BaseRepo, revision: null, CancellationToken.None);
+        var canceled = new CancellationToken(canceled: true);
+        await AssertEx.ThrowsAsync<OperationCanceledException>(() => store.DownloadAsync(manifest, _root, null, canceled));
+        AssertEx.False(Directory.Exists(_root));
+
+        Directory.CreateDirectory(_root);
+        await File.WriteAllBytesAsync(Path.Combine(_root, name), payloads[name]);
+        var hashless = manifest with
+        {
+            Files =
+            [
+                manifest.Files.Single() with
+                {
+                    Sha256 = null
+                }
+            ]
+        };
+        var resumed = await store.DownloadAsync(hashless, _root, null, CancellationToken.None);
+        AssertEx.Null(resumed.Files.Single().Sha256);
+        AssertEx.Equal(4L, resumed.TotalBytes);
+        AssertEx.Empty(handler.Requests);
     }
 
     [Test]

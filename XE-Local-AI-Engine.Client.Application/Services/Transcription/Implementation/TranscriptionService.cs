@@ -91,7 +91,8 @@ public sealed class TranscriptionService : ITranscriptionService
     private string TempDirectory => TempDirectoryFor(_dataDirectory.Root);
 
     /// <summary>The temporary directory under <paramref name="dataRoot" />; the startup sweep reads the same path.</summary>
-    internal static string TempDirectoryFor(string dataRoot) => Path.Combine(dataRoot, "tmp", "transcription");
+    internal static string TempDirectoryFor(string dataRoot) =>
+        Path.Combine(dataRoot, "tmp", "transcription");
 
     public async Task<TranscriptionSessionDetailView> CreateSessionAsync(CreateTranscriptionSessionInput input, CancellationToken cancellationToken)
     {

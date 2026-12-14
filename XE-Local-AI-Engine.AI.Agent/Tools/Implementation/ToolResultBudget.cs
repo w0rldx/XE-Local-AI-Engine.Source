@@ -13,6 +13,12 @@ using Microsoft.Extensions.AI;
 /// </remarks>
 internal static class ToolResultBudget
 {
+    private const string NoticePrefix = "\n\n[truncated: ";
+
+    /// <summary>In compact JSON an embedded newline is escaped, unlike the budget notice itself.</summary>
+    public static bool HasTruncationNotice(string text) =>
+        text.Contains(NoticePrefix, StringComparison.Ordinal);
+
     /// <summary>
     ///     Returns <paramref name="result" /> unchanged when it is within budget, otherwise a truncated equivalent.
     /// </summary>
@@ -87,7 +93,7 @@ internal static class ToolResultBudget
         var head = text.AsSpan(0, headLength);
         var tail = text.AsSpan(tailStart);
         return string.Create(CultureInfo.InvariantCulture,
-            $"{head}\n\n[truncated: {maxCharacters} of {text.Length} chars shown]\n\n{tail}");
+            $"{head}{NoticePrefix}{maxCharacters} of {text.Length} chars shown]\n\n{tail}");
     }
 
     private static object TruncateContentParts(AIContent[] parts, int maxCharacters)

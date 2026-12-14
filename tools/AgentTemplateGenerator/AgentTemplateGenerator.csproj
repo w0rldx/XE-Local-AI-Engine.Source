@@ -7,7 +7,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- No Version: CPM (root Directory.Packages.props) supplies the pinned YamlDotNet 18.0.0. -->
     <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 

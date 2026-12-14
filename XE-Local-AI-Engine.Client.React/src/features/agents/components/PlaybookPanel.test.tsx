@@ -5,20 +5,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({
-		t: (_key: string, defaultValue?: string, options?: Record<string, unknown>) => {
-			let text = defaultValue ?? _key;
-			if (options) {
-				for (const [name, value] of Object.entries(options)) {
-					text = text.replace(`{{${name}}}`, String(value));
-				}
-			}
-			return text;
-		},
-	}),
-}));
-
 const { hooksMock, monitorHookMock, confirmMock, toastMock } = vi.hoisted(() => ({
 	hooksMock: {
 		usePlaybookActions: vi.fn(),
@@ -72,8 +58,6 @@ function makeAction(overrides: Partial<PlaybookAction> = {}): PlaybookAction {
 	};
 }
 
-// A passing/failing eval result keyed to the action's current version (so the gate is not "stale"). `passed`
-// drives the Approve gate; `regressedCaseCount`/`cases` drive the eval summary + regressed-cases list.
 function makeEvalResult(overrides: Partial<EvalResult> = {}): EvalResult {
 	return {
 		passed: true,
@@ -363,7 +347,7 @@ describe("PlaybookPanel", () => {
 		expect(promoteMutation.mutate).toHaveBeenCalledWith("suggested-1", { onError: expect.any(Function) });
 	});
 
-	it("renders the evalResult pass badge + counts and disables Approve only when not passed", () => {
+	it("shows a pass and enables approval for a complete, current eval", () => {
 		hooksMock.usePlaybookActions.mockReturnValue({
 			data: [makeSuggestedAction({ evalResult: makeEvalResult() })],
 			isLoading: false,
@@ -380,7 +364,7 @@ describe("PlaybookPanel", () => {
 		expect(screen.queryByTestId("playbook-suggested-eval-truncated-suggested-1")).toBeNull();
 	});
 
-	it("surfaces the truncation note when the golden set was larger than the evaluated subset", () => {
+	it("blocks approval and shows incomplete when only a subset passed", () => {
 		hooksMock.usePlaybookActions.mockReturnValue({
 			data: [makeSuggestedAction({ evalResult: makeEvalResult({ goldenCaseCount: 25, goldenCaseTotal: 40 }) })],
 			isLoading: false,
@@ -392,8 +376,36 @@ describe("PlaybookPanel", () => {
 		const note = screen.getByTestId("playbook-suggested-eval-truncated-suggested-1");
 		expect(note.textContent).toContain("25");
 		expect(note.textContent).toContain("40");
+		expect(screen.getByTestId("playbook-suggested-eval-status-suggested-1").textContent).toBe("Eval incomplete");
+		expect((screen.getByTestId("playbook-suggested-approve-suggested-1") as HTMLButtonElement).disabled).toBe(true);
 	});
 
+	it.each([
+		{ passed: false, count: 0, label: "No golden cases" },
+		{ passed: false, count: 1, label: "No passing responses" },
+		{ passed: true, count: 1, label: "No passing responses" },
+	])("blocks approval when no candidate passed ($count cases, passed=$passed)", ({ passed, count, label }) => {
+		const evalResult = makeEvalResult({
+			passed,
+			goldenCaseCount: count,
+			goldenCaseTotal: count,
+			baselinePassCount: 0,
+			candidatePassCount: 0,
+			cases: count
+				? [{ goldenCaseId: "g-1", scoredBy: "assertion", baselinePass: false, candidatePass: false, regressed: false }]
+				: [],
+		});
+		hooksMock.usePlaybookActions.mockReturnValue({
+			data: [makeSuggestedAction({ evalResult })],
+			isLoading: false,
+			error: null,
+		});
+
+		renderPanel(<PlaybookPanel agentDefinitionId="agent-1" agentName="Researcher" enabled={true} />);
+
+		expect((screen.getByTestId("playbook-suggested-approve-suggested-1") as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.getByTestId("playbook-suggested-eval-status-suggested-1").textContent).toBe(label);
+	});
 	it("DISABLES Approve until the eval passes (no eval, regressed, and stale)", () => {
 		// No eval yet → Approve disabled.
 		hooksMock.usePlaybookActions.mockReturnValue({ data: [makeSuggestedAction()], isLoading: false, error: null });
@@ -477,7 +489,8 @@ describe("PlaybookPanel", () => {
 		fireEvent.click(screen.getByTestId("playbook-suggested-approve-suggested-1"));
 
 		// The panel maps the typed conflict status to a localized reason in the error toast.
-		expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("regressed"));
+		expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("at least one passing"));
+		expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("no regressed cases"));
 	});
 
 	it("rejects a Suggested action through the reject mutation after confirmation", async () => {

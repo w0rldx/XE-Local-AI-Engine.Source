@@ -31,6 +31,8 @@ import sys
 import threading
 import traceback
 
+from trl import SFTConfig
+
 from trainlib import (
     CANCELLED_EXIT_CODE,
     CONTRACT_VERSION,
@@ -61,6 +63,12 @@ TARGET_MODULES = [
     "up_proj",
     "down_proj",
 ]
+
+
+class TrainingConfig(SFTConfig):
+    def get_warmup_steps(self, num_training_steps):
+        # Linear warmup starts at zero, so warming up the only update leaves every adapter unchanged.
+        return 0 if num_training_steps == 1 else super().get_warmup_steps(num_training_steps)
 
 
 def fail(category, message):
@@ -106,7 +114,7 @@ def main():
     import torch
     from datasets import Dataset
     from transformers import TrainerCallback
-    from trl import SFTConfig, SFTTrainer
+    from trl import SFTTrainer
     from unsloth import FastLanguageModel, is_bfloat16_supported
     from unsloth.chat_templates import train_on_responses_only
 
@@ -226,7 +234,7 @@ def main():
             # TRL 0.24 renamed this from `tokenizer`; passing the old name is silently ignored.
             processing_class=tokenizer,
             train_dataset=dataset,
-            args=SFTConfig(
+            args=TrainingConfig(
                 output_dir=os.path.join(config["workDir"], "trainer"),
                 per_device_train_batch_size=int(options.get("perDeviceTrainBatchSize", 2)),
                 gradient_accumulation_steps=int(options.get("gradientAccumulationSteps", 4)),

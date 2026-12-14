@@ -57,13 +57,20 @@ public sealed class BenchmarkJudgeVerifiersTests
     [Test]
     public void Verifiers_BoundTheAnswerTheyRead()
     {
-        var huge = new string('x', BenchmarkJudgeVerifiers.MaximumAnswerChars * 2);
+        var limit = new string('x', BenchmarkJudgeVerifiers.MaximumAnswerChars);
+        var answer = BenchmarkJudgeVerifiers.AnswerText([
+            new BenchmarkOutputPart("reasoning", Content: limit),
+            new BenchmarkOutputPart("output", Content: limit),
+            new BenchmarkOutputPart("tool_result", Content: limit)
+        ]);
 
-        var result = Verify(BenchmarkJudgeCriterionKinds.Constraint, """{"maxWords":1}""", huge);
-
-        AssertEx.True(result.Passed, "One enormous token is still one word once the read is bounded.");
-        AssertEx.Equal(BenchmarkJudgeVerifiers.MaximumAnswerChars,
-            BenchmarkJudgeVerifiers.AnswerText([new BenchmarkOutputPart("output", Content: huge)]).Length);
+        AssertEx.Equal(limit, answer);
+        AssertEx.True(Verify(BenchmarkJudgeCriterionKinds.Constraint, """{"maxWords":1}""", answer).Passed);
+        _ = AssertEx.Throws<BenchmarkExecutionException>(() => Verify(BenchmarkJudgeCriterionKinds.Constraint, """{"maxWords":1}""", limit + limit));
+        _ = AssertEx.Throws<BenchmarkExecutionException>(() => BenchmarkJudgeVerifiers.AnswerText([
+            new BenchmarkOutputPart("output", Content: limit),
+            new BenchmarkOutputPart("output", Content: "x")
+        ]));
     }
 
     [Test]
@@ -97,6 +104,59 @@ public sealed class BenchmarkJudgeVerifiersTests
         AssertEx.Contains(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, Schema, """{"name":"x","tags":[],"extra":1}""").Detail, "extra");
         AssertEx.Contains(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, Schema, """{"name":"x","tags":[],"status":"maybe"}""").Detail,
             "permitted values");
+    }
+
+    [Test]
+    public void JsonSchema_ClosedObjectsNeedNoPropertiesMap()
+    {
+        const string Closed = """{"schema":{"type":"object","additionalProperties":false}}""";
+        const string Nested = """{"schema":{"items":{"additionalProperties":false}}}""";
+        AssertEx.True(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, Closed, "{}").Passed);
+        AssertEx.False(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, Closed, """{"x":1}""").Passed);
+        AssertEx.Contains(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, Nested, """[{},{"x":1}]""").Detail, "$[1]");
+        AssertEx.True(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, Nested, "[{},1]").Passed);
+        AssertEx.True(Verify(BenchmarkJudgeCriterionKinds.JsonSchema, """{"schema":{"type":"object"}}""", """{"x":1}""").Passed);
+    }
+
+    [Test]
+    [Arguments("1.0", true)]
+    [Arguments("1e2", true)]
+    [Arguments("-100.00e-2", true)]
+    [Arguments("1.010e+2", true)]
+    [Arguments("9223372036854775808", true)]
+    [Arguments("0.000e-99999999999", true)]
+    [Arguments("1e999999999999", true)]
+    [Arguments("1.01e1", false)]
+    [Arguments("1e-99999999999", false)]
+    [Arguments("9007199254740993.00000000000000001", false)]
+    [Arguments("\"1\"", false)]
+    public void JsonSchema_IntegerIsExactAcrossExponentsAndBeyondMachinePrecision(string answer, bool integral)
+    {
+        var result = Verify(BenchmarkJudgeCriterionKinds.JsonSchema, """{"schema":{"type":"integer"}}""", answer);
+        AssertEx.Equal(integral, result.Passed);
+    }
+
+    [Test]
+    [Arguments(@"so \boxed{.5}", 0.5, "boxed")]
+    [Arguments("#### .5", 0.5, "hash")]
+    [Arguments("The answer is .5.", 0.5, "phrase")]
+    [Arguments("A result of -.5", -0.5, "last-number")]
+    [Arguments("A result of +.5e-2", 0.005, "last-number")]
+    [Arguments("A result of .25 / .5", 0.5, "last-number")]
+    public void MathAnswer_LeadingPointIsPartOfTheNumber(string answer, double expected, string rule)
+    {
+        AssertEx.True(BenchmarkMathAnswer.TryExtract(answer, out var value, out var source));
+        AssertEx.Equal(expected, value);
+        AssertEx.Equal(rule, source);
+        AssertEx.True(Verify(BenchmarkJudgeCriterionKinds.MathAnswer, Expected(expected), answer).Passed);
+    }
+
+    [Test]
+    public void MathAnswer_LeadingPointMattersOnBothSides()
+    {
+        AssertEx.False(Verify(BenchmarkJudgeCriterionKinds.MathAnswer, Expected(5), "The answer is .5.").Passed);
+        AssertEx.True(Verify(BenchmarkJudgeCriterionKinds.MathAnswer, """{"expected":" .5 "}""", "0.5").Passed);
+        AssertEx.False(BenchmarkMathAnswer.TryParseNumber("..5", out _));
     }
 
     [Test]

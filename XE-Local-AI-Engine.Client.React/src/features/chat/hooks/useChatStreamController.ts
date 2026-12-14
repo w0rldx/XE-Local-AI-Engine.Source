@@ -119,7 +119,7 @@ export interface ChatStreamControllerInput {
 export interface ChatStreamController {
 	streamingMessage: ChatStreamingState | undefined;
 	timelineEntries: ChatTimelineEntry[];
-	handleSend: (content: string, effort: ReasoningEffort, model: string) => Promise<void>;
+	handleSend: (content: string, effort: ReasoningEffort, model: string, prepared?: ChatConversationModel) => Promise<void>;
 	handleRegenerate: (assistantMessageId: string) => void;
 	handleCancel: () => Promise<void>;
 	/**
@@ -235,7 +235,7 @@ export function useChatStreamController({
 	const streamScheduler = useStreamCommitScheduler(commitStreamState, mergePendingStreamCommit);
 
 	const handleSend = useCallback(
-		async (content: string, effort: ReasoningEffort, model: string): Promise<void> => {
+		async (content: string, effort: ReasoningEffort, model: string, prepared?: ChatConversationModel): Promise<void> => {
 			if (activeStream.current) {
 				return;
 			}
@@ -243,7 +243,7 @@ export function useChatStreamController({
 			setStreamError(undefined);
 			let conversation: ChatConversationModel;
 			try {
-				conversation = await resolveSendConversation(content);
+				conversation = prepared ?? (await resolveSendConversation(content));
 			} catch (error) {
 				setStreamError(chatErrorMessage(error));
 				return;
@@ -470,6 +470,7 @@ export function useChatStreamController({
 					isWebContentAutoAccepted(conversation.id),
 					knowledgeCollectionId,
 					abortController.signal,
+					attachmentFileIds,
 				)) {
 					// The conversation was deleted mid-stream: drop any batched commit and stop touching its cache so
 					// the aborted turn can neither re-create the removed cache entry nor be refetched in the finally.
@@ -525,6 +526,7 @@ export function useChatStreamController({
 		},
 		[
 			activeRevisionByGroup,
+			attachmentFileIds,
 			developerMode,
 			displayConversations,
 			knowledgeBaseEnabled,

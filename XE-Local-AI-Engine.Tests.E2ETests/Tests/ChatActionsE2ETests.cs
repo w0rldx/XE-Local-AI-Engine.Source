@@ -32,7 +32,7 @@ public sealed class ChatActionsE2ETests : XESerialE2ETestBase
 
         var chatInput = Page.GetByPlaceholder(ChatInputPlaceholder);
         await Expect(chatInput).ToBeVisibleAsync();
-        await SelectComposerModelAsync(FakeGatewayLocalModelProvider.ChatModel);
+        await SelectComposerModelAsync();
         return chatInput;
     }
 

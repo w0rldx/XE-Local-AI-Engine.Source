@@ -62,7 +62,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         CancellationToken cancellationToken = default)
     {
         var (client, model) = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
-        return await client.GetResponseAsync(messages, ToWireOptions(options, model), cancellationToken).ConfigureAwait(false);
+        return await client.GetResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
@@ -70,7 +70,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var (client, model) = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var update in client.GetStreamingResponseAsync(messages, ToWireOptions(options, model), cancellationToken).ConfigureAwait(false))
+        await foreach (var update in client.GetStreamingResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false))
         {
             yield return update;
         }
@@ -165,6 +165,9 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
             throw new ExternalProviderBindingChangedException();
         }
     }
+
+    private static IEnumerable<ChatMessage> ToWireMessages(IEnumerable<ChatMessage> messages, ExternalProviderModelDescriptor model) =>
+        model.ApiSurface == ExternalProviderApiSurface.Responses ? OpenAICompatibleResponsesRequest.WithoutStoredReasoning(messages) : messages;
 
     // The caller's ModelId is the node's namespaced ext: id, and the adapter sends it in place of its wire-id default, so
     // every send pins the wire id on a clone; the caller's options object is never mutated.

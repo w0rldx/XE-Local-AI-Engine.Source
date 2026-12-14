@@ -1,9 +1,9 @@
 namespace XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.Abstractions.Image;
@@ -16,8 +16,7 @@ using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 /// </summary>
 /// <remarks>
 ///     Download-if-missing, resume, retry, cancel and offline reuse. Mirrors <see cref="HuggingFaceGgufStore" /> but
-///     every operation is over a file-<b>set</b>, and concurrent <see cref="EnsureModelAsync" /> calls for the same
-///     model name are serialized with a per-name gate.
+///     every operation is over a file-<b>set</b>. Downloads and deletion serialize per model.
 /// </remarks>
 internal sealed class HuggingFaceImageModelStore : IImageModelStore
 {
@@ -31,9 +30,8 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
 
     private readonly HfDownloadClient _downloadClient;
 
-    // Per-ModelName gate so two concurrent EnsureModelAsync calls for the same file-set do not both download. Bounded by the node's image-model catalog; entries are intentionally never pruned (the
-    // SemaphoreSlims hold no unmanaged handles and the bound is small). Mirrors HuggingFaceGgufStore's per-model gate.
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _ensureGates = new(StringComparer.Ordinal);
+    // Delete accepts arbitrary names. Bound the number of gates while still allowing concurrent downloads.
+    private readonly SemaphoreSlim[] _modelGates = Enumerable.Range(0, 32).Select(static _ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly ILogger<HuggingFaceImageModelStore> _logger;
     private readonly ImageModelStoreOptions _options;
     private readonly ImageModelRegistry _registry;
@@ -63,13 +61,7 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
 
-        var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
-        if (entry is null || !entry.Parts.All(part => File.Exists(part.LocalPath)))
-        {
-            return null;
-        }
-
-        return entry.Parts;
+        return (await _registry.FindAsync(modelName, ct).ConfigureAwait(false))?.Parts;
     }
 
     /// <inheritdoc />
@@ -83,9 +75,9 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
     public async Task<ImageModelHandle> EnsureModelAsync(ImageModelRequest request, IProgress<PullProgress>? progress, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (string.IsNullOrWhiteSpace(request.RepoId))
+        if (string.IsNullOrWhiteSpace(request.ModelName) || string.IsNullOrWhiteSpace(request.RepoId))
         {
-            throw new ArgumentException("Image model request must include a repo id.", nameof(request));
+            throw new ArgumentException("Image model request must include a model name and a repo id.", nameof(request));
         }
 
         if (request.Parts.Count == 0)
@@ -93,16 +85,29 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
             throw new ArgumentException("Image model request must include at least one weight part.", nameof(request));
         }
 
-        var gate = _ensureGates.GetOrAdd(request.ModelName, static _ => new SemaphoreSlim(initialCount: 1, maxCount: 1));
+        if (ImageWeightLayout.HasConflictingFiles(request.Parts.Select(static part => part.FileName)))
+        {
+            throw new ArgumentException(ImageWeightLayout.ConflictingFilesMessage, nameof(request));
+        }
+
+        var gate = GateFor(request.ModelName);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            // Offline reuse — a verified file-set already present needs no download. A set lacking a requested role (a curated set that later gained a part, e.g. Qwen-Image's
-            // LlmVision) falls through: the per-part reuse below keeps the files it has and fetches only the missing one.
-            var existing = await _registry.FindAsync(request.ModelName, ct).ConfigureAwait(false);
-            if (existing is not null && existing.Parts.All(part => File.Exists(part.LocalPath))
-                                     && request.Parts.All(requested => existing.Parts.Any(part => part.Role == requested.Role)))
+            var existing = await _registry.FindForWriteAsync(request.ModelName, ct).ConfigureAwait(false);
+            if (existing is not null && (existing.Family != request.Family || existing.Kind != request.Kind
+                                                                           || !string.Equals(existing.RepoId, request.RepoId, StringComparison.Ordinal)))
             {
+                throw new ImageModelInUseException("This name already identifies a different installed image model.");
+            }
+
+            if (existing is not null && MatchesRequest(existing, request))
+            {
+                foreach (var part in existing.Parts)
+                {
+                    _ = await HfDownloadClient.VerifyHashAsync(part.LocalPath, part.Sha256, discardPartial: false, ct).ConfigureAwait(false);
+                }
+
                 progress?.Report(new PullProgress
                 {
                     ModelName = request.ModelName,
@@ -111,6 +116,12 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
                     CompletedBytes = existing.SizeBytes
                 });
                 return ToHandle(existing);
+            }
+
+            // A catalog can add a role. Changing or dropping a registered file requires explicit removal first.
+            if (existing is not null && existing.Parts.Any(part => !request.Parts.Any(requested => MatchesPart(part, requested))))
+            {
+                throw new ImageModelInUseException("The requested files conflict with the installed image model. Choose another model name.");
             }
 
             var revision = string.IsNullOrWhiteSpace(request.Revision) ? DefaultRevision : request.Revision;
@@ -132,34 +143,43 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
             {
                 foreach (var partRequest in request.Parts)
                 {
+                    ct.ThrowIfCancellationRequested();
                     partIndex++;
                     EnsureSafeFileName(partRequest.FileName);
 
-                    // Hard containment guard: every part lands under {ModelsDirectory}/{safe-model-dir}/, never outside it.
-                    var relativePath = $"{modelDirectory}/{partRequest.FileName}";
+                    var registered = existing?.Parts.FirstOrDefault(part => MatchesPart(part, partRequest));
+                    var relativePath = registered is null
+                        ? $"{modelDirectory}/{partRequest.FileName}"
+                        : Path.GetRelativePath(_options.ModelsDirectory, registered.LocalPath);
                     var destinationPath = GgufFilePath.ResolveContainedPath(_options.ModelsDirectory, relativePath);
+                    var expectedSize = registered?.SizeBytes ?? partRequest.SizeBytes;
+                    var expectedHash = string.IsNullOrWhiteSpace(partRequest.Sha256) ? registered?.Sha256 : partRequest.Sha256;
 
-                    // Reuse a part this model already has. The registry entry is only written once the WHOLE set succeeds, so without this a set that failed on its last part re-downloads every
-                    // earlier part from scratch on the next attempt — tens of gigabytes of pointless transfer for a multi-part model.
-                    if (TryReuseCompletedPart(destinationPath, partRequest, out var reusedSize))
+                    if (HfDownloadClient.HasLinkedFile(_options.ModelsDirectory, destinationPath))
                     {
-                        totalBytes += reusedSize;
+                        throw new ImageModelInUseException("The image model contains a linked file or directory. Check the models directory.");
+                    }
+
+                    // A previous attempt can leave complete parts before it publishes the file-set.
+                    if (expectedSize is { } size && HfDeclaredSize.MatchesFile(destinationPath, size))
+                    {
+                        var digest = await HfDownloadClient.VerifyHashAsync(destinationPath, expectedHash, discardPartial: false, ct).ConfigureAwait(false);
+                        totalBytes += size;
                         parts.Add(new ImageModelPart
                         {
                             Role = partRequest.Role,
                             FileName = partRequest.FileName,
                             LocalPath = destinationPath,
-                            SizeBytes = reusedSize,
-                            Sha256 = partRequest.Sha256
+                            SizeBytes = size,
+                            Sha256 = digest
                         });
                         continue;
                     }
 
-                    // The shared download client commits create-new, so a GGUF acquisition can never overwrite an installed model. Image sets have an older contract: a part whose declared size
-                    // mismatches, or declares none, is stale and must be replaced. Remove only this contained, model-owned path first; a locked file fails closed rather than weakening that boundary.
-                    if (!TryDeleteFile(destinationPath))
+                    // Only an unregistered leftover can be discarded. A failed transfer must leave installed files intact.
+                    if (registered is not null ? File.Exists(destinationPath) : !TryDeleteFile(destinationPath))
                     {
-                        throw new ImageModelInUseException("The stale image model file is still in use and could not be replaced. Eject the image runtime and try again.");
+                        throw new ImageModelInUseException("The existing image model file could not be safely replaced. Check the installed model.");
                     }
 
                     // Report set-relative bytes so a multi-part download shows one advancing bar instead of a bar that
@@ -183,8 +203,8 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
                         destinationPath,
                         // A real size makes the pre-flight disk check actually run (it early-returns on 0). Checking per part is enough for the whole set: each check reads CURRENT free space, and
                         // earlier parts have already been written by the time a later one is checked.
-                        partRequest.SizeBytes ?? 0,
-                        partRequest.Sha256,
+                        expectedSize ?? 0,
+                        expectedHash,
                         partProgress,
                         ct).ConfigureAwait(false);
 
@@ -241,29 +261,42 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
 
-        var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
-        if (entry is not null)
+        var gate = GateFor(modelName);
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            // Only the weights decide whether the delete succeeded. A leftover .part is a resumable temp file: failing
-            // to remove it wastes disk but does not make the model still-installed, so it never blocks the removal.
-            var undeleted = entry.Parts.Count(part => !TryDeleteFile(part.LocalPath));
-            foreach (var part in entry.Parts)
+            var entry = await _registry.FindForWriteAsync(modelName, ct).ConfigureAwait(false);
+            if (entry is null)
             {
-                _ = TryDeleteFile(part.LocalPath + ".part");
+                return;
+            }
+
+            var undeleted = 0;
+            foreach (var path in entry.Parts.Select(static part => part.LocalPath))
+            {
+                if (!TryDeleteFile(path))
+                {
+                    undeleted++;
+                }
+
+                // Partial files are resumable scratch. Leftovers must not hide a successful weight deletion.
+                HfDownloadClient.DiscardPartial(path + HfDownloadClient.PartSuffix);
             }
 
             if (undeleted > 0)
             {
-                // Dropping the registry entry here is the worst outcome available: the model vanishes from the UI while tens of gigabytes stay on disk, with no way left to retry the delete. The
-                // commonest cause is the running sd-server still holding the file (a sharing violation on Windows), fixed by ejecting the runtime and retrying — so keep the entry and say so.
-                _logger.LogWarning("Could not delete {UndeletedCount} weight file(s) for image model {ModelName}; keeping the registry entry.",
+                _logger.LogWarning("Could not delete {UndeletedCount} weight file(s) for image model {ModelName}. Keeping the registry entry.",
                     undeleted,
                     modelName);
                 throw new ImageModelInUseException("The model weights are still in use and could not be deleted. Eject the image runtime and try again.");
             }
-        }
 
-        await _registry.RemoveAsync(modelName, ct).ConfigureAwait(false);
+            await _registry.RemoveAsync(modelName, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     /// <inheritdoc />
@@ -271,9 +304,23 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
 
-        var entry = await _registry.FindAsync(modelName, ct).ConfigureAwait(false);
-        return entry is not null && entry.Parts.All(part => File.Exists(part.LocalPath));
+        return await _registry.FindAsync(modelName, ct).ConfigureAwait(false) is not null;
     }
+
+    private SemaphoreSlim GateFor(string modelName) =>
+        _modelGates[(StringComparer.OrdinalIgnoreCase.GetHashCode(SafeModelDirectorySegment(modelName)) & int.MaxValue) % _modelGates.Length];
+
+    // A catalog can grow new roles. Keep the offline fast path only for the same verified file-set.
+    private static bool MatchesRequest(ImageModelRegistryEntry entry, ImageModelRequest request) =>
+        entry.Parts.All(part => HfDeclaredSize.MatchesFile(part.LocalPath, part.SizeBytes))
+        && request.Parts.All(requested => entry.Parts.Any(part => MatchesPart(part, requested)
+                                                                  && (string.IsNullOrWhiteSpace(requested.Sha256) ||
+                                                                      string.Equals(part.Sha256, requested.Sha256, StringComparison.OrdinalIgnoreCase))));
+
+    private static bool MatchesPart(ImageModelPart part, ImageModelPartRequest requested) =>
+        part.Role == requested.Role
+        && string.Equals(part.FileName, requested.FileName, StringComparison.Ordinal)
+        && (requested.SizeBytes is not > 0 || part.SizeBytes == requested.SizeBytes);
 
     private static LocalModelDescriptor ToDescriptor(ImageModelRegistryEntry entry)
     {
@@ -281,7 +328,7 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
         {
             ModelName = entry.ModelName,
             ProviderName = ProviderName,
-            IsAvailable = entry.Parts.Count > 0 && entry.Parts.All(part => File.Exists(part.LocalPath)),
+            IsAvailable = true,
             SizeBytes = entry.SizeBytes,
             ModifiedAt = entry.DownloadedAtUtc,
             // Image models carry no text-generation context window / chat-template capabilities.
@@ -322,24 +369,10 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
     /// </remarks>
     internal static string SafeModelDirectorySegment(string modelName)
     {
-        var builder = new StringBuilder(modelName.Length);
-        foreach (var ch in modelName)
-        {
-            builder.Append(char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' ? ch : '_');
-        }
-
-        // Collapse runs of dots before trimming so no ".." survives anywhere in the segment. It could not traverse anyway — this is a single segment with no separator, and ResolveContainedPath is the
-        // real guard — but a directory literally named "..-_etc_passwd" is a trap for the next reader, and the collapse is free.
-        var readable = builder.ToString().Replace("..", ".", StringComparison.Ordinal).Trim('.');
+        var readable = LegacyDirectorySegment(modelName);
         while (readable.Contains("..", StringComparison.Ordinal))
         {
             readable = readable.Replace("..", ".", StringComparison.Ordinal);
-        }
-
-        readable = readable.Trim('.');
-        if (readable.Length == 0)
-        {
-            readable = "model";
         }
 
         // Truncated to keep the path short; collision resistance here only has to separate the handful of models one node installs, not resist an adversary — and the name is operator-supplied, not
@@ -348,14 +381,26 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
         return $"{readable}-{hash}";
     }
 
-    // Removes the model's own subdirectory when a failed download left it empty. Non-recursive by construction: an empty directory is all that is deleted, so a resumable .part file (or any
-    // already-downloaded part of a multi-part set) keeps the directory alive. Best-effort — cleanup must never mask the download failure that triggered it.
+    // Older versions used the sanitized name alone. Only registry entries can refer to this layout.
+    internal static string LegacyDirectorySegment(string modelName)
+    {
+        var builder = new StringBuilder(modelName.Length);
+        foreach (var ch in modelName)
+        {
+            builder.Append(char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' ? ch : '_');
+        }
+
+        var segment = builder.ToString().Trim('.');
+        return segment.Length == 0 ? "model" : segment;
+    }
+
+    // Only remove an empty directory, preserving any resumable file after a failed download.
     private void TryDeleteEmptyDirectory(string modelDirectorySegment)
     {
         try
         {
             var directory = GgufFilePath.ResolveContainedPath(_options.ModelsDirectory, modelDirectorySegment);
-            if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+            if (!PathContainment.IsLink(directory) && Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
             {
                 Directory.Delete(directory);
             }
@@ -374,51 +419,15 @@ internal sealed class HuggingFaceImageModelStore : IImageModelStore
     {
         try
         {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-
+            File.Delete(path);
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return false;
-        }
-    }
-
-    /// <summary>
-    ///     Decides whether a part already on disk can be kept instead of re-downloaded, returning its size when it can.
-    /// </summary>
-    /// <remarks>
-    ///     Reuse requires a <b>declared</b> size that matches the file exactly. Without a declared size there is nothing
-    ///     to check the file against — a truncated leftover would be indistinguishable from a complete one — so the part
-    ///     is re-downloaded, which is the previous behavior. Length is deliberately the only check: hashing a 13 GB
-    ///     diffusion weight to save re-downloading it would cost a large fraction of the transfer it avoids, and the
-    ///     download path still verifies the sha of anything it actually fetches.
-    /// </remarks>
-    private static bool TryReuseCompletedPart(string destinationPath, ImageModelPartRequest partRequest, out long sizeBytes)
-    {
-        sizeBytes = 0;
-        if (partRequest.SizeBytes is not > 0)
-        {
-            return false;
-        }
-
-        try
-        {
-            var info = new FileInfo(destinationPath);
-            if (!info.Exists || info.Length != partRequest.SizeBytes.Value)
-            {
-                return false;
-            }
-
-            sizeBytes = info.Length;
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // Unreadable for any reason: fall through to a normal download rather than guessing.
             return false;
         }
     }

@@ -46,6 +46,7 @@ public sealed class LlamaCppLoadTestTests
         AssertEx.True(await rig.IsVerifiedAsync());
         AssertEx.Equal(1, rig.Launcher.LaunchCount);
         AssertEx.Equal(1, rig.Chat.Requests.Count);
+        AssertEx.Null(rig.Chat.Requests[0]["reasoning_budget_tokens"]);
     }
 
     [Test]
@@ -477,6 +478,31 @@ public sealed class LlamaCppLoadTestTests
         AssertEx.Equal(RuntimeActionOutcome.Completed, result.Outcome);
         AssertEx.Equal(4, rig.Chat.Requests.Count);
         AssertEx.Equal("required", rig.Chat.Requests[1]["tool_choice"]?.GetValue<string>());
+        foreach (var request in rig.Chat.Requests.Take(3))
+        {
+            AssertEx.Equal(false, request["chat_template_kwargs"]?["enable_thinking"]?.GetValue<bool>());
+            AssertEx.Equal(0, request["reasoning_budget_tokens"]?.GetValue<int>());
+        }
+
+        AssertEx.Equal(true, rig.Chat.Requests[3]["chat_template_kwargs"]?["enable_thinking"]?.GetValue<bool>());
+        AssertEx.Null(rig.Chat.Requests[3]["reasoning_budget_tokens"]);
+    }
+
+    [Test]
+    public async Task Verify_ReasoningDespiteTheOffSwitch_FailsTheProbe()
+    {
+        using var rig = new LlamaLoadTestRig();
+        rig.Installed = rig.Installed with
+        {
+            IsReasoningCapable = true
+        };
+        rig.Chat.Respond = _ => LlamaLoadTestRig.StubChatHandler.Answer("""{"choices":[{"message":{"content":"ready","reasoning_content":"still on"}}]}""");
+
+        var result = await rig.LoadTest.RunAsync(Model, ModelRole.Chat, CancellationToken.None);
+
+        AssertEx.Equal(RuntimeActionOutcome.Failed, result.Outcome);
+        AssertEx.Equal("Thinking switch: the model reasoned although thinking was switched off.", result.Message);
+        AssertEx.False(await rig.IsVerifiedAsync());
     }
 
     [Test]

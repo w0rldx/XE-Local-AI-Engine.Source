@@ -11,6 +11,7 @@ export interface AgentOption {
 	// Whether this agent has adaptive memory enabled. Gates the temporary-chat toggle in the chat header — the toggle
 	// only renders when the bound agent learns memory at all.
 	readonly playbookEnabled: boolean;
+	readonly defaultTemporaryChat: boolean;
 }
 
 // Matches the backend AgentDefaults.DefaultAgentName seeded slug. Used to exclude the Default Assistant from
@@ -29,6 +30,7 @@ export function toAgentOptions(definitions: readonly AgentDefinition[]): AgentOp
 			kind: agent.kind,
 			modelProfile: agent.modelProfile,
 			playbookEnabled: agent.playbookEnabled,
+			defaultTemporaryChat: agent.defaultTemporaryChat,
 		}))
 		.sort((left, right) => left.name.localeCompare(right.name));
 }

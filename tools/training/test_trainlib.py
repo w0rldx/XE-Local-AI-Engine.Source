@@ -7,8 +7,12 @@ exactly the packages the trainer needs and nothing else.
 import contextlib
 import itertools
 import json
+import math
 import os
+import sys
 import tempfile
+import types
+from unittest import mock
 
 from trainlib import (
     CONTRACT_VERSION,
@@ -917,6 +921,27 @@ def test_a_first_step_that_never_completes_goes_silent():
     # so the host's inactivity watchdog sees the stall.
     assert emits.heartbeats() == 2, emits.events
     assert emits.events[-1] == ("heartbeat", {"phase": "training"}), emits.events
+
+
+def test_single_step_starts_at_the_configured_learning_rate_and_longer_schedules_are_unchanged():
+    class Config:
+        warmup_steps = 0.03
+
+        def get_warmup_steps(self, num_training_steps):
+            return math.ceil(self.warmup_steps * num_training_steps)
+
+    modules = {"unsloth": types.ModuleType("unsloth"), "trl": types.SimpleNamespace(SFTConfig=Config)}
+    with mock.patch.dict(sys.modules, modules):
+        sys.modules.pop("train", None)
+        import train
+
+    config = train.TrainingConfig()
+    assert config.get_warmup_steps(1) == 0
+    assert config.get_warmup_steps(2) == 1
+    assert config.get_warmup_steps(100) == 3
+    config.warmup_steps = 0
+    assert config.get_warmup_steps(1) == 0
+    assert config.get_warmup_steps(2) == 0
 
 
 def test_the_trainer_speaks_job_contract_two():

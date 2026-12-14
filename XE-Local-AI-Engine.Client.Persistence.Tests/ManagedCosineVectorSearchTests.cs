@@ -10,7 +10,7 @@ using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Knowledge.Implementation;
 
 /// <summary>
-///     The managed cosine search streams <c>float32</c> BLOBs from <c>knowledge_chunk_vectors</c> over a pooled buffer,
+///     The managed cosine search streams <c>float32</c> BLOBs from <c>knowledge_chunk_vectors</c>,
 ///     scores each against the query, and keeps the top-k in a bounded heap.
 /// </summary>
 /// <remarks>
@@ -85,6 +85,37 @@ public sealed class ManagedCosineVectorSearchTests : IDisposable
         }, limit: 10);
 
         AssertEx.Empty(hits);
+    }
+
+    [Test]
+    public async Task SearchAsync_CorruptRowsWithMatchingDimension_KeepOnlyFiniteWholeVectors()
+    {
+        var databasePath = GetDatabasePath("corrupt-vectors.sqlite");
+        await MigrateAsync(databasePath);
+        var validId = Guid.NewGuid();
+        await using (var connection = await OpenConnectionAsync(databasePath))
+        {
+            byte[][] corrupt =
+            [
+                [.. FloatBytes(1f, 0f), 0],
+                [.. FloatBytes(1f, 0f), 0, 0],
+                [.. FloatBytes(1f, 0f), 0, 0, 0],
+                FloatBytes(float.NaN, 0f),
+                FloatBytes(float.PositiveInfinity, 0f)
+            ];
+            foreach (var bytes in corrupt)
+            {
+                await InsertVectorAsync(connection, Guid.NewGuid(), Guid.NewGuid(), bytes, normalize: false);
+            }
+
+            await InsertVectorAsync(connection, validId, Guid.NewGuid(), FloatBytes(-1f, 0f));
+        }
+
+        var hits = await RunSearchAsync(databasePath, [1f, 0f], limit: 10);
+
+        AssertEx.Equal(expected: 1, hits.Count);
+        AssertEx.Equal(validId, hits[0].ChunkId);
+        AssertEx.Equal(-1f, hits[0].Score);
     }
 
     [Test]

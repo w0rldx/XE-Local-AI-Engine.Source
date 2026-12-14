@@ -3,8 +3,7 @@ namespace XE_Local_AI_Engine.Providers.Abstractions.Image;
 using System.Text.RegularExpressions;
 
 /// <summary>
-///     Recognizes weight files stable-diffusion.cpp cannot load as the diffusion part: Diffusers-layout components and
-///     shard members. The one predicate both the repo inspection and the download boundary apply.
+///     Checks image weight destinations and identifies diffusion files that stable-diffusion.cpp cannot load.
 /// </summary>
 /// <remarks>
 ///     A Diffusers repo splits the model into per-component folders (<c>transformer/diffusion_pytorch_model.safetensors</c>,
@@ -20,7 +19,32 @@ public static partial class ImageWeightLayout
     public const string DiffusersLayoutUnsupportedMessage =
         "This repository stores the model in Diffusers layout, which the local image runtime cannot load. Pick a single-file GGUF or safetensors checkpoint.";
 
+    /// <summary>Two roles cannot own the same weight or the download's temporary files.</summary>
+    public const string ConflictingFilesMessage = "Each image model part needs a distinct file name within the model directory.";
+
     private const string SafetensorsExtension = ".safetensors";
+
+    /// <summary>All repositories in an image set share one model directory. Download sidecars end in .part.</summary>
+    public static bool HasConflictingFiles(IEnumerable<string?> fileNames)
+    {
+        ArgumentNullException.ThrowIfNull(fileNames);
+        var files = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var name in fileNames)
+        {
+            if (name is null)
+            {
+                continue;
+            }
+
+            var path = string.Join('/', name.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
+            if (path.EndsWith(".part", StringComparison.OrdinalIgnoreCase) || !files.Add(path))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     ///     Whether <paramref name="fileName" /> cannot be the diffusion part. Passing every repo file name adds the rule for a

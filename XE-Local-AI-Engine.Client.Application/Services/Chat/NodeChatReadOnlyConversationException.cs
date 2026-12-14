@@ -1,7 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Chat;
 
 /// <summary>
-///     Thrown when a mutation targets a read-only conversation: an <c>Origin=Remote</c> mirror or a scheduled run's answer.
+///     Thrown when a mutation targets a read-only conversation or appends to a finished work session.
 /// </summary>
 /// <remarks>
 ///     On the REST path the global <c>ConflictExceptionHandler</c> turns it into a 409 with

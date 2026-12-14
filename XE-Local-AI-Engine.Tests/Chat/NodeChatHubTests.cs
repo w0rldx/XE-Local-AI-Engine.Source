@@ -107,6 +107,7 @@ public sealed class NodeChatHubTests
                         Arg.Any<SamplingOptions?>(),
                         Arg.Any<bool>(),
                         Arg.Any<string?>(),
+                        Arg.Any<IReadOnlyList<Guid>?>(),
                         Arg.Any<CancellationToken>())
                     .Returns(AsyncEnumerable.Empty<ChatStreamEvent>());
         await using var factory = new TestServerWebAppFactory
@@ -144,6 +145,34 @@ public sealed class NodeChatHubTests
                             null,
                             true,
                             "PROJECT-A",
+                            null,
+                            Arg.Any<CancellationToken>());
+
+        Guid[] files = [Guid.NewGuid(), Guid.NewGuid()];
+        _ = await connection.StreamAsync<ChatStreamEvent>("RegenerateMessageWithAttachments",
+                                conversationId,
+                                messageId,
+                                null,
+                                true,
+                                false,
+                                null,
+                                null,
+                                true,
+                                "PROJECT-A",
+                                files)
+                            .ToListAsync();
+
+        _ = regeneration.Received(1)
+                        .RegenerateAsync(conversationId,
+                            messageId,
+                            null,
+                            true,
+                            false,
+                            null,
+                            null,
+                            true,
+                            "PROJECT-A",
+                            Arg.Is<IReadOnlyList<Guid>?>(ids => ids != null && ids.SequenceEqual(files)),
                             Arg.Any<CancellationToken>());
     }
 

@@ -81,7 +81,8 @@ internal sealed class LocalAgentToolRegistry : IAgentToolRegistry
     {
         if (!ArithmeticExpressionEvaluator.TryEvaluate(expression, out var result))
         {
-            return $"Unable to evaluate '{expression}'. Provide a basic arithmetic expression using only numbers and the operators + - * / ( ).";
+            return ToolArgumentRepairResult.InvalidArguments("Unable to evaluate this expression. Use only numbers and the operators + - * / ( ). Division by zero is undefined.",
+                default);
         }
 
         return string.Create(CultureInfo.InvariantCulture, $"{expression} = {result:0.############}");

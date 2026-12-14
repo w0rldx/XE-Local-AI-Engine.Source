@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Benchmarks;
 
 using System.Text;
+using XE_Local_AI_Engine.Client.Common;
 
 /// <summary>Shaping for a run's output parts.</summary>
 /// <remarks>
@@ -120,7 +121,10 @@ public static class BenchmarkOutputParts
     ///     still cannot plausibly fit <paramref name="judgeContextTokens" /> is cut and marked with
     ///     <see cref="TruncationMarker" />; the cut applies to the judge's copy only, never the stored transcript.
     /// </remarks>
-    public static IReadOnlyList<BenchmarkOutputPart> ForJudge(IEnumerable<BenchmarkOutputPart> parts, int judgeContextTokens)
+    public static IReadOnlyList<BenchmarkOutputPart> ForJudge(IEnumerable<BenchmarkOutputPart> parts, int judgeContextTokens) =>
+        Project(parts, judgeContextTokens, pairwise: false, out _);
+
+    internal static IReadOnlyList<BenchmarkOutputPart> Project(IEnumerable<BenchmarkOutputPart> parts, int judgeContextTokens, bool pairwise, out bool truncated)
     {
         var graded = Coalesce(parts)
                      .Where(static part => !string.Equals(part.Kind, ReasoningKind, StringComparison.Ordinal))
@@ -133,7 +137,8 @@ public static class BenchmarkOutputParts
                          })
                      .ToArray();
         var allowance = Math.Max(MinimumJudgeTextChars, judgeContextTokens / 2 * EstimatedCharsPerToken);
-        if (graded.Sum(static part => part.Content?.Length ?? 0) <= allowance)
+        truncated = graded.Sum(static part => part.Content?.Length ?? 0) > allowance;
+        if (!truncated)
         {
             return graded;
         }
@@ -148,7 +153,8 @@ public static class BenchmarkOutputParts
                 continue;
             }
 
-            if (content.Length <= remaining)
+            // Preserve the pointwise projection. A comparison also marks a cut exactly at a tool boundary.
+            if (content.Length < remaining || (!pairwise && content.Length == remaining))
             {
                 bounded.Add(part);
                 remaining -= content.Length;
@@ -159,7 +165,7 @@ public static class BenchmarkOutputParts
             {
                 bounded.Add(part with
                 {
-                    Content = string.Concat(content.AsSpan(0, remaining), TruncationMarker)
+                    Content = string.Concat(content.AsSpan(0, pairwise ? TextTruncation.MoveBeforeSplitSurrogate(content, remaining) : remaining), TruncationMarker)
                 });
             }
 

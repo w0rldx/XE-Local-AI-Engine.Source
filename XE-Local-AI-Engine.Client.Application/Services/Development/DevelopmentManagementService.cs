@@ -211,6 +211,10 @@ internal sealed class DevelopmentManagementService : IDevelopmentManagementServi
             throw new DevelopmentWorkspaceSecurityException("Development execution requires explicit trusted-repository acknowledgement.");
         }
 
+        // The two model IDs are immutable once the project exists.
+        await ValidateProjectModelAsync(input.CoderModelId, "coder", cancellationToken);
+        await ValidateProjectModelAsync(input.ReviewerModelId, "reviewer", cancellationToken);
+
         var repository = await _repositoryBindings.ResolveFolderAsync(input.SelectedFolderId, cancellationToken);
 
         // The profile is snapshotted once here and never re-read from the worktree, which the agent can write. Template
@@ -243,6 +247,15 @@ internal sealed class DevelopmentManagementService : IDevelopmentManagementServi
             },
             cancellationToken);
         return await GetProjectAsync(projectId, cancellationToken);
+    }
+
+    private async Task ValidateProjectModelAsync(string modelId, string role, CancellationToken cancellationToken)
+    {
+        if (StaleModelReference.IsStale(modelId, _modelTrustResolver))
+        {
+            var message = await StaleModelReference.DescribeAsync($"the Development {role}", modelId, _localProviderResolver.DefaultProvider, cancellationToken);
+            throw new ArgumentException(message, nameof(modelId));
+        }
     }
 
     /// <summary>

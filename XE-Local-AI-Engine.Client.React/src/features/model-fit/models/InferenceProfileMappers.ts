@@ -27,8 +27,7 @@ function toInferenceProfileView(dto: XeLocalAiEngineClientEndpointsModelFitV1Inf
 		expertCount: dto.expertCount ?? null,
 		launchPolicyFingerprintVersion: dto.launchPolicyFingerprintVersion ?? null,
 		launchPolicyFingerprint: dto.launchPolicyFingerprint ?? null,
-		// A frozen profile records the snapshot id it was benchmarked against; its presence gates the Freeze action.
-		hasBenchmark: (dto.benchmarkSnapshotId ?? null) !== null,
+		benchmarkSnapshotId: dto.benchmarkSnapshotId ?? null,
 		frozenGlobalFreeVramBytes: dto.globalFreeVramAtFreezeBytes ?? null,
 		frozenProcessBudgetVramBytes: dto.processBudgetVramAtFreezeBytes ?? null,
 	};

@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.ExceptionServices;
-using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32.SafeHandles;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -323,7 +322,7 @@ internal sealed partial class HfDownloadClient
         IProgress<PullProgress>? progress,
         CancellationToken ct)
     {
-        var verifiedSha = await VerifyHashAsync(partPath, expectedSha, ct).ConfigureAwait(false);
+        var verifiedSha = await VerifyHashAsync(partPath, expectedSha, discardPartial: true, ct).ConfigureAwait(false);
 
         // Atomic-on-complete: only now is the file a real model file.
         if (HasCaseInsensitiveCollision(destinationPath))
@@ -886,32 +885,35 @@ internal sealed partial class HfDownloadClient
         }
     }
 
-    private static async Task<string?> VerifyHashAsync(string partPath, string? expectedSha, CancellationToken ct)
+    internal static bool HasLinkedFile(string directory, string path) =>
+        PathContainment.HasLinkBelow(directory, path)
+        || PathContainment.IsLink(path + PartSuffix)
+        || PathContainment.IsLink(path + PartSuffix + RangeSidecarSuffix);
+
+    internal static async Task<string?> VerifyHashAsync(string path, string? expectedSha, bool discardPartial, CancellationToken ct)
     {
-        if (expectedSha is null)
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(expectedSha))
         {
             // Null OID ⇒ revision-pin only (LFS OID was not exposed). Never claim integrity we did not verify.
             return null;
         }
 
-        string actualSha;
-        await using (var stream = new FileStream(partPath, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize, useAsync: true))
+        var actualSha = await FileSha256.ComputeAsync(path, ct).ConfigureAwait(false);
+        if (string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
         {
-            var hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
-            // Lowercase hex is the repo-wide canonical form (GgufMemberFingerprint rejects anything else).
-            // Uppercase here is what left legacy registry entries mismatching their freshly computed digest.
-            actualSha = Convert.ToHexStringLower(hash);
+            return actualSha;
         }
 
-        if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+        if (discardPartial)
         {
-            // Corrupt/truncated download — drop the .part, and its resume cursors with it, so a retry starts clean.
-            DiscardPartial(partPath);
-            throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.HashMismatch,
-                "The downloaded model file failed its integrity check and was discarded. Please try again.");
+            DiscardPartial(path);
         }
 
-        return actualSha;
+        throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.HashMismatch,
+            discardPartial
+                ? "The downloaded model file failed its integrity check and was discarded. Please try again."
+                : "The existing model file failed its integrity check. Check the local file before retrying.");
     }
 
     // The stored token when the first hop may carry it; a configured mirror or any other host never sees it, nor any hop it redirects to.

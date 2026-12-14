@@ -881,6 +881,8 @@ def command_chat(args: argparse.Namespace) -> int:
     event_counts: dict[str, int] = {}
     tools_requested: list[str] = []
     tools_completed: list[str] = []
+    pending_calculations: set[str] = set()
+    calculation_results: list[str] = []
 
     with HubStream(client, f"{API}/chat/hub") as stream:
         for event in stream.invoke_stream("SendMessage", [request_body], args.stream_timeout):
@@ -892,8 +894,29 @@ def command_chat(args: argparse.Namespace) -> int:
                 error_text = event.get("error") or "unknown error"
             elif event_type == "tool-call-requested":
                 tools_requested.append(str(event.get("toolName") or "?"))
+                call_id = event.get("toolCallId")
+                if (
+                    event.get("toolName") == "Calculate"
+                    and isinstance(call_id, str)
+                    and call_id.strip()
+                    and event.get("requiresApproval") is False
+                ):
+                    pending_calculations.add(call_id)
             elif event_type == "tool-call-completed":
                 tools_completed.append(str(event.get("toolName") or "?"))
+                call_id = event.get("toolCallId")
+                if not isinstance(call_id, str) or call_id not in pending_calculations:
+                    continue
+                pending_calculations.remove(call_id)
+                if (
+                    event.get("toolName") == "Calculate"
+                    and event.get("isError") is False
+                    and event.get("isDenied") is False
+                ):
+                    # Calculate also returns prose on invalid input. Keep only the numeric answer, never the arguments.
+                    match = re.fullmatch(r"[0-9+*/().\s-]+ = (-?[0-9]+(?:\.[0-9]+)?)", str(event.get("result")))
+                    if match:
+                        calculation_results.append(match[1])
 
     emit("events", ",".join(f"{name}:{count}" for name, count in sorted(event_counts.items())))
     emit("contentLength", len(content.strip()))
@@ -901,6 +924,7 @@ def command_chat(args: argparse.Namespace) -> int:
     emit("error", error_text)
     emit("toolsRequested", ",".join(tools_requested))
     emit("toolsCompleted", ",".join(tools_completed))
+    emit("calculationResults", ",".join(calculation_results))
     return 0
 
 

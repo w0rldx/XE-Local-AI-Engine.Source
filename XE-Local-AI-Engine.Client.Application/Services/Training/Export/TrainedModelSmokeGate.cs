@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Services.Inference;
+using XE_Local_AI_Engine.Client.Services.Training.Runs;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -187,6 +188,6 @@ public sealed class TrainedModelSmokeGate : ITrainedModelSmokeGate
         new()
         {
             State = TrainingArtifactSmokeState.Failed,
-            Reason = $"The smoke test failed: {reason}."
+            Reason = $"The smoke test failed: {TrainingRunStdioParser.SanitizeDiagnostic(reason)}."
         };
 }

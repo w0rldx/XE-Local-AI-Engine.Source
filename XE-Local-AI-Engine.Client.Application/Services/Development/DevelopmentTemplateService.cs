@@ -4,6 +4,8 @@ using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.AgentHome;
 using XE_Local_AI_Engine.Client.Services.AgentHome.Implementation;
+using XE_Local_AI_Engine.Client.Services.Workspace;
+using XE_Local_AI_Engine.Client.Services.Workspace.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions;
 
 /// <summary>
@@ -20,26 +22,18 @@ public sealed class DevelopmentTemplateService
 {
     private readonly INodeDataDirectory _dataDirectory;
     private readonly DevelopmentOptions _options;
-    private readonly IDevelopmentRepositoryBindingService _repositoryBindings;
     private readonly IDevelopmentTemplateStore _templateStore;
-    private readonly TimeProvider _timeProvider;
 
     public DevelopmentTemplateService(IDevelopmentTemplateStore templateStore,
-        IDevelopmentRepositoryBindingService repositoryBindings,
         INodeDataDirectory dataDirectory,
-        IOptions<DevelopmentOptions> options,
-        TimeProvider timeProvider)
+        IOptions<DevelopmentOptions> options)
     {
         ArgumentNullException.ThrowIfNull(dataDirectory);
         _dataDirectory = dataDirectory;
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
-        ArgumentNullException.ThrowIfNull(repositoryBindings);
-        _repositoryBindings = repositoryBindings;
         ArgumentNullException.ThrowIfNull(templateStore);
         _templateStore = templateStore;
-        ArgumentNullException.ThrowIfNull(timeProvider);
-        _timeProvider = timeProvider;
     }
 
     public async Task<IReadOnlyList<DevelopmentTemplateReference>> ListTemplatesAsync(CancellationToken cancellationToken = default)
@@ -69,12 +63,13 @@ public sealed class DevelopmentTemplateService
         ArgumentException.ThrowIfNullOrWhiteSpace(templateAlias);
         var canonical = DevelopmentWorkspaceSecurity.CanonicalRepositoryRoot(hostPath);
         await EnsureGitTopLevelAsync(canonical, cancellationToken);
+        var available = await ReadHeadAsync(canonical, cancellationToken) is not null;
         var template = await _templateStore.AddAsync(templateAlias.Trim(), canonical, cancellationToken);
         return new DevelopmentTemplateReference
         {
             Id = template.Id.ToString(),
             Alias = template.Alias,
-            Availability = "Available"
+            Availability = available ? "Available" : "Unavailable"
         };
     }
 
@@ -100,46 +95,91 @@ public sealed class DevelopmentTemplateService
         var templateRoot = DevelopmentWorkspaceSecurity.CanonicalRepositoryRoot(template.HostPath);
         await EnsureGitTopLevelAsync(templateRoot, cancellationToken);
 
+        var alias = SelectedFolderResolver.ValidateRegistration(repositoryAlias, destinationPath);
         var destination = ResolveDestination(destinationPath, templateRoot);
-        var templateCommit = await ResolveTemplateHeadAsync(templateRoot, cancellationToken);
+        var existing = Directory.Exists(destination);
+        var parent = existing ? destination : Path.GetDirectoryName(destination)!;
+        var staging = Path.Combine(parent, $".xe-template-{Guid.NewGuid():N}");
+        var repository = Path.Combine(staging, "repository");
+        if (Path.Exists(staging) || PathContainment.IsLink(staging))
+        {
+            throw new DevelopmentWorkspaceSecurityException("The template staging directory is already in use.");
+        }
 
-        var created = false;
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(staging);
+        }
+        else
+        {
+            Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
         try
         {
-            Directory.CreateDirectory(destination);
-            created = true;
-            await MaterializeAsync(templateRoot, destination, template.Alias, templateCommit, baseBranch, cancellationToken);
-
-            // Registration makes the new folder bindable and re-runs the git-top-level check every registered
-            // repository passes, so a materialization that is not a canonical root fails here, not at the attempt.
-            var repository = await _repositoryBindings.RegisterAsync(repositoryAlias, destination, cancellationToken);
-            await _templateStore.RecordMaterializationAsync(new DevelopmentTemplateMaterializationSnapshot
-                {
-                    SelectedFolderId = Guid.Parse(repository.Id),
-                    TemplateId = template.Id,
-                    TemplateAlias = template.Alias,
-                    TemplatePath = templateRoot,
-                    TemplateCommit = templateCommit,
-                    CreatedAtUtc = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-                },
+            var templateCommit = await MaterializeAsync(templateRoot, repository, template.Alias, baseBranch, cancellationToken);
+            await EnsureGitTopLevelAsync(DevelopmentWorkspaceSecurity.CanonicalRepositoryRoot(repository), cancellationToken);
+            var id = await _templateStore.RegisterMaterializationAsync(alias,
+                destination,
+                template,
+                templateCommit,
+                () => Publish(repository, staging, destination, existing),
                 cancellationToken);
             return new DevelopmentTemplateMaterializationResult
             {
-                Repository = repository,
+                Repository = new DevelopmentRepositoryReference
+                {
+                    Id = id.ToString(),
+                    Alias = alias,
+                    Availability = "Available"
+                },
                 TemplateAlias = template.Alias,
                 TemplateCommit = templateCommit
             };
         }
-        catch
+        catch (SelectedFolderAliasConflictException exception)
         {
-            // A half-materialized directory is worse than none: it would register as a repository on a retry and carry
-            // whatever the failed clone left behind. Only remove what this call created.
-            if (created)
+            throw new SelectedFolderConflictException($"A selected folder with alias '{alias}' is already registered.", exception);
+        }
+        finally
+        {
+            if (!HasLinkedComponent(staging))
             {
-                StandaloneGitClone.TryDelete(destination);
+                StandaloneGitClone.TryDelete(staging);
             }
+        }
+    }
 
-            throw;
+    private static void Publish(string repository, string staging, string destination, bool existing)
+    {
+        if (HasLinkedComponent(repository) || HasLinkedComponent(destination))
+        {
+            throw new DevelopmentWorkspaceSecurityException("The destination path cannot traverse a symbolic link.");
+        }
+
+        if (!existing)
+        {
+            Directory.Move(repository, destination);
+            return;
+        }
+
+        // Preserve the supplied directory and its permissions. Never overwrite an entry or remove the destination.
+        if (Directory.EnumerateFileSystemEntries(destination).Any(entry => !PathContainment.PathsEqual(entry, staging)))
+        {
+            throw new DevelopmentWorkspaceSecurityException("The destination directory is no longer empty.");
+        }
+
+        foreach (var entry in new DirectoryInfo(repository).GetFileSystemInfos().OrderBy(static entry => string.Equals(entry.Name, ".git", StringComparison.Ordinal)))
+        {
+            var target = Path.Combine(destination, entry.Name);
+            if (entry is DirectoryInfo directory)
+            {
+                directory.MoveTo(target);
+            }
+            else
+            {
+                File.Move(entry.FullName, target);
+            }
         }
     }
 
@@ -147,10 +187,9 @@ public sealed class DevelopmentTemplateService
     ///     The materialization sequence. Every step is a separate bounded process and a non-zero exit stops the sequence, so a
     ///     partially cloned tree never reaches <c>git init</c>.
     /// </summary>
-    private async Task MaterializeAsync(string templateRoot,
+    private async Task<string> MaterializeAsync(string templateRoot,
         string destination,
         string templateAlias,
-        string templateCommit,
         string baseBranch,
         CancellationToken cancellationToken)
     {
@@ -169,6 +208,9 @@ public sealed class DevelopmentTemplateService
         {
             throw new DevelopmentWorkspaceSecurityException("The template clone did not produce a standalone Git directory.");
         }
+
+        var templateCommit = await ReadHeadAsync(destination, cancellationToken)
+                             ?? throw new DevelopmentTemplateMaterializationException("The template has no resolvable HEAD commit.");
 
         // Dropping .git severs the template: the inherited origin, its history and any shared object state go with it.
         // The managed workspace must not do this — it detaches onto the base commit, or its patch cannot apply.
@@ -193,6 +235,7 @@ public sealed class DevelopmentTemplateService
                 "-m", $"Initial commit from template {templateAlias} @ {templateCommit}"),
             cancellationToken);
         EnsureGitSuccess(commit, "The materialized repository initial commit could not be created.");
+        return templateCommit;
     }
 
     /// <summary>
@@ -213,9 +256,9 @@ public sealed class DevelopmentTemplateService
         }
 
         var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationPath));
-        if (destination.Split(Path.DirectorySeparatorChar).Any(segment => segment is "." or ".."))
+        if (HasLinkedComponent(destination))
         {
-            throw new DevelopmentWorkspaceSecurityException("The destination path must not contain relative segments.");
+            throw new DevelopmentWorkspaceSecurityException("The destination path cannot traverse a symbolic link.");
         }
 
         if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
@@ -249,14 +292,13 @@ public sealed class DevelopmentTemplateService
         return destination;
     }
 
-    private async Task<string> ResolveTemplateHeadAsync(string templateRoot, CancellationToken cancellationToken)
+    private async Task<string?> ReadHeadAsync(string templateRoot, CancellationToken cancellationToken)
     {
         var git = new HostGitRunner(_options.TemplateMaterializationTimeoutSeconds);
         var head = await git.RunAsync(templateRoot,
             AgentHomeGit.Arguments("rev-parse", "--verify", "HEAD^{commit}"),
             cancellationToken);
-        EnsureGitSuccess(head, "The template has no resolvable HEAD commit.");
-        return head.StandardOutput.Trim();
+        return head.ExitCode == 0 ? head.StandardOutput.Trim() : null;
     }
 
     private async Task<string> ProbeAvailabilityAsync(string hostPath, CancellationToken cancellationToken)
@@ -265,7 +307,7 @@ public sealed class DevelopmentTemplateService
         {
             var canonical = DevelopmentWorkspaceSecurity.CanonicalRepositoryRoot(hostPath);
             await EnsureGitTopLevelAsync(canonical, cancellationToken);
-            return "Available";
+            return await ReadHeadAsync(canonical, cancellationToken) is not null ? "Available" : "Unavailable";
         }
         catch (Exception exception) when (exception is DevelopmentWorkspaceSecurityException
                                               or DirectoryNotFoundException
@@ -288,7 +330,7 @@ public sealed class DevelopmentTemplateService
         }
 
         var topLevel = Path.TrimEndingDirectorySeparator(Path.GetFullPath(result.StandardOutput.Trim()));
-        if (!PathEquals(topLevel, canonicalRoot))
+        if (!PathContainment.PathsEqual(topLevel, canonicalRoot))
         {
             throw new DevelopmentWorkspaceSecurityException("The template must be the canonical Git repository root.");
         }
@@ -311,21 +353,11 @@ public sealed class DevelopmentTemplateService
         }
     }
 
-    private static bool IsWithin(string candidate, string root)
-    {
-        if (PathEquals(candidate, root))
-        {
-            return true;
-        }
+    private static bool HasLinkedComponent(string path) =>
+        PathContainment.HasLinkBelow(Path.GetPathRoot(path)!, path);
 
-        var rooted = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        return candidate.StartsWith(rooted, PathComparison);
-    }
-
-    private static bool PathEquals(string first, string second) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)),
-            PathComparison);
+    private static bool IsWithin(string candidate, string root) =>
+        PathContainment.PathsEqual(candidate, root) || PathContainment.IsUnderRoot(candidate, root);
 
     private static void EnsureGitSuccess(HostGitResult result, string message)
     {
@@ -337,6 +369,4 @@ public sealed class DevelopmentTemplateService
 
     private const string CommitAuthorName = "XE Local AI Engine";
     private const string CommitAuthorEmail = "development@xe-local-ai-engine.invalid";
-
-    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 }

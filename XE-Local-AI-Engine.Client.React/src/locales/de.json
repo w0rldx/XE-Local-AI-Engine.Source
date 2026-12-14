@@ -1310,17 +1310,24 @@
 				"eval": {
 					"conflict": {
 						"CapReached": "Genehmigung blockiert: Dieser Agent hat sein Limit aktiver Aktionen erreicht. Archivieren oder deaktivieren Sie zuerst eine aktive Aktion.",
-						"EvalRegressed": "Genehmigung blockiert: Die Eval hat einen zuvor guten Fall verschlechtert.",
+						"EvalIncomplete": "Werten Sie vor der Genehmigung alle aktivierten Golden-Fälle aus.",
+						"EvalRegressed": "Die Genehmigung erfordert mindestens eine erfolgreiche Antwort und keinen verschlechterten Fall.",
 						"EvalRequired": "Führen Sie die Eval aus, bevor Sie diesen Vorschlag genehmigen.",
-						"EvalStale": "Genehmigung blockiert: Der Vorschlag hat sich seit der letzten Eval geändert. Führen Sie die Eval erneut aus."
+						"EvalStale": "Der Vorschlag oder sein Bewertungskontext hat sich geändert. Führen Sie die Eval vor der Genehmigung erneut aus."
 					},
 					"counts": "{{regressed}} verschlechtert / {{golden}} Golden-Fälle",
 					"failed": "Eval fehlgeschlagen",
 					"gate": {
+						"failed": "Die Genehmigung erfordert mindestens eine erfolgreiche Antwort und keinen verschlechterten Fall.",
+						"incomplete": "Werten Sie vor der Genehmigung alle aktivierten Golden-Fälle aus.",
 						"needsEval": "Führen Sie die Eval aus, bevor Sie diesen Vorschlag genehmigen.",
-						"regressed": "Die Eval hat einen zuvor guten Fall verschlechtert. Beheben Sie die Verschlechterung, bevor Sie genehmigen.",
-						"stale": "Dieser Vorschlag hat sich seit der letzten Eval geändert. Führen Sie die Eval erneut aus, bevor Sie genehmigen."
+						"noCases": "Aktivieren Sie mindestens einen Golden-Fall und führen Sie die Eval erneut aus.",
+						"noPasses": "Der Kandidat muss vor der Genehmigung mindestens einen Golden-Fall bestehen.",
+						"stale": "Der Vorschlag oder sein Bewertungskontext hat sich geändert. Führen Sie die Eval vor der Genehmigung erneut aus."
 					},
+					"incomplete": "Eval unvollständig",
+					"noCases": "Keine Golden-Fälle",
+					"noPasses": "Keine erfolgreiche Antwort",
 					"passed": "Eval bestanden",
 					"regressedCase": "{{id}} (bewertet durch {{scoredBy}})",
 					"regressedToggle": "{{count}} verschlechterte Fälle anzeigen",
@@ -1329,6 +1336,7 @@
 						"assertion": "Assertion",
 						"judge": "Judge"
 					},
+					"stale": "Eval veraltet",
 					"truncated": "{{evaluated}} von {{total}} Golden-Fällen ausgewertet."
 				},
 				"evidenceEmpty": "Keine zitierten Feedback-Elemente.",
@@ -1654,7 +1662,7 @@
 				"outputLength": "· {{tokens}} Ausgabetoken",
 				"policyCurrent": "Richtlinie r{{revision}}",
 				"policyOutdated": "Richtlinie r{{revision}} — veraltet",
-				"promptVersionOutdated": "Judge-Prompt-Version veraltet — Judge erneut speichern, um zu aktualisieren (erzwingt Neubewertung).",
+				"promptVersionOutdated": "Judge-Richtlinie veraltet. Speichern Sie den Judge erneut, um die Läufe neu zu bewerten.",
 				"rejudge": "Lauf neu bewerten",
 				"runtimeDiffers": "abweichende Bewertungslaufzeit",
 				"runtimeDiffersHint": "Bewerten Sie das Projekt neu, um die Kohorte zu verschieben.",
@@ -2498,7 +2506,8 @@
 					"none": "Aus",
 					"on": "An"
 				},
-				"label": "Denken: {{effort}}"
+				"label": "Denken: {{effort}}",
+				"requested": "Angeforderter Aufwand: {{effort}}"
 			},
 			"reasoningBudgetUpTo": "bis zu {{tokens}} Tokens",
 			"reasoningEffortLabel": "Reasoning-Aufwand",
@@ -2786,6 +2795,7 @@
 				"authorizeUrlDescription": "Falls sich kein Browser geöffnet hat, klicken oder kopieren Sie diesen Link zur Anmeldung.",
 				"authorizeUrlLabel": "Autorisierungs-URL",
 				"badge": {
+					"expired": "Zugriff abgelaufen",
 					"signedIn": "Angemeldet",
 					"signedOut": "Nicht angemeldet"
 				},
@@ -2862,7 +2872,8 @@
 			},
 			"loading": "Cloud-Einstellungen werden geladen…",
 			"provider": {
-				"activeEgressBanner": "Cloud (OpenAI) aktiv: Ihre Nachrichten verlassen Ihr Gerät. Melden Sie sich ab, um zum lokalen Betrieb zurückzukehren."
+				"activeEgressBanner": "Cloud (OpenAI) aktiv: Ihre Nachrichten verlassen Ihr Gerät. Melden Sie sich ab, um zum lokalen Betrieb zurückzukehren.",
+				"expiredEgressBanner": "Der Zugriff auf ChatGPT ist abgelaufen. Dieser Knoten kann die gespeicherte Sitzung erneuern. Wenn Sie ChatGPT nutzen, verlassen Ihre Nachrichten das Gerät und werden an OpenAI gesendet. Melden Sie sich ab, um die Sitzung zu entfernen."
 			},
 			"saved": "Cloud-Einstellungen gespeichert. Die Meldung der Fähigkeiten wurde angefordert.",
 			"unexpectedError": "Unerwarteter Fehler in den Cloud-Einstellungen"
@@ -3987,7 +3998,7 @@
 				"temperatureLabel": "Temperatur",
 				"temperaturePlaceholder": "0 bis 2",
 				"thinkingBudget": "Thinking-Budget",
-				"thinkingHelp": "Thinking-Schalter: Ja sendet enable_thinking an die Chat-Vorlage des Servers, sodass jede Runde Thinking ein- oder ausschalten kann. Modelle im Qwen-Stil denken standardmäßig, Modelle im Gemma-Stil nicht. Thinking-Budget: Ja sendet zusätzlich thinking_token_budget, eine Obergrenze für Thinking-Tokens; nur setzen, wenn der Server dieses Feld akzeptiert. Beides braucht Reasoning auf Ja, das Budget außerdem den Schalter auf Ja.",
+				"thinkingHelp": "Bei Chat Completions sendet der Thinking-Schalter mit jeder Anfrage enable_thinking. Das Budget sendet zusätzlich thinking_token_budget, um die Thinking-Tokens zu begrenzen. Aktivieren Sie diese Einstellungen nur, wenn das Modell Reasoning unterstützt und der Server die Felder akzeptiert. Responses ignoriert beide Einstellungen.",
 				"thinkingSwitch": "Thinking-Schalter",
 				"title": "Modelle",
 				"toolsHelp": "Nur Ja gilt als Unterstützung; Unbekannt wird wie Nein behandelt. Mit Ja bei Tools gilt das Modell Node-weit als tool-fähig: Es kommt in die Liste tool-fähiger Modelle des Nodes, die auch die Agenten-Seite liest.",

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 /// <summary>
 ///     Reduces drive-rooted, UNC and POSIX absolute paths in free text to their final segment, so a line carries no
-///     directory layout. URLs and relative paths are left alone; every pattern has a 1 s match timeout.
+///     directory layout. Network URLs and relative paths stay intact. Every pattern has a 1 s match timeout.
 /// </summary>
 public static partial class AbsolutePathSanitizer
 {
@@ -41,9 +41,9 @@ public static partial class AbsolutePathSanitizer
         matchTimeoutMilliseconds: MatchTimeout)]
     private static partial Regex UncPathRegex();
 
-    // A POSIX path, segments read exactly as above. The lookbehind leaves URLs and relative paths alone.
-    [GeneratedRegex(@"(?<![:\w/])/(?:" + Segment + @"/)+" + Leaf,
-        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture,
+    // A local file or socket URI carries a filesystem path. Keep the slash guard for network URLs.
+    [GeneratedRegex(@"(?:(?<=\b(?:file|unix):)//(?:localhost)?|(?<![\w/]))/(?:" + Segment + @"/)+" + Leaf,
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture,
         matchTimeoutMilliseconds: MatchTimeout)]
     private static partial Regex PosixPathRegex();
 }

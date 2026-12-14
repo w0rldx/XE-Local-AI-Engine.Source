@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 
 using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
@@ -220,35 +219,6 @@ public sealed partial class InvocationRunner
     private static string BuildToolDisabledNoticeMessage(string toolName)
     {
         return $"Tool '{toolName}' was disabled for the rest of this turn after repeated invalid-argument calls.";
-    }
-
-    /// <summary>
-    ///     True when a tool's <see cref="Microsoft.Extensions.AI.FunctionResultContent.Result" /> is the structured
-    ///     marker <c>ToolArgumentRepairResult.ToolDisabled</c> returns once a tool is cut off.
-    /// </summary>
-    /// <remarks>
-    ///     The marker is returned instead of throwing after repeated invalid-argument calls. Parsed defensively — a
-    ///     normal tool result is rarely JSON and never fails this check — rather than substring-matched.
-    /// </remarks>
-    private static bool IsToolDisabledResult(string? result)
-    {
-        if (string.IsNullOrEmpty(result))
-        {
-            return false;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(result);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                   && document.RootElement.TryGetProperty("error", out var errorProperty)
-                   && errorProperty.ValueKind == JsonValueKind.String
-                   && string.Equals(errorProperty.GetString(), "tool_disabled", StringComparison.Ordinal);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
     }
 
     private static InvocationAgentDefinition BuildInvocationDefinition(RuntimePackage package,

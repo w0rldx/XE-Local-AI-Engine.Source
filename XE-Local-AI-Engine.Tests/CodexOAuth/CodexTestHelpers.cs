@@ -3,11 +3,17 @@ namespace XE_Local_AI_Engine.Tests.CodexOAuth;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging.Abstractions;
+using XE_Local_AI_Engine.Providers.CodexOAuth.Auth;
 
 /// <summary>Shared builders for Codex OAuth tests: fake account JWTs and token-endpoint JSON.</summary>
 internal static class CodexTestHelpers
 {
     internal const string AccountId = "acct_test_123";
+
+    internal static CodexTokenStore CreateStore(TempDirectory temp) =>
+        new(new EphemeralDataProtectionProvider(), new FakeNodeDataDirectory(temp.Path), NullLogger<CodexTokenStore>.Instance);
 
     /// <summary>
     ///     Builds an unsigned JWT carrying the <c>chatgpt_account_id</c> claim under the

@@ -407,7 +407,7 @@ public sealed class TrainingExportService : ITrainingExportService
         }
         catch (Exception exception)
         {
-            var reason = Describe(exception);
+            var reason = TrainingRunStdioParser.SanitizeDiagnostic(Describe(exception));
             _logger.LogError(exception, "The export for training run {RunId} failed.", plan.RunId);
             try
             {
@@ -734,7 +734,7 @@ public sealed class TrainingExportService : ITrainingExportService
         var builder = new StringBuilder().Append("export: ").AppendLine(step);
         foreach (var line in tail)
         {
-            _ = builder.AppendLine(line);
+            _ = builder.AppendLine(TrainingRunStdioParser.SanitizeDiagnostic(line));
         }
 
         await using var scope = _scopeFactory.CreateAsyncScope();

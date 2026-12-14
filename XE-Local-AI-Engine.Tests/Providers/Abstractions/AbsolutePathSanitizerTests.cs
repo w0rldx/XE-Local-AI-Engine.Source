@@ -28,10 +28,20 @@ public sealed class AbsolutePathSanitizerTests
     [Arguments(@"C:\Users\Jane Doe\models\sd15.safetensors failed to open", "sd15.safetensors failed to open")]
     [Arguments("download https://huggingface.co/org/repo/resolve/main/sd15.safetensors failed",
         "download https://huggingface.co/org/repo/resolve/main/sd15.safetensors failed")]
+    [Arguments("INFO:gguf.gguf_writer:/home/owner/run/staged/merged-F16.gguf: n_tensors = 335", "INFO:gguf.gguf_writer:merged-F16.gguf: n_tensors = 335")]
+    [Arguments("file:/tmp/some place/output.bin", "file:output.bin")]
+    [Arguments("url:https://example.org/a/b/model.gguf", "url:https://example.org/a/b/model.gguf")]
+    [Arguments("daemon unix:///var/run/team/docker.sock unavailable", "daemon unix:docker.sock unavailable")]
+    [Arguments("save FILE:///srv/Private Files/weights.bin", "save FILE:weights.bin")]
+    [Arguments("file://localhost/opt/team/file.txt", "file:file.txt")]
+    [Arguments("file://archive.example/share/dataset/text.json", "file://archive.example/share/dataset/text.json")]
+    [Arguments("profile:///a/b/model.gguf", "profile:///a/b/model.gguf")]
+    [Arguments("relative/subdirectory/model.gguf", "relative/subdirectory/model.gguf")]
     [Arguments("ggml_cuda_init: no CUDA devices found", "ggml_cuda_init: no CUDA devices found")]
     public void Sanitize_KeepsOnlyTheLeafAndTheProse(string line, string expected)
     {
         AssertEx.Equal(expected, AbsolutePathSanitizer.Sanitize(line));
+        AssertEx.Equal(expected, AbsolutePathSanitizer.Sanitize(expected));
     }
 
     [Test]

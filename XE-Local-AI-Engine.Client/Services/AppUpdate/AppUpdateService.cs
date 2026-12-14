@@ -327,8 +327,6 @@ public sealed class AppUpdateService : IAppUpdateService, IDisposable
                 return nothingApplied;
             }
 
-            // The re-check can resolve a newer release than the one the browser was offered; this is what installs.
-            var targetVersion = _state.Current.AvailableVersion;
             if (!force)
             {
                 var busyItems = await _busyProbe.CollectAsync(ct);
@@ -348,8 +346,8 @@ public sealed class AppUpdateService : IAppUpdateService, IDisposable
             try
             {
                 var manager = _winningUpdateManager;
-                var applying = await manager.PrepareUpdateAndRestartAsync(_hostContext.RestartArgs, ct);
-                if (applying)
+                var targetVersion = await manager.PrepareUpdateAndRestartAsync(_hostContext.RestartArgs, ct);
+                if (targetVersion is not null)
                 {
                     _applyScheduled = true;
                     _standaloneUpdateLease = shellLease;
@@ -370,8 +368,8 @@ public sealed class AppUpdateService : IAppUpdateService, IDisposable
                     releaseNotes: applied.ReleaseNotes));
                 return new AppUpdateApplyResult
                 {
-                    Applying = applying,
-                    TargetVersion = applying ? targetVersion : null
+                    Applying = targetVersion is not null,
+                    TargetVersion = targetVersion
                 };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

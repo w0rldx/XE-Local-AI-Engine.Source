@@ -21,8 +21,8 @@
 #               `runtime installed <tag> <variant>`, else `runtime present <tag> <variant>`). Skipped for a
 #               bring-your-own llama-server.
 #   model       the model is installed, selected as default, the others ejected; resident is reported honestly.
-#               A model missing from the lab's models dir is first hard-linked from the user-level store when that
-#               store has it (lab-driver.py model-link; reason `linked from <dir>`), unless --download or --no-link.
+#               A missing model is staged from the user-level store when available (lab-driver.py model-link),
+#               unless --download or --no-link. The phase reports copies, hard links and reuse.
 #   first-turn  opt-in (--until first-turn): one canned prompt, transcript in the evidence dir.
 #   The host is left running: this is a lab. Stop it with scripts/dev-stop.sh.
 #
@@ -562,28 +562,27 @@ ensure_model() {
   node_drive model-ensure --model "${MODEL}" --eject-others
 }
 
-# Hard-links MODEL from the user-level store into the lab's models dir. 0 = linked and now installed, 3 = the store
-# has no usable entry; any other failure dies.
-link_model() {
-  local out status=0
-  out="$(run_driver python3 "${LAB_DRIVER}" model-link --model "${MODEL}" --from "${MODEL_SOURCE_DIR}" \
-    --into "${MODELS_DIR}")" || status=$?
-  [[ "${status}" -eq 3 ]] && return 3
-  [[ "${status}" -eq 0 ]] || die 1 "linking ${MODEL} from ${MODEL_SOURCE_DIR} failed (see ${DRIVER_LOG})."
-  [[ "$(record_value method "${out}")" != "copy" ]] || log "the models dirs are on different filesystems: ${MODEL} was copied, not linked."
-}
-
 phase_model() {
-  local records downloaded="false" linked="false" link_note="--no-link"
+  local records downloaded="false" staged="" link_note="--no-link"
   records="$(ensure_model)" || die 1 "model-ensure failed (see ${DRIVER_LOG})."
   if [[ "$(record_value installed "${records}")" != "true" && "${DOWNLOAD}" != "true" && "${LINK}" == "true" ]]; then
-    link_note="not in ${MODEL_SOURCE_DIR}"
-    if link_model; then
-      log "linked ${MODEL} from ${MODEL_SOURCE_DIR}"
-      records="$(ensure_model)" || die 1 "model-ensure failed after the link (see ${DRIVER_LOG})."
+    local out status=0
+    out="$(run_driver python3 "${LAB_DRIVER}" model-link --model "${MODEL}" --from "${MODEL_SOURCE_DIR}" \
+      --into "${MODELS_DIR}")" || status=$?
+    if [[ "${status}" -eq 3 ]]; then
+      link_note="not in ${MODEL_SOURCE_DIR}"
+    else
+      [[ "${status}" -eq 0 ]] || die 1 "staging ${MODEL} from ${MODEL_SOURCE_DIR} failed (see ${DRIVER_LOG})."
+      case "$(record_value method "${out}")" in
+        link) staged="linked from ${MODEL_SOURCE_DIR}" ;;
+        copy) staged="copied from ${MODEL_SOURCE_DIR}" ;;
+        existing) staged="reused existing model files" ;;
+        *) die 1 "model-link reported no recognized staging method (see ${DRIVER_LOG})." ;;
+      esac
+      log "${MODEL}: ${staged}"
+      records="$(ensure_model)" || die 1 "model-ensure failed after staging (see ${DRIVER_LOG})."
       [[ "$(record_value installed "${records}")" == "true" ]] \
-        || die 1 "model ${MODEL} is still not installed after linking it from ${MODEL_SOURCE_DIR} (see the host log)."
-      linked="true"
+        || die 1 "model ${MODEL} is still not installed after staging it from ${MODEL_SOURCE_DIR} (see the host log)."
     fi
   fi
   if [[ "$(record_value installed "${records}")" != "true" ]]; then
@@ -614,7 +613,7 @@ phase_model() {
   local changes=()
   [[ "$(record_value previouslySelected "${records}")" == "${MODEL_ID}" ]] || changes+=(selected)
   [[ "${downloaded}" == "false" ]] || changes+=(downloaded)
-  [[ "${linked}" == "false" ]] || changes+=("linked from ${MODEL_SOURCE_DIR}")
+  [[ -z "${staged}" ]] || changes+=("${staged}")
   [[ -z "${ejected}" ]] || changes+=("ejected=${ejected}")
   if [[ "${#changes[@]}" -eq 0 ]]; then
     PHASE_STATE[model]="skipped:already installed and selected, nothing to eject, resident=${MODEL_RESIDENT}"

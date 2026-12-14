@@ -51,9 +51,8 @@ internal static class SolutionTestProjects
 
         if (stale.Count > 0 || unreasoned.Count > 0)
         {
-            throw new InvalidOperationException(
-                $"Exclusions naming no test project in XE-Local-AI-Engine.slnx: [{string.Join(", ", stale)}]; "
-                + $"exclusions without a reason: [{string.Join(", ", unreasoned)}].");
+            throw new InvalidOperationException($"Exclusions naming no test project in XE-Local-AI-Engine.slnx: [{string.Join(", ", stale)}]; "
+                                                + $"exclusions without a reason: [{string.Join(", ", unreasoned)}].");
         }
 
         return [.. all.Where(project => !exclusions.ContainsKey(project))];

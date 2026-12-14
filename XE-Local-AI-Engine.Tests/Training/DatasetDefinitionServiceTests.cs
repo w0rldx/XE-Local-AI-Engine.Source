@@ -27,6 +27,44 @@ public sealed class DatasetDefinitionServiceTests
     private const string Teacher = "rt:llamacpp/teacher.gguf";
 
     [Test]
+    [Arguments(2000)]
+    [Arguments(int.MaxValue)]
+    public async Task Definition_CountsExceedingTheCombinedLimit_AreRejectedBeforeSave(int firstCount)
+    {
+        var harness = new Harness();
+        var exception = await AssertEx.ThrowsAsync<TrainingValidationException>(() => harness.Service.CreateAsync(Draft(Body() with
+        {
+            SampleKinds = [new("tool-call", firstCount, TrainingSampleLabel.Good), new("answer", 1, TrainingSampleLabel.Good)]
+        })));
+
+        AssertEx.Contains(exception.Message, "2000 samples");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Definition_MissingSampleTargets_AreRejected(bool missingCollection)
+    {
+        var harness = new Harness();
+        _ = await AssertEx.ThrowsAsync<TrainingValidationException>(() => harness.Service.CreateAsync(Draft(Body() with
+        {
+            SampleKinds = missingCollection ? null! : [null!]
+        })));
+    }
+
+    [Test]
+    public async Task Definition_CountsAtTheCombinedLimit_AreAccepted()
+    {
+        var harness = new Harness();
+        _ = await harness.Service.CreateAsync(Draft(Body() with
+        {
+            SampleKinds = [new("tool-call", 1999, TrainingSampleLabel.Good), new("answer", 1, TrainingSampleLabel.Good)]
+        }));
+
+        AssertEx.Equal(2000, harness.Saved().SampleKinds.Sum(static kind => kind.Count));
+    }
+
+    [Test]
     [Arguments(0.04)]
     [Arguments(0.31)]
     [Arguments(0.0)]

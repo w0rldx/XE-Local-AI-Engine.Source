@@ -193,10 +193,8 @@ internal static class LocalModelsMapper
                 DetectedKind = ModelKind.Chat.ToString(),
                 Capabilities = [],
                 IsReasoningCapable = registration.Model.SupportsReasoning,
-
-                // The one capability pair only an external declaration can express: an endpoint that reasons but
-                // ignores `reasoning_effort` must get the binary control, not a graded menu of inert levels.
                 IsReasoningEffortCapable = registration.Model.SupportsReasoningEffort,
+                IsThinkingSwitchCapable = SupportsThinkingSwitch(registration.Model),
                 IsNativeReasoningCapable = false,
                 ReasoningBudgetEnforceable = true,
                 IsToolCapable = registration.Model.SupportsTools,
@@ -205,6 +203,9 @@ internal static class LocalModelsMapper
             })
         ];
     }
+
+    private static bool SupportsThinkingSwitch(ExternalProviderModelDescriptor model) =>
+        model.ApiSurface == ExternalProviderApiSurface.ChatCompletions && model.ThinkingSwitch;
 
     /// <summary>Maps the declared locality onto its lowercase wire value.</summary>
     private static string ToDeclaredLocality(ExternalProviderLocality locality)
@@ -384,10 +385,9 @@ internal static class LocalModelsMapper
             DisplayLabel = registration.Model.DisplayName,
             ExternalConnectionId = registration.Connection.Id,
             ExternalConnectionName = registration.Connection.DisplayName,
-            DeclaredLocality = registration.Connection.Locality == ExternalProviderLocality.Local
-                ? LocalModelDeclaredLocalities.Local
-                : LocalModelDeclaredLocalities.Cloud,
-            IsReasoningEffortCapable = registration.Model.SupportsReasoningEffort
+            DeclaredLocality = ToDeclaredLocality(registration.Connection.Locality),
+            IsReasoningEffortCapable = registration.Model.SupportsReasoningEffort,
+            IsThinkingSwitchCapable = SupportsThinkingSwitch(registration.Model)
         };
     }
 }

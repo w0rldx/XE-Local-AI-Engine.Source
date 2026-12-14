@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Training;
 
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -283,6 +284,67 @@ public sealed class BaseArtifactServiceTests : IDisposable
         AssertEx.False(await Service().CancelAsync(Guid.NewGuid()));
     }
 
+    [Test]
+    public async Task Get_AfterRelocation_ResolvesAllFilesUnderTheCurrentNode()
+    {
+        var record = Downloaded("config.json");
+        var directory = Path.Combine(_root, "training", "base", record.Id.ToString());
+
+        var view = await Service().GetAsync(record.Id, CancellationToken.None);
+
+        AssertEx.Equal(2, view.Files.Count);
+        AssertEx.Equal(Path.Combine(directory, "config.json"), view.Files[0].LocalPath);
+        AssertEx.Equal(Path.Combine(directory, "model.safetensors"), view.Files[1].LocalPath);
+        AssertEx.Equal(1024L, view.Files[1].SizeBytes);
+    }
+
+    [Test]
+    [Arguments("../config.json")]
+    [Arguments("nested\\config.json")]
+    [Arguments("C:config.json")]
+    [Arguments("..")]
+    public async Task Get_WithAnInvalidFileName_RejectsTheWholeManifest(string name)
+    {
+        var record = Downloaded(name);
+
+        AssertEx.Empty((await Service().GetAsync(record.Id, CancellationToken.None)).Files);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Get_RejectsLinkedFilesAndDirectories(bool directoryLink)
+    {
+        SymlinkSupport.EnsureSupported();
+        var record = Downloaded("config.json");
+        var directory = Path.Combine(_root, "training", "base", record.Id.ToString());
+        var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
+        if (directoryLink)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
+            Directory.CreateSymbolicLink(directory, other);
+        }
+        else
+        {
+            Directory.CreateDirectory(directory);
+            File.CreateSymbolicLink(Path.Combine(directory, "model.safetensors"), Path.Combine(other, "missing"));
+        }
+
+        AssertEx.Empty((await Service().GetAsync(record.Id, CancellationToken.None)).Files);
+    }
+
+    private TrainingBaseArtifactRecord Downloaded(string configName)
+    {
+        BaseArtifactFileView[] files =
+        [
+            new("Config", configName, Path.Combine(_root, "old", "config.json"), 256, null),
+            new("Weights", "model.safetensors", Path.Combine(_root, "old", "model.safetensors"), 1024, null)
+        ];
+        var record = Record(TrainingBaseArtifactStatus.Ready, files: JsonSerializer.SerializeToUtf8Bytes(files));
+        _ = _store.GetAsync(record.Id, Arg.Any<CancellationToken>()).Returns(record);
+        return record;
+    }
+
     private BaseArtifactService Service()
     {
         return new BaseArtifactService(_store,
@@ -315,7 +377,7 @@ public sealed class BaseArtifactServiceTests : IDisposable
         };
     }
 
-    private static TrainingBaseArtifactRecord Record(TrainingBaseArtifactStatus status, string revision = "main")
+    private static TrainingBaseArtifactRecord Record(TrainingBaseArtifactStatus status, string revision = "main", ReadOnlyMemory<byte> files = default)
     {
         return new TrainingBaseArtifactRecord
         {
@@ -323,7 +385,7 @@ public sealed class BaseArtifactServiceTests : IDisposable
             RepoId = RepoId,
             Revision = revision,
             Status = status,
-            FilesJson = ReadOnlyMemory<byte>.Empty,
+            FilesJson = files,
             TotalBytes = 0,
             LicenseJson = null,
             ErrorMessage = null,

@@ -82,7 +82,7 @@ def main():
     arguments = parser.parse_args()
 
     try:
-        base_path, adapter_dir, merged_dir = validate_config(read_config(arguments.config))
+        _, adapter_dir, merged_dir = validate_config(read_config(arguments.config))
     except ExportConfigError as error:
         fail("contract", str(error))
     except (OSError, ValueError) as error:
@@ -97,18 +97,13 @@ def main():
         torch=torch.__version__,
         cuda=torch.version.cuda,
         device=torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
-        # Echoed so a merge that resolved a DIFFERENT base than the run trained against is visible in the log tail:
-        # peft resolves the base from the adapter's own config, and this is what the host expected it to find.
-        base=base_path,
     )
 
     heartbeat = _Heartbeat()
     heartbeat.start()
     try:
         heartbeat.phase("loading")
-        # Loaded from the ADAPTER directory: peft records its base model there, and unsloth reads the adapter
-        # config to rebuild the pair. Loading the base and attaching the adapter separately would work too, but it
-        # duplicates the resolution peft already did and can disagree with it.
+        # Load the pair through the adapter whose base validate_config just checked.
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=adapter_dir,
             # 16-bit merge: loading the base in 4 bits and merging into it would bake the quantization error into

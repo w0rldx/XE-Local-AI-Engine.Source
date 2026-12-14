@@ -247,6 +247,21 @@ public sealed class InferenceProfileService : IInferenceProfileService
         };
         var role = (ModelRole)profile.Role;
 
+        // End a started snapshot even when its caller has already disconnected.
+        Task CloseWithoutMeasurementAsync(ModelFitRunStatus status, string? reason)
+        {
+            var endedAtUtc = NowUnixMs();
+            return _snapshotStore.MarkTerminalAsync(snapshot.Id,
+                status,
+                exitCode: null,
+                durationMs: endedAtUtc - startedAtUtc,
+                rawJson: null,
+                stderrExcerpt: reason,
+                diagnosticsJson: null,
+                completedAtUtc: endedAtUtc,
+                CancellationToken.None);
+        }
+
         InferenceBenchmarkMetrics metrics;
         try
         {
@@ -260,6 +275,7 @@ public sealed class InferenceProfileService : IInferenceProfileService
         }
         catch (OperationCanceledException)
         {
+            await CloseWithoutMeasurementAsync(ModelFitRunStatus.Cancelled, null);
             throw;
         }
         catch (LlamaServerProfilingRefusedException exception)
@@ -267,35 +283,20 @@ public sealed class InferenceProfileService : IInferenceProfileService
             // A warm role is serving: nothing was spawned and nothing was evicted. The snapshot opened above is closed
             // as cancelled (no run happened) and the caller is told this was skipped, not that the benchmark failed.
             _logger.LogInformation("Benchmark skipped for profile {ProfileId}: {Reason}", profileId, exception.Message);
-            await _snapshotStore.MarkTerminalAsync(snapshot.Id,
-                ModelFitRunStatus.Cancelled,
-                exitCode: null,
-                durationMs: NowUnixMs() - startedAtUtc,
-                rawJson: null,
-                stderrExcerpt: exception.Message,
-                diagnosticsJson: null,
-                completedAtUtc: NowUnixMs(),
-                ct);
+            await CloseWithoutMeasurementAsync(ModelFitRunStatus.Cancelled, exception.Message);
             return BenchmarkResult.SkippedInUse(exception.Message, snapshot.Id);
         }
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Benchmark spawn failed for profile {ProfileId}.", profileId);
-            await _snapshotStore.MarkTerminalAsync(snapshot.Id,
-                ModelFitRunStatus.Failed,
-                exitCode: null,
-                durationMs: NowUnixMs() - startedAtUtc,
-                rawJson: null,
-                stderrExcerpt: $"Benchmark spawn error: {exception.GetType().Name}.",
-                diagnosticsJson: null,
-                completedAtUtc: NowUnixMs(),
-                ct);
+            await CloseWithoutMeasurementAsync(ModelFitRunStatus.Failed, $"Benchmark spawn error: {exception.GetType().Name}.");
             return BenchmarkResult.Fail($"Benchmark spawn failed: {exception.GetType().Name}.", snapshot.Id);
         }
 
+        // Once measured, save the result and its terminal status independently of request cancellation.
         var completedAtUtc = NowUnixMs();
         var benchmarkRow = MapBenchmarkInput(profile, metrics);
-        await _benchmarkStore.ReplaceForSnapshotAsync(snapshot.Id, [benchmarkRow], ct);
+        await _benchmarkStore.ReplaceForSnapshotAsync(snapshot.Id, [benchmarkRow], CancellationToken.None);
 
         var terminalStatus = metrics.Success ? ModelFitRunStatus.Succeeded : ModelFitRunStatus.Failed;
         await _snapshotStore.MarkTerminalAsync(snapshot.Id,
@@ -306,7 +307,7 @@ public sealed class InferenceProfileService : IInferenceProfileService
             stderrExcerpt: metrics.Success ? null : metrics.FailureReason,
             diagnosticsJson: null,
             completedAtUtc: completedAtUtc,
-            ct);
+            CancellationToken.None);
 
         return new BenchmarkResult
         {
@@ -314,7 +315,7 @@ public sealed class InferenceProfileService : IInferenceProfileService
             FailureReason = metrics.Success ? null : metrics.FailureReason,
             SnapshotId = snapshot.Id,
             Metrics = metrics,
-            Profile = ToView(profile)
+            Profile = ToView(profile, metrics.Success ? snapshot.Id : null)
         };
     }
 
@@ -381,7 +382,7 @@ public sealed class InferenceProfileService : IInferenceProfileService
         }
 
         // The store gate re-checks at write time; a row that moved since the read above is a failed result, never a throw.
-        return await _profileStore.MarkFrozenAsync(profileId,
+        return await _profileStore.MarkFrozenAsync(profile,
                 benchmark.SnapshotId,
                 globalFreeVramAtFreeze,
                 processBudgetVramAtFreeze,
@@ -389,6 +390,7 @@ public sealed class InferenceProfileService : IInferenceProfileService
             {
                 InferenceProfileFreezeResult.Frozen frozen => ProfileActionResult.Ok(ToView(frozen.Profile)),
                 InferenceProfileFreezeResult.NotFound => ProfileActionResult.Fail($"No inference profile with id {profileId}."),
+                InferenceProfileFreezeResult.DraftChanged => ProfileActionResult.Fail($"Profile {profileId} changed while freezing. Refresh and benchmark the current draft."),
                 InferenceProfileFreezeResult.NotExplored => ProfileActionResult.Fail($"Profile {profileId} could not be frozen (it is no longer Explored)."),
                 var other => throw new UnreachableException($"Unknown freeze result '{other}'.")
             };
@@ -418,7 +420,14 @@ public sealed class InferenceProfileService : IInferenceProfileService
     public async Task<IReadOnlyList<InferenceProfileView>> ListProfilesAsync(CancellationToken ct)
     {
         var records = await _profileStore.ListAsync(ct);
-        return records.Select(ToView).ToList();
+        var drafts = records.Where(static record => record.Status == InferenceProfileStatus.Explored && HasCompletePlacement(record))
+                            .Select(static record => record.Id)
+                            .ToArray();
+        var latest = drafts.Length == 0 ? null : await _benchmarkStore.GetLatestSuccessfulForProfilesAsync(drafts, ct);
+        return records.Select(record => ToView(record,
+            latest is not null && latest.TryGetValue(record.Id, out var benchmark) && BenchmarkMatchesProfile(benchmark, record)
+                ? benchmark.SnapshotId
+                : null)).ToList();
     }
 
     /// <inheritdoc />
@@ -581,7 +590,7 @@ public sealed class InferenceProfileService : IInferenceProfileService
         return !await _invalidationEvaluator.ContradictsCurrentPlacementAsync(profile, ct);
     }
 
-    private static InferenceProfileView ToView(InferenceProfileRecord record)
+    private static InferenceProfileView ToView(InferenceProfileRecord record, Guid? matchingSnapshotId = null)
     {
         return new InferenceProfileView
         {
@@ -602,7 +611,12 @@ public sealed class InferenceProfileService : IInferenceProfileService
             IsMoe = record.IsMoe,
             ExpertCount = record.ExpertCount,
             Status = record.Status.ToString(),
-            BenchmarkSnapshotId = record.BenchmarkSnapshotId,
+            BenchmarkSnapshotId = record.Status switch
+            {
+                InferenceProfileStatus.Explored => matchingSnapshotId,
+                InferenceProfileStatus.Frozen => record.BenchmarkSnapshotId,
+                _ => null
+            },
             CreatedAtUtc = record.CreatedAtUtc,
             UpdatedAtUtc = record.UpdatedAtUtc,
             LaunchPolicyFingerprintVersion = record.LaunchPolicyFingerprintVersion,

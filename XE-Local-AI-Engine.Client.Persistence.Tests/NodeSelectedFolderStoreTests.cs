@@ -60,6 +60,63 @@ public sealed class NodeSelectedFolderStoreTests : IDisposable
     }
 
     [Test]
+    public async Task TemplateRegistration_ProvenanceFailureDoesNotPublishOrReserveTheAlias()
+    {
+        var path = GetDatabasePath("provenance.sqlite");
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = CreateContext(path, key);
+        await context.Database.EnsureCreatedAsync();
+        var store = new DevelopmentTemplateStore(context, TimeProvider.System);
+        var template = await store.AddAsync("source", "/trusted/template");
+        await context.Database.ExecuteSqlRawAsync("""
+                                                  CREATE TRIGGER reject_snapshot BEFORE INSERT ON development_template_materializations
+                                                  BEGIN
+                                                      SELECT RAISE(ABORT, 'rejected snapshot');
+                                                  END;
+                                                  """);
+        var published = false;
+        _ = await AssertEx.ThrowsAsync<DbUpdateException>(() =>
+            store.RegisterMaterializationAsync("destination", HostPath, template, "abc", () => published = true));
+
+        AssertEx.False(published);
+        await using var read = CreateContext(path, key);
+        AssertEx.False(await read.SelectedFolders.AnyAsync());
+        AssertEx.False(await read.DevelopmentTemplateMaterializations.AnyAsync());
+    }
+
+    [Test]
+    public async Task TemplateRegistration_PublicationFailureRollsBackBothRowsAndAllowsRetry()
+    {
+        var path = GetDatabasePath("publication.sqlite");
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = CreateContext(path, key);
+        await context.Database.EnsureCreatedAsync();
+        var store = new DevelopmentTemplateStore(context, TimeProvider.System);
+        var template = await store.AddAsync("source", "/trusted/template");
+        _ = await AssertEx.ThrowsAsync<IOException>(() =>
+            store.RegisterMaterializationAsync("destination", HostPath, template, "first", static () => throw new IOException("Publication refused.")));
+        AssertEx.False(await context.SelectedFolders.AnyAsync());
+        AssertEx.False(await context.DevelopmentTemplateMaterializations.AnyAsync());
+
+        var publications = 0;
+        var id = await store.RegisterMaterializationAsync("destination", HostPath, template, "second", () => publications++);
+        _ = await AssertEx.ThrowsAsync<SelectedFolderAliasConflictException>(() =>
+            store.RegisterMaterializationAsync("destination", HostPath, template, "duplicate", () => publications++));
+        AssertEx.Equal(1, publications);
+        AssertEx.True(await store.RemoveAsync(template.Id));
+
+        await using var read = CreateContext(path, key);
+        var folder = AssertEx.NotNull(await new NodeSelectedFolderStore(read, TimeProvider.System).GetByAliasAsync("destination"));
+        AssertEx.Equal(id, folder.Id);
+        AssertEx.Equal(HostPath, folder.HostPath);
+        AssertEx.Equal(SelectedFolderMode.Copy, folder.Mode);
+        var record = AssertEx.NotNull(await new DevelopmentTemplateStore(read, TimeProvider.System).FindMaterializationAsync(id));
+        AssertEx.Equal(template.Id, record.TemplateId);
+        AssertEx.Equal(template.HostPath, record.TemplatePath);
+        AssertEx.Equal("second", record.TemplateCommit);
+    }
+
+    [Test]
     public async Task AddAsync_WithReadOnlyMount_RoundTripsNonDefaultMode()
     {
         var databasePath = GetDatabasePath("mode.sqlite");

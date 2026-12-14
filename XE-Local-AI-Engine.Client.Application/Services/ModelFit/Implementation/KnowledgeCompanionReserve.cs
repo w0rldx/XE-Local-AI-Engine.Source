@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
+using XE_Local_AI_Engine.Client.Services.ModelFit.Fit;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
@@ -83,7 +84,10 @@ public sealed class KnowledgeCompanionReserve : IKnowledgeCompanionReserve
             foreach (var (modelName, role) in companions)
             {
                 var footprint = await _footprintProvider.ResolveFootprintAsync(modelName, role, profile, ct);
-                total += footprint.IsKnown ? footprint.Resources.GpuBytes : 0;
+                if (footprint.IsKnown)
+                {
+                    total = MemoryFitEstimator.AddBytes(total, footprint.Resources.GpuBytes);
+                }
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

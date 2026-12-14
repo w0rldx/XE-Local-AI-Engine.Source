@@ -102,6 +102,9 @@ public sealed record BenchmarkPrimarySuccessCommand
 
     public BenchmarkJudgeAttemptSeed? JudgeAttempt { get; init; }
 
+    /// <summary>After bounded retries, classify the policy inside the completion transaction without any runtime I/O.</summary>
+    public Func<ReadOnlyMemory<byte>, BenchmarkJudgeAttemptSeed>? JudgePolicyChangeFallback { get; init; }
+
     /// <summary>The separated throughput measurement, or <see langword="null" /> when the runtime reported none.</summary>
     public BenchmarkRunThroughput? Throughput { get; init; }
 

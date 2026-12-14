@@ -66,6 +66,8 @@ public sealed class LocalAgentToolRegistryTests
         });
 
         AssertEx.Contains(result, "Unable to evaluate", StringComparison.OrdinalIgnoreCase);
+        AssertEx.True(ToolArgumentRepairResult.Read(result) is { Disabled: false });
+        AssertEx.False(result.Contains("drop table users", StringComparison.OrdinalIgnoreCase));
     }
 
     [Test]

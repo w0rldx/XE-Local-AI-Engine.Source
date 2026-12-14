@@ -114,12 +114,25 @@ describe("ScheduledJobList", () => {
 		expect(handlers.onToggleEnabled).toHaveBeenCalledWith(cronJob, true);
 	});
 
-	it("triggers a job through the row action", () => {
-		const handlers = renderList();
+	it("triggers an enabled job through the row action", () => {
+		const enabled = { ...cronJob, enabled: true };
+		const handlers = renderList({ jobs: [enabled] });
 
 		fireEvent.click(screen.getByTestId("scheduler-job-trigger-job-1"));
 
-		expect(handlers.onTrigger).toHaveBeenCalledWith(cronJob);
+		expect(handlers.onTrigger).toHaveBeenCalledWith(enabled);
+	});
+
+	it.each([
+		{ enabled: false, isMutating: false },
+		{ enabled: true, isMutating: true },
+	])("disables Run now with enabled=$enabled and isMutating=$isMutating", ({ enabled, isMutating }) => {
+		const handlers = renderList({ jobs: [{ ...cronJob, enabled }], isMutating });
+		const trigger = screen.getByTestId<HTMLButtonElement>("scheduler-job-trigger-job-1");
+
+		expect(trigger.disabled).toBe(true);
+		fireEvent.click(trigger);
+		expect(handlers.onTrigger).not.toHaveBeenCalled();
 	});
 
 	it("edits a job through the row action", () => {

@@ -6,11 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-/// <summary>
-///     The server-side half of a rubric: every criterion whose kind is not <c>llm</c> is decided HERE,
-///     deterministically, against the same graded projection the judge model would have been shown
-///     (<see cref="BenchmarkOutputParts.ForJudge" />).
-/// </summary>
+/// <summary>Pure checks on the complete visible answer, independent of the model judge's context window.</summary>
 /// <remarks>
 ///     Pure and side-effect free: no I/O, no clock, no randomness, so two runs of the same criterion against the same
 ///     answer produce the same verdict and the same detail string — which is what makes a verified score comparable
@@ -20,10 +16,7 @@ using System.Text.RegularExpressions;
 /// </remarks>
 public static class BenchmarkJudgeVerifiers
 {
-    /// <summary>
-    ///     The most answer text any verifier reads. The graded projection is already bounded to the judge window, so
-    ///     this is the second bound: a pathological transcript cannot turn a criterion check into a long CPU burn.
-    /// </summary>
+    /// <summary>Reject longer answers before running any verifier. Checking a prefix can reverse the verdict.</summary>
     public const int MaximumAnswerChars = 262_144;
 
     /// <summary>The score a verifiable criterion contributes; the rubric's own weights do the rest.</summary>
@@ -40,7 +33,7 @@ public static class BenchmarkJudgeVerifiers
         new(@"(?:\*\*|__|```|^#{1,6}\s)", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.Multiline,
             TimeSpan.FromMilliseconds(250));
 
-    /// <summary>The text every verifier reads: the graded parts' visible answer, coalesced and bounded.</summary>
+    /// <summary>Concatenates visible output only. Pass the original parts before any judge-window truncation.</summary>
     public static string AnswerText(IReadOnlyList<BenchmarkOutputPart> gradedParts)
     {
         ArgumentNullException.ThrowIfNull(gradedParts);
@@ -49,11 +42,21 @@ public static class BenchmarkJudgeVerifiers
         {
             if (string.Equals(part.Kind, BenchmarkOutputParts.OutputKind, StringComparison.Ordinal) && part.Content is { Length: > 0 } content)
             {
+                EnsureAnswerFits((long)builder.Length + content.Length);
                 _ = builder.Append(content);
             }
         }
 
-        return builder.Length <= MaximumAnswerChars ? builder.ToString() : builder.ToString(0, MaximumAnswerChars);
+        return builder.ToString();
+    }
+
+    private static void EnsureAnswerFits(long length)
+    {
+        if (length > MaximumAnswerChars)
+        {
+            throw new BenchmarkExecutionException(string.Create(CultureInfo.InvariantCulture,
+                $"The complete visible answer exceeds the {MaximumAnswerChars}-character verification limit."));
+        }
     }
 
     /// <summary>
@@ -86,17 +89,17 @@ public static class BenchmarkJudgeVerifiers
             };
         }
 
-        var bounded = answer.Length <= MaximumAnswerChars ? answer : answer[..MaximumAnswerChars];
+        EnsureAnswerFits(answer.Length);
         try
         {
             var (passed, detail) = kind switch
             {
-                BenchmarkJudgeCriterionKinds.Exact => VerifyExact(spec, bounded),
-                BenchmarkJudgeCriterionKinds.Regex => VerifyRegex(spec, bounded),
-                BenchmarkJudgeCriterionKinds.JsonSchema => VerifyJsonSchema(spec, bounded),
-                BenchmarkJudgeCriterionKinds.MathAnswer => VerifyMathAnswer(spec, bounded),
-                BenchmarkJudgeCriterionKinds.SceneSpec => VerifySceneSpec(spec, bounded),
-                BenchmarkJudgeCriterionKinds.Constraint => VerifyConstraint(spec, bounded),
+                BenchmarkJudgeCriterionKinds.Exact => VerifyExact(spec, answer),
+                BenchmarkJudgeCriterionKinds.Regex => VerifyRegex(spec, answer),
+                BenchmarkJudgeCriterionKinds.JsonSchema => VerifyJsonSchema(spec, answer),
+                BenchmarkJudgeCriterionKinds.MathAnswer => VerifyMathAnswer(spec, answer),
+                BenchmarkJudgeCriterionKinds.SceneSpec => VerifySceneSpec(spec, answer),
+                BenchmarkJudgeCriterionKinds.Constraint => VerifyConstraint(spec, answer),
                 _ => throw new UnreachableException(kind)
             };
             return new BenchmarkJudgeVerifierResultV1(criterion.Id, kind, passed, Bound(detail));
@@ -350,19 +353,20 @@ public static class BenchmarkJudgeVerifiers
             }
         }
 
-        var properties = schema.TryGetProperty("properties", out var declared) ? declared : default;
-        if (value.ValueKind == JsonValueKind.Object && properties.ValueKind == JsonValueKind.Object)
+        if (value.ValueKind == JsonValueKind.Object)
         {
+            var declared = schema.TryGetProperty("properties", out var properties);
+            var closed = schema.TryGetProperty("additionalProperties", out var additional) && additional.ValueKind == JsonValueKind.False;
             foreach (var member in value.EnumerateObject())
             {
-                if (properties.TryGetProperty(member.Name, out var memberSchema))
+                if (declared && properties.TryGetProperty(member.Name, out var memberSchema))
                 {
                     if (SchemaFailure(memberSchema, member.Value, $"{path}.{member.Name}") is { } failure)
                     {
                         return failure;
                     }
                 }
-                else if (schema.TryGetProperty("additionalProperties", out var additional) && additional.ValueKind == JsonValueKind.False)
+                else if (closed)
                 {
                     return $"{path} carries the unexpected property '{member.Name}'.";
                 }
@@ -394,9 +398,42 @@ public static class BenchmarkJudgeVerifiers
             "string" => value.ValueKind == JsonValueKind.String,
             "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
             "null" => value.ValueKind == JsonValueKind.Null,
-            "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out _),
+            "integer" => value.ValueKind == JsonValueKind.Number && IsInteger(value),
             _ => value.ValueKind == JsonValueKind.Number
         };
+
+    private static bool IsInteger(JsonElement number)
+    {
+        if (number.TryGetInt64(out _))
+        {
+            return true;
+        }
+
+        // Count decimal places exactly. Floating-point conversion can round a fractional answer to an integer.
+        var raw = number.GetRawText().AsSpan().TrimStart('-');
+        var e = raw.IndexOfAny('e', 'E');
+        var mantissa = e < 0 ? raw : raw[..e];
+        var point = mantissa.IndexOf('.');
+        var whole = point < 0 ? mantissa : mantissa[..point];
+        var fraction = point < 0 ? default : mantissa[(point + 1)..].TrimEnd('0');
+        var significant = whole.TrimEnd('0');
+        if (fraction.IsEmpty && significant.IsEmpty)
+        {
+            return true;
+        }
+
+        var requiredPower = fraction.IsEmpty ? significant.Length - whole.Length : fraction.Length;
+        if (e < 0)
+        {
+            return requiredPower <= 0;
+        }
+
+        // A valid JSON exponent outside Int32 has greater magnitude than any possible digit count.
+        var exponent = raw[(e + 1)..];
+        return int.TryParse(exponent, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var power)
+            ? power >= requiredPower
+            : exponent[0] != '-';
+    }
 
     private static string Bound(string value, int maximum = MaximumDetailChars) =>
         value.Length <= maximum ? value : string.Concat(value.AsSpan(0, maximum), "…");

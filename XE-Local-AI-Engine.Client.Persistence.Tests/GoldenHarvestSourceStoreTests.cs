@@ -27,7 +27,9 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
     }
 
     [Test]
-    public async Task ListThumbsUpSourcesAsync_ReconstructsPriorTurnsAndApprovedAnswer()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ListThumbsUpSourcesAsync_ReconstructsPriorTurnsAndApprovedAnswer(bool titled)
     {
         var databasePath = GetDatabasePath("reconstruct.sqlite");
         using var keyHolder = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
@@ -38,7 +40,8 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
 
         var agentId = await SeedAgentAsync(context, "Agent A");
         var conversationId = Guid.NewGuid();
-        await SeedConversationAsync(context, conversationId, agentId, "Conv Title", purged: false);
+        var title = titled ? "Conv Title" : null;
+        await SeedConversationAsync(context, conversationId, agentId, title, purged: false);
 
         await SeedMessageAsync(context, conversationId, sequence: 1, "user", "hi");
         await SeedMessageAsync(context, conversationId, sequence: 2, "assistant", "answer one");
@@ -54,7 +57,8 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
         var source = sources[0];
         AssertEx.Equal(targetMessageId, source.MessageId);
         AssertEx.Equal(conversationId, source.ConversationId);
-        AssertEx.Equal("Conv Title", source.ConversationTitle);
+        var conversation = await context.Conversations.AsNoTracking().SingleAsync();
+        AssertEx.Equal(title, conversation.Title is null ? null : Encoding.UTF8.GetString(conversation.Title));
         AssertEx.Equal("GOOD ANSWER", source.ApprovedAnswerText);
 
         // PriorTurns = the three completed user/assistant turns with Sequence < 4 (NOT the target itself), decrypted.
@@ -65,6 +69,28 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
         AssertEx.Equal("answer one", source.PriorTurns[1].Text);
         AssertEx.Equal("user", source.PriorTurns[2].Role);
         AssertEx.Equal("more", source.PriorTurns[2].Text);
+    }
+
+    [Test]
+    public async Task ListThumbsUpSourcesAsync_ExcludesMismatchedVotesBeforeTheScanLimit()
+    {
+        using var key = new FixedNodeSqliteKeyHolder(FixedNodeSqliteKeyHolder.CreateTestKey());
+        await using var context = CreateContext(GetDatabasePath("wrong-vote.sqlite"), key);
+        await context.Database.EnsureCreatedAsync();
+        var agent = await SeedAgentAsync(context, "Reviewer");
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await SeedConversationAsync(context, first, agent, "First", purged: false);
+        await SeedConversationAsync(context, second, agent, "Second", purged: false);
+        await SeedMessageAsync(context, first, 1, "user", "First input");
+        var valid = await SeedMessageAsync(context, first, 2, "assistant", "First answer");
+        var invalid = await SeedMessageAsync(context, second, 1, "assistant", "Unrelated");
+        await SeedFeedbackAsync(context, valid, first, NodeMessageFeedbackRating.Up);
+        await SeedFeedbackAsync(context, invalid, first, NodeMessageFeedbackRating.Up, createdAtUtc: 200);
+
+        var sources = await new GoldenHarvestSourceStore(context).ListThumbsUpSourcesAsync(agent, maxScan: 1);
+
+        AssertEx.Equal(valid, sources.Single().MessageId);
     }
 
     [Test]
@@ -186,14 +212,12 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
         return agent.Id;
     }
 
-    private static async Task SeedConversationAsync(NodeChatDbContext context, Guid conversationId, Guid agentId, string title, bool purged)
+    private static async Task SeedConversationAsync(NodeChatDbContext context, Guid conversationId, Guid agentId, string? title, bool purged)
     {
-        // Conversation columns are plaintext (structural); seed through EF in the same encrypted context so the FK to
-        // agent_definitions is satisfied and the messages can attach.
         context.Conversations.Add(new NodeConversation
         {
             ConversationId = conversationId,
-            Title = Encoding.UTF8.GetBytes(title),
+            Title = title is null ? null : Encoding.UTF8.GetBytes(title),
             UserId = "node",
             CreatedAtUtc = 10,
             LastSeenUtc = 10,
@@ -228,7 +252,7 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
         return messageId;
     }
 
-    private static async Task SeedFeedbackAsync(NodeChatDbContext context, Guid messageId, Guid conversationId, string rating)
+    private static async Task SeedFeedbackAsync(NodeChatDbContext context, Guid messageId, Guid conversationId, string rating, long createdAtUtc = 100)
     {
         // The thumbs-up scan reads plaintext feedback columns via raw ADO; seed the row with raw ADO over the open
         // connection (the rated message already exists, satisfying the FK).
@@ -246,7 +270,7 @@ public sealed class GoldenHarvestSourceStoreTests : IDisposable
         AddParameter(command, "$message_id", messageId);
         AddParameter(command, "$conversation_id", conversationId);
         AddParameter(command, "$rating", rating);
-        AddParameter(command, "$created_at_utc", value: 100L);
+        AddParameter(command, "$created_at_utc", createdAtUtc);
         _ = await command.ExecuteNonQueryAsync();
     }
 

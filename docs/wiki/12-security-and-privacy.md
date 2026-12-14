@@ -30,18 +30,16 @@ If you are touching persistence, see [Data & Persistence](08-data-and-persistenc
 
 ## 1. Egress invariant: the node has no control-plane channel
 
-The node opens **no outbound connection to a control plane**. Every inbound surface is loopback-bound
-(`/api/local/v1`, the SignalR hubs, the inbound MCP server), and nothing in the browser, in a tool or in a
-provider dials out on the node's behalf.
+The local API, SignalR hubs and inbound MCP bind to loopback. Legacy `worker-credentials.enc`,
+cert-pin files and `dead-letter-queue` directories are inert.
 
-Nothing reads `worker-credentials.enc`, a cert-pin file or a `dead-letter-queue` directory; such leftovers on
-an installed node are inert.
+**Offline / Manual** disables automatic setup downloads and update checks. Opening **Models → Installed**
+can still contact Hugging Face before you search.
 
-What still leaves the machine does so only because an operator configured a feature to fetch it:
-
-| Egress | Owner | Operator decision that enables it |
+| Egress | Owner | Operator action |
 |---|---|---|
-| Model downloads | `Providers.HuggingFace` | the operator starts a download |
+| Model catalog | `useRuntimeAcquisition.ts` and `HfHubClient.cs` | opening Installed can fetch a list and a search can send terms |
+| Model downloads | `Providers.HuggingFace` | manual download or **Recommended** starter model |
 | Cloud chat providers | `Services/CloudProviders` | the operator stores Codex OAuth / Azure Foundry credentials |
 | OpenAI-compatible providers | `Services/ExternalProviders` | the operator declares a connection and its base URL |
 | Outbound MCP servers | `Services/Mcp` | the operator registers and enables a server |

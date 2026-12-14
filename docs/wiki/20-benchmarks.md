@@ -236,13 +236,14 @@ A rubric criterion carries a `Kind` and a `Config` (`BenchmarkJudgeVerifierContr
 | `pythonTests` | **running the answer's code** against the operator's hidden tests in the compute sandbox (§5.2.3) |
 | `sceneSpec` | a fenced JSON 3D scene checked against scene schema v1 and the criterion's spatial config, server-side, no model and no sandbox |
 
-`BenchmarkJudgeVerifierConfig.Parse` is the **one** parser, called by the policy validator at activation *and* by `BenchmarkJudgeVerifiers` at execution. A second parser is how an activation-time check and a run-time check drift into disagreeing about the same config.
+Policy activation and `BenchmarkJudgeVerifiers` share `BenchmarkJudgeVerifierConfig.Parse` so both enforce the same configuration.
 
-**Safety properties worth not undoing:**
+**Scoring safeguards**
 
 - Every regex is compiled `RegexOptions.NonBacktracking`. That is the whole ReDoS answer — matching is linear in the input, and backreferences, lookaround and atomic groups are **rejected at activation** while the operator is still looking at the form. The 250 ms timeout is belt, not the mechanism. (The fenced-JSON scanner in `BenchmarkJudgeVerifiers` is hand-written for the same reason: finding a fence needs a negative lookahead.)
-- The JSON-schema check **refuses every keyword outside its subset**. Accepting `minLength` and not enforcing it would ship a criterion that silently passes answers it should fail; refusing keeps "accepted" and "enforced" the same set. No JSON-Schema dependency was added.
-- **A verifier that cannot run throws and fails the judging. It never scores 0.** 0 is a score an answer can genuinely earn, so spelling "unmeasurable" that way is a lie the ranking then acts on.
+- The JSON-schema check rejects unsupported keywords such as `minLength` at activation. Every accepted keyword is enforced.
+- A verifier that cannot run fails the judging. Zero is a real score.
+- Pointwise verifiers read the complete visible answer, excluding reasoning and tool events. Above 262,144 UTF-16 code units the attempt fails before any check runs. Only the model prompt uses the judge window. Re-save a previous verifier policy and re-judge to use scoring version 2. Stored verdicts, model-only and pairwise policies stay unchanged.
 - `mathAnswer` extraction order is `\boxed{}` → `####` → an "answer is" phrase → the last number, most explicit first and the last occurrence of each. A model that shows its working leaves several numbers behind and the final one it wrote is not reliably the one it meant. The value keeps thousands separators through the capture and is cleaned afterwards (excluding them read `$1,234,567` as 1). `\boxed{1/2}` and `\boxed{\frac{1}{2}}` both equal `0.5`.
 
 **`sceneSpec` — scene schema v1** (`BenchmarkSceneSpec`). Binary like `jsonSchema`: the scene passes the config or it does not.

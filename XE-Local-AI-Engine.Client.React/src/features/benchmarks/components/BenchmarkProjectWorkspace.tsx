@@ -213,7 +213,7 @@ export function BenchmarkProjectWorkspace({ controller }: { readonly controller:
 											<Text size="sm">
 												{t(
 													"pages.benchmarks.judge.promptVersionOutdated",
-													"Judge prompt version outdated — re-save the judge to upgrade (forces re-judge).",
+													"Judge policy outdated. Save the judge again to re-judge the runs.",
 												)}
 											</Text>
 											<Button

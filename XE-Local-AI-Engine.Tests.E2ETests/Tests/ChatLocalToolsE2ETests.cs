@@ -3,7 +3,6 @@ namespace XE_Local_AI_Engine.Tests.E2ETests.Tests;
 using Microsoft.Playwright;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
 using XE_Local_AI_Engine.Tests.E2ETests.Common;
-using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
 ///     Browser-driven E2E for the local-tools send path and tool-call flow.
@@ -33,12 +32,6 @@ public sealed class ChatLocalToolsE2ETests : XESerialE2ETestBase
     private const string SendButtonTestId = "chat-send-button";
     private const string LocalToolsToggleTestId = "chat-local-tools-toggle";
 
-    // The local-tools toggle gates on the ACTIVE model advertising the `tools` capability. A fresh session
-    // starts on the "Local default" sentinel, whose capabilities are unknown (treated as not tool-capable), so the
-    // toggle is intentionally hidden until a concrete tool-capable model is picked. This is the fake gateway's chat
-    // model (its descriptor advertises `completion` + `tools`), mirroring a real user selecting e.g. qwen.
-    private const string ToolCapableModelName = FakeGatewayLocalModelProvider.ChatModel;
-
     // Holds the fake's post-tool answer open until the test releases it, so "the stream is in flight" is a state the
     // test creates rather than one it hopes to catch. Same shape as OnboardingTourE2ETests' tutorial-reply gate.
     private readonly TaskCompletionSource<bool> _answerGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,7 +60,7 @@ public sealed class ChatLocalToolsE2ETests : XESerialE2ETestBase
         // Pick a concrete tool-capable model so the composer offers the local-tool controls. Without this the
         // session stays on the "Local default" sentinel (capabilities unknown → no tools toggle), mirroring a real
         // user who must select a tool-capable model before the local-tools toggle appears.
-        await SelectComposerModelAsync(ToolCapableModelName);
+        await SelectComposerModelAsync();
 
         return chatInput;
     }

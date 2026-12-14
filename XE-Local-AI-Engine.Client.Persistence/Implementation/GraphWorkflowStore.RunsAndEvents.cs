@@ -87,7 +87,7 @@ public sealed partial class GraphWorkflowStore
         {
             // ux_graph_workflow_runs_request_id: another start with the same caller-minted id beat this one. The index IS the lock — the caller's earlier lookup is
             // a fast path, not a gate — so the loser answers with the run that won rather than an error the caller would have to translate back into a replay.
-            await RollbackAsync(transaction);
+            await RollbackAsync(transaction, command.RunId);
             if (await FindRunByRequestAsync(command.RequestId, cancellationToken) is { } winner)
             {
                 return winner;
@@ -105,7 +105,7 @@ public sealed partial class GraphWorkflowStore
         }
         catch
         {
-            await RollbackAsync(transaction);
+            await RollbackAsync(transaction, command.RunId);
             throw;
         }
     }

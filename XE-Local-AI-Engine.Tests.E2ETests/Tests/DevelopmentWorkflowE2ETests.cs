@@ -5,6 +5,7 @@ using System.Reflection;
 using Microsoft.Playwright;
 using XE_Local_AI_Engine.Client.Testing.Git;
 using XE_Local_AI_Engine.Tests.E2ETests.Common;
+using XE_Local_AI_Engine.Tests.Testing;
 
 [Category("Development")]
 public sealed class DevelopmentWorkflowE2ETests : XEPooledE2ETestBase
@@ -112,8 +113,8 @@ public sealed class DevelopmentWorkflowE2ETests : XEPooledE2ETestBase
             await Page.GetByLabel("Initial task title").FillAsync("Add the deterministic feature file");
             await Page.GetByLabel("Requirements").FillAsync("Create feature.txt with the approved deterministic content.");
             await Page.GetByLabel("Acceptance criteria (JSON)").FillAsync("[\"feature.txt contains the approved content\"]");
-            await Page.GetByLabel("Coder model ID").FillAsync("qwen3.5:0.8b");
-            await Page.GetByLabel("Reviewer model ID").FillAsync("qwen3.5:0.8b");
+            await Page.GetByLabel("Coder model ID").FillAsync(FakeGatewayLocalModelProvider.ChatModel);
+            await Page.GetByLabel("Reviewer model ID").FillAsync(FakeGatewayLocalModelProvider.ChatModel);
             // Target the checkbox by test id: the acknowledgement copy is reworded with the surface (it now reads
             // "I trust the selected repository to execute Development commands with my host-user permissions."),
             // and a label-text locator turns every such rewording into a 30 s timeout with no useful message.
@@ -250,8 +251,8 @@ public sealed class DevelopmentWorkflowE2ETests : XEPooledE2ETestBase
             await Page.GetByLabel("Initial task title").FillAsync("Add the deterministic feature file");
             await Page.GetByLabel("Requirements").FillAsync("Create feature.txt without disturbing the existing suite.");
             await Page.GetByLabel("Acceptance criteria (JSON)").FillAsync("[\"the existing suite still passes\"]");
-            await Page.GetByLabel("Coder model ID").FillAsync("qwen3.5:0.8b");
-            await Page.GetByLabel("Reviewer model ID").FillAsync("qwen3.5:0.8b");
+            await Page.GetByLabel("Coder model ID").FillAsync(FakeGatewayLocalModelProvider.ChatModel);
+            await Page.GetByLabel("Reviewer model ID").FillAsync(FakeGatewayLocalModelProvider.ChatModel);
             await Page.GetByTestId("development-trust-acknowledgement").CheckAsync();
 
             // A positive assertion, not a wait: if detection ever stopped resolving a .slnx repository to the .NET

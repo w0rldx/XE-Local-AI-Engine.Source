@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ExternalProviderConnectionDto } from "@/features/cloud-providers/external/models/ExternalProviderFormState";
 
-// The three reads the page composes. Everything else in the generated module stays real; no test here writes.
+// Stub only the provider reads and the local sign-out response.
 const { generatedMock } = vi.hoisted(() => ({
 	generatedMock: {
 		listFn: vi.fn(),
 		cloudSettingsFn: vi.fn(),
 		codexStatusFn: vi.fn(),
+		codexLogoutFn: vi.fn(),
 	},
 }));
 
@@ -24,7 +25,8 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", async (importOriginal)
 			queryFn: generatedMock.listFn,
 		}),
 		getCloudSettingsOptions: () => ({ queryKey: [{ _id: "getCloudSettings" }], queryFn: generatedMock.cloudSettingsFn }),
-		codexStatusOptions: () => ({ queryKey: [{ _id: "codexStatus" }], queryFn: generatedMock.codexStatusFn }),
+		codexStatusOptions: () => ({ ...actual.codexStatusOptions(), queryFn: generatedMock.codexStatusFn }),
+		codexLogoutMutation: () => ({ mutationFn: generatedMock.codexLogoutFn }),
 	};
 });
 
@@ -104,6 +106,37 @@ describe("CloudProviders page", () => {
 		expect(within(codex).getByText("acct-42")).toBeTruthy();
 		// A live Codex session keeps its egress warning on the page.
 		expect(screen.getByText(/your messages leave your device/)).toBeTruthy();
+	});
+
+	it("keeps a renewable session visible until sign-out removes it", async () => {
+		generatedMock.codexStatusFn.mockResolvedValue({
+			signedIn: false,
+			accountId: "acct-expired",
+			expiresAtUtc: "2025-01-03T10:00:00Z",
+			loginPending: false,
+		});
+		generatedMock.codexLogoutFn.mockImplementationOnce(async () => {
+			const signedOut = { signedIn: false, loginPending: false };
+			generatedMock.codexStatusFn.mockResolvedValue(signedOut);
+			return signedOut;
+		});
+		renderPage();
+
+		const row = await screen.findByTestId("cloud-provider-codex");
+		expect(within(row).getByText("acct-expired")).toBeTruthy();
+		expect(within(row).getByText("Access expired")).toBeTruthy();
+		expect(screen.getByText(/can renew the saved session.*your messages leave your device/)).toBeTruthy();
+		fireEvent.click(within(row).getByTestId("cloud-provider-codex-edit"));
+		expect(await screen.findByRole("button", { name: "Sign in with ChatGPT" })).toBeTruthy();
+		expect(screen.getAllByText("Access expired")).toHaveLength(2);
+		fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+		await waitFor(() => expect(screen.queryByTestId("cloud-provider-codex")).toBeNull());
+		expect(generatedMock.codexLogoutFn).toHaveBeenCalledTimes(1);
+		expect(screen.queryByText("acct-expired")).toBeNull();
+		expect(screen.queryByText(/can renew the saved session/)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+		expect(screen.getByText("Not signed in")).toBeTruthy();
 	});
 
 	it("opens the Azure Foundry editor from its list entry and closes it again", async () => {

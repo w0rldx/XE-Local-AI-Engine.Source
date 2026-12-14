@@ -52,7 +52,12 @@ public interface IDevelopmentTemplateStore
     /// <summary>Removes a template. Repositories already created from it keep their provenance.</summary>
     Task<bool> RemoveAsync(Guid templateId, CancellationToken cancellationToken = default);
 
-    Task RecordMaterializationAsync(DevelopmentTemplateMaterializationSnapshot materialization,
+    /// <summary>Registers a copy and its provenance together. Publishes the staged repository before committing.</summary>
+    Task<Guid> RegisterMaterializationAsync(string repositoryAlias,
+        string destination,
+        DevelopmentTemplateSnapshot sourceTemplate,
+        string templateCommit,
+        Action publish,
         CancellationToken cancellationToken = default);
 
     Task<DevelopmentTemplateMaterializationSnapshot?> FindMaterializationAsync(Guid selectedFolderId,

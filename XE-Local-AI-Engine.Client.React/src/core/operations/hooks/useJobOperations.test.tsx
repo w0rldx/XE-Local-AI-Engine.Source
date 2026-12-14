@@ -105,8 +105,8 @@ import {
 	listBaseArtifactsOptions,
 	listGraphWorkflowRunsOptions,
 	listImageJobsOptions,
-	listTrainingDatasetsOptions,
 	listModelLabExperimentsOptions,
+	listTrainingDatasetsOptions,
 	listTrainingRunsOptions,
 	listWorkSessionsOptions,
 } from "@/core/api/generated/@tanstack/react-query.gen";
@@ -126,6 +126,7 @@ import { type Operation, operationTransitions } from "@/core/operations/models/O
 
 // The feed reads active work only.
 const trainingKey = listTrainingRunsOptions({ query: { page: 1, pageSize: 200, activeOnly: true } }).queryKey;
+const trainingLists = [{ _id: "listTrainingRuns" }];
 const imageKey = listImageJobsOptions({ query: { limit: 200, offset: 0, activeOnly: true } }).queryKey;
 const datasetKey = listTrainingDatasetsOptions().queryKey;
 
@@ -166,6 +167,15 @@ function seedTrainingRuns(...statuses: [string, string][]): void {
 		page: 1,
 		pageSize: 200,
 	} as never);
+}
+
+// The list query's own fetches, stubbed on the cached query so nothing reaches the network.
+function spyListFetch() {
+	const query = queryClient.getQueryCache().find({ queryKey: trainingKey });
+	if (!query) {
+		throw new Error("seed the list first");
+	}
+	return vi.spyOn(query, "fetch").mockResolvedValue(undefined as never);
 }
 
 const on: JobSourceOptions = { enabled: true, watch: true, t };
@@ -216,9 +226,26 @@ describe("list sources", () => {
 			hub("training/runs/hub").connection.state = "Connected";
 			start();
 		});
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 		act(() => seedTrainingRuns(["run-7", "Training"]));
 		await waitFor(() => expect(result.current.map((operation) => operation.state)).toEqual(["running"]));
+	});
+
+	it("invalidates both training lists on a new run without fetching inactive history or touching datasets", async () => {
+		seedTrainingRuns();
+		const history = listTrainingRunsOptions({ query: { page: 1, pageSize: 25 } }).queryKey;
+		queryClient.setQueryData(history, queryClient.getQueryData(trainingKey));
+		queryClient.setQueryData(datasetKey, { items: [] });
+		renderHook(() => useTrainingRunOperations(on), { wrapper });
+		await act(async () => undefined);
+		const fetchActive = spyListFetch();
+
+		emit("training/runs/hub", "job.created", { id: "run-9", kind: "TrainingRun" });
+
+		expect(fetchActive).toHaveBeenCalledOnce();
+		expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(history)?.fetchStatus).toBe("idle");
+		expect(queryClient.getQueryState(datasetKey)?.isInvalidated).toBe(false);
 	});
 
 	it("re-reads an empty list when another client creates a run, then follows it to its end", async () => {
@@ -229,7 +256,7 @@ describe("list sources", () => {
 		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
 
 		emit("training/runs/hub", "job.created", { id: "run-9", kind: "TrainingRun" });
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 
 		// The re-read shows the new run: it joins the run's group, so the end reaches this tab too.
 		act(() => seedTrainingRuns(["run-9", "Training"]));
@@ -254,14 +281,14 @@ describe("list sources", () => {
 		const runs = hub("training/runs/hub");
 		expect(runs.connection.invoke).toHaveBeenCalledExactlyOnceWith("Subscribe", "run-1", Number.MAX_SAFE_INTEGER);
 		// The join's own re-read; only the events below are under test from here.
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 		invalidate.mockClear();
 
 		emit("training/runs/hub", "trainingRun.event", { runId: "run-1", kind: "Progress" });
 		emit("training/runs/hub", "trainingRun.event", { runId: "other-run", kind: "State" });
 		expect(invalidate).not.toHaveBeenCalled();
 		emit("training/runs/hub", "trainingRun.event", { runId: "run-1", kind: "State" });
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 
 		act(() => seedTrainingRuns(["run-1", "Succeeded"], ["run-2", "Succeeded"]));
 
@@ -285,7 +312,7 @@ describe("list sources", () => {
 		runs.connection.invoke.mockClear();
 		reconnect("training/runs/hub");
 		expect(runs.connection.invoke).toHaveBeenCalledTimes(2);
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: trainingLists });
 	});
 
 	it("follows a running run behind a deeper queue than any history page, and reads its end back by id", async () => {
@@ -304,11 +331,11 @@ describe("list sources", () => {
 		expect(hub("training/runs/hub").connection.invoke).toHaveBeenCalledWith("Subscribe", "run-old", Number.MAX_SAFE_INTEGER);
 		const before = new Map(result.current.map((operation) => [operation.id, operation.state]));
 		// The join's own re-read, once for all 31 Subscribes.
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 		invalidate.mockClear();
 
 		emit("training/runs/hub", "trainingRun.event", { runId: "run-old", kind: "State" });
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 		act(() => seedTrainingRuns(...queued));
 
 		await waitFor(() => expect(old()?.state).toBe("succeeded"));
@@ -367,7 +394,7 @@ describe("list sources", () => {
 
 		// The run ends now, before the join: its State event reaches no group member, so nothing is pushed.
 		await act(async () => joined());
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 		act(() => seedTrainingRuns());
 		await waitFor(() => expect(pendingDetails.has("run-1")).toBe(true));
 		observe();
@@ -384,7 +411,7 @@ describe("list sources", () => {
 		await act(async () => undefined);
 
 		expect(hub("training/runs/hub").connection.invoke).toHaveBeenCalledTimes(3);
-		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingKey });
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: trainingLists });
 	});
 
 	it("releases the lease on unmount", async () => {
@@ -447,15 +474,6 @@ describe("list re-read while the hub is down", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
-
-	// The list query's own fetches, stubbed on the cached query so nothing reaches the network.
-	function spyListFetch() {
-		const query = queryClient.getQueryCache().find({ queryKey: trainingKey });
-		if (!query) {
-			throw new Error("seed the list first");
-		}
-		return vi.spyOn(query, "fetch").mockResolvedValue(undefined as never);
-	}
 
 	async function nextTick(): Promise<void> {
 		await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));

@@ -196,7 +196,7 @@ public sealed class BenchmarkPairwiseSuiteEndToEndTests
         AssertEx.Equal(expected: 0, await planner.EnsurePairsAsync(snapshot.ProjectId, CancellationToken.None));
 
         await runtimes.DidNotReceiveWithAnyArgs().ResolveAsync(default!, default);
-        await store.Pairwise.DidNotReceive().EnsureComparisonsAsync(Arg.Any<Guid>(), Arg.Any<IReadOnlyList<BenchmarkPairwiseSlot>>(), Arg.Any<ReadOnlyMemory<byte>?>(),
+        await store.Pairwise.DidNotReceive().EnsureComparisonsAsync(Arg.Any<BenchmarkJudgePolicyRevisionRecord>(), Arg.Any<IReadOnlyList<BenchmarkPairwiseSlot>>(), Arg.Any<ReadOnlyMemory<byte>?>(),
             Arg.Any<BenchmarkRunLaunchIntent?>(), Arg.Any<CancellationToken>());
         var scores = JsonSerializer.Deserialize<BenchmarkPairwiseScoreEntry[]>(AssertEx.NotNull(fit, "The live path publishes the refusal row.").ScoresJson, ScoreOptions) ?? [];
         AssertEx.Equal(expected: 3, scores.Length);
@@ -264,6 +264,7 @@ public sealed class BenchmarkPairwiseSuiteEndToEndTests
             PolicyJson = BenchmarkJudgeSerialization.SerializePolicy(BenchmarkJudgeTestSupport.Policy() with
             {
                 Mode = BenchmarkJudgePolicyModes.Pairwise,
+                ScoringVersion = BenchmarkJudgePolicyVersions.PairwiseScoringVersion,
                 ReferenceAnswer = referenceAnswer
             }),
             PolicyHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

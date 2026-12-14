@@ -1105,6 +1105,66 @@ public sealed class BenchmarkProjectServiceTests
     }
 
     [Test]
+    [Arguments(BenchmarkJudgeCriterionKinds.MathAnswer)]
+    [Arguments(BenchmarkJudgeCriterionKinds.JsonSchema)]
+    [Arguments(BenchmarkJudgePolicyModes.Pairwise)]
+    public async Task UpdateJudgePolicy_ChangedScoringRequiresConfirmationThenSeparatesTheRevision(string kind)
+    {
+        var context = new ServiceContext(runCount: 2);
+        var config = kind == BenchmarkJudgeCriterionKinds.MathAnswer ? """{"expected":0.5}""" : """{"schema":{"type":"integer"}}""";
+        var draft = kind == BenchmarkJudgePolicyModes.Pairwise
+            ? PairwiseJudge()
+            : new BenchmarkJudgePolicyDraft
+            {
+                ModelName = "judge-model",
+                ContextTokens = 4096,
+                Rubric = new BenchmarkJudgeRubricV1(BenchmarkJudgePolicyVersions.RubricVersion,
+                [
+                    new BenchmarkJudgeRubricCriterionV1("result", "Result", "Check the output.", 100, kind, config)
+                ])
+            };
+        await context.SetCurrentPolicyAsync(draft, priorScoring: true);
+        var original = AssertEx.NotNull(await context.Stores.Judging.GetCurrentJudgePolicyRevisionAsync(ProjectId));
+        context.Models.ClearReceivedCalls();
+
+        var conflict = await AssertEx.ThrowsAsync<BenchmarkConflictException>(() =>
+            context.Service.UpdateJudgePolicyAsync(ProjectId, 1, draft, confirmRejudge: false));
+        AssertEx.Equal("RejudgeRequired", conflict.Code);
+        _ = context.Models.DidNotReceive().AcquireAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        var historical = BenchmarkJudgeSerialization.DeserializePolicy(original.PolicyJson!.Value.Span);
+        AssertEx.False(BenchmarkJudgePolicyValidator.VersionsAreCurrent(historical));
+        AssertEx.Equal(original.PolicyHash, BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(historical));
+        AssertEx.Throws<BenchmarkJudgePolicyValidationException>(() => BenchmarkJudgePolicyValidator.Validate(historical));
+
+        _ = await context.Service.UpdateJudgePolicyAsync(ProjectId, 1, draft, confirmRejudge: true);
+        var upgraded = BenchmarkJudgeSerialization.DeserializePolicy(context.ActivatedPolicyJson!.Value.Span);
+        BenchmarkJudgePolicyValidator.Validate(upgraded);
+        AssertEx.True(BenchmarkJudgePolicyValidator.VersionsAreCurrent(upgraded));
+        AssertEx.NotEqual(original.PolicyHash, context.ActivatedHash);
+        AssertEx.Equal(AssertEx.NotNull(context.ActivatedHash), BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(upgraded));
+
+        await context.SetCurrentPolicyAsync(draft);
+        context.Models.ClearReceivedCalls();
+        var noChange = await context.Service.UpdateJudgePolicyAsync(ProjectId, 1, draft, confirmRejudge: false);
+        AssertEx.Empty(noChange.EnqueuedRunIds);
+        _ = context.Models.DidNotReceive().AcquireAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Rejudge_StalePolicyCannotResetTheCohortOrEnqueueWork()
+    {
+        var context = new ServiceContext(runCount: 2);
+        await context.SetCurrentPolicyAsync(PairwiseJudge(), priorScoring: true);
+
+        await AssertEx.ThrowsAsync<BenchmarkValidationException>(() => context.Service.RejudgeProjectAsync(ProjectId, 1));
+        await AssertEx.ThrowsAsync<BenchmarkValidationException>(() => context.Service.RejudgeRunAsync(Guid.NewGuid(), 1, force: true));
+
+        AssertEx.Null(context.RejudgeSeed);
+        AssertEx.Empty(context.Enqueued);
+        AssertEx.Equal(0, context.RuntimeResolutions);
+    }
+
+    [Test]
     public async Task UpdateJudgePolicy_ReSavingTheSameJudgeOnAProjectWithRuns_IsANoOpWithoutVerifyingTheModel()
     {
         // Re-saving an unchanged judge is not a change, so it must not demand the re-judge confirmation — and it must
@@ -1203,6 +1263,23 @@ public sealed class BenchmarkProjectServiceTests
         AssertEx.Equal(expected: 2, change.EnqueuedRunIds.Count);
         AssertEx.Equal(expected: 1, context.RuntimeResolutions);
         _ = context.Stores.Judging.DidNotReceive().EnqueueJudgeAttemptAsync(Arg.Any<BenchmarkEnqueueJudgeAttemptCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RejudgeRun_PairwiseRequiresAProjectRejudge(bool force)
+    {
+        var context = new ServiceContext(runCount: 2);
+        await context.SetCurrentPolicyAsync(PairwiseJudge());
+
+        var error = await AssertEx.ThrowsAsync<BenchmarkValidationException>(() => context.Service.RejudgeRunAsync(Guid.NewGuid(), 1, force));
+
+        AssertEx.Contains(error.Message, "pairwise");
+        AssertEx.Empty(context.Enqueued);
+        AssertEx.Equal(0, context.RuntimeResolutions);
+        _ = await context.Service.RejudgeProjectAsync(ProjectId, 1);
+        AssertEx.False(AssertEx.NotNull(context.RejudgeSeed).SeedPointwiseAttempts);
     }
 
     [Test]
@@ -1357,9 +1434,17 @@ public sealed class BenchmarkProjectServiceTests
             _currentRevision = Revision(policyHash);
 
         /// <summary>Puts a real, deserializable policy revision on the project, the way an activation would have.</summary>
-        public async Task SetCurrentPolicyAsync(BenchmarkJudgePolicyDraft draft)
+        public async Task SetCurrentPolicyAsync(BenchmarkJudgePolicyDraft draft, bool priorScoring = false)
         {
             var policy = await BuildPolicyAsync(draft);
+            if (priorScoring)
+            {
+                policy = policy with
+                {
+                    ScoringVersion = 0
+                };
+            }
+
             _currentRevision = new BenchmarkJudgePolicyRevisionRecord
             {
                 Id = RevisionId,
@@ -1390,7 +1475,8 @@ public sealed class BenchmarkProjectServiceTests
 
                 // The mode is inside the policy hash, so a harness that dropped it would store a POINTWISE revision for
                 // a pairwise draft and every mode-switch assertion below would be made against the wrong stored policy.
-                BenchmarkJudgePolicyModes.Normalize(draft.Mode));
+                BenchmarkJudgePolicyModes.Normalize(draft.Mode),
+                ScoringVersion: BenchmarkJudgePolicyValidator.ScoringVersionFor(draft.Rubric, draft.Mode));
         }
 
         internal static BenchmarkProjectRecord CurrentProject() =>

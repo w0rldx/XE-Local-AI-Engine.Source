@@ -18,6 +18,10 @@ public sealed class SupportBundleScrubberTests
     [Arguments("cwd=/home/jane", "cwd=~")]
     [Arguments("/srv/xe-data/logs/xe-node-20261002.log", "<data>/logs/xe-node-20261002.log")]
     [Arguments("/home/janet/notes.txt", "notes.txt")]
+    [Arguments("unix:///opt/team/private/runtime.sock", "unix:runtime.sock")]
+    [Arguments("file:///var/tmp/team/output.txt", "file:output.txt")]
+    [Arguments("unix:///home/jane/run/docker.sock", "unix://~/run/docker.sock")]
+    [Arguments("file:///srv/xe-data/logs/node.txt", "file://<data>/logs/node.txt")]
     [Arguments("spawned /opt/llama/bin/llama-server --port 1", "spawned llama-server --port 1")]
     public void Posix_MapsHomeAndDataRoot_AndCutsOtherPathsToTheirLeaf(string input, string expected)
     {

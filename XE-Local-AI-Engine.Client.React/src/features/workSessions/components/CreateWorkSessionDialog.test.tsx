@@ -16,6 +16,7 @@ const agentOptions: AgentOption[] = [
 		kind: "Single",
 		modelProfile: null,
 		playbookEnabled: false,
+		defaultTemporaryChat: false,
 	},
 ];
 

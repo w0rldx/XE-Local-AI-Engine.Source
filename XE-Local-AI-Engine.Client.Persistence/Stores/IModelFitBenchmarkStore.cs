@@ -10,8 +10,6 @@ namespace XE_Local_AI_Engine.Client.Persistence.Stores;
 /// </remarks>
 public interface IModelFitBenchmarkStore
 {
-    // The disabled benchmark operation has no live caller. This interface preserves its persistence contract.
-
     /// <summary>
     ///     Replaces every benchmark row for <paramref name="snapshotId" /> with <paramref name="benchmarks" /> in a single
     ///     transaction (delete-then-insert). Each input row is assigned a fresh <c>Id</c>. Returns the count inserted.
@@ -26,11 +24,14 @@ public interface IModelFitBenchmarkStore
     ///     is <c>Succeeded</c> — newest first by the snapshot's creation instant.
     /// </summary>
     /// <remarks>
-    ///     Rows with a null <c>ProfileId</c> never match. Backs the freeze gate's revision binding, so a benchmark
-    ///     taken for a different profile revision is never returned here.
+    ///     A re-explore keeps its ID. Callers must also check that the launch settings match.
     /// </remarks>
     /// <returns>The row, or <c>null</c> when the profile has no successful benchmark.</returns>
     Task<ModelFitBenchmarkRecord?> GetLatestSuccessfulForProfileAsync(Guid profileId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the same latest successful evidence for a set of profiles in one query.</summary>
+    Task<IReadOnlyDictionary<Guid, ModelFitBenchmarkRecord>> GetLatestSuccessfulForProfilesAsync(IReadOnlyCollection<Guid> profileIds,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

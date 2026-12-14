@@ -18,6 +18,7 @@ import type { AgentOption } from "@/core/agents/models/AgentOption";
 import { AgentSelectorCard } from "@/core/chat/components/AgentSelectorCard";
 import classes from "@/core/chat/components/ChatComposerToolbar.module.css";
 import { formatCount } from "@/core/formatting/NumberFormatting";
+import { EXTERNAL_PROVIDER } from "@/core/models/LocalModelProviders";
 import type { ModelOption } from "@/core/models/ModelOption";
 import { toNodeChatRequestModel } from "@/core/models/NodeChatModelSelection";
 import { DisabledReasonTooltip } from "@/core/ui/components/DisabledReasonTooltip/DisabledReasonTooltip";
@@ -179,7 +180,10 @@ export function ChatComposerToolbar({
 			))}
 		</>
 	) : null;
-	// A model that declares no reasoning offers no effort at all (see ChatReasoningEfforts), so there is no control to show.
+	// An external endpoint without a template switch receives no effort field for "none".
+	const usesServerDefault = cloudModelOptions?.some(
+		(option) => option.value === selectedModel && option.provider === EXTERNAL_PROVIDER && !option.isThinkingSwitchCapable,
+	);
 	const showReasoningControls = availableReasoningEfforts.length > 0;
 	const reasoningItems = showReasoningControls ? (
 		<>
@@ -202,7 +206,9 @@ export function ChatComposerToolbar({
 							)
 						}
 					>
-						{t(`pages.chat.reasoningEffortOptions.${effort}`, effort)}
+						{effort === "none" && usesServerDefault
+							? t("pages.externalProviders.models.effortUnset", "Server default")
+							: t(`pages.chat.reasoningEffortOptions.${effort}`, effort)}
 					</Menu.Item>
 				);
 			})}

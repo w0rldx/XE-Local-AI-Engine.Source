@@ -38,10 +38,10 @@ internal static class ModelsCommand
             IsReasoningCapable = model.IsReasoningCapable,
             IsToolCapable = model.IsToolCapable,
             Installed = true,
-            Running = loaded.Contains(model.ModelName)
+            // The supervisor lists llama.cpp artifact keys. Older nodes used bare names and a provider tag.
+            Running = (model.RuntimeId ?? model.Provider) is "llamacpp" or "" && loaded.Remove(model.ArtifactKey ?? model.ModelName)
         }).ToList();
-        var named = rows.Select(static row => row.ModelName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        rows.AddRange(loaded.Where(modelName => !named.Contains(modelName)).Order(StringComparer.OrdinalIgnoreCase).Select(static modelName => new ModelJson
+        rows.AddRange(loaded.Order(StringComparer.OrdinalIgnoreCase).Select(static modelName => new ModelJson
         {
             ModelName = modelName,
             Running = true

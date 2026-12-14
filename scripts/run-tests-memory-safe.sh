@@ -332,7 +332,7 @@ echo "   ${#NAMESPACES[@]} namespaces; PAR=$PAR"
 [[ -z "$SIZING_LINE" ]] || echo "$SIZING_LINE"
 
 # Batches run as background subshells, so results go through files, not shell globals.
-RESULTS_DIR="$(mktemp -d)"
+RESULTS_DIR="$(mktemp -d)" || exit 1
 
 # Slot pool for coverage mode (see "Coverage instrumentation is in-place" above). A slot is claimed
 # by creating its lock file under noclobber, which bash opens with O_CREAT|O_EXCL: the kernel admits
@@ -343,6 +343,11 @@ RESULTS_DIR="$(mktemp -d)"
 # and the wait loop never actually spins.
 SLOT_ROOT=""
 SLOT_LOCKS=""
+# A failed replacement can leave a runnable but incomplete tree. Only a successful copy publishes readiness.
+clone_slot() {
+  local target="${SLOT_ROOT:?}/$1" ready="${SLOT_LOCKS:?}/$1.ready"
+  rm -f "$ready" && rm -rf "$target" && cp -a "${EXE%/*}" "$target" && : >"$ready"
+}
 acquire_slot() {
   local i
   while :; do
@@ -442,6 +447,15 @@ SETTINGS
   fi
   local peak=0
   for attempt in 1 2; do
+    if [[ -n "$slot" && ( "$attempt" == 2 || ! -f "$SLOT_LOCKS/$slot.ready" ) ]]; then
+      clone_slot "$slot" || { rc=$?; sum="slot-copy-failed"; break; }
+    fi
+    if [[ "$attempt" == 2 ]]; then
+      # Keep the first reports until the replacement is ready, and its extension logs even after a retry.
+      : >"$RESULTS_DIR/$ns.retried"
+      find "$COVERAGE_DIR/$ns" -mindepth 1 -maxdepth 1 ! -name 'coverage-logs*' -exec rm -rf {} +
+      mv "$COVERAGE_DIR/$ns/coverage-logs" "$COVERAGE_DIR/$ns/coverage-logs-attempt1"
+    fi
     [[ -n "${COVERAGE_DIR:-}" ]] && mkdir -p "$COVERAGE_DIR/$ns/coverage-logs"
     # --ansi off: in CI (GITHUB_ACTIONS=true) MTP colours the summary even into a file ("\e[m  total: 6"), which
     # the anchored count and failure-header parsers below cannot read; plain text everywhere keeps them honest.
@@ -514,13 +528,6 @@ SETTINGS
     fi
     [[ -z "$lost" || "$attempt" == 2 ]] && break
     echo "   !! coverage lost in $ns: $lost; retrying once in a re-cloned slot"
-    : >"$RESULTS_DIR/$ns.retried"
-    # Re-clone rather than trust the extension's restore (the FileNotFound variant leaves the slot short a DLL),
-    # and drop this attempt's report + TRX so exactly one of each survives per unit. Its extension log is the
-    # evidence for the loss, so it is kept beside the retry's.
-    rm -rf "${SLOT_ROOT:?}/$slot" && cp -a "$(dirname "$EXE")" "$SLOT_ROOT/$slot"
-    find "$COVERAGE_DIR/$ns" -mindepth 1 -maxdepth 1 ! -name 'coverage-logs*' -exec rm -rf {} +
-    mv "$COVERAGE_DIR/$ns/coverage-logs" "$COVERAGE_DIR/$ns/coverage-logs-attempt1"
   done
   # An absent count is 0 for the totals only: sum already holds this unit red.
   p="${p:-0}" f="${f:-0}" s="${s:-0}"
@@ -569,13 +576,26 @@ fi
 # One instrumentable copy of the output tree per concurrent job — see the header. Copies only, so
 # the guarded bin/ itself is never handed to an instrumenting process.
 if [[ -n "${COVERAGE_DIR:-}" ]]; then
+  [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "ERROR: coverage needs a positive integer JOBS value." >&2; exit 2; }
   SLOT_ROOT="$(dirname "$(dirname "$EXE")")/cov-slots"
-  SLOT_LOCKS="$(mktemp -d)"
+  SLOT_LOCKS="$(mktemp -d)" || exit 1
   prewarm_template
-  rm -rf "$SLOT_ROOT"; mkdir -p "$SLOT_ROOT"
+  rm -rf "$SLOT_ROOT" || exit 1
+  mkdir -p "$SLOT_ROOT" || exit 1
   echo ">> Coverage mode: cloning the test output tree into $JOBS slot(s) under $SLOT_ROOT…"
-  for ((i = 0; i < JOBS; i++)); do cp -a "$(dirname "$EXE")" "$SLOT_ROOT/$i" & done
-  wait
+  copy_pids=()
+  for ((i = 0; i < JOBS; i++)); do
+    clone_slot "$i" &
+    copy_pids+=("$!")
+  done
+  copy_failed=0
+  for i in "${!copy_pids[@]}"; do
+    wait "${copy_pids[i]}" || {
+      echo "ERROR: coverage slot $i copy failed (exit=$?)" >&2
+      copy_failed=1
+    }
+  done
+  (( copy_failed == 0 )) || exit 1
 fi
 
 # Longest-first (LPT) so the parallel schedule doesn't end on a 90s batch started last. Every

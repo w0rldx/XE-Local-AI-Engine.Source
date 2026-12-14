@@ -262,15 +262,18 @@ public sealed class BenchmarkProjectService : IBenchmarkProjectService
     {
         var run = await _runStore.GetRunAsync(runId, cancellationToken)
                   ?? throw new BenchmarkNotFoundException("Benchmark run was not found.");
-        var revision = await _judgeStore.GetCurrentJudgePolicyRevisionAsync(run.ProjectId, cancellationToken)
-                       ?? throw new BenchmarkConflictException("JudgeDisabled");
-        var policy = BenchmarkJudgeSerialization.DeserializePolicy(revision.PolicyJson!.Value.Span);
+        var (revisionId, policy) = await RequireCurrentPolicyAsync(run.ProjectId, cancellationToken);
+        if (policy.Mode == BenchmarkJudgePolicyModes.Pairwise)
+        {
+            throw new BenchmarkValidationException(BenchmarkJudgePolicyModes.ProjectRejudgeRequired);
+        }
+
         var resolved = await TryResolveRuntimeAsync(policy, cancellationToken);
         var attempt = await _judgeStore.EnqueueJudgeAttemptAsync(new BenchmarkEnqueueJudgeAttemptCommand
         {
             RunId = runId,
             ExpectedRunVersion = expectedRunVersion,
-            PolicyRevisionId = revision.Id,
+            PolicyRevisionId = revisionId,
             RuntimeJson = resolved.RuntimeJson,
             RuntimeUnresolvedReason = resolved.UnresolvedReason,
             Force = force,
@@ -286,14 +289,27 @@ public sealed class BenchmarkProjectService : IBenchmarkProjectService
     {
         // The runtime is resolved BEFORE the store call so the reset and every attempt land in one transaction. The
         // revision it was resolved for is carried along: a project that moved on meanwhile rolls the whole thing back.
+        var (revisionId, policy) = await RequireCurrentPolicyAsync(projectId, cancellationToken);
+        var activation = await _judgeStore.BeginProjectRejudgeAsync(projectId,
+            expectedProjectVersion,
+            await BuildCohortSeedAsync(policy, revisionId, cancellationToken),
+            cancellationToken);
+        return await WakeAndDescribeAsync(await RequireProjectAsync(projectId, cancellationToken), activation, cancellationToken);
+    }
+
+    private readonly record struct CurrentJudgePolicy(Guid RevisionId, BenchmarkJudgePolicyV1 Policy);
+
+    private async Task<CurrentJudgePolicy> RequireCurrentPolicyAsync(Guid projectId, CancellationToken cancellationToken)
+    {
         var revision = await _judgeStore.GetCurrentJudgePolicyRevisionAsync(projectId, cancellationToken)
                        ?? throw new BenchmarkConflictException("JudgeDisabled");
         var policy = BenchmarkJudgeSerialization.DeserializePolicy(revision.PolicyJson!.Value.Span);
-        var activation = await _judgeStore.BeginProjectRejudgeAsync(projectId,
-            expectedProjectVersion,
-            await BuildCohortSeedAsync(policy, revision.Id, cancellationToken),
-            cancellationToken);
-        return await WakeAndDescribeAsync(await RequireProjectAsync(projectId, cancellationToken), activation, cancellationToken);
+        if (!BenchmarkJudgePolicyValidator.VersionsAreCurrent(policy))
+        {
+            throw new BenchmarkValidationException(BenchmarkJudgePolicyValidator.OutdatedPolicyVersionMessage);
+        }
+
+        return new CurrentJudgePolicy(revision.Id, policy);
     }
 
     internal static string DecodeCoreTask(ReadOnlySpan<byte> payload)
@@ -566,16 +582,20 @@ public sealed class BenchmarkProjectService : IBenchmarkProjectService
             return false;
         }
 
-        var candidate = new BenchmarkJudgePolicyV1(stored.Model,
+        var candidate = CreatePolicy(draft, stored.Model, draft.Rubric ?? BenchmarkJudgeRubricDefaults.Default());
+        return string.Equals(BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(candidate), current.PolicyHash, StringComparison.Ordinal);
+    }
+
+    private static BenchmarkJudgePolicyV1 CreatePolicy(BenchmarkJudgePolicyDraft draft, BenchmarkJudgePolicyModelV1 model, BenchmarkJudgeRubricV1 rubric) =>
+        new(model,
             draft.ContextTokens,
             BenchmarkJudgePolicyVersions.PromptVersion,
             BenchmarkJudgePolicyVersions.OutputSchemaVersion,
             BenchmarkJudgePolicySamplingV1.FromSnapshot(BenchmarkFrozenPolicies.DeterministicSampling()),
-            draft.Rubric ?? BenchmarkJudgeRubricDefaults.Default(),
+            rubric,
             NormalizeReferenceAnswer(draft.ReferenceAnswer),
-            BenchmarkJudgePolicyModes.Normalize(draft.Mode));
-        return string.Equals(BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(candidate), current.PolicyHash, StringComparison.Ordinal);
-    }
+            BenchmarkJudgePolicyModes.Normalize(draft.Mode),
+            ScoringVersion: BenchmarkJudgePolicyValidator.ScoringVersionFor(rubric, draft.Mode));
 
     /// <summary>
     ///     Refuses a rubric that would strand an item's verifier override — one naming a criterion the new rubric
@@ -633,14 +653,8 @@ public sealed class BenchmarkProjectService : IBenchmarkProjectService
                 await _classifications.GetByNameAsync(lease.Snapshot.ModelName, cancellationToken),
                 await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(_ggufModels, lease.Snapshot.ModelName, cancellationToken),
                 BenchmarkModelEligibility.JudgeWillRun(rubric, draft.Mode));
-            var policy = new BenchmarkJudgePolicyV1(BenchmarkJudgePolicyModelV1.FromSnapshot(BenchmarkInstalledModelSnapshotMapper.ToSnapshot(lease.Snapshot)),
-                draft.ContextTokens,
-                BenchmarkJudgePolicyVersions.PromptVersion,
-                BenchmarkJudgePolicyVersions.OutputSchemaVersion,
-                BenchmarkJudgePolicySamplingV1.FromSnapshot(BenchmarkFrozenPolicies.DeterministicSampling()),
-                rubric,
-                NormalizeReferenceAnswer(draft.ReferenceAnswer),
-                BenchmarkJudgePolicyModes.Normalize(draft.Mode));
+            var model = BenchmarkJudgePolicyModelV1.FromSnapshot(BenchmarkInstalledModelSnapshotMapper.ToSnapshot(lease.Snapshot));
+            var policy = CreatePolicy(draft, model, rubric);
             BenchmarkJudgePolicyValidator.Validate(policy);
             return policy;
         }

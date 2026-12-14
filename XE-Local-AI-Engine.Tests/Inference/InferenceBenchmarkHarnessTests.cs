@@ -336,6 +336,57 @@ public sealed class InferenceBenchmarkHarnessTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_ColdChatWithoutGeneratedContent_FailsWithoutFirstTokenTime(bool sendMetadata)
+    {
+        ChatResponseUpdate[] cold = sendMetadata
+            ?
+            [
+                PlainUpdate(string.Empty), new(ChatRole.Assistant, [
+                    new UsageContent(new UsageDetails
+                    {
+                        OutputTokenCount = 1
+                    })
+                ])
+            ]
+            : [];
+        using var chatClient = new TimedBenchmarkChatClient([[PlainUpdate("warm")]], cold);
+        var harness = BuildHarness(modelCallsTool: false, chatFactory: ChatFactory(chatClient));
+
+        var metrics = await harness.RunAsync(ProfilingContext(ModelRole.Chat),
+            InferenceBenchmarkSpec.Golden("cuda", ctxSize: 256) with
+            {
+                WarmupRuns = 0,
+                MeasuredRuns = 1
+            },
+            CancellationToken.None);
+
+        AssertEx.False(metrics.Success);
+        AssertEx.Null(metrics.TtftMs);
+        AssertEx.Contains(AssertEx.NotNull(metrics.FailureReason), "no generated content");
+    }
+
+    [Test]
+    public async Task RunAsync_ReasoningAfterMetadata_IsGeneratedContent()
+    {
+        using var chatClient = new TimedBenchmarkChatClient([[PlainUpdate("warm")]],
+            [PlainUpdate(string.Empty), new(ChatRole.Assistant, [new TextReasoningContent("thinking")])]);
+        var harness = BuildHarness(modelCallsTool: false, chatFactory: ChatFactory(chatClient));
+
+        var metrics = await harness.RunAsync(ProfilingContext(ModelRole.Chat),
+            InferenceBenchmarkSpec.Golden("cuda", ctxSize: 256) with
+            {
+                WarmupRuns = 0,
+                MeasuredRuns = 1
+            },
+            CancellationToken.None);
+
+        AssertEx.True(metrics.Success, metrics.FailureReason);
+        AssertEx.True(metrics.TtftMs is >= 0);
+    }
+
+    [Test]
     public async Task RunAsync_ChatCacheEvidence_UsesWarmTimingFractionWhenColdAndWarmEvaluatedCountsMatch()
     {
         const int coldEvaluated = 6;
@@ -345,7 +396,7 @@ public sealed class InferenceBenchmarkHarnessTests
         using var chatClient = new TimedBenchmarkChatClient([
                 [TimingUpdate(cached: 2, evaluated: 8, text: "warm"), TimingUpdate(warmCached, warmEvaluated, string.Empty)]
             ],
-            TimingUpdate(cached: 0, evaluated: coldEvaluated, text: "cold"));
+            [TimingUpdate(cached: 0, evaluated: coldEvaluated, text: "cold")]);
         var harness = BuildHarness(modelCallsTool: false,
             handler,
             chatFactory: ChatFactory(chatClient));
@@ -632,14 +683,14 @@ public sealed class InferenceBenchmarkHarnessTests
     private sealed class TimedBenchmarkChatClient : IChatClient
     {
         private readonly IReadOnlyList<IReadOnlyList<ChatResponseUpdate>> _warmStreams;
-        private readonly ChatResponseUpdate? _coldUpdate;
+        private readonly IReadOnlyList<ChatResponseUpdate> _coldUpdates;
         private int _streamCall;
 
         public TimedBenchmarkChatClient(IReadOnlyList<IReadOnlyList<ChatResponseUpdate>> warmStreams,
-            ChatResponseUpdate? coldUpdate = null)
+            IReadOnlyList<ChatResponseUpdate>? coldUpdates = null)
         {
             _warmStreams = warmStreams;
-            _coldUpdate = coldUpdate;
+            _coldUpdates = coldUpdates ?? [PlainUpdate("cold")];
         }
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
@@ -652,13 +703,8 @@ public sealed class InferenceBenchmarkHarnessTests
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var call = Interlocked.Increment(ref _streamCall);
-            if (call % 2 == 1)
-            {
-                yield return _coldUpdate ?? PlainUpdate("cold");
-                yield break;
-            }
-
-            foreach (var update in _warmStreams[(call / 2) - 1])
+            var updates = call % 2 == 1 ? _coldUpdates : _warmStreams[(call / 2) - 1];
+            foreach (var update in updates)
             {
                 yield return update;
             }

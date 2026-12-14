@@ -36,16 +36,30 @@ afterEach(() => {
 
 describe("captureSnapshot", () => {
 	it("builds a valid persisted snapshot", async () => {
+		vi.stubGlobal("location", undefined);
 		const snapshot = await captureSnapshot("manual");
 
 		expect(snapshot.id).toBeTruthy();
 		expect(snapshot.createdAt).toBeGreaterThan(0);
 		expect(snapshot.schemaVersion).toBe(SCHEMA_VERSION);
 		expect(snapshot.kind).toBe("manual");
+		expect(snapshot.env.route).toBe("");
 		expect(snapshot.error).toBeUndefined();
 
 		// It is persisted and retrievable.
 		expect(await getSnapshot(snapshot.id)).toEqual(snapshot);
+	});
+
+	it.each(["manual", "error"] as const)("redacts the route before persisting %s snapshots", async (kind) => {
+		const url = new URL("https://localhost/chat?token=private-token&code=private-code&page=2");
+		vi.stubGlobal("location", url);
+
+		const snapshot = await captureSnapshot(kind, kind === "error" ? { message: "boom", source: "uncaught" } : undefined);
+		const stored = await getSnapshot(snapshot.id);
+
+		expect(decodeURIComponent(snapshot.env.route)).toBe("/chat?token=[REDACTED]&code=[REDACTED]&page=2");
+		expect(stored?.env.route).toBe(snapshot.env.route);
+		expect(url.search).toBe("?token=private-token&code=private-code&page=2");
 	});
 
 	it("attaches the recorder's rrweb segment while Developer Mode is recording, and nothing otherwise", async () => {

@@ -67,10 +67,13 @@ public sealed class VllmModelStoreTests
         AssertEx.Contains(store.GetStatus().Rows.Single().LastFailure, "did not match");
         AssertEx.False(Directory.Exists(harness.ModelDirectory), "A failed hash publishes nothing.");
         AssertEx.False(File.Exists(Path.Combine(harness.PartialDirectory, "model.safetensors")), "The corrupt shard is removed.");
+        var config = await File.ReadAllBytesAsync(Path.Combine(harness.PartialDirectory, "config.json"));
+        AssertEx.True(config.AsSpan().SequenceEqual(harness.Payloads["config.json"]), "The verified config must survive the refusal.");
 
         await harness.DownloadToEndAsync(store);
 
         AssertEx.True(harness.Requested.Contains("model.safetensors"));
+        AssertEx.Equal(1, harness.Requested.Count(static name => name == "config.json"));
         AssertEx.Equal("Downloaded", harness.ReadRecord()["state"]!.GetValue<string>());
         AssertEx.True((await File.ReadAllBytesAsync(Path.Combine(harness.ModelDirectory, "model.safetensors"))).AsSpan().SequenceEqual(shard));
     }

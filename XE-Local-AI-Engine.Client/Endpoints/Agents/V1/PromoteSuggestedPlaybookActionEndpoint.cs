@@ -11,9 +11,7 @@ using XE_Local_AI_Engine.Client.Services.Auth;
 ///     approval — staging ≠ active), gated by the golden-conversation eval result and the enabled-action cap.
 /// </summary>
 /// <remarks>
-///     Operator-gated. 404 when the action is missing, belongs to another agent, or is not a pending suggestion; 409
-///     when the eval has not passed (required / regressed / stale) or the agent is already at the enabled-action cap
-///     (CapReached).
+///     Operator-gated. A blocked promotion returns 409 and a typed reason.
 /// </remarks>
 public sealed class PromoteSuggestedPlaybookActionEndpoint : Endpoint<SuggestedPlaybookActionRouteRequest, PlaybookActionResponse>
 {
@@ -58,10 +56,10 @@ public sealed class PromoteSuggestedPlaybookActionEndpoint : Endpoint<SuggestedP
         return status switch
         {
             PlaybookPromotionStatus.EvalRequired => "Run the eval before promoting — no eval has run since this action was authored or edited.",
-            PlaybookPromotionStatus.EvalRegressed => "The latest eval regressed at least one golden case. Resolve the regression before promoting.",
+            PlaybookPromotionStatus.EvalRegressed => "Approval requires at least one passing response and no regressed cases.",
             PlaybookPromotionStatus.EvalStale =>
                 "The action or its evaluation context (base instructions, sibling actions, golden set, or model) changed since the last eval. Re-run the eval before promoting.",
-            PlaybookPromotionStatus.EvalIncomplete => "The last eval only evaluated a subset of the enabled golden cases. Raise the golden-case cap and re-run a complete eval before promoting.",
+            PlaybookPromotionStatus.EvalIncomplete => "The eval covered only some of the enabled golden cases. Run a complete eval before promoting.",
             PlaybookPromotionStatus.CapReached => "The agent already has the maximum number of enabled playbook actions; archive or disable one before promoting.",
             PlaybookPromotionStatus.NotPending => "The action is no longer a pending suggestion.",
             _ => "Promotion is blocked by the eval gate."

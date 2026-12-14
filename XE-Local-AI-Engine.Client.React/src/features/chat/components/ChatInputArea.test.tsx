@@ -309,6 +309,21 @@ describe("ChatInputArea reasoning-effort menu capability gating", () => {
 		expect(screen.getByTestId("chat-reasoning-effort-menu-trigger").hasAttribute("disabled")).toBe(false);
 	});
 
+	it.each([
+		[true, "Off"],
+		[false, "Server default"],
+	] as const)("labels the ungraded choice for an external model with switch %s", async (isThinkingSwitchCapable, expected) => {
+		const model = { value: "ext:local/model", label: "Local", provider: "external", isThinkingSwitchCapable };
+		const props = baseProps();
+		renderWithMantine(<ChatInputArea {...props} cloudModelOptions={[model]} selectedModel={model.value} />);
+
+		fireEvent.click(screen.getByTestId("chat-reasoning-effort-menu-trigger"));
+		const choice = await screen.findByTestId("chat-reasoning-effort-option-none");
+		expect(choice.textContent).toBe(expected);
+		fireEvent.click(choice);
+		expect(props.onReasoningEffortChange).toHaveBeenCalledWith("none");
+	});
+
 	it("enables the reasoning menu with binary On/Off for a non-thinking model that reasons by default", () => {
 		renderWithMantine(<ChatInputArea {...baseProps()} availableReasoningEfforts={["on", "none"]} reasoningEffort="on" />);
 

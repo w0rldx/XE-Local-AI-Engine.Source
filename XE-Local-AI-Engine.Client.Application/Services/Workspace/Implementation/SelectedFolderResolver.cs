@@ -28,23 +28,7 @@ internal sealed partial class SelectedFolderResolver : ISelectedFolderResolver
             throw new SelectedFolderValidationException("The host path does not exist or is not a directory.");
         }
 
-        var alias = NormalizeAlias(registration.Alias);
-        if (!IsValidAlias(alias))
-        {
-            throw new SelectedFolderValidationException($"Alias '{registration.Alias}' is not a valid selected-folder alias.");
-        }
-
-        if (string.Equals(alias, SelectedFolderRegistration.ReservedAttachmentsAlias, StringComparison.Ordinal))
-        {
-            throw new SelectedFolderValidationException($"Alias '{alias}' is reserved for the conversation's staged attachments.");
-        }
-
-        if (!IsSafeHostPath(registration.HostPath))
-        {
-            // Never log the raw host path; the alias is the safe identifier.
-            throw new SelectedFolderValidationException($"The host path for alias '{alias}' must be an absolute, traversal-free path.");
-        }
-
+        var alias = ValidateRegistration(registration.Alias, registration.HostPath);
         var existing = await _store.GetByAliasAsync(alias, cancellationToken);
         if (existing is not null)
         {
@@ -124,6 +108,28 @@ internal sealed partial class SelectedFolderResolver : ISelectedFolderResolver
         }
 
         throw new SelectedFolderNotFoundException($"No selected folder is registered with id or alias '{id}'.");
+    }
+
+    internal static string ValidateRegistration(string displayAlias, string hostPath)
+    {
+        var alias = NormalizeAlias(displayAlias);
+        if (!IsValidAlias(alias))
+        {
+            throw new SelectedFolderValidationException($"Alias '{displayAlias}' is not a valid selected-folder alias.");
+        }
+
+        if (string.Equals(alias, SelectedFolderRegistration.ReservedAttachmentsAlias, StringComparison.Ordinal))
+        {
+            throw new SelectedFolderValidationException($"Alias '{alias}' is reserved for the conversation's staged attachments.");
+        }
+
+        if (!IsSafeHostPath(hostPath))
+        {
+            // Never log the raw host path; the alias is the safe identifier.
+            throw new SelectedFolderValidationException($"The host path for alias '{alias}' must be an absolute, traversal-free path.");
+        }
+
+        return alias;
     }
 
     [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase",

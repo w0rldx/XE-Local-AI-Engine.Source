@@ -48,6 +48,7 @@ export function CodexSignInCard() {
 	const statusQuery = useCodexStatus({ polling: loginFlowActive, pollStartedAt });
 	const status = statusQuery.data;
 	const isSignedIn = status?.signedIn === true;
+	const expired = !isSignedIn && status?.expiresAtUtc != null;
 
 	const loginMutation = useCodexLogin(
 		useCallback((url: string) => {
@@ -98,14 +99,13 @@ export function CodexSignInCard() {
 							{t("pages.cloudSettings.codex.badge.signedIn")}
 						</Badge>
 					) : (
-						<Badge color="gray" variant="light">
-							{t("pages.cloudSettings.codex.badge.signedOut")}
+						<Badge color={expired ? "orange" : "gray"} variant="light">
+							{expired ? t("pages.cloudSettings.codex.badge.expired") : t("pages.cloudSettings.codex.badge.signedOut")}
 						</Badge>
 					)}
 				</Group>
 
-				{/* Signed-in state */}
-				{isSignedIn && status ? (
+				{(isSignedIn || expired) && status ? (
 					<Stack gap="xs">
 						<Group gap="xs">
 							<Text size="sm" c="dimmed">

@@ -210,11 +210,12 @@ public sealed class TrainingOptionDefaultsCalculator : ITrainingOptionDefaultsCa
             throw new TrainingRunRejectedException("The base checkpoint has not finished downloading.");
         }
 
-        var files = BaseArtifactManifest.DeserializeFiles(artifact.FilesJson);
-        var directory = BaseArtifactManifest.ResolveDirectory(_dataDirectory, artifact.Id);
+        var files = BaseArtifactManifest.DeserializeFiles(_dataDirectory, artifact);
         var configFile = files.FirstOrDefault(static file => string.Equals(file.FileName, "config.json", StringComparison.OrdinalIgnoreCase));
-        var config = TrainingFootprintEstimator.ReadConfigOrNull(Path.Combine(directory, configFile?.FileName ?? "config.json"))
-                     ?? throw new TrainingRunRejectedException("The base checkpoint's config.json could not be read, so its size cannot be estimated.");
+        if (configFile is null || TrainingFootprintEstimator.ReadConfigOrNull(configFile.LocalPath) is not { } config)
+        {
+            throw new TrainingRunRejectedException("The base checkpoint's config.json could not be read, so its size cannot be estimated.");
+        }
 
         var parameterCount = TrainingFootprintEstimator.EstimateParameterCount(files, config);
         if (parameterCount <= 0)

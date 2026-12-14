@@ -30,11 +30,10 @@ public sealed class CodexAuthHandler : DelegatingHandler
 
     private readonly CodexOptions _options;
 
-    // Single-flight refresh gate: concurrent 401s await one in-flight refresh, then re-check expiry.
+    // Only the first challenge for a given access token needs a refresh.
     private readonly SemaphoreSlim _refreshGate = new(initialCount: 1, maxCount: 1);
     private readonly TimeProvider _timeProvider;
     private readonly ICodexTokenStore _tokenStore;
-    private CodexTokens? _cachedTokens;
 
     public CodexAuthHandler(IOptions<CodexOptions> options,
         ICodexTokenStore tokenStore,
@@ -60,7 +59,8 @@ public sealed class CodexAuthHandler : DelegatingHandler
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var tokens = await GetValidTokensAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        var sessionVersion = _tokenStore.SessionVersion;
+        var tokens = await GetValidTokensAsync(sessionVersion, rejected: null, cancellationToken).ConfigureAwait(false);
         ApplyHeaders(request, tokens);
 
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -73,9 +73,8 @@ public sealed class CodexAuthHandler : DelegatingHandler
         // Single retry after a single-flight refresh. An HttpRequestMessage cannot be resent once its content stream
         // is consumed, so the retry MUST go on a fresh CLONE of the request, not the original.
         response.Dispose();
-        var refreshed = await GetValidTokensAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
-
         using var retryRequest = await CloneRequestAsync(request, cancellationToken).ConfigureAwait(false);
+        var refreshed = await GetValidTokensAsync(sessionVersion, tokens, cancellationToken).ConfigureAwait(false);
         ApplyHeaders(retryRequest, refreshed);
         var retryResponse = await base.SendAsync(retryRequest, cancellationToken).ConfigureAwait(false);
         await LogFailureBodyAsync(retryResponse, cancellationToken).ConfigureAwait(false);
@@ -258,51 +257,48 @@ public sealed class CodexAuthHandler : DelegatingHandler
         return clone;
     }
 
-    private async Task<CodexTokens> GetValidTokensAsync(bool forceRefresh, CancellationToken cancellationToken)
+    private async Task<CodexTokens> GetValidTokensAsync(long sessionVersion, CodexTokens? rejected, CancellationToken cancellationToken)
     {
-        var now = _timeProvider.GetUtcNow();
-
-        // Fast path: a cached, unexpired token and no forced refresh requested.
-        var cached = _cachedTokens;
-        if (!forceRefresh && cached is not null && !cached.IsExpired(_options.ExpirySkew, now))
-        {
-            return cached;
-        }
-
         await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // Double-checked: another caller may have refreshed while we waited on the gate.
-            now = _timeProvider.GetUtcNow();
-            cached = _cachedTokens ?? await _tokenStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-            if (cached is null)
+            var current = await _tokenStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+            if (current is null)
             {
                 throw new CodexAuthException("No Codex session is available. Sign in via Codex login first.");
             }
 
-            if (!forceRefresh && !cached.IsExpired(_options.ExpirySkew, now))
+            // A new login can belong to the same account. Never replay a previous login's request under it.
+            EnsureSameLogin(sessionVersion, rejected, current);
+
+            if (current != rejected && !current.IsExpired(_options.ExpirySkew, _timeProvider.GetUtcNow()))
             {
-                _cachedTokens = cached;
-                return cached;
+                return current;
             }
 
-            CodexTokens refreshed;
             try
             {
-                // CodexAuthException already surfaces re-login intent; only wrap transport failures.
-                refreshed = await _authService.RefreshAsync(cached, cancellationToken).ConfigureAwait(false);
+                var refreshed = await _authService.RefreshAsync(current, cancellationToken).ConfigureAwait(false);
+                EnsureSameLogin(sessionVersion, current, refreshed);
+                return refreshed;
             }
             catch (HttpRequestException exception)
             {
                 throw new CodexAuthException("Codex token refresh failed; re-login is required.", exception);
             }
-
-            _cachedTokens = refreshed;
-            return refreshed;
         }
         finally
         {
             _refreshGate.Release();
+        }
+    }
+
+    private void EnsureSameLogin(long sessionVersion, CodexTokens? previous, CodexTokens current)
+    {
+        if (sessionVersion != _tokenStore.SessionVersion ||
+            (previous is not null && !string.Equals(previous.AccountId, current.AccountId, StringComparison.Ordinal)))
+        {
+            throw new CodexAuthException("The Codex session has changed. Please retry the request.");
         }
     }
 

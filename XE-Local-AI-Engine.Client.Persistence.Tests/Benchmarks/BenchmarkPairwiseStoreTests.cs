@@ -36,13 +36,36 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task EnsureComparisons_RejectsARuntimeResolvedBeforeThePolicyOrGenerationChanged(bool newPolicy)
+    {
+        await using var context = await CreateSchemaAsync("changed-policy.sqlite");
+        var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
+        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        var slots = Slots(runs);
+        if (newPolicy)
+        {
+            _ = await store.ActivateJudgePolicyAsync(project.Id, project.Version, "{\"version\":2}"u8.ToArray(), new string('a', 64));
+        }
+        else
+        {
+            _ = await store.BeginProjectRejudgeAsync(project.Id, project.Version);
+        }
+
+        AssertEx.Equal(expected: 0, await store.EnsureComparisonsAsync(revision, slots, Runtime(), null));
+        AssertEx.Empty((await store.GetPairwiseCohortAsync(project.Id)).Comparisons);
+        AssertEx.Null(await store.ClaimNextAsync());
+    }
+
+    [Test]
     public async Task EnsureComparisonsAsync_CreatesBothOrdersOfEverySlot_AndBumpsTheComparisonSetVersion()
     {
         await using var context = await CreateSchemaAsync("ensure-pairs.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 3);
 
-        var created = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var created = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
 
         AssertEx.Equal(expected: 6, created, "Three runs make three unordered pairs, and every pair is judged both ways round.");
         var cohort = await store.GetPairwiseCohortAsync(project.Id);
@@ -53,7 +76,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         AssertEx.Equal<Guid?>(revision.Id, cohort.PolicyRevisionId);
 
         // A second pass has nothing to add: the live-slot filter already covers every slot.
-        AssertEx.Equal(expected: 0, await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null));
+        AssertEx.Equal(expected: 0, await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null));
         AssertEx.Equal(expected: 1, (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion,
             "An idempotent pass must not move the set version either.");
     }
@@ -63,13 +86,13 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("ensure-pairs-retry.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, _, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
 
         var claimed = await ClaimComparisonAsync(store);
         await store.MarkComparisonFailedAsync(claimed.QueueSequence, claimed.Version, "the judge invocation failed");
 
-        var created = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var created = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
 
         AssertEx.Equal(expected: 1, created, "A terminal-failed slot is free again — that is what the status-filtered live index is for.");
         var cohort = await store.GetPairwiseCohortAsync(project.Id);
@@ -84,8 +107,8 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("comparison-set-version.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, _, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var afterInsert = (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion;
 
         var first = await ClaimComparisonAsync(store);
@@ -110,8 +133,8 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("comparison-promotes.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var (_, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var claimed = await ClaimComparisonAsync(store);
         _ = await store.MarkComparisonLaunchReadyAsync(claimed.ComparisonId, claimed.QueueSequence, claimed.Version, Receipt(), ExecutionKey);
 
@@ -159,7 +182,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         await using var context = await CreateSchemaAsync("ranking-pairwise.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 3);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var setVersion = (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion;
         AssertEx.True(await store.PublishPairwiseFitAsync(Fit(project, revision, "v1:ranked", setVersion, runs, [69, 50, 31])));
 
@@ -170,12 +193,22 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         AssertEx.Equal<int?>(1, top.Rank);
         AssertEx.Equal<int?>(3, ranked.Items.Single(run => run.Id == runs[2]).Rank, "The dense rank is over the fitted strengths.");
         AssertEx.Null(top.Judge?.RankExclusionReason, "A run the fit scored is ranked, with nothing to explain.");
+        await AssertDetailMatchesRankingAsync(store, top);
 
         // The operator override outranks the fit exactly as it outranks a pointwise judge score.
         var overridden = await store.SetUserScoreAsync(runs[2], 100, ranked.Items.Single(run => run.Id == runs[2]).Version);
+        AssertEx.Equal<int?>(100, overridden.QualityScore);
+        AssertEx.Equal(BenchmarkQualityScoreSources.User, overridden.QualityScoreSource);
         var afterOverride = await store.ListAllRunsAsync(project.Id);
         AssertEx.Equal<int?>(100, afterOverride.Items.Single(run => run.Id == overridden.Id).QualityScore);
         AssertEx.Equal(BenchmarkQualityScoreSources.User, afterOverride.Items.Single(run => run.Id == overridden.Id).QualityScoreSource);
+        await AssertDetailMatchesRankingAsync(store, afterOverride.Items.Single(run => run.Id == overridden.Id));
+
+        var cleared = await store.SetUserScoreAsync(overridden.Id, score: null, overridden.Version);
+        AssertEx.Equal<int?>(31, cleared.QualityScore);
+        AssertEx.Equal(BenchmarkQualityScoreSources.Pairwise, cleared.QualityScoreSource);
+        AssertEx.Null(cleared.Judge?.RankExclusionReason);
+        await AssertDetailMatchesRankingAsync(store, ranked.Items.Single(run => run.Id == cleared.Id));
     }
 
     [Test]
@@ -184,7 +217,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         await using var context = await CreateSchemaAsync("ranking-stale.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var setVersion = (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion;
         AssertEx.True(await store.PublishPairwiseFitAsync(Fit(project, revision, "v1:stale", setVersion, runs, [70, 30])));
 
@@ -197,6 +230,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         {
             AssertEx.Null(run.QualityScore, "A fit over a set that has moved must not rank anything.");
             AssertEx.Equal(BenchmarkRunJudgeStates.ReasonPairwiseStale, run.Judge?.RankExclusionReason);
+            await AssertDetailMatchesRankingAsync(store, run);
         }
     }
 
@@ -206,7 +240,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         await using var context = await CreateSchemaAsync("ranking-absent.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 3);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var setVersion = (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion;
         AssertEx.True(await store.PublishPairwiseFitAsync(Fit(project, revision, "v1:partial", setVersion, [runs[0], runs[1]], [60, 40])));
 
@@ -214,6 +248,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         var stranded = ranked.Items.Single(run => run.Id == runs[2]);
         AssertEx.Null(stranded.QualityScore);
         AssertEx.Equal(BenchmarkRunJudgeStates.ReasonPairwiseInsufficient, stranded.Judge?.RankExclusionReason);
+        await AssertDetailMatchesRankingAsync(store, stranded);
         AssertEx.Equal<int?>(60, ranked.Items.Single(run => run.Id == runs[0]).QualityScore, "The runs the fit did cover still rank.");
     }
 
@@ -222,12 +257,13 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("ranking-pending.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, _, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
 
         var ranked = await store.ListAllRunsAsync(project.Id);
         AssertEx.True(ranked.Items.All(run => run.Judge?.RankExclusionReason == BenchmarkRunJudgeStates.ReasonPairwisePending),
             "Comparisons enqueued and no fit yet is a cohort still judging, and it says so rather than reading as unscored.");
+        await AssertDetailMatchesRankingAsync(store, ranked.Items.Single(run => run.Id == runs[0]));
     }
 
     [Test]
@@ -239,7 +275,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         var logger = new RecordingLogger<BenchmarkStore>();
         var store = new BenchmarkStore(context, TimeProvider.System, logger);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var setVersion = (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion;
         AssertEx.True(await store.PublishPairwiseFitAsync(Fit(project, revision, "v1:corrupt", setVersion, runs, scoresJson: "[{\"runId\": secret-blob")));
         var fit = AssertEx.NotNull(await store.GetActivePairwiseFitAsync(project.Id));
@@ -270,7 +306,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         var logger = new RecordingLogger<BenchmarkStore>();
         var store = new BenchmarkStore(context, TimeProvider.System, logger);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var setVersion = (await store.GetPairwiseCohortAsync(project.Id)).ComparisonSetVersion;
         AssertEx.True(await store.PublishPairwiseFitAsync(Fit(project, revision, "v1:duplicate", setVersion, runs,
             scoresJson: DefectiveScoresJson(runs[0], runs[1]))));
@@ -310,7 +346,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("ranking-pointwise.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, _, runs) = await SeedCohortAsync(store, runCount: 1);
+        var (project, _, runs) = await SeedCohortAsync(store, runCount: 1, pairwise: false);
 
         var ranked = await store.ListAllRunsAsync(project.Id);
 
@@ -345,6 +381,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
             var item = ranked.Items.Single(candidate => candidate.Id == run);
             AssertEx.Null(item.QualityScore);
             AssertEx.Equal(BenchmarkRunJudgeStates.ReasonPairwiseInsufficient, item.Judge?.RankExclusionReason);
+            await AssertDetailMatchesRankingAsync(store, item);
         }
     }
 
@@ -353,8 +390,8 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("delete-live-comparison.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, _, runs) = await SeedCohortAsync(store, runCount: 2);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         var (runA, runB) = runs[0].CompareTo(runs[1]) < 0 ? (runs[0], runs[1]) : (runs[1], runs[0]);
 
         // The B side is the one a work-item guard cannot see: a comparison's work item names only the canonical FIRST
@@ -373,7 +410,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         await using var context = await CreateSchemaAsync("delete-fitted-participant.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
         var (project, revision, runs) = await SeedCohortAsync(store, runCount: 3);
-        _ = await store.EnsureComparisonsAsync(project.Id, Slots(runs), Runtime(), null);
+        _ = await store.EnsureComparisonsAsync(revision, Slots(runs), Runtime(), null);
         for (var index = 0; index < 6; index++)
         {
             var claimed = await ClaimComparisonAsync(store);
@@ -409,7 +446,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
                                     .ToListAsync());
 
         // Re-plannable: the surviving pair is already covered both ways round, so a planner pass adds nothing new.
-        AssertEx.Equal(expected: 0, await store.EnsureComparisonsAsync(project.Id, Slots([runs[0], runs[1]]), Runtime(), null));
+        AssertEx.Equal(expected: 0, await store.EnsureComparisonsAsync(revision, Slots([runs[0], runs[1]]), Runtime(), null));
     }
 
     [Test]
@@ -446,7 +483,7 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
     {
         await using var context = await CreateSchemaAsync("delete-pointwise.sqlite");
         var store = new BenchmarkStore(context, TimeProvider.System, NullLogger<BenchmarkStore>.Instance);
-        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2);
+        var (project, revision, runs) = await SeedCohortAsync(store, runCount: 2, pairwise: false);
         AssertEx.True(await store.PublishPairwiseFitAsync(Fit(project, revision, "v1:untouched", setVersion: 1, runs)));
 
         await DeleteAsync(store, runs[1]);
@@ -485,7 +522,8 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
 
     /// <summary>A judged project whose runs all succeeded with stored output — the eligible set a cohort pairs.</summary>
     private static async Task<(BenchmarkProjectRecord Project, BenchmarkJudgePolicyRevisionRecord Revision, Guid[] Runs)> SeedCohortAsync(BenchmarkStore store,
-        int runCount)
+        int runCount,
+        bool pairwise = true)
     {
         var created = await store.CreateProjectAsync(CreateProject());
         var activation = await store.ActivateJudgePolicyAsync(created.Id, created.Version, PolicyBytes, PolicyHash);
@@ -505,7 +543,12 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
                 EffectiveContextTokens = 4096,
                 DurationMs = 100,
                 TotalTokens = 12,
-                TokensPerSecond = 120
+                TokensPerSecond = 120,
+                JudgeAttempt = new BenchmarkJudgeAttemptSeed
+                {
+                    ExpectedJudgePolicyRevisionId = activation.Revision.Id,
+                    SeedPointwiseAttempts = !pairwise
+                }
             });
             runs.Add(run.Id);
         }
@@ -515,6 +558,16 @@ public sealed class BenchmarkPairwiseStoreTests : IDisposable
         return (AssertEx.NotNull(await store.GetProjectAsync(project.Id)),
             activation.Revision,
             [.. cohort.Candidates.Select(static candidate => candidate.RunId)]);
+    }
+
+    private static async Task AssertDetailMatchesRankingAsync(BenchmarkStore store, BenchmarkRunRecord summary)
+    {
+        var detail = AssertEx.NotNull(await store.GetRunAsync(summary.Id));
+        AssertEx.Equal(summary.QualityScore, detail.QualityScore);
+        AssertEx.Equal(summary.QualityScoreSource, detail.QualityScoreSource);
+        AssertEx.Equal(summary.Judge?.RankExclusionReason, detail.Judge?.RankExclusionReason);
+        AssertEx.Equal(summary.Judge?.AttemptId, detail.Judge?.AttemptId);
+        AssertEx.Null(detail.Rank);
     }
 
     private static BenchmarkPairwiseSlot[] Slots(IReadOnlyList<Guid> runs)

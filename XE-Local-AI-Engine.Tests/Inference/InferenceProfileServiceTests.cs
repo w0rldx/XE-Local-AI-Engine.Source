@@ -337,6 +337,7 @@ public sealed class InferenceProfileServiceTests
 
         AssertEx.True(result.Success);
         AssertEx.Equal<Guid?>(snapshotId, result.SnapshotId);
+        AssertEx.Equal<Guid?>(snapshotId, AssertEx.NotNull(result.Profile).BenchmarkSnapshotId);
         AssertEx.Equal<double?>(42d, AssertEx.NotNull(result.Metrics).TokensPerSecond);
         AssertEx.Equal(new LlamaServerProfilingVramSnapshot
             {
@@ -433,6 +434,77 @@ public sealed class InferenceProfileServiceTests
     }
 
     [Test]
+    public async Task Benchmark_WhenCancelled_ClosesTheSnapshotAndPropagatesCancellation()
+    {
+        using var source = new CancellationTokenSource();
+        var fixture = new ServiceFixture();
+        var profile = ExploredRecord();
+        fixture.WithProfiles(profile);
+        fixture.WithLocalModel();
+        var snapshotId = Guid.NewGuid();
+        fixture.WithRunningSnapshot(snapshotId);
+        fixture.WithBenchmarkResult(SuccessMetrics());
+        fixture.Harness.RunAsync(Arg.Any<LlamaServerProfilingContext>(), Arg.Any<InferenceBenchmarkSpec>(), source.Token)
+               .Returns(async _ =>
+               {
+                   await source.CancelAsync();
+                   return await Task.FromCanceled<InferenceBenchmarkMetrics>(source.Token);
+               });
+
+        var cancelled = await AssertEx.ThrowsAsync<OperationCanceledException>(() => fixture.CreateService().BenchmarkAsync(profile.Id, source.Token));
+
+        AssertEx.Equal(source.Token, cancelled.CancellationToken);
+        await fixture.SnapshotStore.Received(1).MarkTerminalAsync(snapshotId,
+            ModelFitRunStatus.Cancelled,
+            exitCode: null,
+            Arg.Is<long?>(duration => duration >= 0),
+            rawJson: null,
+            stderrExcerpt: null,
+            diagnosticsJson: null,
+            Arg.Any<long>(),
+            CancellationToken.None);
+        await fixture.BenchmarkStore.DidNotReceive().ReplaceForSnapshotAsync(Arg.Any<Guid>(),
+            Arg.Any<IReadOnlyList<ModelFitBenchmarkInput>>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Benchmark_DisconnectAfterMeasurement_DoesNotInterruptSavingTheResult()
+    {
+        using var source = new CancellationTokenSource();
+        var fixture = new ServiceFixture();
+        var profile = ExploredRecord();
+        fixture.WithProfiles(profile);
+        fixture.WithLocalModel();
+        var snapshotId = Guid.NewGuid();
+        fixture.WithRunningSnapshot(snapshotId);
+        fixture.WithBenchmarkResult(SuccessMetrics());
+        fixture.Harness.RunAsync(Arg.Any<LlamaServerProfilingContext>(), Arg.Any<InferenceBenchmarkSpec>(), source.Token)
+               .Returns(async _ =>
+               {
+                   await source.CancelAsync();
+                   return SuccessMetrics();
+               });
+
+        var result = await fixture.CreateService().BenchmarkAsync(profile.Id, source.Token);
+
+        AssertEx.True(source.IsCancellationRequested);
+        AssertEx.True(result.Success);
+        await fixture.BenchmarkStore.Received(1).ReplaceForSnapshotAsync(snapshotId,
+            Arg.Is<IReadOnlyList<ModelFitBenchmarkInput>>(rows => rows.Count == 1),
+            CancellationToken.None);
+        await fixture.SnapshotStore.Received(1).MarkTerminalAsync(snapshotId,
+            ModelFitRunStatus.Succeeded,
+            0,
+            Arg.Any<long?>(),
+            Arg.Any<string?>(),
+            Arg.Any<string?>(),
+            Arg.Any<string?>(),
+            Arg.Any<long>(),
+            CancellationToken.None);
+    }
+
+    [Test]
     public async Task Benchmark_WhenHarnessFails_MarksSnapshotFailed_NoFreeze()
     {
         var fixture = new ServiceFixture();
@@ -456,7 +528,7 @@ public sealed class InferenceProfileServiceTests
             Arg.Any<long>(),
             Arg.Any<CancellationToken>());
         // A failed benchmark never freezes the profile.
-        await fixture.ProfileStore.DidNotReceive().MarkFrozenAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
+        await fixture.ProfileStore.DidNotReceive().MarkFrozenAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -495,7 +567,7 @@ public sealed class InferenceProfileServiceTests
                .Returns(Task.FromResult(NvidiaProfile(availableVramBytes: 2000)));
         fixture.ProcessVramBudgetProbe.GetProcessBudgetBytesOrNullAsync(profile.Backend, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult<long?>(2400));
-        fixture.ProfileStore.MarkFrozenAsync(profile.Id, snapshotId, 2000, 2400, Arg.Any<CancellationToken>())
+        fixture.ProfileStore.MarkFrozenAsync(profile, snapshotId, 2000, 2400, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult<InferenceProfileFreezeResult>(new InferenceProfileFreezeResult.Frozen
                {
                    Profile = profile with
@@ -512,7 +584,7 @@ public sealed class InferenceProfileServiceTests
         var view = AssertEx.NotNull(result.Profile);
         AssertEx.Equal("Frozen", view.Status);
         AssertEx.Equal<Guid?>(snapshotId, view.BenchmarkSnapshotId);
-        await fixture.ProfileStore.Received(1).MarkFrozenAsync(profile.Id, snapshotId, 2000, 2400, Arg.Any<CancellationToken>());
+        await fixture.ProfileStore.Received(1).MarkFrozenAsync(profile, snapshotId, 2000, 2400, Arg.Any<CancellationToken>());
         await fixture.ProcessVramBudgetProbe.Received(1)
                      .GetProcessBudgetBytesOrNullAsync(profile.Backend, Arg.Any<CancellationToken>());
     }
@@ -532,7 +604,7 @@ public sealed class InferenceProfileServiceTests
                .Returns(Task.FromResult<ModelFitBenchmarkRecord?>(BenchmarkRowFor(profile, snapshotId)));
         fixture.HardwareProfiler.GetProfileAsync(forceRefresh: true, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult(NvidiaProfile(availableVramBytes: 2000)));
-        fixture.ProfileStore.MarkFrozenAsync(profile.Id, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: null, Arg.Any<CancellationToken>())
+        fixture.ProfileStore.MarkFrozenAsync(profile, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: null, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult<InferenceProfileFreezeResult>(new InferenceProfileFreezeResult.Frozen
                {
                    Profile = profile with
@@ -546,7 +618,7 @@ public sealed class InferenceProfileServiceTests
 
         AssertEx.True(result.Success);
         await fixture.ProfileStore.Received(1)
-                     .MarkFrozenAsync(profile.Id, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: null, Arg.Any<CancellationToken>());
+                     .MarkFrozenAsync(profile, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: null, Arg.Any<CancellationToken>());
         await fixture.ProcessVramBudgetProbe.DidNotReceive()
                      .GetProcessBudgetBytesOrNullAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
@@ -569,7 +641,7 @@ public sealed class InferenceProfileServiceTests
         AssertEx.False(result.Success);
         AssertEx.Contains(result.FailureReason, "free VRAM could not be read");
         await fixture.ProfileStore.DidNotReceive()
-                     .MarkFrozenAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
+                     .MarkFrozenAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -593,7 +665,7 @@ public sealed class InferenceProfileServiceTests
                }));
         fixture.ProcessVramBudgetProbe.GetProcessBudgetBytesOrNullAsync(profile.Backend, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult<long?>(2400));
-        fixture.ProfileStore.MarkFrozenAsync(profile.Id, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: 2400, Arg.Any<CancellationToken>())
+        fixture.ProfileStore.MarkFrozenAsync(profile, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: 2400, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult<InferenceProfileFreezeResult>(new InferenceProfileFreezeResult.Frozen
                {
                    Profile = profile with
@@ -607,7 +679,7 @@ public sealed class InferenceProfileServiceTests
 
         AssertEx.True(result.Success, result.FailureReason);
         await fixture.ProfileStore.Received(1)
-                     .MarkFrozenAsync(profile.Id, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: 2400, Arg.Any<CancellationToken>());
+                     .MarkFrozenAsync(profile, snapshotId, globalFreeVramAtFreezeBytes: null, processBudgetVramAtFreezeBytes: 2400, Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -635,14 +707,14 @@ public sealed class InferenceProfileServiceTests
         AssertEx.False(result.Success);
         AssertEx.Contains(result.FailureReason, "retry the freeze");
         await fixture.ProfileStore.DidNotReceive()
-                     .MarkFrozenAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
+                     .MarkFrozenAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
     }
 
-    /// <summary>The store's write-time gate answers in two ways; each is a failed result naming its own reason, never a throw.</summary>
     [Test]
-    [Arguments(false, "No inference profile with id")]
-    [Arguments(true, "no longer Explored")]
-    public async Task Freeze_WhenTheStoreGateRefusesAtWriteTime_ReturnsFailedWithTheReason(bool rowStillExists, string expectedReason)
+    [Arguments("missing", "No inference profile with id")]
+    [Arguments("stale", "no longer Explored")]
+    [Arguments("replaced", "changed while freezing")]
+    public async Task Freeze_WhenTheStoreGateRefusesAtWriteTime_ReturnsFailedWithTheReason(string state, string expectedReason)
     {
         var fixture = new ServiceFixture();
         var profile = ExploredRecord() with
@@ -656,10 +728,14 @@ public sealed class InferenceProfileServiceTests
                .Returns(Task.FromResult<ModelFitBenchmarkRecord?>(BenchmarkRowFor(profile, snapshotId)));
         fixture.HardwareProfiler.GetProfileAsync(forceRefresh: true, Arg.Any<CancellationToken>())
                .Returns(Task.FromResult(NvidiaProfile(availableVramBytes: 2000)));
-        InferenceProfileFreezeResult refusal = rowStillExists
-            ? new InferenceProfileFreezeResult.NotExplored()
-            : new InferenceProfileFreezeResult.NotFound();
-        fixture.ProfileStore.MarkFrozenAsync(profile.Id, snapshotId, Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>())
+        InferenceProfileFreezeResult refusal = state switch
+        {
+            "missing" => new InferenceProfileFreezeResult.NotFound(),
+            "stale" => new InferenceProfileFreezeResult.NotExplored(),
+            "replaced" => new InferenceProfileFreezeResult.DraftChanged(),
+            _ => throw new ArgumentOutOfRangeException(nameof(state))
+        };
+        fixture.ProfileStore.MarkFrozenAsync(profile, snapshotId, Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>())
                .Returns(Task.FromResult(refusal));
 
         var result = await fixture.CreateService().FreezeAsync(profile.Id, CancellationToken.None);
@@ -683,7 +759,7 @@ public sealed class InferenceProfileServiceTests
         AssertEx.False(result.Success);
         AssertEx.NotNullOrEmpty(result.FailureReason);
         // The Explored profile is never transitioned.
-        await fixture.ProfileStore.DidNotReceive().MarkFrozenAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
+        await fixture.ProfileStore.DidNotReceive().MarkFrozenAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -708,7 +784,7 @@ public sealed class InferenceProfileServiceTests
 
         AssertEx.False(result.Success);
         AssertEx.NotNullOrEmpty(result.FailureReason);
-        await fixture.ProfileStore.DidNotReceive().MarkFrozenAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
+        await fixture.ProfileStore.DidNotReceive().MarkFrozenAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -748,7 +824,7 @@ public sealed class InferenceProfileServiceTests
         await fixture.BenchmarkStore.DidNotReceive()
                      .GetLatestSuccessfulForProfileAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await fixture.ProfileStore.DidNotReceive()
-                     .MarkFrozenAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
+                     .MarkFrozenAsync(Arg.Any<InferenceProfileRecord>(), Arg.Any<Guid>(), Arg.Any<long?>(), Arg.Any<long?>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -766,6 +842,44 @@ public sealed class InferenceProfileServiceTests
         var profiles = await fixture.CreateService().ListProfilesAsync(CancellationToken.None);
 
         AssertEx.Equal("Q4_K_M", profiles[0].Quant, "A legacy row carrying general.file_type 15 must not render as '15'.");
+    }
+
+    [Test]
+    public async Task ListProfiles_OnlyMatchingDraftAndFrozenRowsIdentifyABenchmark()
+    {
+        var fixture = new ServiceFixture();
+        var ready = ExploredRecord();
+        var changed = ExploredRecord();
+        var stale = ExploredRecord() with
+        {
+            Status = InferenceProfileStatus.Stale,
+            BenchmarkSnapshotId = Guid.NewGuid()
+        };
+        var frozen = ExploredRecord() with
+        {
+            Status = InferenceProfileStatus.Frozen,
+            BenchmarkSnapshotId = Guid.NewGuid()
+        };
+        fixture.WithProfiles(ready, changed, stale, frozen);
+        var snapshot = Guid.NewGuid();
+        var matching = BenchmarkRowFor(ready, snapshot);
+        var obsolete = BenchmarkRowFor(changed with
+        {
+            CtxSize = 4096
+        }, Guid.NewGuid());
+        fixture.BenchmarkStore.GetLatestSuccessfulForProfilesAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+               .Returns(new Dictionary<Guid, ModelFitBenchmarkRecord>
+               {
+                   [ready.Id] = matching,
+                   [changed.Id] = obsolete
+               });
+
+        var listed = (await fixture.CreateService().ListProfilesAsync(CancellationToken.None)).ToDictionary(static row => row.Id);
+
+        AssertEx.Equal<Guid?>(snapshot, listed[ready.Id].BenchmarkSnapshotId);
+        AssertEx.Null(listed[changed.Id].BenchmarkSnapshotId);
+        AssertEx.Null(listed[stale.Id].BenchmarkSnapshotId);
+        AssertEx.Equal(frozen.BenchmarkSnapshotId, listed[frozen.Id].BenchmarkSnapshotId);
     }
 
     private static InferenceProfileRecord ExploredRecord()
@@ -1219,7 +1333,7 @@ public sealed class InferenceProfileServiceTests
                       {
                           var captureVram =
                               callInfo.Arg<Func<CancellationToken, Task<LlamaServerProfilingVramSnapshot>>>();
-                          var preSpawnVram = await captureVram(CancellationToken.None);
+                          var preSpawnVram = await captureVram(callInfo.Arg<CancellationToken>());
                           var context = new LlamaServerProfilingContext(new LlamaServerEndpoint
                               {
                                   ModelName = Model,
@@ -1231,7 +1345,7 @@ public sealed class InferenceProfileServiceTests
                               PreSpawnVram = preSpawnVram
                           };
                           var body = callInfo.Arg<Func<LlamaServerProfilingContext, CancellationToken, Task<InferenceBenchmarkMetrics>>>();
-                          return await body(context, CancellationToken.None);
+                          return await body(context, callInfo.Arg<CancellationToken>());
                       });
         }
 

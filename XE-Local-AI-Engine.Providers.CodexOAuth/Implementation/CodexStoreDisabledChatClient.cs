@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
 
 using Microsoft.Extensions.AI;
+using XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
 
 /// <summary>
 ///     Wraps the inner Responses <see cref="IChatClient" /> to enforce <c>store=false</c> on every call, pin the
@@ -73,7 +74,7 @@ internal sealed class CodexStoreDisabledChatClient : DelegatingChatClient
     {
         var result = ApplyStoreDisabled(options);
 
-        var materialized = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
+        var materialized = OpenAICompatibleResponsesRequest.WithoutStoredReasoning(messages).ToList();
 
         var systemTexts = materialized
                           .Where(message => message.Role == ChatRole.System)

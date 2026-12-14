@@ -10,7 +10,6 @@
 # never adds a file, never raises a ceiling, and always fails afterwards.
 
 XE-Local-AI-Engine.Client.Application/Services/Capacity/Implementation/ProcessContextAllocationResolver.cs|1100
-XE-Local-AI-Engine.Client.Application/Services/Chat/Implementation/NodeChatStreamService.cs|1200
 XE-Local-AI-Engine.Client.Application/Services/Development/Implementation/DevelopmentWorkspaceProvider.cs|1150
 XE-Local-AI-Engine.Client.Application/Services/ExternalApps/Catalog/ExternalAppCatalogValidator.cs|1450
 XE-Local-AI-Engine.Client.Application/Services/GraphWorkflows/GraphWorkflowGraph.cs|1950

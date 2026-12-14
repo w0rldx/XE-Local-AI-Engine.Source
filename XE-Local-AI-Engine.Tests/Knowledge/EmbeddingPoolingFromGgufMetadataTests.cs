@@ -150,7 +150,13 @@ public sealed class EmbeddingPoolingFromGgufMetadataTests
     {
         var store = new FakeModelStore
         {
-            Listing = _ => [Descriptor(poolingType: 2) with { HeaderUnread = true }]
+            Listing = _ =>
+            [
+                Descriptor(poolingType: 2) with
+                {
+                    HeaderUnread = true
+                }
+            ]
         };
         var launcher = new FakeProcessLauncher();
         LlamaRuntimeException? failure = null;
@@ -277,7 +283,13 @@ public sealed class EmbeddingPoolingFromGgufMetadataTests
     {
         var store = new FakeModelStore
         {
-            Listing = _ => [Descriptor(poolingType: null) with { HeaderTruncated = true }]
+            Listing = _ =>
+            [
+                Descriptor(poolingType: null) with
+                {
+                    HeaderTruncated = true
+                }
+            ]
         };
         var launcher = new FakeProcessLauncher();
         LlamaRuntimeException? failure = null;
@@ -298,7 +310,8 @@ public sealed class EmbeddingPoolingFromGgufMetadataTests
         AssertEx.False(launcher.Launches.TryDequeue(out _));
     }
 
-    private static string Pooling(LlamaServerLaunchSpec spec) => spec.Arguments[spec.Arguments.ToList().IndexOf("--pooling") + 1];
+    private static string Pooling(LlamaServerLaunchSpec spec) =>
+        spec.Arguments[spec.Arguments.ToList().IndexOf("--pooling") + 1];
 
     private static LocalModelDescriptor Descriptor(long? poolingType) =>
         new()
@@ -394,7 +407,7 @@ public sealed class EmbeddingPoolingFromGgufMetadataTests
                 CancellationToken.None);
 
 #pragma warning disable CA2000 // The download client retains this client; its throwing in-memory handler owns no sockets.
-            var http = new HttpClient(new Infra.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Nothing here may download.")));
+            var http = new HttpClient(new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) => throw new InvalidOperationException("Nothing here may download.")));
 #pragma warning restore CA2000
             var store = Infra.Store(Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options), Infra.DiscoveryWith(), registry, options,
                 localHeaderReadCapBytes);
@@ -475,7 +488,13 @@ public sealed class EmbeddingPoolingFromGgufMetadataTests
         /// <summary>The identity a native vector from this embedder is stored under.</summary>
         public string VectorIdentity()
         {
-            return KnowledgeEmbeddingVectorPolicy.Transform(Resolution, new float[] { 0.1f, 0.2f, 0.3f, 0.4f }, KnowledgeEmbeddingVectorMode.Native).Identity;
+            return KnowledgeEmbeddingVectorPolicy.Transform(Resolution, new float[]
+            {
+                0.1f,
+                0.2f,
+                0.3f,
+                0.4f
+            }, KnowledgeEmbeddingVectorMode.Native).Identity;
         }
 
         private static byte[] Header(long? poolingType)

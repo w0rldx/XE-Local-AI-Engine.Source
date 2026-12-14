@@ -785,7 +785,7 @@ public sealed class TrainingRuntimeService : ITrainingRuntimeService, IDisposabl
 
     private string Redact(string line)
     {
-        var result = line;
+        var result = line.Replace(_toolchain.Root, "<toolchain>", StringComparison.Ordinal);
         if (!string.IsNullOrEmpty(_cacheRoot))
         {
             result = result.Replace(_cacheRoot, "<cache>", StringComparison.Ordinal);

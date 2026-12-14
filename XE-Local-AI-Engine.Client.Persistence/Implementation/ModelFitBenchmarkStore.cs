@@ -100,17 +100,34 @@ public sealed class ModelFitBenchmarkStore : IModelFitBenchmarkStore
 
     public async Task<ModelFitBenchmarkRecord?> GetLatestSuccessfulForProfileAsync(Guid profileId, CancellationToken cancellationToken = default)
     {
-        // Join to the parent snapshot so only Succeeded runs qualify, newest first. Legacy rows have a null ProfileId
-        // and are excluded by the equality filter, so they can never justify a freeze.
-        var entity = await (from benchmark in _dbContext.ModelFitBenchmarks.AsNoTracking()
-                join snapshot in _dbContext.ModelFitSnapshots.AsNoTracking()
-                    on benchmark.SnapshotId equals snapshot.Id
-                where benchmark.ProfileId == profileId && snapshot.Status == ModelFitRunStatus.Succeeded
-                orderby snapshot.CreatedAtUtc descending
-                select benchmark)
-            .FirstOrDefaultAsync(cancellationToken);
+        var latest = await GetLatestSuccessfulForProfilesAsync([profileId], cancellationToken);
+        return latest.GetValueOrDefault(profileId);
+    }
 
-        return entity is null ? null : ToRecord(entity);
+    public async Task<IReadOnlyDictionary<Guid, ModelFitBenchmarkRecord>> GetLatestSuccessfulForProfilesAsync(IReadOnlyCollection<Guid> profileIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profileIds);
+        var eligible = from benchmark in _dbContext.ModelFitBenchmarks.AsNoTracking()
+            join snapshot in _dbContext.ModelFitSnapshots.AsNoTracking()
+                on benchmark.SnapshotId equals snapshot.Id
+            where benchmark.ProfileId.HasValue && profileIds.Contains(benchmark.ProfileId.Value)
+                                               && snapshot.Status == ModelFitRunStatus.Succeeded
+            select new
+            {
+                benchmark.ProfileId,
+                benchmark.Id,
+                snapshot.CreatedAtUtc
+            };
+        var latestIds = eligible.GroupBy(row => row.ProfileId)
+                                .Select(group => group.OrderByDescending(row => row.CreatedAtUtc)
+                                                      .ThenByDescending(row => row.Id)
+                                                      .Select(row => row.Id)
+                                                      .First());
+        var rows = await _dbContext.ModelFitBenchmarks.AsNoTracking()
+                                   .Where(row => latestIds.Contains(row.Id))
+                                   .ToListAsync(cancellationToken);
+        return rows.ToDictionary(static row => row.ProfileId!.Value, ToRecord);
     }
 
     private static ModelFitBenchmarkRecord ToRecord(ModelFitBenchmark entity)

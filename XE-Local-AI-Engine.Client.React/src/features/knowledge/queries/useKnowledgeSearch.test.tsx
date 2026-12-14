@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { useKnowledgeSearch } from "@/features/knowledge/queries/useKnowledgeSearch";
@@ -72,9 +72,18 @@ describe("useKnowledgeSearch over the real client", () => {
 		expect(result.current.degradations).toEqual(["RerankerUnavailable"]);
 		expect(result.current.weakMatch).toBe(true);
 		expect(result.current.lastQuery).toBe("restart");
+
+		act(() => result.current.reset("PROJECT-B"));
+		expect(result.current.results).toHaveLength(1);
+		act(() => result.current.reset("PROJECT-A"));
+		expect(result.current.results).toEqual([]);
+		expect(result.current.lastQuery).toBe("");
+		expect(result.current.hasSearched).toBe(false);
+		expect(result.current.weakMatch).toBeNull();
+		expect(result.current.degradations).toEqual([]);
 	});
 
-	it("discards a late response after the active collection changes", async () => {
+	it.each(["collection change", "reset"])("discards a late response after a %s", async (change) => {
 		const gate = deferred<void>();
 		let observedBody: unknown;
 		server.use(
@@ -84,7 +93,7 @@ describe("useKnowledgeSearch over the real client", () => {
 				return HttpResponse.json({ results: [hit()], degradations: [] });
 			}),
 		);
-		const { wrapper } = createProvidersWrapper();
+		const { wrapper, queryClient } = createProvidersWrapper();
 		const { result, rerender } = renderHook(({ collectionId }) => useKnowledgeSearch(collectionId), {
 			wrapper,
 			initialProps: { collectionId: "PROJECT-A" },
@@ -94,7 +103,11 @@ describe("useKnowledgeSearch over the real client", () => {
 		await waitFor(() => expect(observedBody).toBeDefined());
 		expect(observedBody).toEqual({ query: "old query", limit: 10, collectionId: "PROJECT-A" });
 
-		rerender({ collectionId: "PROJECT-B" });
+		if (change === "reset") {
+			act(() => result.current.reset());
+		} else {
+			rerender({ collectionId: "PROJECT-B" });
+		}
 		await waitFor(() => expect(result.current.hasSearched).toBe(false));
 
 		await act(async () => {
@@ -102,8 +115,9 @@ describe("useKnowledgeSearch over the real client", () => {
 			await gate.promise;
 		});
 
-		// The response arrives for a collection that is no longer active, so nothing from it may be committed.
-		await waitFor(() => expect(result.current.results).toEqual([]));
+		// Wait for the actual POST to settle before checking that the invalidated hits stayed gone.
+		await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+		expect(result.current.results).toEqual([]);
 		expect(result.current.hasSearched).toBe(false);
 		expect(result.current.lastQuery).toBe("");
 	});

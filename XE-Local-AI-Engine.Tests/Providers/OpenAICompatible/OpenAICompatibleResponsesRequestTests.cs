@@ -4,6 +4,9 @@ using System.ClientModel.Primitives;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenAI.Responses;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
+using XE_Local_AI_Engine.Providers.CodexOAuth.Implementation;
+using XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
 using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -100,6 +103,72 @@ public sealed class OpenAICompatibleResponsesRequestTests
         AssertEx.True(ReferenceEquals(options, OpenAICompatibleResponsesRequest.Stateless(options, includeReasoning: false, effort: null, parallelToolCalls: null)));
         AssertEx.NotNull(OpenAICompatibleResponsesRequest.Stateless(options: null, includeReasoning: false, effort: null, parallelToolCalls: null)
                                                          .RawRepresentationFactory);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task FollowUp_LeavesStoredReasoningLocalAndPreservesTheAnswer(bool codex, bool streaming)
+    {
+        var recorder = new OpenAiWireRecorder
+        {
+            Responder = _ => OpenAiWireRecorder.ResponsesResult("ok", streaming)
+        };
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(),
+            ExternalProviderTestData.Model(supportsReasoning: true, apiSurface: ExternalProviderApiSurface.Responses));
+        using var handler = codex ? recorder.CreateHandler() : null;
+        using var http = handler is null ? null : new HttpClient(handler, disposeHandler: false);
+        using IChatClient client = http is null
+            ? new ExternalOpenAiChatClient(registry, ExternalProviderTestData.ModelId, recorder.CreateHandler)
+            : new CodexStoreDisabledChatClient(CodexChatClientConstruction.Build(BaseAddress, http, "gpt-5.4"), "gpt-5.4");
+
+        var reasoning = new TextReasoningContent("private summary");
+        var prior = new ChatMessage(ChatRole.Assistant, [reasoning, new TextContent("visible answer")]);
+        ChatMessage[] history =
+        [
+            new(ChatRole.User, "first"),
+            new(ChatRole.Assistant, [new TextReasoningContent("reasoning only")]),
+            prior,
+            new(ChatRole.User, "next")
+        ];
+
+        var response = streaming
+            ? await client.GetStreamingResponseAsync(history).ToChatResponseAsync(CancellationToken.None)
+            : await client.GetResponseAsync(history);
+
+        AssertEx.Equal("ok", response.Text);
+        var json = AssertEx.NotNull(recorder.LastRequest.Body);
+        AssertEx.False(json.Contains("private summary", StringComparison.Ordinal));
+        AssertEx.False(json.Contains("reasoning only", StringComparison.Ordinal));
+        using var body = JsonDocument.Parse(json);
+        var input = body.RootElement.GetProperty("input");
+        AssertEx.Equal(3, input.GetArrayLength());
+        AssertEx.Equal("assistant", input[1].GetProperty("role").GetString());
+        AssertEx.True(input[1].GetRawText().Contains("visible answer", StringComparison.Ordinal));
+        AssertEx.Equal(2, prior.Contents.Count);
+        AssertEx.True(ReferenceEquals(reasoning, prior.Contents[0]));
+        AssertEx.Equal(1, history[1].Contents.Count);
+    }
+
+    [Test]
+    public void WithoutStoredReasoning_KeepsStreamedContinuationAndMessageIdentity()
+    {
+        var continuation = new TextReasoningContent("signed summary")
+        {
+            ProtectedData = "opaque continuation"
+        };
+        var message = new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("stored summary"), continuation])
+        {
+            MessageId = "prior"
+        };
+
+        var filtered = OpenAICompatibleResponsesRequest.WithoutStoredReasoning([message]).Single();
+
+        AssertEx.Equal(message.MessageId, filtered.MessageId);
+        AssertEx.True(ReferenceEquals(continuation, filtered.Contents.Single()));
+        AssertEx.Equal(2, message.Contents.Count);
     }
 
     private static async Task<JsonElement> SendAsync(ChatOptions options)

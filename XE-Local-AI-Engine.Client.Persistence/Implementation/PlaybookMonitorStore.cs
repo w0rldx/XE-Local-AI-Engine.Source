@@ -40,7 +40,7 @@ public sealed class PlaybookMonitorStore : IPlaybookMonitorStore
     private static async Task<CohortComparison> ReadOverallAsync(DbConnection connection, Guid agentDefinitionId, long enabledAtUtc, CancellationToken cancellationToken)
     {
         // Conditional aggregation splits the two windows in a single pass: <enabledAt is "before", the rest is "after".
-        // The down-rate is derived in the service; the store returns the raw totals and down counts only.
+        // Probe membership from each vote. A join can scan every message even when almost none were rated.
         await using var command = connection.CreateCommand();
         command.CommandText = """
                               SELECT
@@ -50,7 +50,8 @@ public sealed class PlaybookMonitorStore : IPlaybookMonitorStore
                                   SUM(CASE WHEN f.created_at_utc >= $enabled_at AND f.rating = $down THEN 1 ELSE 0 END) AS after_down
                               FROM message_feedback f
                               JOIN conversations c ON c.conversation_id = f.conversation_id
-                              WHERE c.agent_definition_id = $agent_id AND c.purged = 0;
+                              WHERE c.agent_definition_id = $agent_id AND c.purged = 0
+                                AND EXISTS (SELECT 1 FROM messages m WHERE m.message_id = f.message_id AND m.conversation_id = f.conversation_id);
                               """;
         AddParameter(command, "$agent_id", agentDefinitionId);
         AddParameter(command, "$enabled_at", enabledAtUtc);
@@ -73,7 +74,8 @@ public sealed class PlaybookMonitorStore : IPlaybookMonitorStore
                               FROM message_feedback f
                               JOIN conversations c ON c.conversation_id = f.conversation_id
                               JOIN tool_events te ON te.conversation_id = c.conversation_id
-                              WHERE c.agent_definition_id = $agent_id AND c.purged = 0 AND te.tool_name = $tool_name;
+                              WHERE c.agent_definition_id = $agent_id AND c.purged = 0 AND te.tool_name = $tool_name
+                                AND EXISTS (SELECT 1 FROM messages m WHERE m.message_id = f.message_id AND m.conversation_id = f.conversation_id);
                               """;
         AddParameter(command, "$agent_id", agentDefinitionId);
         AddParameter(command, "$enabled_at", enabledAtUtc);

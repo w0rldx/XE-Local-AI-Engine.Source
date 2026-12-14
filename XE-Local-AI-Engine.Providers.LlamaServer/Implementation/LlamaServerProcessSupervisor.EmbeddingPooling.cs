@@ -109,8 +109,7 @@ public sealed partial class LlamaServerProcessSupervisor
         {
             case { HeaderUnread: true }:
                 // A file held open can be read on the next attempt, so the restart loop reads again.
-                var unread = new LlamaRuntimeException(
-                    "The embedding model's file could not be read, so its pooling is unknown. Check that no other program holds the file open, then try again.");
+                var unread = new LlamaRuntimeException("The embedding model's file could not be read, so its pooling is unknown. Check that no other program holds the file open, then try again.");
                 unread.Data[HeaderUnreadMarker] = true;
                 return unread;
             case { HeaderTruncated: true, PoolingType: null }:

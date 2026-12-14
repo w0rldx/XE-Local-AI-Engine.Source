@@ -90,6 +90,12 @@ public sealed class CodexAuthService : ICodexAuthService
     {
         ArgumentNullException.ThrowIfNull(current);
 
+        var sessionVersion = _tokenStore.SessionVersion;
+        if (await _tokenStore.LoadAsync(cancellationToken).ConfigureAwait(false) != current || sessionVersion != _tokenStore.SessionVersion)
+        {
+            throw new CodexAuthException("The Codex session has changed. Please retry the request.");
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Post, _options.TokenUrl)
         {
             Content = JsonContent.Create(new
@@ -105,7 +111,11 @@ public sealed class CodexAuthService : ICodexAuthService
         timeout.CancelAfter(_options.TokenRequestTimeout);
 
         var tokens = await SendTokenRequestAsync(request, current.RefreshToken, timeout.Token).ConfigureAwait(false);
-        await _tokenStore.SaveAsync(tokens, cancellationToken).ConfigureAwait(false);
+        if (!await _tokenStore.TrySaveRefreshAsync(sessionVersion, current, tokens, cancellationToken).ConfigureAwait(false))
+        {
+            throw new CodexAuthException("The Codex session changed during refresh. Please retry the request.");
+        }
+
         _logger.LogInformation("Codex OAuth token refreshed for account {AccountId}.", tokens.AccountId);
         return tokens;
     }

@@ -1,11 +1,10 @@
 // rrweb DOM-replay recorder — Developer-Mode-only, privacy-masked.
 //
 // rrweb is loaded via a dynamic `import("rrweb")` so the library is code-split OUT of the main
-// bundle and is never fetched unless Developer Mode is on. The recording config is PINNED for
-// privacy: rendered DOM text is masked (`maskTextSelector: "*"` + `maskTextFn`),
-// not just inputs, so on-screen conversation text never reaches a packed segment.
+// bundle and is never fetched unless Developer Mode is on. rrweb masks rendered text and inputs.
+// The packer also removes descriptive attributes and URLs before events enter the ring.
 //
-// Packing: rrweb 2.0.1 no longer exports `pack` (it moved to the separate `@rrweb/packer` package,
+// Packing: rrweb no longer exports `pack` (it moved to the separate `@rrweb/packer` package,
 // which is not installed). We re-implement the same wire format here — the `@rrweb/packer` "v1"
 // scheme (fflate zlib of the JSON event, tagged `v: "v1"`) — so a packed segment round-trips with
 // `@rrweb/packer`'s `unpack` (or `unpackRrwebEvent` below) for replay in the diagnostics panel.
@@ -25,13 +24,38 @@ interface RrwebEvent {
 	readonly timestamp: number;
 }
 
+const DESCRIPTIVE_ATTRIBUTE =
+	/^(?:title|alt|placeholder|label|name|value|content|download|testid|item-id|description|roledescription|valuetext)$/;
+const RESOURCE_ATTRIBUTE =
+	/^(?:url|href|xlink:href|src|srcset|imagesrcset|srcdoc|poster|action|formaction|background|cite|data|ping|rr_src|rr_dataurl)$/;
+
+function keepReplayAttribute([key, value]: [string, unknown]): boolean {
+	const name = key.toLowerCase().replace(/^(?:aria-(?:braille)?|data-)/, "");
+	if (DESCRIPTIVE_ATTRIBUTE.test(name) || RESOURCE_ATTRIBUTE.test(name)) {
+		return false;
+	}
+	// rrweb records inline styles as CSS text or as a map of changed declarations.
+	return name !== "style" || !/url\s*\(/i.test(typeof value === "string" ? value : JSON.stringify(value));
+}
+
+function maskReplayMetadata(key: string, value: unknown): unknown {
+	if (key === "href" && typeof value === "string") {
+		return "about:blank";
+	}
+	// Full nodes and mutation entries use attribute maps. The mutation list itself is also called "attributes".
+	if (key !== "attributes" || !value || typeof value !== "object" || Array.isArray(value)) {
+		return value;
+	}
+	return Object.fromEntries(Object.entries(value).filter(keepReplayAttribute));
+}
+
 /**
  * Pack a single rrweb event into the `@rrweb/packer` "v1" string format (zlib + JSON, tagged).
  * Exported for the privacy round-trip test and for the diagnostics panel's replay decoding.
  */
 export function packRrwebEvent(event: RrwebEvent): RrwebPackedEvent {
 	const tagged = { ...event, v: PACK_MARK };
-	return strFromU8(zlibSync(strToU8(JSON.stringify(tagged))), true);
+	return strFromU8(zlibSync(strToU8(JSON.stringify(tagged, maskReplayMetadata))), true);
 }
 
 /** Inverse of {@link packRrwebEvent}; throws if `raw` was not produced by the "v1" packer. */

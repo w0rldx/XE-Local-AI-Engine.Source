@@ -37,9 +37,11 @@ public sealed class LlamaCppFitTests
     }
 
     [Test]
-    public async Task EstimateAsync_ALargerContextCostsMoreMemory()
+    [Arguments(null)]
+    [Arguments(48L)]
+    public async Task EstimateAsync_ALargerContextCostsMoreMemory(long? totalKvHeads)
     {
-        var fit = Fit(Facts(), CpuProfile(16 * Gib));
+        var fit = Fit(Facts(totalKvHeads), CpuProfile(16 * Gib));
 
         var small = await fit.EstimateAsync(new RuntimeFitRequest
         {
@@ -85,7 +87,7 @@ public sealed class LlamaCppFitTests
         return new LlamaCppFit(store, new MemoryFitEstimator(), audit, settings);
     }
 
-    private static GgufModelFootprintFacts Facts()
+    private static GgufModelFootprintFacts Facts(long? totalKvHeads = null)
     {
         return new GgufModelFootprintFacts
         {
@@ -94,7 +96,8 @@ public sealed class LlamaCppFitTests
             ParamCount = null,
             BlockCount = 36,
             AttentionHeadCount = 32,
-            AttentionHeadCountKV = 8,
+            AttentionHeadCountKV = totalKvHeads is null ? 8 : null,
+            TotalKvHeads = totalKvHeads,
             EmbeddingLength = 2560,
             ContextLength = 40960
         };

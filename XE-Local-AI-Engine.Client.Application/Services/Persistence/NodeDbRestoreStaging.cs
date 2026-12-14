@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using XE_Local_AI_Engine.Client.Persistence;
+using XE_Local_AI_Engine.Client.Persistence.Sqlite;
 
 /// <summary>
 ///     Stages a node database restore from a snapshot and applies it at the next start, while no connection holds the database.
@@ -30,6 +31,7 @@ public static partial class NodeDbRestoreStaging
     private const string QuickCheckPassed = "ok";
     private const string WalSuffix = "-wal";
     private const string ShmSuffix = "-shm";
+    private const string JournalSuffix = "-journal";
 
     private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlySet<string>>> ShippedMigrations = new(ReadShippedMigrationIds);
 
@@ -80,8 +82,11 @@ public static partial class NodeDbRestoreStaging
             return "the backups folder is a link, not a folder";
         }
 
-        return IsLink(snapshotPath) ? "the snapshot is a link, not a file" : null;
+        return HasLinkedFile(snapshotPath) ? "the snapshot or a sidecar is a link" : null;
     }
+
+    internal static bool HasLinkedFile(string path) =>
+        IsLink(path) || IsLink(path + WalSuffix) || IsLink(path + ShmSuffix) || IsLink(path + JournalSuffix);
 
     /// <summary>
     ///     Runs <c>PRAGMA quick_check</c> on the snapshot over a fresh read-only connection, then refuses one whose migration history
@@ -242,7 +247,8 @@ public static partial class NodeDbRestoreStaging
         var snapshotPath = Path.Combine(backupDirectory, name!);
         var copyPath = databasePath + ".restoring";
         var refusal = DescribeLinkedSnapshot(backupDirectory, snapshotPath)
-                      ?? (IsLink(copyPath) ? "a link stands where the restore copies the snapshot" : null);
+                      ?? (HasLinkedFile(copyPath) ? "a link stands where the restore copies the snapshot" : null)
+                      ?? (HasLinkedFile(databasePath) ? "the database or a sidecar is a link" : null);
         if (refusal is not null)
         {
             return Failed(markerPath, refusal, asidePath);
@@ -264,6 +270,11 @@ public static partial class NodeDbRestoreStaging
         var recordStamp = stamp is null;
         stamp ??= nowUtc.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
         asidePath ??= AsidePath(databasePath, stamp);
+        if (HasLinkedFile(asidePath))
+        {
+            return Failed(markerPath, "a link stands where the current database goes aside", asidePath);
+        }
+
         var movedDatabase = false;
         try
         {
@@ -289,14 +300,24 @@ public static partial class NodeDbRestoreStaging
 
             MoveIfExists(databasePath + WalSuffix, asidePath + WalSuffix);
             MoveIfExists(databasePath + ShmSuffix, asidePath + ShmSuffix);
+            MoveIfExists(databasePath + JournalSuffix, asidePath + JournalSuffix);
             // Any entry counts, not only a file: a directory under a sidecar name cannot go aside and must not meet the snapshot either.
-            if (Path.Exists(databasePath + WalSuffix) || Path.Exists(databasePath + ShmSuffix))
+            if (Path.Exists(databasePath + WalSuffix) || Path.Exists(databasePath + ShmSuffix) || Path.Exists(databasePath + JournalSuffix))
             {
                 // Thrown so the handler below puts the database back.
-                throw new IOException("a -wal or -shm file is still next to the database");
+                throw new IOException("a SQLite sidecar (-wal or -shm or -journal) is still next to the database");
             }
 
             await CopyExclusiveAsync(snapshotPath, copyPath, cancellationToken);
+
+            // A retry can recover a recent password change only after reuniting the set-aside file with its WAL.
+            var currentPath = movedDatabase || (!recordStamp && File.Exists(asidePath)) ? asidePath : null;
+            var loginProblem = await NodeRestoreIdentity.ReconcileAsync(currentPath, copyPath, nowUtc.UtcDateTime, cancellationToken);
+            if (loginProblem is not null)
+            {
+                throw new IOException(loginProblem);
+            }
+
             File.Move(copyPath, databasePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -307,7 +328,8 @@ public static partial class NodeDbRestoreStaging
             {
                 reason += MoveBackOrProblem(asidePath, databasePath)
                           + MoveBackOrProblem(asidePath + WalSuffix, databasePath + WalSuffix)
-                          + MoveBackOrProblem(asidePath + ShmSuffix, databasePath + ShmSuffix);
+                          + MoveBackOrProblem(asidePath + ShmSuffix, databasePath + ShmSuffix)
+                          + MoveBackOrProblem(asidePath + JournalSuffix, databasePath + JournalSuffix);
             }
 
             return Failed(markerPath, reason, asidePath);
@@ -393,7 +415,15 @@ public static partial class NodeDbRestoreStaging
         // A leftover plain file from an interrupted copy is replaced; CreateNew then refuses anything that appears in between.
         if (File.Exists(destinationPath))
         {
+            File.Delete(destinationPath + JournalSuffix);
+            File.Delete(destinationPath + WalSuffix);
+            File.Delete(destinationPath + ShmSuffix);
             File.Delete(destinationPath);
+        }
+
+        if (Path.Exists(destinationPath + JournalSuffix) || Path.Exists(destinationPath + WalSuffix) || Path.Exists(destinationPath + ShmSuffix))
+        {
+            throw new IOException("An orphaned sidecar stands where the restore copies the snapshot.");
         }
 
         await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);

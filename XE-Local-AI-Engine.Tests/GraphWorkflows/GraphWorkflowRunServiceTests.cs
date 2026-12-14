@@ -488,6 +488,54 @@ public sealed class GraphWorkflowRunServiceTests
         AssertEx.Contains(thrown.Message, "3 nodes", message: "the refusal names what the graph declares against what a run may instantiate.");
     }
 
+    [Test]
+    [Arguments(GraphWorkflowRace.ProgressBeforeCancel)]
+    [Arguments(GraphWorkflowRace.CancelledMidWrite)]
+    public async Task CancelAsync_WhenAnotherWriterMovesTheRun_RecordsOnlyOneCancellation(GraphWorkflowRace race)
+    {
+        await using var harness = new GraphWorkflowHarness(Host);
+        var runId = await harness.StartRunAsync(GraphWorkflowGraphs.StartAgentEnd);
+        await using var scope = Host.Factory.Services.CreateAsyncScope();
+        var runs = Service(scope, GraphWorkflowDecisionKind.Approve, race, harness);
+
+        var detail = await runs.CancelAsync(runId);
+
+        AssertEx.Equal(GraphWorkflowRunStatus.Cancelling, detail.Run.Status);
+        AssertEx.True(detail.Run.CancelRequestedAtUtc.HasValue);
+        var events = await harness.ReadEventsAsync(runId);
+        AssertEx.Equal(1, events.Count(static entry => entry.EventType == GraphWorkflowEventTypes.RunCancelled));
+        AssertEx.Equal((long)events.Count, detail.Run.Version);
+    }
+
+    [Test]
+    public async Task CancelAsync_WhenTheRunFinishesBeforeTheWrite_PreservesTheTerminalState()
+    {
+        await using var harness = new GraphWorkflowHarness(Host);
+        var runId = await harness.StartRunAsync(GraphWorkflowGraphs.StartAgentEnd);
+        await using var scope = Host.Factory.Services.CreateAsyncScope();
+        var runs = Service(scope, GraphWorkflowDecisionKind.Approve, GraphWorkflowRace.FinishedBeforeCancel, harness);
+
+        _ = await AssertEx.ThrowsAsync<GraphWorkflowRunConflictException>(() => runs.CancelAsync(runId));
+
+        var saved = await harness.ReadRunAsync(runId);
+        AssertEx.Equal(GraphWorkflowRunStatus.Failed, saved.Status);
+        AssertEx.Null(saved.CancelRequestedAtUtc);
+    }
+
+    [Test]
+    public async Task CancelAsync_WhenEveryWriteLoses_StopsAfterThreeAttemptsAndReportsTheConflict()
+    {
+        await using var harness = new GraphWorkflowHarness(Host);
+        var runId = await harness.StartRunAsync(GraphWorkflowGraphs.StartAgentEnd);
+        await using var scope = Host.Factory.Services.CreateAsyncScope();
+        var runs = Service(scope, GraphWorkflowDecisionKind.Approve, GraphWorkflowRace.ProgressOnEveryCancel, harness);
+
+        _ = await AssertEx.ThrowsAsync<GraphWorkflowInvalidTransitionException>(() => runs.CancelAsync(runId));
+
+        AssertEx.Equal(3, (await harness.ReadEventsAsync(runId)).Count(static entry => entry.EventType == "progress"));
+        AssertEx.Null((await harness.ReadRunAsync(runId)).CancelRequestedAtUtc);
+    }
+
     /// <summary>
     ///     A cancel on a run that has not been ticked writes the intent and nothing else: the node runs are the
     ///     dispatcher's to drain, and settling them here would write a terminal status over work it cannot see.
@@ -815,10 +863,7 @@ public sealed class GraphWorkflowRunServiceTests
 }
 
 /// <summary>
-///     The real store with ONE seam: another operator's answer commits inside this caller's decide write, and the
-///     write then reports the loss the way the database would — by the run row's concurrency token, or by the
-///     compare-and-set matching no row. Everything else forwards, so every check the service made before the write is
-///     the real one.
+///     Interleaves a competing write during a decision or cancellation using the real store.
 /// </summary>
 internal sealed class RacingGraphWorkflowStore : IGraphWorkflowStore
 {
@@ -829,6 +874,7 @@ internal sealed class RacingGraphWorkflowStore : IGraphWorkflowStore
     private int _operationLookups;
 
     private int _runReads;
+    private int _cancelWrites;
 
     public RacingGraphWorkflowStore(IGraphWorkflowStore inner,
         GraphWorkflowDecisionKind winningDecision,
@@ -988,8 +1034,35 @@ internal sealed class RacingGraphWorkflowStore : IGraphWorkflowStore
     public Task<GraphWorkflowConditionalWriteResult> IgnoreNodeRunSteeringAsync(Guid runId, Guid nodeRunId, Guid operationId, CancellationToken cancellationToken = default) =>
         _inner.IgnoreNodeRunSteeringAsync(runId, nodeRunId, operationId, cancellationToken);
 
-    public Task<GraphWorkflowMutationResult> TransitionRunAsync(TransitionGraphWorkflowRunCommand command, CancellationToken cancellationToken = default) =>
-        _inner.TransitionRunAsync(command, cancellationToken);
+    public async Task<GraphWorkflowMutationResult> TransitionRunAsync(TransitionGraphWorkflowRunCommand command, CancellationToken cancellationToken = default)
+    {
+        var attempt = Interlocked.Increment(ref _cancelWrites);
+        if (attempt > 3)
+        {
+            throw new InvalidOperationException("The cancellation retry bound was exceeded.");
+        }
+
+        if (_race == GraphWorkflowRace.ProgressOnEveryCancel || (_race == GraphWorkflowRace.ProgressBeforeCancel && attempt == 1))
+        {
+            _ = await _inner.AppendEventAsync(new AppendGraphWorkflowEventCommand
+            {
+                RunId = command.RunId,
+                ExpectedVersion = command.ExpectedVersion,
+                EventType = "progress"
+            }, cancellationToken);
+        }
+        else if (attempt == 1 && _race is GraphWorkflowRace.CancelledMidWrite or GraphWorkflowRace.FinishedBeforeCancel)
+        {
+            _ = await _inner.TransitionRunAsync(new TransitionGraphWorkflowRunCommand
+            {
+                RunId = command.RunId,
+                ExpectedVersion = command.ExpectedVersion,
+                TargetStatus = _race == GraphWorkflowRace.CancelledMidWrite ? GraphWorkflowRunStatus.Cancelling : GraphWorkflowRunStatus.Failed
+            }, cancellationToken);
+        }
+
+        return await _inner.TransitionRunAsync(command, cancellationToken);
+    }
 
     public Task<IReadOnlyList<GraphWorkflowNodeRunSnapshot>> ListNodeRunsAsync(Guid runId, CancellationToken cancellationToken = default) =>
         _inner.ListNodeRunsAsync(runId, cancellationToken);
@@ -1025,7 +1098,7 @@ internal sealed class RacingGraphWorkflowStore : IGraphWorkflowStore
         _inner.ReconcileNonTerminalNodeRunsAsync(sanitizedReason, verdicts, unjudged, cancellationToken);
 }
 
-/// <summary>What commits inside this caller's decide, and how the store then reports the loss.</summary>
+/// <summary>What commits before a decision or cancellation reaches the store.</summary>
 public enum GraphWorkflowRace
 {
     /// <summary>Another operator's answer lands, and the run row's concurrency token refuses this write.</summary>
@@ -1041,5 +1114,9 @@ public enum GraphWorkflowRace
     IdenticalAnswerThenRunStops,
 
     /// <summary>This caller's OWN answer lands from a second identical request, before the replay lookup can see it.</summary>
-    IdenticalAnswer
+    IdenticalAnswer,
+
+    ProgressBeforeCancel,
+    ProgressOnEveryCancel,
+    FinishedBeforeCancel
 }

@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
 
 using Microsoft.Extensions.Logging;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
@@ -142,7 +143,7 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        ValidateDestination(destinationDirectory, ct);
 
         Directory.CreateDirectory(destinationDirectory);
         if (!OperatingSystem.IsWindows())
@@ -165,18 +166,18 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
             ct.ThrowIfCancellationRequested();
             index++;
 
-            var destinationPath = GgufFilePath.ResolveContainedPath(destinationDirectory, file.FileName);
+            var destinationPath = ResolveFile(destinationDirectory, file.FileName);
             Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
 
             // Reuse a file this artifact already has. Without it, a set that failed on its last shard re-downloads every
             // earlier shard on the next attempt — tens of gigabytes of pointless transfer for a large checkpoint.
-            if (TryReuseCompletedFile(destinationPath, file, out var reusedSize))
+            if (HfDeclaredSize.MatchesFile(destinationPath, file.SizeBytes))
             {
-                completedBytes += reusedSize;
+                completedBytes += file.SizeBytes;
                 downloaded.Add(file with
                 {
                     LocalPath = destinationPath,
-                    SizeBytes = reusedSize
+                    Sha256 = await HfDownloadClient.VerifyHashAsync(destinationPath, file.Sha256, discardPartial: false, ct).ConfigureAwait(false)
                 });
                 continue;
             }
@@ -216,14 +217,15 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
     public async Task<long> GetStagedBytesAsync(BaseCheckpointManifest manifest, string destinationDirectory, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        ValidateDestination(destinationDirectory, ct);
 
         long staged = 0;
         foreach (var file in manifest.Files)
         {
-            var destinationPath = GgufFilePath.ResolveContainedPath(destinationDirectory, file.FileName);
+            ct.ThrowIfCancellationRequested();
+            var destinationPath = ResolveFile(destinationDirectory, file.FileName);
             var partBytes = await HfDownloadClient.GetCompletedPartBytesAsync(destinationPath + HfDownloadClient.PartSuffix, ct).ConfigureAwait(false);
-            staged += TryReuseCompletedFile(destinationPath, file, out var reusedSize) ? reusedSize : Math.Min(file.SizeBytes, partBytes);
+            staged += HfDeclaredSize.MatchesFile(destinationPath, file.SizeBytes) ? file.SizeBytes : Math.Min(file.SizeBytes, partBytes);
         }
 
         return staged;
@@ -309,37 +311,25 @@ internal sealed class HuggingFaceBaseCheckpointStore : IBaseCheckpointStore
         !fileName.Contains('/', StringComparison.Ordinal)
         && Array.Exists(PickleWeightExtensions, extension => fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>
-    ///     Reuse requires a declared size that matches the file exactly.
-    /// </summary>
-    /// <remarks>
-    ///     Without a declared size there is nothing to check a leftover against, and a truncated file would be
-    ///     indistinguishable from a complete one. Length is deliberately the only check — hashing a 30 GB shard to avoid
-    ///     re-downloading it costs a large fraction of the transfer it saves, and anything actually fetched is still
-    ///     hash-verified by the download client.
-    /// </remarks>
-    private static bool TryReuseCompletedFile(string destinationPath, BaseCheckpointFile file, out long sizeBytes)
+    private static void ValidateDestination(string destinationDirectory, CancellationToken ct)
     {
-        sizeBytes = 0;
-        if (file.SizeBytes <= 0)
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        ct.ThrowIfCancellationRequested();
+        if (PathContainment.IsLink(destinationDirectory))
         {
-            return false;
+            throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.DestinationConflict, "The checkpoint destination must not be a link.");
+        }
+    }
+
+    private static string ResolveFile(string directory, string fileName)
+    {
+        var path = GgufFilePath.ResolveContainedPath(directory, fileName);
+        if (HfDownloadClient.HasLinkedFile(directory, path))
+        {
+            throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.DestinationConflict,
+                "The checkpoint contains a linked file or directory. Check the local files before retrying.");
         }
 
-        try
-        {
-            var info = new FileInfo(destinationPath);
-            if (!info.Exists || info.Length != file.SizeBytes)
-            {
-                return false;
-            }
-
-            sizeBytes = info.Length;
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
+        return path;
     }
 }

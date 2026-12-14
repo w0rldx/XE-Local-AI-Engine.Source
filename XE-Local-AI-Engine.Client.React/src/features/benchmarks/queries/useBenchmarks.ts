@@ -323,21 +323,19 @@ export function useBenchmarkComparisons(projectId: string | null, enabled = true
 		queryFn: async ({ signal }) => {
 			const { data } = await listBenchmarkComparisons({ path: { projectId: projectId as string }, signal });
 			const list = toBenchmarkComparisonList(data);
-			// A pairwise project's scores and ranks are read out of the FIT, and this poll is the only thing watching for
-			// one: the runs list polls on run activity, which a pairwise judging leaves untouched, so it would keep showing
-			// null scores until something unrelated refetched it. Compared against what this cache already holds, so a poll
-			// that merely advances the verdicts invalidates nothing — and the comparison of a first read against nothing
-			// invalidates nothing either, since the list it would refresh was loaded from the same node state.
-			// The project carries the cohort generation the judge panel shows, so it goes with them.
+			// Completed runs stop polling before a comparison fit arrives. Refresh their scores only when the fit changes.
 			const previous = queryClient.getQueryData<BenchmarkComparisonList>(queryKey);
 			if (previous !== undefined && pairwiseFitSignature(previous) !== pairwiseFitSignature(list)) {
-				// Not awaited: the verdicts are already in hand and must not wait on a second round trip. A failed refresh
-				// is reported as that query's own error state, exactly as the paged `loadMore` above leaves it.
-				// Never `projectScope` here: it matches this very query, whose refetch would see the same difference
-				// again and invalidate again, forever.
-				const path = { projectId: projectId as string };
-				queryClient.invalidateQueries({ queryKey: [{ _id: "listBenchmarkRuns", path }] }).catch(() => undefined);
-				queryClient.invalidateQueries({ queryKey: getBenchmarkProjectQueryKey({ path }) }).catch(() => undefined);
+				// The broader project invalidation would refetch this poll recursively.
+				for (const endpoint of ["getBenchmarkProject", "listBenchmarkRuns", "listBenchmarkCells", "compareBenchmarkCells"]) {
+					queryClient.invalidateQueries({ queryKey: [{ _id: endpoint, path: { projectId } }] }).catch(() => undefined);
+				}
+				queryClient
+					.invalidateQueries({
+						queryKey: [{ _id: "getBenchmarkRun" }],
+						predicate: (query) => (query.state.data as BenchmarkRunDetail | undefined)?.projectId === projectId,
+					})
+					.catch(() => undefined);
 			}
 			return list;
 		},

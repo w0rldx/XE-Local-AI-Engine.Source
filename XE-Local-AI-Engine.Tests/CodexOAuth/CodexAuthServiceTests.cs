@@ -47,14 +47,62 @@ public sealed class CodexAuthServiceTests : IDisposable
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RefreshAsync_WhenSignedOutOrReplaced_DoesNotRestorePreviousLogin(bool replaced)
+    {
+        using var temp = new TempDirectory();
+        using var store = CodexTestHelpers.CreateStore(temp);
+        var original = new CodexTokens("old", "refresh", DateTimeOffset.UtcNow, CodexTestHelpers.AccountId);
+        await store.SaveAsync(original);
+        await store.ClearAsync();
+        var replacement = original with
+        {
+            AccessToken = "other-login"
+        };
+        if (replaced)
+        {
+            await store.SaveAsync(replacement);
+        }
+
+        using var handler = new CapturingHttpMessageHandler();
+        handler.EnqueueJson(HttpStatusCode.OK, CodexTestHelpers.BuildTokenResponse(CodexTestHelpers.BuildAccountJwt(), "rotated"));
+        var service = CreateService(handler, store, out _);
+
+        await AssertEx.ThrowsAsync<CodexAuthException>(() => service.RefreshAsync(original));
+
+        AssertEx.Equal(expected: 0, handler.Requests.Count);
+        AssertEx.Equal(replaced ? replacement : null, await store.LoadAsync());
+    }
+
+    [Test]
+    public async Task RefreshAsync_DifferentAccountInResponse_LeavesTheOriginalSessionAlone()
+    {
+        using var temp = new TempDirectory();
+        using var store = CodexTestHelpers.CreateStore(temp);
+        var original = new CodexTokens("old", "refresh", DateTimeOffset.UtcNow, CodexTestHelpers.AccountId);
+        await store.SaveAsync(original);
+        using var handler = new CapturingHttpMessageHandler();
+        handler.EnqueueJson(HttpStatusCode.OK, CodexTestHelpers.BuildTokenResponse(CodexTestHelpers.BuildAccountJwt("other"), "rotated"));
+        var service = CreateService(handler, store, out _);
+
+        await AssertEx.ThrowsAsync<CodexAuthException>(() => service.RefreshAsync(original));
+
+        AssertEx.Equal(original, await store.LoadAsync());
+    }
+
+    [Test]
     public async Task RefreshAsync_PostsRefreshGrant_AndPersistsRotatedSession()
     {
         using var handler = new CapturingHttpMessageHandler();
         var newAccess = CodexTestHelpers.BuildAccountJwt();
         handler.EnqueueJson(HttpStatusCode.OK, CodexTestHelpers.BuildTokenResponse(newAccess, "rotated-refresh"));
-        var tokenStore = Substitute.For<ICodexTokenStore>();
+        using var temp = new TempDirectory();
+        using var tokenStore = CodexTestHelpers.CreateStore(temp);
         var service = CreateService(handler, tokenStore, out _);
         var current = new CodexTokens("old-access", "old-refresh", DateTimeOffset.UtcNow, CodexTestHelpers.AccountId);
+        await tokenStore.SaveAsync(current);
+        var sessionVersion = tokenStore.SessionVersion;
 
         var refreshed = await service.RefreshAsync(current);
 
@@ -63,7 +111,8 @@ public sealed class CodexAuthServiceTests : IDisposable
         AssertEx.Equal(CodexTestHelpers.AccountId, refreshed.AccountId);
         AssertEx.Contains(handler.Requests[0].Body, "refresh_token");
         AssertEx.Contains(handler.Requests[0].Body, "grant_type");
-        await tokenStore.Received(1).SaveAsync(Arg.Is<CodexTokens>(t => t.RefreshToken == "rotated-refresh"), Arg.Any<CancellationToken>());
+        AssertEx.Equal(sessionVersion, tokenStore.SessionVersion);
+        AssertEx.Equal(refreshed, await tokenStore.LoadAsync());
     }
 
     [Test]
@@ -155,11 +204,16 @@ public sealed class CodexAuthServiceTests : IDisposable
         using var handler = new CapturingHttpMessageHandler();
         handler.EnqueueJson(HttpStatusCode.BadRequest, json: """{"error":"invalid_grant"}""");
         var logger = new RecordingLogger<CodexAuthService>();
-        var service = CreateService(handler, Substitute.For<ICodexTokenStore>(), out _, logger: logger);
+        using var temp = new TempDirectory();
+        using var tokenStore = CodexTestHelpers.CreateStore(temp);
+        var service = CreateService(handler, tokenStore, out _, logger: logger);
         var current = new CodexTokens("secret-access-abc", "secret-refresh-def", DateTimeOffset.UtcNow, CodexTestHelpers.AccountId);
+        await tokenStore.SaveAsync(current);
 
         await AssertEx.ThrowsAsync<CodexAuthException>(() => service.RefreshAsync(current));
 
+        AssertEx.Equal(expected: 1, handler.Requests.Count);
+        AssertEx.Equal(current, await tokenStore.LoadAsync());
         AssertEx.False(logger.AllText.Contains("secret-access-abc", StringComparison.Ordinal), "access token must never be logged");
         AssertEx.False(logger.AllText.Contains("secret-refresh-def", StringComparison.Ordinal), "refresh token must never be logged");
     }

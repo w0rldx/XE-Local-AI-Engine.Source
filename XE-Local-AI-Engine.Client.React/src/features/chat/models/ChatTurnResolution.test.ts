@@ -15,7 +15,15 @@ import {
 } from "@/features/chat/models/ChatTurnResolution";
 
 function agentOption(id: string): AgentOption {
-	return { id, name: `Agent ${id}`, description: "", kind: "Single", modelProfile: null, playbookEnabled: false };
+	return {
+		id,
+		name: `Agent ${id}`,
+		description: "",
+		kind: "Single",
+		modelProfile: null,
+		playbookEnabled: false,
+		defaultTemporaryChat: false,
+	};
 }
 
 function conversation(overrides: Partial<ChatConversationModel> = {}): ChatConversationModel {

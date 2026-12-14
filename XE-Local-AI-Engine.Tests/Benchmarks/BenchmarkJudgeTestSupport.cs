@@ -26,7 +26,8 @@ internal static class BenchmarkJudgeTestSupport
             [
                 new BenchmarkJudgeRubricCriterionV1("correctness", "Correctness", "Is the answer right?", 40)
             ]),
-            ReferenceAnswer: null);
+            ReferenceAnswer: null,
+            ScoringVersion: BenchmarkJudgePolicyValidator.ScoringVersionFor(rubric));
 
     internal sealed class StubEnvironmentFacts : IRuntimeEnvironmentFactsProvider
     {

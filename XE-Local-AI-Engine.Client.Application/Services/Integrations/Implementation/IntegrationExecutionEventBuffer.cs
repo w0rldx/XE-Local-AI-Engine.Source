@@ -273,6 +273,12 @@ internal sealed class IntegrationExecutionEventBuffer : IIntegrationExecutionEve
                     throw new IntegrationEventGapException(executionId, cursor);
                 }
 
+                // A resumed reader may have consumed the published terminal already. The minted head alone can still be pending.
+                if (entry.TerminalSequence is { } terminal && cursor >= terminal)
+                {
+                    yield break;
+                }
+
                 // The ADR 0008 barrier: yielding above a reserved-but-unresolved sequence would advance the cursor PAST it, and the late publish would then fall
                 // below the cursor and be lost to this reader forever with no gap to report it. Both Publish and Abandon complete the source captured below.
                 var barrier = entry.Pending.Count > 0 ? entry.Pending.Min : long.MaxValue;
@@ -299,8 +305,6 @@ internal sealed class IntegrationExecutionEventBuffer : IIntegrationExecutionEve
 
                     if (TerminalTypes.Contains(streamEvent.Type))
                     {
-                        // Completion is decided by the TYPE yielded, never by comparing the cursor with LastSequence: the head may name a reservation that
-                        // is still pending, and a terminal whose commit failed is followed by another one.
                         yield break;
                     }
                 }

@@ -57,7 +57,7 @@ internal static class GgufFileSelector
                               moeFactsSelector?.Invoke(file),
                               // Explicit key/value lengths and interleaved sliding-window facts correct the KV term, and
                               // native-format detection prices a native MXFP4 quant at its own density.
-                              attention: BuildAttentionShape(file),
+                              attention: MemoryFitEstimator.AttentionShapeOf(file),
                               nativeQuantFormat: QuantLadder.IsNativeFormat(file.Quant)),
                           rank = QuantLadder.QualityRank(file.Quant)
                       })
@@ -84,20 +84,6 @@ internal static class GgufFileSelector
             : guarded.OrderByDescending(candidate => candidate.rank).ThenBy(candidate => candidate.estimate.EstimatedBytes).First();
 
         return new SelectedGgufFile(chosen.file, chosen.estimate);
-    }
-
-    private static GgufAttentionShape BuildAttentionShape(GgufRepoFile file)
-    {
-        return new GgufAttentionShape
-        {
-            KeyLength = file.AttentionKeyLength,
-            ValueLength = file.AttentionValueLength,
-            SlidingWindow = file.SlidingWindow,
-            SlidingWindowPattern = file.SlidingWindowPattern,
-            KeyLengthMla = file.AttentionKeyLengthMla,
-            ValueLengthMla = file.AttentionValueLengthMla,
-            FullAttentionInterval = file.FullAttentionInterval
-        };
     }
 }
 

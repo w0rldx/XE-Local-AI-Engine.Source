@@ -41805,6 +41805,10 @@
             "type": "boolean",
             "nullable": true
           },
+          "isThinkingSwitchCapable": {
+            "type": "boolean",
+            "nullable": true
+          },
           "origin": {
             "nullable": true,
             "oneOf": [
@@ -41930,6 +41934,10 @@
             "type": "boolean"
           },
           "isReasoningEffortCapable": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "isThinkingSwitchCapable": {
             "type": "boolean",
             "nullable": true
           },

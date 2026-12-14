@@ -214,6 +214,43 @@ public sealed class GgufHeaderReaderBoundsTests
         AssertEx.Equal(expected, tensors.ContextLength!.Value);
     }
 
+    [Test]
+    [Arguments("05000000", "000000000800000004000000", 3u, 12L)]
+    [Arguments("04000000", "040000000000000008000000", 3u, 12L)]
+    [Arguments("05000000", "000000000800000004000000", 4u, null)]
+    [Arguments("05000000", "FFFFFFFF0800000004000000", 3u, null)]
+    [Arguments("04000000", "FFFFFFFF0800000004000000", 3u, null)]
+    [Arguments("06000000", "000000000000004000008040", 3u, null)]
+    public async Task PerLayerKvHeads_RequireOneNonNegativeIntegerPerBlock(string type, string heads, uint blocks, long? expected)
+    {
+        var array = Convert.FromHexString(type + "0300000000000000" + heads);
+        var bytes = EarlierKeys()
+                    .WithRawValue("qwen35.attention.head_count_kv", TypeArray, array)
+                    .WithUint32("qwen35.block_count", blocks)
+                    .WithString("tokenizer.chat_template", "template")
+                    .Build();
+
+        var header = await ReadFileAsync(bytes);
+
+        AssertEx.Equal("template", header.ChatTemplate);
+        AssertEx.Null(header.AttentionHeadCountKV);
+        AssertEx.Equal(expected, header.TotalKvHeads);
+    }
+
+    [Test]
+    public async Task TruncatedKvArray_ContributesNoPartialSum()
+    {
+        var bytes = EarlierKeys()
+                    .WithUint32("qwen35.block_count", value: 3)
+                    .WithRawValue("qwen35.attention.head_count_kv", TypeArray, Convert.FromHexString("05000000030000000000000008000000"))
+                    .Build();
+
+        var header = await ReadFileAsync(bytes);
+
+        AssertEarlierKeysKept(header);
+        AssertEx.Null(header.TotalKvHeads);
+    }
+
     private static GgufHeaderBytesBuilder EarlierKeys()
     {
         return new GgufHeaderBytesBuilder()

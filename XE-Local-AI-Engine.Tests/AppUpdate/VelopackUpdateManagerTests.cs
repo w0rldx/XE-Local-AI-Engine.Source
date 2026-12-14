@@ -187,9 +187,9 @@ public sealed class VelopackUpdateManagerTests
             scheduled = true;
         });
 
-        var applying = await manager.PrepareUpdateAndRestartAsync(["--mcp-only", "--no-browser", "--port", "41234"], CancellationToken.None);
+        var scheduledVersion = await manager.PrepareUpdateAndRestartAsync(["--mcp-only", "--no-browser", "--port", "41234"], CancellationToken.None);
 
-        AssertEx.True(applying);
+        AssertEx.Equal(asset.Version.ToString(), scheduledVersion);
         AssertEx.True(scheduled);
     }
 

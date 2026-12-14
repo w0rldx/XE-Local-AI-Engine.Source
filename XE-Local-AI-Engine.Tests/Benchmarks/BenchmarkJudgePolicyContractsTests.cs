@@ -391,6 +391,23 @@ public sealed class BenchmarkJudgePolicyContractsTests
     ///     only thing that says which byte broke it — so the wrap keeps it as the inner exception.
     /// </summary>
     [Test]
+    [Arguments(0, 1)]
+    [Arguments(1, 0)]
+    public void Execution_RefusesStalePairwiseVersionsThatCanStillBeRead(int prompt, int schema)
+    {
+        var stored = Policy(BenchmarkJudgeRubricDefaults.Default()) with
+        {
+            PairwisePromptVersion = prompt,
+            PairwiseOutputSchemaVersion = schema
+        };
+        var read = BenchmarkJudgeSerialization.DeserializePolicy(BenchmarkJudgeSerialization.SerializePolicy(stored));
+
+        AssertEx.False(BenchmarkJudgePolicyValidator.VersionsAreCurrent(read));
+        var error = AssertEx.Throws<BenchmarkJudgePolicyValidationException>(() => BenchmarkJudgePolicyValidator.Validate(read));
+        AssertEx.Equal(BenchmarkJudgePolicyValidationCodes.PairwiseVersionUnsupported, error.Code);
+    }
+
+    [Test]
     public void DeserializePolicy_WhenTheStoredBytesAreNotJson_KeepsTheReaderFailureAsTheInnerException()
     {
         var refusal = AssertEx.Throws<BenchmarkSnapshotException>(() => BenchmarkJudgeSerialization.DeserializePolicy("not json at all"u8));
@@ -415,6 +432,35 @@ public sealed class BenchmarkJudgePolicyContractsTests
     }
 
     [Test]
+    [Arguments(BenchmarkJudgeCriterionKinds.Exact, """{"expected":"answer"}""", 0)]
+    [Arguments(BenchmarkJudgeCriterionKinds.MathAnswer, """{"expected":7}""", 1)]
+    public void ScoringVersion_LeavesOldVerifierPoliciesReadableAndRequiresANewDecision(string kind, string config, int previous)
+    {
+        var rubric = Rubric([
+            Criterion("score") with
+            {
+                Kind = kind,
+                Config = config
+            }
+        ]);
+        var current = Policy(rubric);
+        var stored = current with
+        {
+            ScoringVersion = previous
+        };
+
+        var read = BenchmarkJudgeSerialization.DeserializePolicy(BenchmarkJudgeSerialization.SerializePolicy(stored));
+
+        AssertEx.Equal(previous, read.ScoringVersion);
+        AssertEx.Equal(BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(stored), BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(read));
+        AssertEx.NotEqual(BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(current), BenchmarkJudgePolicyCanonicalizer.ComputePolicyHash(read));
+        AssertEx.False(BenchmarkJudgePolicyValidator.VersionsAreCurrent(read));
+        AssertEx.True(BenchmarkJudgePolicyValidator.VersionsAreCurrent(current));
+        AssertEx.Equal(1, BenchmarkJudgePolicyValidator.ScoringVersionFor(rubric, BenchmarkJudgePolicyModes.Pairwise));
+        AssertEx.Equal(0, BenchmarkJudgePolicyValidator.ScoringVersionFor(BenchmarkJudgeRubricDefaults.Default()));
+    }
+
+    [Test]
     public void Mode_DefaultsToPointwiseAndOnlyAnUnknownModeIsRefused()
     {
         var baseline = Policy(BenchmarkJudgeRubricDefaults.Default());
@@ -425,7 +471,8 @@ public sealed class BenchmarkJudgePolicyContractsTests
         // Pairwise is executable now, so it validates like any other mode; only an unknown mode is refused.
         BenchmarkJudgePolicyValidator.Validate(baseline with
         {
-            Mode = BenchmarkJudgePolicyModes.Pairwise
+            Mode = BenchmarkJudgePolicyModes.Pairwise,
+            ScoringVersion = BenchmarkJudgePolicyVersions.PairwiseScoringVersion
         });
         var nonsense = AssertEx.Throws<BenchmarkJudgePolicyValidationException>(() => BenchmarkJudgePolicyValidator.Validate(baseline with
         {
@@ -575,5 +622,6 @@ public sealed class BenchmarkJudgePolicyContractsTests
             BenchmarkJudgePolicyVersions.OutputSchemaVersion,
             BenchmarkJudgePolicySamplingV1.FromSnapshot(BenchmarkFrozenPolicies.DeterministicSampling()),
             rubric,
-            ReferenceAnswer: null);
+            ReferenceAnswer: null,
+            ScoringVersion: BenchmarkJudgePolicyValidator.ScoringVersionFor(rubric));
 }

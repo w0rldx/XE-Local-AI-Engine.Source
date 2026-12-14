@@ -72,16 +72,7 @@ public sealed class LlamaCppFit : IRuntimeFit
                 ExpertCount = facts.ExpertCount,
                 ExpertUsedCount = facts.ExpertUsedCount
             },
-            attention: new GgufAttentionShape
-            {
-                KeyLength = facts.AttentionKeyLength,
-                ValueLength = facts.AttentionValueLength,
-                SlidingWindow = facts.SlidingWindow,
-                SlidingWindowPattern = facts.SlidingWindowPattern,
-                KeyLengthMla = facts.AttentionKeyLengthMla,
-                ValueLengthMla = facts.AttentionValueLengthMla,
-                FullAttentionInterval = facts.FullAttentionInterval
-            },
+            attention: MemoryFitEstimator.AttentionShapeOf(facts),
             nativeQuantFormat: QuantLadder.IsNativeFormat(quant));
 
         var verdict = RuntimeFitVerdict.Fits;

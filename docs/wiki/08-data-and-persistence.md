@@ -31,7 +31,7 @@ XE-Local-AI-Engine.Client.Persistence/
 ├── NodeChatDbContextFactory.cs        # design-time factory (dotnet ef) — uses NullNodeSqliteKeyHolder
 ├── NodeIdentityDbContextFactory.cs    # design-time factory (separate __EFMigrationsHistory_Identity)
 ├── INodeSqliteKeyHolder.cs            # seam: supplies the 32-byte node encryption key
-├── NodeEncryptedColumns.cs           # the one registration of every encrypted column and its AAD
+├── NodeEncryptedColumns.cs           # interceptor-encrypted columns and their AAD
 ├── NodeEncryptionSaveChangesInterceptor.cs  # encrypts BLOB columns on SaveChanges, restores plaintext after
 ├── NodeEncryptionMaterializationInterceptor.cs  # decrypts the same columns when an entity is materialized
 ├── Cryptography/
@@ -73,12 +73,14 @@ Every at-rest AEAD use delegates to the same AES-GCM primitive (`AesGcmNodeAeadC
 
 ### The SaveChanges interceptor
 
-`NodeEncryptionSaveChangesInterceptor` (`NodeEncryptionSaveChangesInterceptor.cs`, extends `SaveChangesInterceptor`) is the heart of the scheme:
+`NodeEncryptionSaveChangesInterceptor` walks `NodeEncryptedColumns.Entities` on `SavingChanges` and
+`SavingChangesAsync`. The context keeps plaintext while EF writes ciphertext. `RestoreTrackedPayloads`
+restores it on completion or in the save method’s `finally` block, including interrupted preparation,
+cancellation and concurrency errors. Only acceptance advances original values. Other changes remain pending.
 
-- On `SavingChanges` / `SavingChangesAsync` it walks the change tracker and **encrypts** the registered plaintext properties in place (`EncryptTrackedPayloads`, a loop over `NodeEncryptedColumns.Entities`), remembering the originals.
-- On `SavedChanges*` (and on `SaveChangesFailed*`) it **restores** the in-memory plaintext (`RestoreTrackedPayloads`) so the tracked entity instances stay usable after the round-trip and a failed save doesn't leave ciphertext in the graph.
-
-Each entity's encrypted columns are registered explicitly with their AAD identity in one table, `NodeEncryptedColumns`, which both the save interceptor and `NodeEncryptionMaterializationInterceptor` walk. From that table:
+`NodeChatDbContext.OnModelCreating` snapshots registered arrays by value on tracked loads and acceptance,
+so EF detects in-place edits. Untracked reads skip these copies. Both interceptors use the registry for
+associated data (AAD). The context handles conversation summaries, state and plain system prompts separately.
 
 | Entity | Encrypted column(s) | AAD (conversationId, recordId, column) |
 |---|---|---|
@@ -86,7 +88,7 @@ Each entity's encrypted columns are registered explicitly with their AAD identit
 | `NodeMessage` | `content` (required), `metadata_json` (optional) | (ConversationId, MessageId, …) |
 | `NodeToolEvent` | `plaintext_args`, `plaintext_result` (both optional) | (ConversationId, ToolCallId, …) |
 | `NodeSelectedFolder` | `host_path` (required) | (`Guid.Empty`, Id, `host_path`) — node-scoped |
-| `AgentDefinition` | `instructions` (required), `description` (optional) | (`Guid.Empty`, Id, …) — node-scoped |
+| `AgentDefinition` | `instructions` (required), `description`, `generation_metadata_json` (optional) | (`Guid.Empty`, Id, …) — node-scoped |
 | `GraphWorkflowDefinition` | `graph_json` (required) | (`Guid.Empty`, Id, `graph_workflow_definition_graph_json`) — node-scoped |
 | `GraphWorkflowRun` | `graph_json` (required), `input_json`, `output_json`, `previous_json` | (DefinitionId, Id, `graph_workflow_run_*`) — the run binds its definition |
 | `GraphWorkflowNodeRun` | `input_json`, `output_json`, `error`, `decided_by` (all optional) | (RunId, Id, `graph_workflow_node_run_*`) — **four distinct AAD column names on one row**: an edge condition routes on `output_json`, so a shared name would let a database writer move an input, an error or a decider into the output column and reroute a run without forging a ciphertext |
@@ -113,7 +115,7 @@ Each entity's encrypted columns are registered explicitly with their AAD identit
 | Model Lab playground blob (file, not a column) | a training-stepper run's recorded `trace.json` | (RunId, BlobId, `model_lab_playground_blob`) — written by `ModelLabPlaygroundService` through its own `ManagedEncryptedBlobStore` (`model-lab`/`playground`, bounded by `ModelLabPlaygroundSpec.MaxTraceBytes`), one scope per run, never in a column so the list never decrypts a trace; the read checks hash and size, and a trace that is missing, tampered, of another size or hash answers the 409 `TraceUnavailable` while the row stays deletable |
 | Benchmark task/judge/fidelity/comparison rows, `ExternalAppInstance` | per-entity payload columns | registered in `NodeEncryptedColumns`; the column and AAD details are on [Benchmarks](20-benchmarks.md) and [External Apps](23-external-apps.md) |
 
-Encrypted columns are mapped as `BLOB` in the entity configurations and model snapshot (e.g. `AgentDefinition.Instructions`/`Description` are `byte[]` → `BLOB`, see `NodeChatDbContextModelSnapshot.cs`). **Golden conversations** carry an encrypted payload too (the `GoldenConversation` entity), which is why eval data is privacy-clean at rest — see [Agent Mode](04-agent-mode.md) for the harvest/eval flow. Node-scoped entities use `Guid.Empty` as the conversation component of the AAD by convention. A companion read-side `NodeEncryptionMaterializationInterceptor` (`NodeEncryptionMaterializationInterceptor.cs`) decrypts the registered columns when entities are materialized from a query, mirroring the save-side interceptor's AAD.
+Entity configurations and `NodeChatDbContextModelSnapshot.cs` map encrypted `byte[]` fields such as `AgentDefinition.Instructions` to `BLOB`. `GoldenConversation` encrypts inputs, assertions and rubrics. Titles are plaintext. `GoldenHarvestService` now labels cases by source message ID. Older cases and backups may retain chat text in titles. Manual labels stay as entered. See [Agent Mode](04-agent-mode.md). Node-scoped AAD uses `Guid.Empty` for the conversation. `NodeEncryptionMaterializationInterceptor.cs` decrypts registered columns on materialization with the same AAD used for saving.
 
 > **Uploaded-file blobs are encrypted off the column path.** The `ConversationUploadedFile` row only encrypts the display name (`original_file_name`) through the interceptor; the bulk payloads — the raw file bytes and the cached extracted Markdown — are **too large for the column path** and live on disk under `INodeDataDirectory.Root/uploaded-files/conversations/{conversation_id}/`, AES-256-GCM-encrypted by `UploadedFileBlobProtector` (`Client.Application/Services/DocumentIngestion/Implementation/UploadedFileBlobProtector.cs`). That protector lives in the application layer (the DB-column `NodePayloadProtector` is `internal` to Persistence), so it re-uses the public `AesGcmNodeAeadCipher` primitive and replicates the exact `nonce ‖ ciphertext ‖ tag` framing + AAD layout, binding each blob with a distinct column name (`file_bytes`, `file_md`) so a bytes blob can never be swapped for an extracted-text blob under the same key. The Markdown companion is named `extracted-<fileId>.md` so it can never share a path with a `.md` upload's `<fileId>.md` bytes blob, and every Markdown reader, the staging snapshot included, reads it only for rows whose `extraction_status` is `Extracted`. See [Security & Privacy](12-security-and-privacy.md).
 
@@ -143,7 +145,7 @@ Entities live in `Entities/` with mapping in the matching `Configurations/*Confi
 | `NodeConversation` | `conversations` | Chat ([05](05-chat.md)) | `title`, compaction summary and distilled conversation state (migration `AddConversationState`) all encrypted; pin/archive/selected-path + compaction/state coverage columns added by later migrations. Plain mode adds `is_plain` and the encrypted `plain_system_prompt` (migration `AddPlainConversations`); `sampling_options_json` (migration `AddConversationSamplingOptions`) holds the chat's own sampling settings as plain JSON, unencrypted by design (numbers and stop strings the operator typed, no chat text), and an unreadable value reads as null. The plaintext `kind` (`NodeConversationKind`: `chat`, `work-session`, `integration`, `scheduled`; a string with no check constraint, so a new kind needs no migration) says what created the row; the list, search and export read `chat` only, and a `scheduled` row is a scheduled agent run's saved prompt and answer at the run's id ([ADR 0024](../adr/0024-scheduled-agent-answers-are-stored-conversations.md)), purged with its run by the scheduler history sweep. Selecting a path or minting a regenerate variant clears the compaction summary AND the conversation state together in one statement; the state's timestamp is stamped, not nulled, so a guarded distillation write (`GuardUnchanged`) from before the clear is rejected |
 | `NodeMessage` | messages | Chat | `content` encrypted (BLOB); `metadata_json` encrypted; lifecycle + branch/variant + `agent_definition_id` columns |
 | `NodeToolEvent` | tool events | Chat | encrypted tool args/result |
-| `NodeMessageFeedback` | feedback | Chat | 👍/👎 per message; carries agent attribution |
+| `NodeMessageFeedback` | `message_feedback` | Chat | Plaintext rating and optional comment. Reads and writes require a message in the specified unpurged conversation. |
 | `NodePurgedTombstone` | tombstones | Chat | records purges for the platform sync |
 | `NodeSelectedFolder` | selected folders | Agent Mode ([04](04-agent-mode.md)) | encrypted `host_path`; revocation preserves historical bindings while the live-alias unique index excludes revoked rows |
 | `AgentDefinition` | `agent_definitions` | Agent Mode | encrypted instructions/description; `seed_slug` unique-filtered; memory/playbook flags |
@@ -293,7 +295,24 @@ The store delete paths still issue explicit ordered child deletes. With enforcem
 
 ## Migrations and schema milestones (forward-only)
 
-Migrations live in `Migrations/` and upgrade the existing SQLite schemas in place. New schema should prefer additive tables/columns with safe defaults, but the history also contains data-repair SQL and removal of obsolete schema (`DropApprovedUtilityImages`). Migrations are not automatically reversed when an older binary starts, so rollback depends on a database snapshot or continued use of the newer binary. Before any snapshot or migration, startup (`Program.ApplyStartupMigrationsAsync`) reads both history tables read-only through `NodeDbRestoreStaging.FindUnknownAppliedMigrationAsync`; an applied id this binary does not ship refuses the start with exit 9 and the `Program.DescribeDatabaseDowngrade` hint (run the newer binary, or restore a snapshot from before the upgrade). `INodeDbBackupService` takes a `VACUUM INTO` snapshot (`<data dir>/backups/node-chat-<utc>.sqlite`) before pending migrations run and whenever the operator asks through `node/backups` ([API & Hubs](09-api-and-hubs.md)), keeping the newest `NodeDbBackupRetainCount` of them. `node/backups/{name}/restore` stages one; the next local-mode start swaps it in before the node key or the database is read and keeps the replaced file as `node.sqlite.prerestore-<utc>` (`NodeDbRestoreStaging`). A snapshot covers the database only: `node.key`, `node-settings.json`, the encrypted credential files and on-disk blobs are not in it, and it opens only with the same `node.key`. A restore signs every browser session out, by design: the restored user rows carry the security stamps and refresh tokens of the snapshot's time, so `NodeSecurityStampCheck` rejects tokens issued after it. There is no backup schedule, RTO or RPO. Each timestamped migration has a `.Designer.cs`; the two contexts keep separate snapshots (`NodeChatDbContextModelSnapshot.cs`, `NodeIdentityDbContextModelSnapshot.cs`), each stamped with the EF product version that last regenerated it.
+`Migrations/` upgrades SQLite in place. Prefer additive changes with safe defaults. History includes repairs and
+schema removals such as `DropApprovedUtilityImages`. Each migration has a `.Designer.cs`. EF stamps its version on
+`NodeChatDbContextModelSnapshot.cs` and `NodeIdentityDbContextModelSnapshot.cs`.
+
+Before backup or migration, `Program.ApplyStartupMigrationsAsync` checks both histories read-only through
+`NodeDbRestoreStaging.FindUnknownAppliedMigrationAsync`. An unknown applied ID stops startup with exit 9.
+There is no automatic downgrade. Use the newer binary or a pre-upgrade snapshot (`Program.DescribeDatabaseDowngrade`).
+
+`INodeDbBackupService` runs `VACUUM INTO` before pending migrations and on demand via
+[`node/backups`](09-api-and-hubs.md). It keeps the newest `NodeDbBackupRetainCount` files in
+`<data dir>/backups/node-chat-<utc>.sqlite`. There is no schedule, RTO or RPO. Only the database is included.
+Keep the same `node.key` to open it. Back up settings, encrypted credentials and on-disk blobs separately.
+
+`node/backups/{name}/restore` stages a copy. At the next local startup, before key and database use,
+`NodeDbRestoreStaging` keeps the replaced file as `node.sqlite.prerestore-<utc>`.
+`NodeRestoreIdentity.ReconcileAsync` checks the administrator ID and retains the current password hash,
+failed sign-ins and lockout. With no current database, it keeps the saved login. It rotates the security
+stamp and revokes sessions and refresh tokens before publishing the copy.
 
 > Two early migrations carry **no timestamp prefix** (`InitialNodeChatSchema`, `AddNodeMessageLifecycleColumns`) — the original chat-schema migrations that predate the timestamped naming; they coexist with the timestamped set in the same folder. Every other file is timestamped.
 

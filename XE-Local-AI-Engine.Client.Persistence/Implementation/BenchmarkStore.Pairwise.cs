@@ -149,12 +149,13 @@ public sealed partial class BenchmarkStore
         };
     }
 
-    public async Task<int> EnsureComparisonsAsync(Guid projectId,
+    public async Task<int> EnsureComparisonsAsync(BenchmarkJudgePolicyRevisionRecord expectedPolicy,
         IReadOnlyList<BenchmarkPairwiseSlot> slots,
         ReadOnlyMemory<byte>? judgeRuntimeJson,
         BenchmarkRunLaunchIntent? launchIntent,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(expectedPolicy);
         ArgumentNullException.ThrowIfNull(slots);
         if (slots.Count == 0)
         {
@@ -162,13 +163,21 @@ public sealed partial class BenchmarkStore
         }
 
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var projectId = expectedPolicy.ProjectId;
+        var revisionId = expectedPolicy.Id;
+        _dbContext.ChangeTracker.Clear();
         var project = await RequireProjectAsync(projectId, cancellationToken);
-        if (project.CurrentJudgePolicyRevisionId is not { } revisionId)
+        if (project.CurrentJudgePolicyRevisionId != revisionId)
         {
             return 0;
         }
 
         var revision = await RequireJudgePolicyRevisionAsync(revisionId, cancellationToken);
+        if (revision.CohortGeneration != expectedPolicy.CohortGeneration)
+        {
+            return 0;
+        }
+
         var existing = await _dbContext.BenchmarkComparisons.AsNoTracking()
                                        .Where(entity => entity.PolicyRevisionId == revisionId && entity.CohortGeneration == revision.CohortGeneration)
                                        .Select(entity => new
