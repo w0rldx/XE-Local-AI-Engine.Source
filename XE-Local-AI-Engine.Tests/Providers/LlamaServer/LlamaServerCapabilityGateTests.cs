@@ -103,7 +103,17 @@ public sealed class LlamaServerCapabilityGateTests
         AssertEx.Contains(decision.Spec.Arguments, "--fit-target");
     }
 
-    private static LlamaServerCapabilityManifest Manifest(string help) =>
+    [Test]
+    public void MappedExpertCache_RequiresTheDirectReaderAndBothOptions()
+    {
+        const string help = HelpWithCpuMoe + "\n--moe-cache-mib N\n-lm, --load-mode MODE";
+        const string version = "version: 1.1.1-dev (build 13171, commit 88405c1af)";
+        AssertEx.True(Manifest(help, version).SupportsMappedExpertCache);
+        AssertEx.False(Manifest(help, "version: 0.7.0-dev (build 12014, commit abc)").SupportsMappedExpertCache);
+        AssertEx.False(Manifest(HelpWithCpuMoe, version).SupportsMappedExpertCache);
+    }
+
+    private static LlamaServerCapabilityManifest Manifest(string help, string version = "version: 10201 (b10201)") =>
         LlamaServerCapabilityManifest.FromSuccessfulProbe(new LlamaBinary
             {
                 ServerExecutablePath = "/opt/llama/llama-server",
@@ -114,7 +124,7 @@ public sealed class LlamaServerCapabilityGateTests
             executableLengthBytes: 1024,
             DateTimeOffset.UnixEpoch,
             new string('a', 64),
-            "version: 10201 (b10201)",
+            version,
             help);
 
     private static LlamaServerLaunchSpec Spec(string[] arguments) =>

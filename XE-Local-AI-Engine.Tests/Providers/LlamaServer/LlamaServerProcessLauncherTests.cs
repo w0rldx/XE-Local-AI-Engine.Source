@@ -14,7 +14,7 @@ public sealed class LlamaServerProcessLauncherTests
     private const string SlotLine = "slot update_slots: id  0 | task 7 | prompt processing progress, n_past = 2048, n_tokens = 2048, progress = 0.5";
 
     [Test]
-    [NotInParallel(["LLAMA_ARG_EMBEDDINGS", "LLAMA_ARG_POOLING", "LLAMA_ARG_RERANKING"])]
+    [NotInParallel(["LLAMA_ARG_EMBEDDINGS", "LLAMA_ARG_POOLING", "LLAMA_ARG_RERANKING", "LLAMA_ARG_MOE_CACHE_MIB", "LLAMA_ARG_MOE_CACHE_CPU_SHARE", "LLAMA_MOE_CACHE_DIRECT_IO"])]
     public void BuildStartInfo_DropsTheServingModeVariablesTheNodeEnvironmentCarries()
     {
         // llama.cpp reads LLAMA_ARG_* before argv, so an inherited one would be a second override path past the managed flags.
@@ -36,7 +36,10 @@ public sealed class LlamaServerProcessLauncherTests
                 WorkingDirectory = "/fake/bin"
             });
 
-            AssertEx.Equal(expected: 3, previous.Count);
+            AssertEx.Equal(expected: 6, previous.Count);
+            AssertEx.Contains(previous.Keys, "LLAMA_ARG_MOE_CACHE_MIB");
+            AssertEx.Contains(previous.Keys, "LLAMA_ARG_MOE_CACHE_CPU_SHARE");
+            AssertEx.Contains(previous.Keys, "LLAMA_MOE_CACHE_DIRECT_IO");
             foreach (var name in previous.Keys)
             {
                 AssertEx.False(startInfo.Environment.ContainsKey(name), $"{name} must not reach the llama-server child.");

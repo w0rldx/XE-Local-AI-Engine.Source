@@ -114,6 +114,49 @@ internal static class GgufTensorBlockReader
         }
     }
 
+    /// <summary>Discount only complete, disjoint routed weights that --cpu-moe places on the host.</summary>
+    internal static long? ExpertWeightBytes(GgufTensorInspection layout)
+    {
+        var alignment = layout.Alignment ?? 32;
+        if (layout.Failure != GgufTensorReadFailure.None || layout.SplitCount is > 1 or < 0 || layout.NextnPredictLayers is < 0
+            || layout.BlockCount is not > 0 || layout.ExpertCount is not > 0 || layout.ExpertUsedCount is not > 0 || layout.ExpertUsedCount > layout.ExpertCount
+            || alignment is <= 0 or > 65536 || (alignment & (alignment - 1)) != 0)
+        {
+            return null;
+        }
+
+        var available = layout.FileSizeBytes - layout.HeaderBytes - (alignment - layout.HeaderBytes % alignment) % alignment;
+        long end = 0;
+        long bytes = 0;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tensor in layout.Tensors.OrderBy(static tensor => tensor.Offset))
+        {
+            if (tensor.ByteSize is not { } size || size <= 0 || tensor.Offset < end || tensor.Offset % alignment != 0
+                || tensor.Offset > available - size || !names.Add(tensor.Name))
+            {
+                return null;
+            }
+
+            end = tensor.Offset + size;
+            if (tensor.Dimensions.Count != 3 || tensor.Dimensions[2] != layout.ExpertCount
+                || !tensor.Name.StartsWith("blk.", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var layer = tensor.Name.AsSpan(4);
+            var separator = layer.IndexOf('.');
+            if (separator > 0 && int.TryParse(layer[..separator], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index)
+                && index < layout.BlockCount - (layout.NextnPredictLayers ?? 0)
+                && layer[(separator + 1)..] is "ffn_gate_exps.weight" or "ffn_up_exps.weight" or "ffn_down_exps.weight" or "ffn_gate_up_exps.weight")
+            {
+                bytes += size;
+            }
+        }
+
+        return bytes > 0 ? bytes : null;
+    }
+
     private static async Task<GgufTensorInfo> ReadTensorInfoAsync(Cursor cursor, CancellationToken ct)
     {
         var name = await cursor.ReadStringAsync(MaxTensorNameBytes, ct).ConfigureAwait(false) ?? throw new InvalidDataException("GGUF value out of bounds.");

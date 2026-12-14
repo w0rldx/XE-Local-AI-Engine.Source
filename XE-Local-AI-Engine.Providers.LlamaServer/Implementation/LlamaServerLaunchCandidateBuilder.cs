@@ -26,6 +26,11 @@ internal sealed class LlamaServerLaunchCandidateBuilder
     {
         if (!applyLaunchPolicy)
         {
+            if (booking?.Allocation.MoeCacheMiB is > 0)
+            {
+                throw reject("A transient expert cache cannot be replayed without its launch policy.");
+            }
+
             LlamaServerLaunchPlan? cpuReplayPlan = variant == GpuVariant.Cpu && !resolved.ExploreMode
                 ? _launchPolicy.ResolveCpuReplayPlan(resolved)
                 : null;

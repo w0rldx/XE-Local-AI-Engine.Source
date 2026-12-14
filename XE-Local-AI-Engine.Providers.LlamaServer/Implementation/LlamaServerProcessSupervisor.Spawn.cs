@@ -145,6 +145,10 @@ public sealed partial class LlamaServerProcessSupervisor
     {
         var inputs = await PrepareLaunchInputsAsync(key, resolveArgs, admission, benchmarkPolicy, ct).ConfigureAwait(false);
         var variant = inputs.Variant;
+        if (fitParamsCapture is not null && inputs.Admitted?.Allocation.MoeCacheMiB is > 0)
+        {
+            throw NonRetryable("A live expert cache depends on available memory and cannot be frozen for replay.");
+        }
 
         // Serializes the spawn-through-readiness window of GPU-backed loads process-wide; CPU loads bypass. Acquired HERE, immediately before the cap decision that
         // may evict, and spanning BOTH plan attempts below. On the GPU load-admission gate, see wiki 03, section Spawn attempt sequencing.
@@ -390,6 +394,23 @@ public sealed partial class LlamaServerProcessSupervisor
         // Resolve the launch args (frozen-profile replay, explore-mode auto-fit or operator-supplied profiling args) BEFORE the admission gate, so a slow profile
         // read never stalls admission for other keys. A ticket whose variant the override moved off carries no args or allocation that apply here. See wiki 03.
         var admitted = admission?.Variant == variant ? admission : null;
+        if (admission?.Allocation.MoeCacheMiB is > 0 && (admitted is null || !capabilityManifest.SupportsMappedExpertCache))
+        {
+            if (admitted is null || admission.Allocation.RequiresMappedExperts)
+            {
+                throw NonRetryable("Mapped MoE experts require the admitted GPU backend and llama.cpp b13171 or newer with --moe-cache-mib and --load-mode.");
+            }
+
+            // A full RAM booking can still use the legacy CPU expert path.
+            admitted = admission with
+            {
+                Allocation = admission.Allocation with
+                {
+                    MoeCacheMiB = null
+                }
+            };
+        }
+
         var resolved = await resolveArgs(variant, ct).ConfigureAwait(false);
         // A ticket launches its args only while they are still the model's launch settings (an edit fails the send once; a free-VRAM pressure flip is no
         // edit). An explore names no profile, so even an unchanged one is checked against the profile it stood in for.

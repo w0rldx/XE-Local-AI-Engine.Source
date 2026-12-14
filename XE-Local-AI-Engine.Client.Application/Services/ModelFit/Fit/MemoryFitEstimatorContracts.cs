@@ -152,6 +152,9 @@ public sealed class GgufAttentionShape
 /// </summary>
 public sealed class MoeFacts
 {
+    /// <summary>Exact routed tensor bytes for a validated local model, absent for catalog predictions.</summary>
+    public long? ExpertWeightBytes { get; init; }
+
     /// <summary>
     ///     Published/known active parameters per token (e.g. the "A3B" in "Qwen3.5-35B-A3B"), when available. Enables the
     ///     precise expert-share approximation; when <see langword="null" /> a conservative default share is used instead.
@@ -200,3 +203,6 @@ public sealed record MemoryFitEstimate
 
     public bool NativeQuantFormat { get; init; }
 }
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+internal readonly record struct ExpertCacheFootprint(long GpuBytes, long RamBytes, int CacheMiB);

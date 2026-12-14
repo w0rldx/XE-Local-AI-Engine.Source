@@ -104,6 +104,10 @@ Because it is pure, every input is supplied directly by the caller — there is 
 
 `MemoryFitEstimator.FilterOutNativeFormatRequants` drops any candidate that is a pointless requant of a repo that also ships a native, non-requantizable format (MXFP4 / NVFP4). Survivors are every native file plus the genuinely smaller lower-quality quants a tight box needs. It is pure and generic, so both advisor lanes share one guard (`rankOf` is `QuantLadder.QualityRank`, where lower is higher quality).
 
+**Installed MoE models.** `GgufTensorBlockReader.ExpertWeightBytes` validates local tensor ranges and sums routed FFN weights. The live chat gate can reserve a GPU expert cache and
+a host working set for these files. Remote catalog predictions still use estimated expert shares.
+See [launch and admission](reference/03-llama-server-launch-flags.md#28-process-context-allocation-and-the-fallback-window).
+
 ## The quant ladder & quality tiers
 
 `QuantLadder` (`Providers.Abstractions/Gguf/QuantLadder.cs`) is the **single source of truth** for GGUF quant quality — a curated llama.cpp quant ladder ordered best→worst. Each rung carries **both** a fine-grained `QualityRank` (the array index; rank 0 = best) **and** a coarse `GgufQuantTier` grade. Two consumers read different facets of the one table, so the quant knowledge is defined once:

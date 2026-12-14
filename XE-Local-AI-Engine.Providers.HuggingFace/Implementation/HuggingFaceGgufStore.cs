@@ -60,7 +60,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     ///     Keyed identically to the header-facts cache so a re-download (new size/timestamp) naturally invalidates the
     ///     entry; a null-bearing result is cached too, so a header that carries no estimator inputs is read at most once (a file that could not be read is not).
     /// </remarks>
-    private readonly ConcurrentDictionary<HeaderFactsCacheKey, GgufHeaderMetadata> _footprintFactsCache = new();
+    private readonly ConcurrentDictionary<HeaderFactsCacheKey, FootprintInputs> _footprintFactsCache = new();
 
     private readonly GgufHeaderReader _headerReader;
     private readonly ILogger<HuggingFaceGgufStore> _logger;
@@ -164,7 +164,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
 
         // Quant + file size come from the registry entry (authoritative); the weight/KV inputs come from one tolerant
         // header read. A header failure yields all-null inputs, so the consumer degrades to the file-size weights term.
-        var inputs = await ResolveFootprintInputsAsync(entry, ct).ConfigureAwait(false);
+        var (inputs, expertBytes) = await ResolveFootprintInputsAsync(entry, ct).ConfigureAwait(false);
         return new GgufModelFootprintFacts
         {
             Quant = entry.Quant,
@@ -183,6 +183,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             ContentIdentity = entry.Sha256 ?? $"{entry.SourceRevision}:{entry.FileName}:{entry.SizeBytes}",
             Architecture = inputs.Architecture,
             ExpertCount = inputs.ExpertCount,
+            ExpertWeightBytes = expertBytes,
             ExpertUsedCount = inputs.ExpertUsedCount,
             AttentionKeyLengthMla = inputs.AttentionKeyLengthMla,
             AttentionValueLengthMla = inputs.AttentionValueLengthMla,
@@ -648,7 +649,7 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
     ///     size for the weights term — a model is never reported "unknown" purely for a header that could not be parsed
     ///     when its size is known. Cancellation propagates; every other failure degrades.
     /// </remarks>
-    private async Task<GgufHeaderMetadata> ResolveFootprintInputsAsync(GgufModelRegistryEntry entry, CancellationToken ct)
+    private async Task<FootprintInputs> ResolveFootprintInputsAsync(GgufModelRegistryEntry entry, CancellationToken ct)
     {
         var key = HeaderFactsCacheKey.For(entry);
         if (_footprintFactsCache.TryGetValue(key, out var cached))
@@ -656,28 +657,38 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
             return cached;
         }
 
-        GgufHeaderMetadata resolved;
+        FootprintInputs resolved;
+        long? expertBytes = null;
         try
         {
             // Unread now is answered empty but not cached, as for the header facts.
             if (await _headerReader.FindHeaderFromFileAsync(entry.LocalPath, ct).ConfigureAwait(false) is not { } metadata)
             {
-                return GgufHeaderMetadata.Empty;
+                return new FootprintInputs(GgufHeaderMetadata.Empty, null);
+            }
+
+            if (metadata.IsMoe && entry.AdapterFileName is null)
+            {
+                var layout = await GgufTensorBlockReader.ReadFileAsync(entry.LocalPath, ct).ConfigureAwait(false);
+                if (layout.FileSizeBytes == entry.SizeBytes)
+                {
+                    expertBytes = GgufTensorBlockReader.ExpertWeightBytes(layout);
+                }
             }
 
             // Retain only the strings required for fit. Templates and labels can be large.
-            resolved = metadata with
+            resolved = new FootprintInputs(metadata with
             {
                 ChatTemplate = null,
                 SizeLabel = null,
                 QuantType = null,
                 DecisionType = null
-            };
+            }, expertBytes);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Failed to read GGUF header for an installed model's footprint inputs; degrading to file-size weights.");
-            return GgufHeaderMetadata.Empty;
+            return new FootprintInputs(GgufHeaderMetadata.Empty, null);
         }
 
         _footprintFactsCache[key] = resolved;
@@ -729,6 +740,8 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
                 : new HeaderFactsCacheKey(entry.LocalPath, entry.SizeBytes, entry.DownloadedAtUtc, FileLength: -1, FileLastWriteTicks: 0);
         }
     }
+
+    private readonly record struct FootprintInputs(GgufHeaderMetadata Header, long? ExpertWeightBytes);
 
     private sealed record ProjectorDownloadResult
     {

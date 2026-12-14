@@ -94,6 +94,10 @@ public sealed record LlamaServerLaunchProjection
     [JsonIgnore]
     public int? FitTargetMiB { get; init; }
 
+    /// <summary>Device memory reserved for caching file-backed MoE experts, in MiB.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MoeCacheMiB { get; init; }
+
     /// <summary>
     ///     The version of the identity SCHEME this type computes, governed by the same contract as the member list
     ///     above: THE TWO MOVE TOGETHER. A persisted <see langword="null" /> reads as <c>1</c>.
@@ -196,6 +200,7 @@ public sealed record LlamaServerLaunchProjection
             TensorSplit = isGpuReplay ? NullIfBlank(resolved.TensorSplit) : null,
             OverrideTensor = isGpuReplay ? NullIfBlank(resolved.OverrideTensor) : null,
             CpuMoe = isGpuExplore && plan?.CpuMoe == true,
+            MoeCacheMiB = isChat && isGpuExplore && plan?.CpuMoe == true ? plan.Value.MoeCacheMiB : null,
             KvCacheTypeK = kvCacheTypeK,
             KvCacheTypeV = kvCacheTypeV,
             FlashAttentionMode = kvCacheTypeK is null ? FlashAttentionAuto : FlashAttentionOn,
@@ -331,6 +336,12 @@ public sealed record LlamaServerLaunchProjection
             {
                 AutoFit = string.Equals(value, "on", StringComparison.Ordinal)
             },
+            LlamaServerManagedFlags.MoeCache => TryParseInt(value, out var cacheMiB)
+                ? projection with
+                {
+                    MoeCacheMiB = cacheMiB
+                }
+                : null,
             "--fit-target" or "-fitt" => TryParseInt(value, out var fitTargetMiB)
                 ? projection with
                 {
@@ -448,7 +459,7 @@ public sealed record LlamaServerLaunchProjection
     private static bool IsAllowListedValueOption(string argument) =>
         argument switch
         {
-            "--fit" or "--fit-target" or "-fitt" or "-c" or "--ctx-size" or "-ngl" or "--n-gpu-layers" or "-ts" or "--tensor-split"
+            LlamaServerManagedFlags.MoeCache or "--fit" or "--fit-target" or "-fitt" or "-c" or "--ctx-size" or "-ngl" or "--n-gpu-layers" or "-ts" or "--tensor-split"
                 or "-ot" or "--override-tensor" or "-ctk" or "--cache-type-k" or "-ctv" or "--cache-type-v"
                 or "-fa" or "--flash-attn" or "-t" or "--threads" or "-tb" or "--threads-batch"
                 or "-b" or "--batch-size" or "-ub" or "--ubatch-size" or "--parallel" or "-np"

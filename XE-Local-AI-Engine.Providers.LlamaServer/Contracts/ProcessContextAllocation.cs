@@ -31,8 +31,14 @@ public sealed record ProcessContextAllocation
     /// <summary>The <c>--fit-target</c> margin a live-share Hybrid launches with, so llama.cpp aims at the booking; otherwise <see langword="null" />.</summary>
     public long? FitTargetBytes { get; init; }
 
+    /// <summary>Device memory reserved for caching file-backed MoE experts, in MiB.</summary>
+    public int? MoeCacheMiB { get; init; }
+
+    /// <summary>Without pageable expert weights the process would exceed its RAM booking.</summary>
+    public bool RequiresMappedExperts { get; init; }
+
     /// <summary>
-    ///     <see langword="true" /> for a CPU allocation priced for a GPU variant from a timed-out GPU probe: never cached, and no later
+    ///     <see langword="true" /> for a live expert cache or a CPU allocation from a timed-out GPU probe: never cached, and no later
     ///     substitution (commit, effective, down-tier, live placement) acts on it.
     /// </summary>
     public bool IsTransient { get; init; }

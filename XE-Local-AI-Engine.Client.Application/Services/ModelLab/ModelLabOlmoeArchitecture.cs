@@ -15,7 +15,7 @@ internal sealed class ModelLabOlmoeArchitecture : IModelLabArchitectureDescripto
 {
     // The tag the table and template were checked against. A test fails when the repo's llama.cpp pin moves past
     // it, so a bump re-reads the upstream files above before changing this.
-    private const string TemplateLlamaCppTag = "b12014";
+    private const string TemplateLlamaCppTag = "b13171";
 
     private const string Source = "llama.cpp src/models/olmoe.cpp @ " + TemplateLlamaCppTag;
     private const string LayerPrefix = "model.layers.";

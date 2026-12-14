@@ -20,6 +20,8 @@ public static class LlamaServerManagedFlags
     public const string GpuLayers = "--n-gpu-layers";
     public const string TensorSplit = "-ts";
     public const string OverrideTensor = "-ot";
+    public const string MoeCache = "--moe-cache-mib";
+    public const string LoadMode = "--load-mode";
     public const string CpuMoe = "--cpu-moe";
     public const string Fit = "--fit";
     public const string FitTarget = "--fit-target";
@@ -51,7 +53,7 @@ public static class LlamaServerManagedFlags
         OverrideTensor, "--override-tensor",
         // --cpu-moe/-cmoe and --n-cpu-moe/-ncmoe are -ot by another name: upstream pushes them into the SAME
         // tensor_buft_overrides list -ot writes (llama.cpp common/arg.cpp), so an override could re-place every expert after admission.
-        "-cmoe", CpuMoe,
+        "-cmoe", CpuMoe, MoeCache, "--moe-cache-cpu-share", "-lm", LoadMode,
         "-ncmoe", "--n-cpu-moe",
         // Auto-fit and its margin carry a live-share booking into the child; an override could turn the fit off or retarget it.
         "-fit", Fit, "-fitt", FitTarget, "-fitc", "--fit-ctx",

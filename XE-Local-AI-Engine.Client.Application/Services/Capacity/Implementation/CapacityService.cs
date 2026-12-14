@@ -343,6 +343,15 @@ public sealed class CapacityService : ICapacityService
         requiredWindowRefused = false;
         if (FitsResourceBudget(profile, footprint.Resources, hasUnmeasuredGpuLoad))
         {
+            if (request.AllowAdmissionDownTier && footprint.Admission?.Allocation.Placement == ProcessPlacementMode.ExpertOffload
+                && ResolveLiveBudget(request, profile, footprint) is { } budget
+                && TryPlaceWithinLiveBudget(request, profile, footprint, budget, PlacementStage.BeforeLadder, out var cached)
+                && cached.Admission?.Allocation.MoeCacheMiB is > 0
+                && cached.Admission.Allocation.ProcessContextTokens == footprint.Admission.Allocation.ProcessContextTokens)
+            {
+                footprint = cached;
+            }
+
             return true;
         }
 
@@ -406,7 +415,8 @@ public sealed class CapacityService : ICapacityService
             GlobalFreeGpuBytes = globalFree,
             ReservedGpuBytes = reserved.GpuBytes,
             AvailableRamBytes = profile.AvailableRamBytes,
-            ReservedRamBytes = reserved.RamBytes
+            ReservedRamBytes = reserved.RamBytes,
+            ChatCacheRamBytes = _supervisorOptions.ChatCacheRamMiB * Mib
         };
     }
 

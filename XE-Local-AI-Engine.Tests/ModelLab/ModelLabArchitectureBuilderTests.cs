@@ -167,7 +167,7 @@ public sealed class ModelLabArchitectureBuilderTests
         AssertEx.Equal(expected: 733, tensors.Count);
         AssertEx.Empty(tensors.Where(static tensor => tensor.HfName is null).Select(static tensor => tensor.GgufName));
         AssertEx.Equal("linearAttention,fullAttention", string.Join(',', descriptor.Templates.Select(static template => template.Kind)));
-        AssertEx.True(descriptor.Templates.All(static template => template.Source == "llama.cpp src/models/qwen35moe.cpp @ b12014"));
+        AssertEx.True(descriptor.Templates.All(static template => template.Source == "llama.cpp src/models/qwen35moe.cpp @ b13171"));
         AssertEx.Equal("blk.0.ssm,blk.0.ffn,blk.0.norm", string.Join(',', descriptor.Blocks[0].Groups.Select(static group => group.ComponentId)));
         // Router, three routed-expert tensors, the shared-expert gate and its three projections.
         AssertEx.Equal(expected: 8, descriptor.Blocks[0].Groups[1].Tensors.Count);
@@ -446,7 +446,7 @@ public sealed class ModelLabArchitectureBuilderTests
         foreach (var template in descriptor.Templates)
         {
             AssertEx.Equal("inferred", template.Provenance);
-            AssertEx.Equal($"llama.cpp src/models/{architecture}.cpp @ b12014", template.Source);
+            AssertEx.Equal($"llama.cpp src/models/{architecture}.cpp @ b13171", template.Source);
             var ids = template.Nodes.Select(static node => node.Id).ToList();
             AssertEx.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
             AssertEx.Empty(template.Edges.Where(edge => !ids.Contains(edge.From) || !ids.Contains(edge.To)).Select(static edge => $"{edge.From}->{edge.To}"));
@@ -773,7 +773,7 @@ public sealed class ModelLabArchitectureBuilderTests
         AssertEx.Empty(tensors.Where(static tensor => tensor.HfName is null).Select(static tensor => tensor.GgufName));
         var template = descriptor.Templates.Single();
         AssertEx.Equal("fullAttention", template.Kind);
-        AssertEx.Equal("llama.cpp src/models/olmoe.cpp @ b12014", template.Source);
+        AssertEx.Equal("llama.cpp src/models/olmoe.cpp @ b13171", template.Source);
     }
 
     /// <summary>OLMoE's own graph: whole-projection Q/K norms before RoPE, unrenormalized top-k weights, no shared expert, the routed sum into the residual.</summary>

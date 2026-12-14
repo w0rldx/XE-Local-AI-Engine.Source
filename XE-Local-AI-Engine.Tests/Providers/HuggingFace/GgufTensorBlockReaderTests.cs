@@ -280,6 +280,20 @@ public sealed class GgufTensorBlockReaderTests
         AssertEx.Equal(GgufTensorReadFailure.Unreadable, result.Failure);
     }
 
+    [Test]
+    public async Task ExpertWeightBytes_CountsOnlyRoutedTensorsWithinTheFile()
+    {
+        var header = BaseHeader()
+                     .WithUint32("qwen35.expert_count", 8)
+                     .WithUint32("qwen35.expert_used_count", 2)
+                     .WithTensor("blk.0.ffn_gate_exps.weight", [32, 4, 8], F32, offset: 0)
+                     .WithTensor("blk.0.ffn_up_shexp.weight", [32, 4], F32, offset: 4096)
+                     .Build();
+        var complete = await ReadAsync([.. header, .. new byte[4640]]);
+        AssertEx.Equal(4096L, GgufTensorBlockReader.ExpertWeightBytes(complete));
+        AssertEx.Null(GgufTensorBlockReader.ExpertWeightBytes(await ReadAsync(header)));
+    }
+
     private static GgufHeaderBytesBuilder BaseHeader()
     {
         return new GgufHeaderBytesBuilder()

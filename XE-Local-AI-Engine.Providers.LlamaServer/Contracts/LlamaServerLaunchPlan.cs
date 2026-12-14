@@ -27,6 +27,9 @@ public readonly record struct LlamaServerLaunchPlan(
     /// <summary>The admitted allocation's <c>--fit-target</c> margin (<see cref="ProcessContextAllocation.FitTargetBytes" />); GPU explore only.</summary>
     public long? FitTargetBytes { get; init; }
 
+    /// <summary>Device memory reserved for caching file-backed MoE experts, in MiB.</summary>
+    public int? MoeCacheMiB { get; init; }
+
     /// <summary>The safe (KV-quant/flash-attention off) variant of this plan used for the one-shot fallback retry.</summary>
     public LlamaServerLaunchPlan WithoutKvCacheQuantization()
     {

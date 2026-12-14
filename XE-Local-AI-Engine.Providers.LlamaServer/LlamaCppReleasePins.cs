@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 /// </summary>
 public sealed class LlamaCppAssetPin
 {
-    /// <summary>The release asset file name (for example <c>llama-b12014-bin-win-vulkan-x64.zip</c>).</summary>
+    /// <summary>The release asset file name (for example <c>llama-b13171-bin-win-vulkan-x64.zip</c>).</summary>
     public required string AssetName { get; init; }
 
     /// <summary>Lowercase hex SHA256 the downloaded archive must match.</summary>
@@ -40,12 +40,12 @@ public sealed class LlamaCppAssetPin
 ///     <c>.sha256</c> sidecar files; re-pin <see cref="PinnedTag" /> and every hash together when bumping the
 ///     recommended version. Assets are named <c>llama-{tag}-bin-{os}-{variant}-{arch}.{ext}</c> and downloaded from
 ///     <c>https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{asset}</c>. Linux x64 pins upstream's
-///     <c>ubuntu-cuda-12.8-x64</c> prebuilt; Linux arm64 has no CUDA prebuilt, so its NVIDIA hosts select Vulkan (<see cref="Implementation.GpuVariantSelector" />).
+///     <c>ubuntu-cuda-12.8-x64</c> prebuilt; Linux arm64 NVIDIA hosts use the pinned Vulkan variant (<see cref="Implementation.GpuVariantSelector" />).
 /// </remarks>
 public static class LlamaCppReleasePins
 {
     /// <summary>The recommended-pinned llama.cpp release tag.</summary>
-    public const string PinnedTag = "b12014";
+    public const string PinnedTag = "b13171";
 
     /// <summary>
     ///     The exact upstream commit SHA <see cref="PinnedTag" /> resolves to on <c>ggml-org/llama.cpp</c>.
@@ -56,7 +56,7 @@ public static class LlamaCppReleasePins
     ///     <see cref="PinnedTag" /> when bumping the recommended version
     ///     (<c>git ls-remote https://github.com/ggml-org/llama.cpp refs/tags/&lt;tag&gt;</c>).
     /// </remarks>
-    public const string PinnedCudaSourceCommitSha = "aa588a3463357ee990b314f41dda242869130704";
+    public const string PinnedCudaSourceCommitSha = "88405c1afe4557e6e90e078650d94d61a3a568aa";
 
     /// <summary>Backend-neutral alias for the exact source commit behind <see cref="PinnedTag" />.</summary>
     public const string PinnedSourceCommitSha = PinnedCudaSourceCommitSha;
@@ -64,17 +64,17 @@ public static class LlamaCppReleasePins
     private const string WindowsServerPath = "build/bin/llama-server.exe";
     private const string UnixServerPath = "build/bin/llama-server";
 
-    // Keyed by (os, arch, variant). Verified against the b12014 release-assets digest API on 2026-10-30.
+    // Keyed by (os, arch, variant). Verified against the b13171 release-assets digest API on 2026-12-14.
     private static readonly IReadOnlyDictionary<PinKey, LlamaCppAssetPin> Pins =
         new Dictionary<PinKey, LlamaCppAssetPin>
         {
             // Windows x64 — the CUDA pin also carries its companion runtime archive; both digests come from the release-assets digest API. The cudart asset name is NOT
-            // tag-prefixed upstream, and its digest is unchanged from b9692 through b12014, upstream shipping the same CUDA 12.4 runtime archive across those releases.
+            // tag-prefixed upstream, and its digest is unchanged from b9692 through b13171, upstream shipping the same CUDA 12.4 runtime archive across those releases.
             [new PinKey(OSPlatform.Windows, Architecture.X64, GpuVariant.Cuda)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-win-cuda-12.4-x64.zip",
-                    Sha256 = "a88f83ec5028a9af4256bdd033aa56bd3df2338b6165e90a92cf546f4f299659",
+                    AssetName = "llama-b13171-bin-win-cuda-12.4-x64.zip",
+                    Sha256 = "eeb76673d161f9711eccc069628d922ed2e21447f9204908a8b51c48bf07207b",
                     ServerRelativePath = WindowsServerPath,
                     CudartAssetName = "cudart-llama-bin-win-cuda-12.4-x64.zip",
                     CudartSha256 = "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
@@ -82,15 +82,15 @@ public static class LlamaCppReleasePins
             [new PinKey(OSPlatform.Windows, Architecture.X64, GpuVariant.Vulkan)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-win-vulkan-x64.zip",
-                    Sha256 = "e3712df80ab21c81051f43ac6edd9f4c8faefb8f7f760d971a578a78d6bbbdac",
+                    AssetName = "llama-b13171-bin-win-vulkan-x64.zip",
+                    Sha256 = "71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd",
                     ServerRelativePath = WindowsServerPath
                 },
             [new PinKey(OSPlatform.Windows, Architecture.X64, GpuVariant.Cpu)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-win-cpu-x64.zip",
-                    Sha256 = "205f02ae89e1338381cd142a5b6aabc144524a3d6f310b40a6b7576e3357b6fa",
+                    AssetName = "llama-b13171-bin-win-cpu-x64.zip",
+                    Sha256 = "5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef",
                     ServerRelativePath = WindowsServerPath
                 },
 
@@ -98,8 +98,8 @@ public static class LlamaCppReleasePins
             [new PinKey(OSPlatform.Windows, Architecture.Arm64, GpuVariant.Cpu)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-win-cpu-arm64.zip",
-                    Sha256 = "239b8461f54b9095bb30e0493c61b9337ef2f20f93b1b61934a43074c78db42a",
+                    AssetName = "llama-b13171-bin-win-cpu-arm64.zip",
+                    Sha256 = "ce9979d10ef19cda45ffcec16fe32ccb390ab25b3316ddf2ccf4246cbbd12c98",
                     ServerRelativePath = WindowsServerPath
                 },
 
@@ -107,24 +107,24 @@ public static class LlamaCppReleasePins
             [new PinKey(OSPlatform.Linux, Architecture.X64, GpuVariant.Cuda)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                    Sha256 = "d1c5fd043805c78ed6a4a43ae4d54584ff144dbdaa106acf0c278c150b8d640b",
+                    AssetName = "llama-b13171-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                    Sha256 = "cf3216ad10c759152cefae78fd99ed06c3463a0fbe0ca90d03acf237cf666742",
                     ServerRelativePath = UnixServerPath,
-                    CudartAssetName = "cudart-llama-b12014-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                    CudartSha256 = "b8a469b60dbf9e39621b56f66af6ddd4618f110ab1eac9ff1c055eec52f5d864"
+                    CudartAssetName = "cudart-llama-b13171-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                    CudartSha256 = "ae71fc04fd352174d58f64280ffec8fef0b082e78abab54cf32b711581878699"
                 },
             [new PinKey(OSPlatform.Linux, Architecture.X64, GpuVariant.Vulkan)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-ubuntu-vulkan-x64.tar.gz",
-                    Sha256 = "023d546093443cbde73076621be1f466295be0c2c02495057d3c1c5647ae3b51",
+                    AssetName = "llama-b13171-bin-ubuntu-vulkan-x64.tar.gz",
+                    Sha256 = "40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0",
                     ServerRelativePath = UnixServerPath
                 },
             [new PinKey(OSPlatform.Linux, Architecture.X64, GpuVariant.Cpu)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-ubuntu-x64.tar.gz",
-                    Sha256 = "18b72a55f5fafc4d5327197e5e6af9e280ca9b1ddcd25546cb3a810d9ec1a51d",
+                    AssetName = "llama-b13171-bin-ubuntu-x64.tar.gz",
+                    Sha256 = "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b",
                     ServerRelativePath = UnixServerPath
                 },
 
@@ -132,15 +132,15 @@ public static class LlamaCppReleasePins
             [new PinKey(OSPlatform.Linux, Architecture.Arm64, GpuVariant.Vulkan)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-ubuntu-vulkan-arm64.tar.gz",
-                    Sha256 = "0b29ecb7301297075cd891fccd62ec9d053b31d112210305f0b0f30562d90918",
+                    AssetName = "llama-b13171-bin-ubuntu-vulkan-arm64.tar.gz",
+                    Sha256 = "ca976ee4314b0555021d4592864b46f0529731bb13defbcd88d3b035d03c139f",
                     ServerRelativePath = UnixServerPath
                 },
             [new PinKey(OSPlatform.Linux, Architecture.Arm64, GpuVariant.Cpu)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-ubuntu-arm64.tar.gz",
-                    Sha256 = "fe83c90f65e9bd4725825dd97276512257cad74a5c5ccd7272a6cb1f27d17597",
+                    AssetName = "llama-b13171-bin-ubuntu-arm64.tar.gz",
+                    Sha256 = "3e4742f96a224d3e28f5eddb9e35dbe69927e63f9abde50fd42231038c4e237d",
                     ServerRelativePath = UnixServerPath
                 },
 
@@ -148,15 +148,15 @@ public static class LlamaCppReleasePins
             [new PinKey(OSPlatform.OSX, Architecture.Arm64, GpuVariant.Cpu)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-macos-arm64.tar.gz",
-                    Sha256 = "f787dac1e0f25fe103172a889d20498aee974147c077d30cc144671b0ad04ad8",
+                    AssetName = "llama-b13171-bin-macos-arm64.tar.gz",
+                    Sha256 = "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b",
                     ServerRelativePath = UnixServerPath
                 },
             [new PinKey(OSPlatform.OSX, Architecture.X64, GpuVariant.Cpu)] =
                 new()
                 {
-                    AssetName = "llama-b12014-bin-macos-x64.tar.gz",
-                    Sha256 = "fc40ffb6f5a5c1bbbcfd5e7703dd11a44f8e65c86642e18e4f1890070491360f",
+                    AssetName = "llama-b13171-bin-macos-x64.tar.gz",
+                    Sha256 = "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86",
                     ServerRelativePath = UnixServerPath
                 }
         };

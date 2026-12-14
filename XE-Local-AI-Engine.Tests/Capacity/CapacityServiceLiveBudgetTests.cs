@@ -237,6 +237,39 @@ public sealed class CapacityServiceLiveBudgetTests
         first.Reservation?.Dispose();
     }
 
+    [Test]
+    [Arguments(12, true)]
+    [Arguments(60, false)]
+    public async Task CachedExperts_ReserveBothAxesAndReleaseTheBooking(int ramGiB, bool requiresMapping)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            Skip.Test("Direct expert reads require a Linux or Windows GPU runtime.");
+        }
+
+        var models = new Dictionary<string, GgufModelFootprintFacts>(StringComparer.Ordinal)
+        {
+            [Qwen36Moe] = Qwen36MoeFacts(17 * Gb)
+        };
+        var harness = new LiveBudgetCapacityHarness(models, 12 * Gb, liveShareHybrid: false, availableRam: ramGiB * Gb,
+            supervisorOptions: new LlamaServerSupervisorOptions
+            {
+                ChatCacheRamMiB = 2048
+            });
+        var decision = await harness.Service.DecideAsync(ChatRequest(Qwen36Moe), CancellationToken.None);
+        using (decision.Reservation)
+        {
+            AssertEx.Equal(CapacityVerdict.Allow, decision.Verdict);
+            var allocation = AssertEx.NotNull(decision.Admission).Allocation;
+            AssertEx.True(allocation.MoeCacheMiB is > 0);
+            AssertEx.Equal(requiresMapping, allocation.RequiresMappedExperts);
+            AssertEx.Equal(allocation.Footprint, harness.Ledger.Reserved);
+            AssertEx.True(allocation.Footprint.RamBytes > 2 * Gb && allocation.Footprint.RamBytes < ramGiB * Gb);
+        }
+
+        AssertEx.Equal(ResourceFootprint.Zero, harness.Ledger.Reserved);
+    }
+
     private static long UsableGpuBudget(long budget) =>
         LiveBudgetCapacityHarness.UsableGpuBudget(budget);
 
@@ -292,7 +325,7 @@ public sealed class CapacityServiceLiveBudgetTests
         };
 
     // The real unsloth Qwen3.6-35B-A3B UD-Q4_K_M header: no general.parameter_count (weights = file size), 40 blocks of which every 4th is attention.
-    private static GgufModelFootprintFacts Qwen36MoeFacts() =>
+    private static GgufModelFootprintFacts Qwen36MoeFacts(long? expertBytes = null) =>
         new()
         {
             Quant = "UD-Q4_K_M",
@@ -306,6 +339,7 @@ public sealed class CapacityServiceLiveBudgetTests
             AttentionKeyLength = 256,
             AttentionValueLength = 256,
             FullAttentionInterval = 4,
+            ExpertWeightBytes = expertBytes,
             ContentIdentity = "sha256:qwen36-35b-a3b",
             Architecture = "qwen35moe",
             ExpertCount = 256,

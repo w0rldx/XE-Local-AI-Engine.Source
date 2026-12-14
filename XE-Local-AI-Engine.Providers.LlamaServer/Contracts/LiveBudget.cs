@@ -14,4 +14,7 @@ public sealed class LiveBudget
 
     /// <summary>RAM the pending-footprint ledger holds for launches not yet resident.</summary>
     public required long ReservedRamBytes { get; init; }
+
+    /// <summary>Separate host prompt cache that can grow after the first turn.</summary>
+    public long ChatCacheRamBytes { get; init; }
 }

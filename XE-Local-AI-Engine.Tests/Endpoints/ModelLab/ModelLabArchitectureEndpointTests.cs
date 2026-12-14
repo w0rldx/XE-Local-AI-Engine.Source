@@ -159,7 +159,7 @@ public sealed class ModelLabArchitectureEndpointTests
         AssertEx.Equal("quantized", ffn["blk.0.ffn_gate_shexp.weight"].ValueRelation);
         var template = body.Templates.Single();
         AssertEx.Equal("linearAttention", template.Kind);
-        AssertEx.Equal("llama.cpp src/models/qwen35moe.cpp @ b12014", template.Source);
+        AssertEx.Equal("llama.cpp src/models/qwen35moe.cpp @ b13171", template.Source);
         AssertEx.True(template.Nodes.Any(static node => node.Id == "router") && template.Nodes.All(static node => node.Id != "ffn_gate"));
 
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -205,7 +205,7 @@ public sealed class ModelLabArchitectureEndpointTests
         AssertEx.Equal("equal", block.Groups[1].Tensors.Single().ValueRelation);
         var template = body.Templates.Single();
         AssertEx.Equal("fullAttention", template.Kind);
-        AssertEx.Equal("llama.cpp src/models/llama.cpp @ b12014", template.Source);
+        AssertEx.Equal("llama.cpp src/models/llama.cpp @ b13171", template.Source);
         AssertEx.Equal("model.embed_tokens.weight", body.NonBlock.Single(static group => group.ComponentId == "embedding").Tensors.Single().HfName);
     }
 

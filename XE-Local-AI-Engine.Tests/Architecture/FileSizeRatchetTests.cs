@@ -21,7 +21,7 @@ public sealed class FileSizeRatchetTests
     private const int CeilingStep = 50;
 
     /// <summary>Today's entry count. Only ever lowered, in the commit that shrinks the list.</summary>
-    private const int MaxEntries = 23;
+    private const int MaxEntries = 22;
 
     /// <summary>A floor under today's production file count: a walk that lost its roots fails here.</summary>
     private const int ProductionFileFloor = 3500;

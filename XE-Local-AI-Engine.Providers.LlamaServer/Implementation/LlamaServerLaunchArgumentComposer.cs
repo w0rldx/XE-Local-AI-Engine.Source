@@ -223,6 +223,13 @@ internal static class LlamaServerLaunchArgumentComposer
         if (projection.CpuMoe)
         {
             args.Add(LlamaServerManagedFlags.CpuMoe);
+            if (projection.MoeCacheMiB is { } cacheMiB)
+            {
+                args.Add(LlamaServerManagedFlags.MoeCache);
+                args.Add(cacheMiB.ToString(CultureInfo.InvariantCulture));
+                args.Add(LlamaServerManagedFlags.LoadMode);
+                args.Add("mmap");
+            }
         }
 
         // Matching-type rule and flash-attention invariant, enforced in ResolvedLaunchArguments.Replay and in the launch policy: the fused FA path needs equal
@@ -387,6 +394,10 @@ internal static class LlamaServerLaunchArgumentComposer
         if (resolvedPlan.CpuMoe)
         {
             parts.Add("cpu-moe");
+            if (resolvedPlan.MoeCacheMiB is { } cacheMiB)
+            {
+                parts.Add($"moe-cache={cacheMiB}MiB");
+            }
         }
 
         if (resolvedPlan.FitTargetBytes is { } fitTargetBytes)

@@ -12,7 +12,7 @@ guessing.
 
 | | |
 |---|---|
-| **Engine** | llama.cpp, pinned to upstream tag **`b12014`** |
+| **Engine** | llama.cpp, pinned to upstream tag **`b13171`** |
 | **Backends** | CUDA (Windows, Linux x64), Vulkan (Windows/Linux), CPU |
 | **Runtime integrity** | Each binary pinned to an exact upstream asset + **SHA-256 verified before extraction**; mismatch aborts |
 | **Default context** | **8192 tokens** |
@@ -73,13 +73,24 @@ The app manages llama.cpp itself; you don't install a server. Binaries are pinne
 (OS, arch, backend) with their upstream asset name **and SHA-256**, verified before extraction — a
 mismatch aborts rather than running.
 
-**Windows** gets a prebuilt CUDA runtime (`llama-b12014-bin-win-cuda-12.4-x64.zip`) or Vulkan.
+**Windows** gets a prebuilt CUDA runtime (`llama-b13171-bin-win-cuda-12.4-x64.zip`) or Vulkan.
 
 **Linux x64** with an NVIDIA GPU gets a prebuilt CUDA 12.8 runtime (needs an NVIDIA driver from the 525
 series or newer); Linux arm64 uses Vulkan. For a custom fork or a specific commit there's an in-app
 **build-from-source** path that compiles a CUDA runtime, pinned to an exact upstream commit and
 refusing to proceed if the checked-out source doesn't match. That path needs testing across distros
 and driver versions — it's one of the more valuable things to try.
+
+### Large mixture-of-experts models
+
+For automatic GPU chat launches on Linux and Windows, the engine can keep frequently used experts in
+VRAM and fetch others from a mapped GGUF. When RAM is limited, llama.cpp may read experts directly
+from disk. A fast local SSD helps. The model still needs space for attention, context and the expert
+cache. Large prompts can take longer while experts load.
+
+Use a complete, single-file GGUF and the recommended runtime. For a split-only download, merge the
+verified parts with `llama-gguf-split --merge` before local import. The runtime logs show the allocated
+MoE cache size and whether direct I/O was enabled. The GPU layer count alone cannot show this.
 
 ### Bring your own binary
 

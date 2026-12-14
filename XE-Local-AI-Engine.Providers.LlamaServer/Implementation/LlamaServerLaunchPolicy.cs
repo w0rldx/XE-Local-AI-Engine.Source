@@ -77,7 +77,8 @@ internal sealed class LlamaServerLaunchPolicy : ILlamaServerLaunchPolicy
             allocation.Placement == ProcessPlacementMode.ExpertOffload,
             ChatSlots: allocation.ChatSlots)
         {
-            FitTargetBytes = allocation.FitTargetBytes
+            FitTargetBytes = allocation.FitTargetBytes,
+            MoeCacheMiB = allocation.MoeCacheMiB
         };
     }
 

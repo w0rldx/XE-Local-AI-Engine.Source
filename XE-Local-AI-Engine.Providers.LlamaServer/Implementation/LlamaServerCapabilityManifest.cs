@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 
 using System.Collections.Frozen;
 using System.Text.RegularExpressions;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>Parsed command-line surface reported by one resolved llama-server executable.</summary>
 internal sealed partial record LlamaServerCapabilityManifest
@@ -61,6 +62,15 @@ internal sealed partial record LlamaServerCapabilityManifest
     ///     assumption into its public answers instead of reporting "supports nothing".
     /// </summary>
     internal bool SupportsAllOptions { get; }
+
+    // Older builds already expose --moe-cache-mib but lack the direct reader.
+    internal bool SupportsMappedExpertCache =>
+        Version is not null && BuildPattern().Match(Version) is { Success: true } match
+        && long.TryParse(match.Groups["build"].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var build)
+        && build >= 13171 && SupportsOption(LlamaServerManagedFlags.MoeCache) && SupportsOption(LlamaServerManagedFlags.LoadMode);
+
+    [GeneratedRegex(@"\bbuild (?<build>[0-9]+)\b", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex BuildPattern();
 
     public bool SupportsOption(string option)
     {

@@ -131,7 +131,7 @@ public sealed class MemoryFitEstimator
         ArgumentException.ThrowIfNullOrWhiteSpace(quant);
         ArgumentNullException.ThrowIfNull(profile);
 
-        var weightsBytes = EstimateWeightsBytes(quant, paramCount, fileSizeBytes);
+        var weightsBytes = moeFacts?.ExpertWeightBytes is > 0 ? fileSizeBytes : EstimateWeightsBytes(quant, paramCount, fileSizeBytes);
         var kv = EstimateKvCacheFootprint(blockCount,
             attentionHeadCountKV,
             embeddingLength,
@@ -227,7 +227,7 @@ public sealed class MemoryFitEstimator
             throw new ArgumentException("An expert-offload split needs a Mixture-of-Experts model.", nameof(moeFacts));
         }
 
-        var weightsBytes = EstimateWeightsBytes(quant, paramCount, fileSizeBytes);
+        var weightsBytes = moeFacts.ExpertWeightBytes is > 0 ? fileSizeBytes : EstimateWeightsBytes(quant, paramCount, fileSizeBytes);
         var kv = EstimateKvCacheFootprint(blockCount,
             attentionHeadCountKV,
             embeddingLength,
@@ -392,6 +392,32 @@ public sealed class MemoryFitEstimator
         return AddBytes(bytes, AddBytes(margin, OverheadBytes));
     }
 
+    /// <summary>Price mapped experts separately from the non-expert GPU footprint, including a safe fp16 retry.</summary>
+    internal static ExpertCacheFootprint? ExpertCacheBudget(
+        GgufModelFootprintFacts facts, long gpuBaseBytes, long gpuBudget, long ramBudget)
+    {
+        const long mib = 1024L * 1024;
+        if (facts.ExpertWeightBytes is not { } experts || experts <= 0 || experts >= facts.FileSizeBytes
+            || facts.ExpertCount is not { } count || count <= 0 || facts.ExpertUsedCount is not { } used || used <= 0 || used >= count
+            || facts.BlockCount is not > 0 || facts.AttentionHeadCountKV is not > 0 || facts.EmbeddingLength is not > 0
+            || facts.AttentionHeadCount is not > 0 || gpuBaseBytes >= gpuBudget)
+        {
+            return null;
+        }
+
+        // Two routed sets leave room for the previous token and cache replacement. Keep staging and runtime space on the host.
+        var active = AddBytes(experts / count * used, used);
+        var workingSet = Math.Min(experts, AddBytes(active, active));
+        var host = AddBytes(workingSet, RuntimeOverheadBytes + 64 * mib);
+        var cache = Math.Min(experts, gpuBudget - gpuBaseBytes) / mib;
+        if (host > ramBudget || cache is <= 0 or > int.MaxValue || cache * mib < workingSet)
+        {
+            return null;
+        }
+
+        return new ExpertCacheFootprint(gpuBaseBytes + cache * mib, host, (int)cache);
+    }
+
     private static long EstimateWeightsBytes(string quant, long? paramCount, long fileSizeBytes)
     {
         if (paramCount is { } parameters && parameters > 0)
@@ -417,6 +443,11 @@ public sealed class MemoryFitEstimator
     /// </remarks>
     private static long EstimateExpertWeightsBytes(long weightsBytes, long? totalParamCount, MoeFacts moeFacts)
     {
+        if (moeFacts.ExpertWeightBytes is { } exact && exact > 0 && exact <= weightsBytes)
+        {
+            return exact;
+        }
+
         if (moeFacts.ActiveParamCount is { } active && totalParamCount is { } total && total > active && active > 0)
         {
             var expertParamFraction = (total - active) / (double)total;

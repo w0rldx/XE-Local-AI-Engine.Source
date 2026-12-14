@@ -16,7 +16,7 @@ internal sealed class ModelLabQwen35Architecture : IModelLabArchitectureDescript
 {
     // The tag the table and templates were checked against. A test fails when the repo's llama.cpp pin moves past
     // it, so a bump re-reads the upstream files above before changing this.
-    private const string TemplateLlamaCppTag = "b12014";
+    private const string TemplateLlamaCppTag = "b13171";
 
     private const string LayerPrefix = "model.language_model.layers.";
     private const string Equal = "equal";

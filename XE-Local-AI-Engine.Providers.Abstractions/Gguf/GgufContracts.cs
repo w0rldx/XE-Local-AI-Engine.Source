@@ -396,6 +396,9 @@ public sealed class GgufRepoDetail
 /// </remarks>
 public sealed class GgufModelFootprintFacts
 {
+    /// <summary>Validated routed FFN tensor bytes in a complete installed GGUF.</summary>
+    public long? ExpertWeightBytes { get; init; }
+
     public required string Quant { get; init; }
 
     public required long FileSizeBytes { get; init; }

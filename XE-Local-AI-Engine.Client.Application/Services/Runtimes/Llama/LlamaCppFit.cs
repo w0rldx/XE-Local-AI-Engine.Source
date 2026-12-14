@@ -56,6 +56,13 @@ public sealed class LlamaCppFit : IRuntimeFit
         }
 
         var quant = GgufQuantParser.StripDynamicPrefix(facts.Quant);
+        var moe = new MoeFacts
+        {
+            ActiveParamCount = null,
+            ExpertCount = facts.ExpertCount,
+            ExpertWeightBytes = facts.ExpertWeightBytes,
+            ExpertUsedCount = facts.ExpertUsedCount
+        };
         var estimate = _estimator.Estimate(quant,
             facts.ParamCount,
             facts.FileSizeBytes,
@@ -66,17 +73,32 @@ public sealed class LlamaCppFit : IRuntimeFit
             contextTokens,
             profile,
             kvCacheQuantized: false,
-            moeFacts: new MoeFacts
-            {
-                ActiveParamCount = null,
-                ExpertCount = facts.ExpertCount,
-                ExpertUsedCount = facts.ExpertUsedCount
-            },
+            moeFacts: moe,
             attention: MemoryFitEstimator.AttentionShapeOf(facts),
             nativeQuantFormat: QuantLadder.IsNativeFormat(quant));
 
         var verdict = RuntimeFitVerdict.Fits;
         string? reason = null;
+        if (facts.ExpertWeightBytes is > 0 && profile.GpuAccelAvailable && profile.AvailableVramBytes is > 0
+            && (!estimate.Fits || estimate.ExpertsOffloaded && facts.FileSizeBytes > profile.AvailableRamBytes)
+            && (OperatingSystem.IsLinux() || OperatingSystem.IsWindows()))
+        {
+            var split = _estimator.EstimateExpertOffload(quant, facts.ParamCount, facts.FileSizeBytes, facts.BlockCount ?? 0,
+                facts.AttentionHeadCountKV ?? 0, facts.EmbeddingLength ?? 0, facts.AttentionHeadCount ?? 0, contextTokens, profile,
+                moe, attention: MemoryFitEstimator.AttentionShapeOf(facts));
+            if (MemoryFitEstimator.ExpertCacheBudget(facts, split.GpuBytes ?? long.MaxValue, budgetBytes, profile.AvailableRamBytes) is { } cache)
+            {
+                return new RuntimeFitEstimate
+                {
+                    Verdict = RuntimeFitVerdict.Tight,
+                    EstimatedBytes = cache.GpuBytes,
+                    AvailableBytes = budgetBytes,
+                    ContextTokens = contextTokens,
+                    Reason = "May fit with a GPU expert cache and disk streaming on a compatible llama.cpp runtime."
+                };
+            }
+        }
+
         if (!estimate.Fits)
         {
             verdict = RuntimeFitVerdict.WontFit;

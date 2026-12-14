@@ -1483,6 +1483,41 @@ public sealed class ProcessContextAllocationResolverTests
     private static async Task<ProcessContextAllocation> ResolveChatAsync(ProcessContextAllocationResolver resolver) =>
         AssertEx.NotNull(await resolver.ResolveAsync(Model, ModelRole.Chat, GpuVariant.Cuda, ResolvedLaunchArguments.Explore(), CancellationToken.None));
 
+    [Test]
+    public async Task ExpertCache_RequiresMeasuredHeadroomAndSurvivesSafeRetry()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            Skip.Test("Direct expert reads require a Linux or Windows GPU runtime.");
+        }
+
+        var resolver = BuildResolver(Profile(16 * Gb, 12 * Gb, vramKnown: true), processBudget: 12 * Gb, facts: Qwen36MoeFacts(17 * Gb));
+        var stable = await ResolveChatAsync(resolver);
+        var live = new LiveBudget
+        {
+            GlobalFreeGpuBytes = 12 * Gb,
+            ReservedGpuBytes = Gb,
+            AvailableRamBytes = 12 * Gb,
+            ReservedRamBytes = 2 * Gb
+        };
+        AssertEx.True(resolver.TryPlaceWithinLiveBudget(stable, live, PlacementStage.AfterLadder, out var cached));
+        AssertEx.True(cached.IsTransient && cached.RequiresMappedExperts);
+        AssertEx.True(cached.MoeCacheMiB is > 0 && cached.Footprint.GpuBytes <= UsableGpuBudget(11 * Gb));
+        AssertEx.True(cached.Footprint.RamBytes <= UsableRamBudget(10 * Gb));
+        AssertEx.False(resolver.TryPlaceWithinLiveBudget(stable, Live(Gb), PlacementStage.AfterLadder, out _));
+        AssertEx.Null((await ResolveChatAsync(resolver)).MoeCacheMiB);
+
+        var args = ResolvedLaunchArguments.Explore();
+        var plan = await ExplorePolicy().ResolveAsync(ModelRole.Chat, GpuVariant.Cuda, args, cached, CancellationToken.None);
+        var spec = LlamaServerLaunchArgumentComposer.BuildLaunchSpec(new LlamaServerProcessSupervisor.ProcessKey(Model, ModelRole.Chat),
+            "/opt/llama/llama-server", "/models/test.gguf", 8080, GpuVariant.Cuda, args, chatCacheReuse: 0, plan: plan.WithoutKvCacheQuantization());
+        var projection = AssertEx.NotNull(LlamaServerLaunchProjection.FromArgumentsOrNull(spec.Arguments));
+        AssertEx.True(projection.CpuMoe);
+        AssertEx.Equal(cached.MoeCacheMiB, projection.MoeCacheMiB);
+        AssertEx.Contains(spec.Arguments, "--load-mode");
+        AssertEx.Contains(spec.Arguments, "mmap");
+    }
+
     private static LiveBudget Live(long globalFree) =>
         new()
         {
@@ -1610,7 +1645,7 @@ public sealed class ProcessContextAllocationResolverTests
         };
 
     // The real unsloth Qwen3.6-35B-A3B UD-Q4_K_M header: no general.parameter_count (weights = file size), 40 blocks of which every 4th is attention.
-    private static GgufModelFootprintFacts Qwen36MoeFacts() =>
+    private static GgufModelFootprintFacts Qwen36MoeFacts(long? expertBytes = null) =>
         new()
         {
             Quant = "UD-Q4_K_M",
@@ -1624,6 +1659,7 @@ public sealed class ProcessContextAllocationResolverTests
             AttentionKeyLength = 256,
             AttentionValueLength = 256,
             FullAttentionInterval = 4,
+            ExpertWeightBytes = expertBytes,
             ContentIdentity = "sha256:qwen36-35b-a3b",
             Architecture = "qwen35moe",
             ExpertCount = 256,

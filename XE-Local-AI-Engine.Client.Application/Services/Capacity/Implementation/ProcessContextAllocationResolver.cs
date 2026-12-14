@@ -21,7 +21,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 ///     later substitution (commit, effective, out-of-memory retry) keeps the admitted placement and budget. Stages: wiki 03, section 2.8.
 ///     A CPU answer for a GPU key priced from a timed-out probe is transient: not cached, and no substitution acts on it.
 /// </remarks>
-public sealed class ProcessContextAllocationResolver : IProcessContextAllocationResolver
+public sealed partial class ProcessContextAllocationResolver : IProcessContextAllocationResolver
 {
     private const int MaximumAutomaticDownTiers = 2;
 
@@ -301,103 +301,6 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
             downTiered = BuildAllocationAtPlacement(context, current, windowCap.ProcessContextTokens, windowCap.ChatSlots);
             return true;
         }
-    }
-
-    public bool TryPlaceWithinLiveBudget(ProcessContextAllocation current, LiveBudget live, PlacementStage stage, out ProcessContextAllocation placed)
-    {
-        ArgumentNullException.ThrowIfNull(current);
-        ArgumentNullException.ThrowIfNull(live);
-        placed = current;
-        if (current.Source != ProcessContextAllocationSource.HardwareTier
-            || current.IsTransient
-            || !_hardwareAllocationContexts.TryGetValue(current.CacheKey, out var context)
-            || context.Role != ModelRole.Chat
-            || !string.Equals(current.ContentIdentity, context.ContentIdentity, StringComparison.Ordinal)
-            || !BuildEstimationContext(context.Variant, context.Profile, context.ProcessGpuBudget).UseGpu)
-        {
-            return false;
-        }
-
-        var liveGpuBudget = live.GlobalFreeGpuBytes - live.ReservedGpuBytes;
-        if (liveGpuBudget <= 0)
-        {
-            return false;
-        }
-
-        return stage == PlacementStage.BeforeLadder
-            ? TryPlaceExpertOffload(current, context, liveGpuBudget, out placed)
-            : TryPlaceLiveShareHybrid(current, context, live, liveGpuBudget, out placed);
-    }
-
-    /// <summary>The tier walk at the live GPU budget, kept only when it lands on expert offload; a resident answer is left to the ladder.</summary>
-    private bool TryPlaceExpertOffload(ProcessContextAllocation current, HardwareAllocationContext context, long liveGpuBudget, out ProcessContextAllocation placed)
-    {
-        placed = current;
-        if (context.Facts.ExpertCount is not > 0)
-        {
-            return false;
-        }
-
-        var walked = WalkTiers(current.CacheKey, context with
-        {
-            ProcessGpuBudget = liveGpuBudget
-        }, ProcessContextAllocationSource.HardwareTier);
-        if (walked.Placement != ProcessPlacementMode.ExpertOffload)
-        {
-            return false;
-        }
-
-        placed = walked;
-        return true;
-    }
-
-    /// <summary>A single-slot allocation at the live GPU share: the largest chat tier at or below the current window and any OOM cap whose RAM fits live RAM.</summary>
-    /// <remarks>Windows and WSL only, where the child sees a stable per-process budget rather than live free memory.</remarks>
-    private bool TryPlaceLiveShareHybrid(ProcessContextAllocation current,
-        HardwareAllocationContext context,
-        LiveBudget live,
-        long liveGpuBudget,
-        out ProcessContextAllocation placed)
-    {
-        placed = current;
-        if (!_liveShareHybridEnabled || UsableGpuBudget(liveGpuBudget) <= LlamaServerLaunchPolicyOptions.MinimumGpuReserveBytes)
-        {
-            return false;
-        }
-
-        var ceiling = _adjustedAllocations.TryGetValue(current.CacheKey, out var adjusted)
-            ? Math.Min(current.ProcessContextTokens, adjusted.ProcessContextTokens)
-            : current.ProcessContextTokens;
-        var liveContext = context with
-        {
-            ProcessGpuBudget = liveGpuBudget
-        };
-        var freeRam = live.AvailableRamBytes - live.ReservedRamBytes;
-        foreach (var tier in LlamaServerLaunchPolicyOptions.ChatContextTiers)
-        {
-            var window = CapAndAlign(tier, context.TrainCeiling);
-            if (window > ceiling)
-            {
-                continue;
-            }
-
-            var candidate = BuildAllocation(current.CacheKey, liveContext, window, chatSlots: 1, ProcessContextAllocationSource.HardwareTier);
-            if (candidate.Footprint.RamBytes > freeRam || candidate.Footprint.GpuBytes > liveGpuBudget)
-            {
-                continue;
-            }
-
-            placed = candidate.Placement == ProcessPlacementMode.Hybrid
-                ? candidate with
-                {
-                    FitTargetBytes = Math.Max(MinimumFitTargetBytes,
-                        Math.Max(context.ProcessGpuBudget ?? 0, live.GlobalFreeGpuBytes) - candidate.Footprint.GpuBytes)
-                }
-                : candidate;
-            return true;
-        }
-
-        return false;
     }
 
     /// <summary>A smaller window priced at <paramref name="like" />'s placement budget and kept in its offload or Hybrid placement.</summary>
@@ -954,6 +857,7 @@ public sealed class ProcessContextAllocationResolver : IProcessContextAllocation
         {
             ActiveParamCount = null,
             ExpertCount = facts.ExpertCount,
+            ExpertWeightBytes = facts.ExpertWeightBytes,
             ExpertUsedCount = facts.ExpertUsedCount
         };
 
