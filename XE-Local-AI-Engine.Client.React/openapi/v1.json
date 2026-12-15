@@ -40321,6 +40321,12 @@
             "type": "integer",
             "format": "int32"
           },
+          "modelSwapped": {
+            "type": "boolean"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
           "updatedAtUtc": {
             "type": "integer",
             "nullable": true
@@ -41391,6 +41397,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "compactionModel": {
+            "type": "string",
+            "nullable": true
+          },
+          "allowCompactionSwap": {
+            "type": "boolean",
+            "nullable": true
+          },
           "temperature": {
             "type": "number",
             "format": "float",

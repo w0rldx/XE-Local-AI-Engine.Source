@@ -3,6 +3,8 @@
 // serialized wire shape (`WireSamplingOptions`) matches the backend SamplingOptions record, where seed is a string.
 
 export interface ChatSamplingOptions {
+	compactionModel?: string;
+	allowCompactionSwap?: boolean;
 	temperature?: number;
 	topP?: number;
 	topK?: number;
@@ -254,6 +256,12 @@ export function fromWireSamplingOptions(
 	if (wire.stop != null && wire.stop.length > 0) {
 		result.stop = [...wire.stop];
 	}
+	if (wire.compactionModel) {
+		result.compactionModel = wire.compactionModel;
+	}
+	if (wire.allowCompactionSwap) {
+		result.allowCompactionSwap = true;
+	}
 	return result;
 }
 
@@ -265,6 +273,13 @@ export function fromWireSamplingOptions(
 export function toWireSamplingOptions(opts: ChatSamplingOptions): WireSamplingOptions | undefined {
 	const result: WireSamplingOptions = {};
 	let hasAny = false;
+	if (opts.compactionModel) {
+		result.compactionModel = opts.compactionModel;
+		if (opts.allowCompactionSwap && opts.compactionModel.startsWith("rt:llamacpp/")) {
+			result.allowCompactionSwap = true;
+		}
+		hasAny = true;
+	}
 
 	const setNum = <K extends keyof Omit<ChatSamplingOptions, "stop" | "seed">>(key: K, raw: ChatSamplingOptions[K]): void => {
 		const n = toFiniteNumber(raw);

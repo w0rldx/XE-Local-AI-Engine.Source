@@ -49,6 +49,8 @@ internal static class LocalChatMapper
             Seed = sampling.Seed,
             Stop = sampling.Stop,
             NumCtx = sampling.NumCtx,
+            CompactionModel = sampling.CompactionModel,
+            AllowCompactionSwap = sampling.AllowCompactionSwap,
             ReasoningBudgetTokens = sampling.ReasoningBudgetTokens
         };
     }
@@ -71,6 +73,8 @@ internal static class LocalChatMapper
             Seed = sampling.Seed,
             Stop = sampling.Stop,
             NumCtx = sampling.NumCtx,
+            CompactionModel = sampling.CompactionModel,
+            AllowCompactionSwap = sampling.AllowCompactionSwap,
             ReasoningBudgetTokens = sampling.ReasoningBudgetTokens
         };
     }

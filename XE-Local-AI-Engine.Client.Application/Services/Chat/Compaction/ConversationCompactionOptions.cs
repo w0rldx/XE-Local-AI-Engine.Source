@@ -16,6 +16,17 @@ public sealed class ConversationCompactionOptions : IValidatableObject
 {
     public const string SectionName = "Agent:ConversationCompaction";
 
+    /// <summary>Optional installed local chat model routing id for maintenance. Unset keeps automatic selection.</summary>
+    public string? DefaultModel { get; set; }
+
+    internal string? SelectedModel(NodeChatConversationDto conversation, string? chatModel) =>
+        (conversation.SamplingOptions?.CompactionModel ?? DefaultModel) switch
+        {
+            "chat" => chatModel,
+            "default" => null,
+            var selection => selection
+        };
+
     /// <summary>Smallest useful synopsis cap.</summary>
     public const int MinimumSummaryChars = 256;
 

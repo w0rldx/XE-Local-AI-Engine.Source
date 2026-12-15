@@ -3539,6 +3539,8 @@ export type XeLocalAiEngineClientEndpointsLocalChatV1CompactNodeChatConversation
 	summary?: string | null;
 	coversToSequence?: number | null;
 	messagesFolded?: number;
+	modelSwapped?: boolean;
+	durationMs?: number;
 	updatedAtUtc?: number | null;
 	modelUsed?: string | null;
 	usedFallbackModel?: boolean;
@@ -3833,6 +3835,8 @@ export type XeLocalAiEngineClientEndpointsLocalChatV1NodeChatMessageRevisionsRes
 };
 
 export type XeLocalAiEngineClientEndpointsLocalChatV1NodeChatSamplingOptionsDto = {
+	compactionModel?: string | null;
+	allowCompactionSwap?: boolean | null;
 	temperature?: number | null;
 	topP?: number | null;
 	topK?: number | null;

@@ -182,7 +182,7 @@ public sealed class ConversationMaintenanceWorker : BackgroundService
         }
 
         var estimator = services.GetRequiredService<ITokenEstimator>();
-        var projected = ConversationStepContextBound.Project(conversation, estimator, job.ModelName);
+        var projected = ConversationStepContextBound.Project(conversation, estimator, job.ModelName, job.IncludeToolHistory);
         // The node setting is a percent (30..95); the arithmetic wants a fraction.
         var autoCompactFraction = await runtimeSettings.GetCompactionAutoCompactPercentAsync(cancellationToken) / 100d;
         var threshold = TokenEstimatorCalibrationStore.ApplyObservedCorrection((int)(usableTokens * autoCompactFraction),
@@ -196,16 +196,33 @@ public sealed class ConversationMaintenanceWorker : BackgroundService
             return;
         }
 
-        // Folds on the node's default local model, like the work-session bound: the fold is not the chat's own work, so its load never unloads the chat's model.
+        var started = _timeProvider.GetTimestamp();
         // The verbatim window is sized against the chat model's corrected usable window, the same figure the threshold uses.
         var result = await services.GetRequiredService<IConversationCompactionService>()
                                    .CompactAsync(job.ConversationId, requestedModel: null, recentMessagesToKeepVerbatim: null, residencyIntent: ModelResidencyIntent.Background,
                                        verbatimBudget: new ConversationVerbatimBudget
                                        {
                                            UsableContextTokens = TokenEstimatorCalibrationStore.ApplyObservedCorrection(usableTokens, estimator.ResolveObservedCorrection(job.ModelName)),
+                                           IncludeToolHistory = job.IncludeToolHistory,
                                            ModelName = job.ModelName
                                        },
                                        cancellationToken: cancellationToken);
+        if (result is { Outcome: ConversationCompactionOutcome.Compacted, CoversToSequence: { } cutoff, Summary: not null })
+        {
+            // Mirror the turn read cap without another DB read or including turns that arrived during the fold.
+            var anchor = SelectedPathResolver.CreateAnchorResolver(conversation.Messages);
+            var folded = conversation with
+            {
+                CompactionSummary = result.Summary,
+                CompactionSummaryCoversToSequence = cutoff,
+                ConversationState = result.ReplayState ?? conversation.ConversationState,
+                Messages = conversation.Messages.Select(message => anchor(message) <= cutoff ? message with { Parts = null } : message).ToList()
+            };
+            var after = ConversationStepContextBound.Project(folded, estimator, job.ModelName, job.IncludeToolHistory);
+            _logger.LogInformation("Compaction used {Model} in {DurationMs} ms. Estimated replay {Before} to {After} tokens, reclaimed {Saved}, still above threshold {StillOver}.",
+                result.ModelUsed, _timeProvider.GetElapsedTime(started).TotalMilliseconds, projected, after, projected - after, after > threshold);
+        }
+
         _logger.LogInformation(
             "Conversation {ConversationId} projected ~{Projected} replayed token(s) against an auto-compact threshold of {Threshold}; automatic compaction reported {Outcome} after folding {Folded} message(s), keeping {Kept} verbatim (~{KeptTokens} token(s)).",
             job.ConversationId,
@@ -254,7 +271,7 @@ public sealed class ConversationMaintenanceWorker : BackgroundService
         }
 
         var outcome = await services.GetRequiredService<IConversationStateDistillationService>()
-                                    .DistillPendingAsync(job.ConversationId, requestedModel: null, upToAnchorSequence: null, ModelResidencyIntent.Background, cancellationToken);
+                                    .DistillPendingAsync(job.ConversationId, requestedModel: conversation.SamplingOptions?.CompactionModel == "chat" ? job.ModelName : null, upToAnchorSequence: null, ModelResidencyIntent.Background, cancellationToken);
         _logger.LogInformation(
             "Conversation {ConversationId} had {Pending} undistilled message(s) (~{Tokens} token(s)); distillation reported {Status} after {Calls} call(s), state now covers sequence {CoversTo}.",
             job.ConversationId,

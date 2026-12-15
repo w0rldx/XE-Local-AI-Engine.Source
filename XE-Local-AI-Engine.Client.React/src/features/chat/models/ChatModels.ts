@@ -276,6 +276,8 @@ export interface ChatConversationSearchModel {
 // ("Compacted", "NothingToCompact", "NoLocalModel", "SummarizerReturnedNothing", "TimedOut", "ConversationNotFound"); the remaining
 // fields are populated only when a synopsis was produced.
 export interface ChatCompactionResult {
+	durationMs?: number;
+	modelSwapped?: boolean;
 	outcome: string;
 	summary?: string;
 	coversToSequence?: number;

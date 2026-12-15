@@ -14,7 +14,7 @@ using XE_Local_AI_Engine.Client.Services.Events;
 /// </remarks>
 internal static class ChatCompactionTriggerHook
 {
-    public static Action<InvocationState, NodeChatPumpTerminalResult> Build(IConversationMaintenanceDispatcher dispatcher, Guid conversationId)
+    public static Action<InvocationState, NodeChatPumpTerminalResult> Build(IConversationMaintenanceDispatcher dispatcher, Guid conversationId, bool includeToolHistory = false)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
 
@@ -28,6 +28,9 @@ internal static class ChatCompactionTriggerHook
 
             // Distil first: the single worker runs FIFO, so the compaction queued behind it folds over a state that has
             // already caught up and has less left to distil under its own deadline.
+            var snapshot = state.ContextSnapshot;
+            var overhead = snapshot is null ? 0 : (long)snapshot.SystemPromptTokens + snapshot.InstructionsTokens
+                + snapshot.ToolSchemaTokens + snapshot.ToolTemplatePreambleTokens;
             foreach (var kind in (ReadOnlySpan<ConversationMaintenanceKind>)[ConversationMaintenanceKind.Distill, ConversationMaintenanceKind.Compact])
             {
                 dispatcher.Dispatch(new ConversationMaintenanceJob
@@ -35,7 +38,8 @@ internal static class ChatCompactionTriggerHook
                     ConversationId = conversationId,
                     Kind = kind,
                     ModelName = state.ModelUsed,
-                    ContextCapacityTokens = capacity,
+                    IncludeToolHistory = includeToolHistory,
+                    ContextCapacityTokens = (int)Math.Max(0, capacity - overhead),
                     ReservedOutputTokens = state.ReservedOutputTokens ?? 0
                 });
             }

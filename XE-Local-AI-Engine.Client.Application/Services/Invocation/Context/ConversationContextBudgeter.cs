@@ -4,6 +4,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
+using XE_Local_AI_Engine.AI.Agent.Invocation;
+using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
 
@@ -65,12 +67,21 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
             0);
         var estimatedBefore = _estimator.EstimateTokensWithDivisor(messages, divisor);
 
-        if (messages.Count == 0 || estimatedBefore <= effectiveBudget)
+        var memoryLimit = effectiveBudget / 4;
+        if (messages.Count == 0 || (estimatedBefore <= effectiveBudget && !messages.Any(IsCompaction)))
         {
             return ConversationBudgetResult.Unchanged(messages, estimatedBefore, fixedOverhead, effectiveBudget);
         }
 
         var state = Measure(messages, divisor, estimatedBefore, effectiveBudget, out var maxTurn);
+
+        for (var i = 0; i < state.Working.Length; i++)
+        {
+            if (IsCompaction(state.Working[i]))
+            {
+                FitMemory(state, i, memoryLimit);
+            }
+        }
 
         // Approval correlation records outlive the turn window — each replayed decision is its own User message, so a many-tool turn puts its resolved rounds far
         // outside the keep window — and the validator fails the invocation on a request without its response, or a resolved response without the result it produced.
@@ -99,6 +110,19 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
         var reasoningStripped = _options.StripProtectedReasoning ? StripReasoning(state, lastSurvivor) : 0;
         var protectedResultsExcerpted = _options.ExcerptProtectedToolResults ? ExcerptProtectedToolResults(state, lastSurvivor, protectedFrom) : 0;
 
+        // The synopsis can be the only surviving copy of early constraints. Prefer it to expendable history.
+        for (var i = 0; i < lastSurvivor && state.OverBudget; i++)
+        {
+            if (IsCompaction(state.Working[i]) && !state.Dropped[i])
+            {
+                FitMemory(state, i, state.Tokens[i] - (state.Estimate - state.Budget));
+                if (state.OverBudget)
+                {
+                    state.Drop(i);
+                }
+            }
+        }
+
         var survivors = new List<ChatMessage>(state.Working.Length - state.MessagesDropped);
         for (var i = 0; i < state.Working.Length; i++)
         {
@@ -115,7 +139,7 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
         return new ConversationBudgetResult
         {
             Messages = survivors,
-            Trimmed = state.MessagesDropped > 0 || toolResultsTruncated > 0 || reasoningStripped > 0 || protectedResultsExcerpted > 0,
+            Trimmed = state.CharsTruncated > 0 || state.MessagesDropped > 0 || toolResultsTruncated > 0 || reasoningStripped > 0 || protectedResultsExcerpted > 0,
             MessagesDropped = state.MessagesDropped,
             ToolResultsTruncated = toolResultsTruncated,
             ReasoningStrippedCount = reasoningStripped,
@@ -130,6 +154,31 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
     }
 
     /// <summary>Estimates every message and assigns it a turn: a turn starts at each User message after the first.</summary>
+    private void FitMemory(BudgetState state, int index, int limit)
+    {
+        var original = state.Working[index];
+        if (state.Tokens[index] <= limit || original.Contents is not [TextContent { Text: { } text }])
+        {
+            return;
+        }
+
+        for (var chars = Math.Min(text.Length, limit * state.Divisor); chars >= 128; chars /= 2)
+        {
+            if (CompactionContextResolver.Fit(text, chars) is not { } shorter)
+            {
+                break;
+            }
+
+            var candidate = CloneWithContents(original, [new TextContent(shorter)]);
+            if (shorter.Length < text.Length && _estimator.EstimateTokensWithDivisor(candidate, state.Divisor) <= limit)
+            {
+                state.CharsTruncated += text.Length - shorter.Length;
+                Replace(state, index, candidate);
+                break;
+            }
+        }
+    }
+
     private BudgetState Measure(IReadOnlyList<ChatMessage> messages, int divisor, int estimatedBefore, int effectiveBudget, out int maxTurn)
     {
         var count = messages.Count;
@@ -183,14 +232,17 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
         return truncatedCount;
     }
 
-    /// <summary>Pass 2: drops the oldest droppable turns whole; system messages stay pinned even inside a dropped turn.</summary>
+    private static bool IsCompaction(ChatMessage message) =>
+        message.Role == ChatRole.User && message.AdditionalProperties?[ContextMessageKinds.Key] as string == ContextMessageKinds.Compaction;
+
+    /// <summary>Evict ordinary history before the compacted representation of earlier turns.</summary>
     private static void DropOldestTurns(BudgetState state, int protectedFrom, bool[]? pinned)
     {
         for (var t = 0; t < protectedFrom && state.OverBudget; t++)
         {
             for (var i = 0; i < state.Working.Length; i++)
             {
-                if (state.Dropped[i] || state.TurnOf[i] != t || state.Working[i].Role == ChatRole.System || (pinned is not null && pinned[i]))
+                if (state.Dropped[i] || IsCompaction(state.Working[i]) || state.TurnOf[i] != t || state.Working[i].Role == ChatRole.System || (pinned is not null && pinned[i]))
                 {
                     continue;
                 }

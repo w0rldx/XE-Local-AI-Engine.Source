@@ -45,7 +45,8 @@ public static class ConversationStateSerializer
         }
 
         // JSON nulls bypass the non-nullable annotations; a document carrying one is as corrupt as unparseable text.
-        return document is { Version: ConversationStateDocument.CurrentVersion, Entries: not null }
+        return document is { Version: ConversationStateDocument.CurrentVersion, Entries: not null, Artifacts: not null }
+               && document.Artifacts.All(static item => item is { Value.Length: > 0 and <= 120 })
                && document.Entries.All(static entry => entry is { Id: not null, Value: not null, SourceSequences: not null })
             ? document
             : null;

@@ -620,6 +620,14 @@ system prompt plus the JSON frame plus one whole synopsis, and that floor is val
 with a small cap that used to bind now **refuses to start the host** rather than failing every fold at run time. The
 shipped defaults clear it with room to spare.
 
+In developer mode, **Advanced sampling options** selects a local compactor for a saved chat, including state
+extraction. Automatic follows `Agent:ConversationCompaction:DefaultModel` if configured. An explicit installed
+model takes precedence over warm models. Only a full fold with swap enabled can unload the idle chat model
+on capacity refusal. Restoration respects operator ejects and available capacity. Routine distillation waits.
+The budgeter favors state over prose and targets a quarter of available history for both. Local follow-ups
+naming a file or identifier can recover one short, fenced user excerpt from the selected covered history.
+The encrypted state also keeps up to eight file references or identifiers for local replay.
+
 ### Automatic compaction
 
 Compaction also runs without an operator click. `ChatCompactionTriggerHook` builds a post-turn hook that composes
@@ -637,10 +645,11 @@ has less left to distil.
 
 The worker decides whether `Compact` is actually due: it projects the next turn's replayed history with
 `ConversationStepContextBound.Project` — the same projection a work-session's own bound uses — and compares it
-against `AutoCompactFraction` × (the turn's `ContextCapacityTokens` − `ReservedOutputTokens`), with the token
+against `AutoCompactFraction` times the window remaining after output, system, instructions and tool overhead.
+The projection includes permitted tool exchanges and reasoning, with the token
 estimator's observed correction applied to the threshold the same way `ConversationStepContextBound` applies it.
-Below the threshold, nothing runs. Automatic compaction folds on the node's default local model, like a
-work-session checkpoint, so it never gates the answer that just streamed.
+Below the threshold, nothing runs. After a successful automatic fold the worker measures replay again and
+logs the estimated savings, elapsed time and whether history still exceeds the threshold.
 
 **Token-aware verbatim window.** An automatic fold also hands the service the turn's usable window (after the
 observed correction) and the chat model. The newest completed messages then stay verbatim only while their summed

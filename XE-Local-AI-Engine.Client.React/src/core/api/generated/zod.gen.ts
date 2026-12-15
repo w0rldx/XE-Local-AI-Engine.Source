@@ -3696,6 +3696,8 @@ export const zXeLocalAiEngineClientEndpointsLocalChatV1CompactNodeChatConversati
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
 		.optional(),
+	modelSwapped: z.boolean().optional(),
+	durationMs: z.int().optional(),
 	updatedAtUtc: z.int().nullish(),
 	modelUsed: z.string().nullish(),
 	usedFallbackModel: z.boolean().optional(),
@@ -3983,6 +3985,8 @@ export const zXeLocalAiEngineClientEndpointsLocalChatV1NodeChatMessageFeedbackRe
 });
 
 export const zXeLocalAiEngineClientEndpointsLocalChatV1NodeChatSamplingOptionsDto = z.object({
+	compactionModel: z.string().nullish(),
+	allowCompactionSwap: z.boolean().nullish(),
 	temperature: z.number().nullish(),
 	topP: z.number().nullish(),
 	topK: z

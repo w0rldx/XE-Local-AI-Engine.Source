@@ -112,6 +112,7 @@ public static class ConversationStateReducer
             Document = new ConversationStateDocument
             {
                 Version = document.Version,
+                Artifacts = document.Artifacts,
                 NextEntryNumber = (int)nextId,
                 Entries = entries
             },

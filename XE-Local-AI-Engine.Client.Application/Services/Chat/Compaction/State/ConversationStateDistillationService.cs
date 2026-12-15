@@ -160,7 +160,10 @@ internal sealed class ConversationStateDistillationService : IConversationStateD
         string? model;
         try
         {
-            model = await _localDefaultChatModelResolver.ResolveAsync(preferred, operationToken);
+            var selection = _options.SelectedModel(conversation, requestedModel);
+            model = selection is null
+                ? await _localDefaultChatModelResolver.ResolveAsync(preferred, operationToken)
+                : await _localDefaultChatModelResolver.ResolveInstalledAsync(selection, operationToken);
         }
         catch (StaleModelReferenceException exception)
         {
@@ -221,7 +224,13 @@ internal sealed class ConversationStateDistillationService : IConversationStateD
                 _logger.LogDebug("Distillation for conversation {ConversationId} dropped {Count} entry(ies) over budget.", conversationId, reduced.DroppedIds.Count);
             }
 
-            document = reduced.Document;
+            var references = sources.Take(distillation.MessagesConsumed).SelectMany(ConversationStateSourceMessageMapper.References);
+            document = new ConversationStateDocument
+            {
+                Entries = reduced.Document.Entries,
+                NextEntryNumber = reduced.Document.NextEntryNumber,
+                Artifacts = references.Reverse().Concat(document.Artifacts).DistinctBy(static item => item.Value, StringComparer.Ordinal).Take(8).ToList()
+            };
             var stamp = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
             // The caller's token, not the deadline: a finished call's write must not be torn by the budget.
             var written = await _persistence.SetConversationStateAsync(new NodeChatSetConversationStateRequest

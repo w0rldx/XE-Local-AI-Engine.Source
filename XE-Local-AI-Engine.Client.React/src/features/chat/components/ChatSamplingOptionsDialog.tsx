@@ -1,8 +1,24 @@
-import { ActionIcon, Button, Divider, Group, NumberInput, Slider, Stack, Text, Textarea, Title, Tooltip } from "@mantine/core";
+import {
+	ActionIcon,
+	Button,
+	Checkbox,
+	Divider,
+	Group,
+	NumberInput,
+	Select,
+	Slider,
+	Stack,
+	Text,
+	Textarea,
+	Title,
+	Tooltip,
+} from "@mantine/core";
 import { IconRestore } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { ModelOption } from "@/core/models/ModelOption";
+import { runtimeIdOf, withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
 import { FieldInfo, FieldWithInfo } from "@/core/ui/components/FieldInfo/FieldInfo";
 import { chatErrorMessage } from "@/features/chat/models/ChatErrorMessage";
@@ -29,6 +45,7 @@ const MAX_STOP_SEQUENCES = 16;
 const MAX_STOP_SEQUENCE_LENGTH = 256;
 
 interface ChatSamplingOptionsDialogProps {
+	modelOptions?: ModelOption[];
 	opened: boolean;
 	onClose: () => void;
 	// Set: the dialog edits this conversation's settings as a draft saved on Save. Unset: it edits this browser's
@@ -153,6 +170,7 @@ function SamplingFieldRow({ meta, numValue, cappedMax, unsupported, onCommit, on
 }
 
 export function ChatSamplingOptionsDialog({
+	modelOptions = [],
 	opened,
 	onClose,
 	conversation,
@@ -291,6 +309,42 @@ export function ChatSamplingOptionsDialog({
 					<Text size="sm" c="red" role="alert" data-testid="chat-sampling-save-error">
 						{saveError}
 					</Text>
+				) : null}
+
+				{conversation ? (
+					<Stack gap="xs">
+						<Select
+							searchable={true}
+							disabled={!conversation.loaded || saving}
+							label={t("pages.chat.samplingOptions.compactionModel")}
+							value={options.compactionModel ?? "auto"}
+							allowDeselect={false}
+							data={[
+								{ value: "auto", label: t("pages.chat.samplingOptions.compactAuto") },
+								{ value: "chat", label: t("pages.chat.samplingOptions.compactChat"), disabled: cloudModelSelected },
+								{ value: "default", label: t("pages.chat.samplingOptions.compactLocal") },
+								...modelOptions
+									.filter((item) => runtimeIdOf(item.value) === "llamacpp")
+									.map(({ value, label }) => ({ value, label: withoutRuntimeScheme(label) })),
+							]}
+							onChange={(value) =>
+								setDraft({
+									...options,
+									compactionModel: value && value !== "auto" ? value : undefined,
+									allowCompactionSwap: undefined,
+								})
+							}
+						/>
+						{options.compactionModel?.startsWith("rt:llamacpp/") ? (
+							<Checkbox
+								label={t("pages.chat.samplingOptions.compactSwap")}
+								description={t("pages.chat.samplingOptions.compactSwapInfo")}
+								disabled={!conversation.loaded || saving}
+								checked={options.allowCompactionSwap === true}
+								onChange={(event) => setField("allowCompactionSwap", event.currentTarget.checked || undefined)}
+							/>
+						) : null}
+					</Stack>
 				) : null}
 
 				{samplingFieldGroups.map((group, groupIdx) => (

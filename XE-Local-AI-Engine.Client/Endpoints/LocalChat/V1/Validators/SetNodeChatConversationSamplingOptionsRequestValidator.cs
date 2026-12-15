@@ -6,6 +6,7 @@ using FastEndpoints;
 using FluentValidation;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.Client.Models;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>Bounds every stored sampling knob to the range the chat's sampling dialog offers; a null knob is unset.</summary>
 /// <remarks>
@@ -25,6 +26,10 @@ public sealed class SetNodeChatConversationSamplingOptionsRequestValidator : Val
 
         When(static request => request.SamplingOptions is not null, () =>
         {
+            RuleFor(static request => request.SamplingOptions!.CompactionModel)
+                .Must(static model => model is null or "chat" or "default" ||
+                    (RuntimeModelId.TryParse(model, out var runtime, out var key) && runtime == RuntimeIds.LlamaCpp
+                     && key.Length <= RuntimeModelId.MaxArtifactKeyLength && !key.Any(char.IsControl)));
             Range(static request => request.SamplingOptions!.Temperature, 0f, 2f);
             Range(static request => request.SamplingOptions!.TopP, 0f, 1f);
             Range(static request => request.SamplingOptions!.TopK, 1, 200);

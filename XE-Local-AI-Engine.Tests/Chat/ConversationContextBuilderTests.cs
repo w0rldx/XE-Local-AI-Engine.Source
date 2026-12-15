@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Chat;
 
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.Chat.Compaction.State;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -19,6 +20,35 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class ConversationContextBuilderTests
 {
+    [Test]
+    public void Replay_PreservesCallsAndPathsButSendsAnIdenticalLargeResultOnce()
+    {
+        var id = Guid.NewGuid();
+        var part = CompletedToolPart("first", "read_file") with { Args = """{"path":"src/Pebble.cs"}""", Result = new string('x', 500) };
+        var message = Message(id, 1, "assistant", "read") with { Parts = [part, part with { ToolCallId = "second" }] };
+        var exchanges = AssertEx.NotNull(ConversationContextBuilder.ProjectSendableToolExchanges(message, 2000));
+        AssertEx.Equal("second", exchanges[1].CallId);
+        AssertEx.Equal(part.Result, exchanges[0].Result);
+        AssertEx.Contains(AssertEx.NotNull(exchanges[1].Result), "Identical");
+        var source = ConversationStateSourceMessageMapper.Map(message, 1);
+        AssertEx.Equal("src/Pebble.cs", ConversationStateSourceMessageMapper.References(source).First().Value);
+    }
+
+    [Test]
+    public void Build_ReplaysOnlyTheLatestMatchingCoveredUserReferenceWhenEnabled()
+    {
+        var id = Guid.NewGuid();
+        var history = new[] { Message(id, 1, "user", "AZ-491 was BLUE"), Message(id, 2, "assistant", "secret AZ-491"),
+            Message(id, 3, "user", "AZ-491 is AMBER"), Message(id, 4, "assistant", "done") };
+        var conversation = Conversation(id, history, "synopsis", coversToSequence: 4);
+        var seed = Message(id, 5, "user", "What about AZ-491?");
+        var memory = ConversationContextBuilder.Build(conversation, seed, null, null, recoverReferences: true)[0].Content;
+        AssertEx.Contains(memory, "AMBER");
+        AssertEx.False(memory.Contains("BLUE", StringComparison.Ordinal));
+        AssertEx.False(memory.Contains("secret", StringComparison.Ordinal));
+        AssertEx.False(ConversationContextBuilder.Build(conversation, seed, null, null)[0].Content.Contains("AMBER", StringComparison.Ordinal));
+    }
+
     [Test]
     public void Build_ForAnEmptyConversation_ReturnsOnlyTheSeed()
     {

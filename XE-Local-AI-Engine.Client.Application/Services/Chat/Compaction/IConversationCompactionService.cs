@@ -17,6 +17,8 @@ public enum ConversationCompactionOutcome
     /// <summary>No installed local (GGUF) chat model is available to summarize with; compaction stays fully on-node, so it cannot proceed.</summary>
     NoLocalModel,
 
+    CapacityUnavailable,
+
     /// <summary>The summarizer produced no usable text; the existing synopsis (if any) was left untouched.</summary>
     SummarizerReturnedNothing,
 
@@ -47,6 +49,10 @@ public sealed class ConversationCompactionResult
 
     public int MessagesFolded { get; init; }
 
+    public bool ModelSwapped { get; internal set; }
+
+    public long DurationMs { get; internal set; }
+
     /// <summary>How many of the newest completed messages the fold kept verbatim, once the window was decided.</summary>
     public int MessagesKeptVerbatim { get; init; }
 
@@ -61,7 +67,10 @@ public sealed class ConversationCompactionResult
 
     public bool UsedFallbackModel { get; init; }
 
+    internal string? ReplayState { get; init; }
+
     /// <summary>The synopsis stamp the fold read; the commit only lands while the row still carries it.</summary>
+
     internal long? ExpectedUpdatedAtUtc { get; init; }
 }
 
@@ -73,6 +82,8 @@ public sealed record ConversationVerbatimBudget
 
     /// <summary>The chat model the messages are estimated for; null estimates uncalibrated.</summary>
     public string? ModelName { get; init; }
+
+    public bool IncludeToolHistory { get; init; }
 }
 
 /// <summary>

@@ -167,6 +167,10 @@ public sealed class SetNodeChatConversationSamplingOptionsRequest
 /// <remarks>The seed is a string, so a 64-bit value keeps its precision in JSON.</remarks>
 public sealed class NodeChatSamplingOptionsDto
 {
+    public string? CompactionModel { get; init; }
+
+    public bool? AllowCompactionSwap { get; init; }
+
     public float? Temperature { get; init; }
 
     public float? TopP { get; init; }
@@ -232,6 +236,10 @@ public sealed class CompactNodeChatConversationResponse
     public int? CoversToSequence { get; init; }
 
     public int MessagesFolded { get; init; }
+
+    public bool ModelSwapped { get; init; }
+
+    public long DurationMs { get; init; }
 
     public long? UpdatedAtUtc { get; init; }
 

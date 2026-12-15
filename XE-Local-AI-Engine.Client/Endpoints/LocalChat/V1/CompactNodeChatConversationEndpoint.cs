@@ -51,6 +51,8 @@ public sealed class CompactNodeChatConversationEndpoint : Endpoint<CompactNodeCh
                 Summary = result.Summary,
                 CoversToSequence = result.CoversToSequence,
                 MessagesFolded = result.MessagesFolded,
+                ModelSwapped = result.ModelSwapped,
+                DurationMs = result.DurationMs,
                 UpdatedAtUtc = result.UpdatedAtUtc,
                 ModelUsed = result.ModelUsed,
                 UsedFallbackModel = result.UsedFallbackModel

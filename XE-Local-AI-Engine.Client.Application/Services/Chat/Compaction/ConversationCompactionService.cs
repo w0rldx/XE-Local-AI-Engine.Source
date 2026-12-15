@@ -9,6 +9,8 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
 ///     Default <see cref="IConversationCompactionService" />: it loads the conversation, picks the older span the
@@ -27,6 +29,7 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
     private readonly ILocalDefaultChatModelResolver _localDefaultChatModelResolver;
     private readonly IModelCapabilityResolver _modelCapabilityResolver;
     private readonly LocalRuntimeWarmer _localRuntimeWarmer;
+    private readonly ILlamaServerProcessSupervisor? _supervisor;
     private readonly INodeSettingsStore _nodeSettingsStore;
     private readonly ConversationCompactionOptions _options;
     private readonly INodeRuntimeSettings _runtimeSettings;
@@ -46,8 +49,10 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         INodeRuntimeSettings runtimeSettings,
         ITokenEstimator tokenEstimator,
         TimeProvider timeProvider,
-        ILogger<ConversationCompactionService> logger)
+        ILogger<ConversationCompactionService> logger,
+        ILlamaServerProcessSupervisor? supervisor = null)
     {
+        _supervisor = supervisor;
         ArgumentNullException.ThrowIfNull(persistence);
         _persistence = persistence;
         ArgumentNullException.ThrowIfNull(mutationGuard);
@@ -94,15 +99,21 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         // One budget for resolution and ALL folds, shared by manual compaction and work-session checkpoints.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(nodeSettings.MaxMessageRequestTimeoutSeconds), _timeProvider);
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        var started = _timeProvider.GetTimestamp();
+        await using var swap = new CompactionSwap(_supervisor, _logger);
         ConversationCompactionResult result;
         try
         {
-            result = await CompactCoreAsync(conversationId, requestedModel, recentMessagesToKeepVerbatim, distill, residencyIntent, verbatimBudget, nodeSettings, operation.Token);
+            result = await CompactCoreAsync(conversationId, requestedModel, recentMessagesToKeepVerbatim, distill, residencyIntent, verbatimBudget, nodeSettings, swap, operation.Token);
+        }
+        catch (LlamaCapacityRefusedException)
+        {
+            result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.CapacityUnavailable };
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             _logger.LogInformation("Compaction timed out for conversation {ConversationId}; the previous synopsis is retained.", conversationId);
-            return new ConversationCompactionResult
+            result = new ConversationCompactionResult
             {
                 Outcome = ConversationCompactionOutcome.TimedOut
             };
@@ -143,6 +154,8 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
                 conversationId, result.MessagesFolded, result.CoversToSequence);
         }
 
+        result.ModelSwapped = swap.Swapped;
+        result.DurationMs = (long)_timeProvider.GetElapsedTime(started).TotalMilliseconds;
         return result;
     }
 
@@ -153,6 +166,7 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         ModelResidencyIntent residencyIntent,
         ConversationVerbatimBudget? verbatimBudget,
         StoredNodeSettings nodeSettings,
+        CompactionSwap swap,
         CancellationToken cancellationToken)
     {
         var conversation = await _persistence.GetConversationAsync(conversationId, cancellationToken);
@@ -226,34 +240,11 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
             };
         }
 
-        // Reconciled compaction: the state first catches up to the cutoff under the SAME deadline, so the fold never
-        // advances over span the state does not cover, and the summarizer is told what the state already holds.
-        string? alreadyCaptured = null;
-        if (distill)
+        var mainModel = verbatimBudget?.ModelName ?? completed.LastOrDefault(static message => message.Role == "assistant")?.Model;
+        var selection = _options.SelectedModel(conversation, requestedModel ?? mainModel);
+        if (conversation.SamplingOptions?.CompactionModel == "default")
         {
-            var distilled = await _distillation.DistillPendingAsync(conversationId, requestedModel, upToAnchorSequence: cutoffSequence, residencyIntent, cancellationToken);
-            if (distilled.Status == ConversationStateDistillationStatus.ConversationNotFound)
-            {
-                // Deleted or purged while the fold was being prepared: there is nothing left to summarize into.
-                return new ConversationCompactionResult
-                {
-                    Outcome = ConversationCompactionOutcome.ConversationNotFound
-                };
-            }
-
-            if (distilled.Status is ConversationStateDistillationStatus.DistillerReturnedNothing or ConversationStateDistillationStatus.TimedOut or ConversationStateDistillationStatus.Superseded
-                || (distilled.Status == ConversationStateDistillationStatus.Distilled && distilled.CoversToSequence < cutoffSequence))
-            {
-                _logger.LogInformation("Compaction of conversation {ConversationId} stopped: distillation reported {Status} before the cutoff {Cutoff}.",
-                    conversationId, distilled.Status, cutoffSequence);
-                return new ConversationCompactionResult
-                {
-                    Outcome = ConversationCompactionOutcome.DistillerReturnedNothing
-                };
-            }
-
-            var state = distilled.Document ?? ConversationStateSerializer.Deserialize(conversation.ConversationState);
-            alreadyCaptured = state is null ? null : ConversationStateRenderer.RenderForContext(state);
+            requestedModel = null;
         }
 
         // Summarize with the user's model only when it is an installed LOCAL chat model: anything else degrades to a
@@ -262,7 +253,9 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         string? model;
         try
         {
-            model = await _localDefaultChatModelResolver.ResolveAsync(preferred, cancellationToken);
+            model = selection is null
+                ? await _localDefaultChatModelResolver.ResolveAsync(preferred, cancellationToken)
+                : await _localDefaultChatModelResolver.ResolveInstalledAsync(selection, cancellationToken);
         }
         catch (StaleModelReferenceException exception)
         {
@@ -286,7 +279,54 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
 
         // The user explicitly selected a model but it was NOT honored — it was a cloud/unknown selection, so summarization
         // ran on a node-local model instead. The UI surfaces this so the on-device downgrade is never silent.
-        var usedFallbackModel = !string.IsNullOrWhiteSpace(requestedModel) && !string.Equals(model, requestedModel, StringComparison.OrdinalIgnoreCase);
+        var usedFallbackModel = selection is null && !string.IsNullOrWhiteSpace(requestedModel) && !string.Equals(model, requestedModel, StringComparison.OrdinalIgnoreCase);
+
+        if (selection is not null)
+        {
+            requestedModel = model;
+            residencyIntent = ModelResidencyIntent.Background;
+            if (conversation.SamplingOptions is { AllowCompactionSwap: true, CompactionModel: { } explicitModel }
+                && string.Equals(explicitModel, model, StringComparison.OrdinalIgnoreCase))
+            {
+                await swap.PrepareAsync(mainModel, model, cancellationToken);
+            }
+        }
+
+        // Reconciled compaction: the state first catches up to the cutoff under the SAME deadline, so the fold never
+        // advances over span the state does not cover, and the summarizer is told what the state already holds.
+        string? alreadyCaptured = null;
+        string? replayState = null;
+        if (distill)
+        {
+            var distilled = await _distillation.DistillPendingAsync(conversationId, requestedModel, upToAnchorSequence: cutoffSequence, residencyIntent, cancellationToken);
+            if (distilled.Status == ConversationStateDistillationStatus.ConversationNotFound)
+            {
+                // Deleted or purged while the fold was being prepared: there is nothing left to summarize into.
+                return new ConversationCompactionResult
+                {
+                    Outcome = ConversationCompactionOutcome.ConversationNotFound
+                };
+            }
+
+            if (distilled.Status is ConversationStateDistillationStatus.DistillerReturnedNothing or ConversationStateDistillationStatus.TimedOut or ConversationStateDistillationStatus.Superseded
+                || (distilled.Status == ConversationStateDistillationStatus.Distilled && distilled.CoversToSequence < cutoffSequence))
+            {
+                _logger.LogInformation("Compaction of conversation {ConversationId} stopped: distillation reported {Status} before the cutoff {Cutoff}.",
+                    conversationId, distilled.Status, cutoffSequence);
+                return new ConversationCompactionResult
+                {
+                    Outcome = ConversationCompactionOutcome.DistillerReturnedNothing
+                };
+            }
+
+            if (verbatimBudget is not null && distilled.Document is not null)
+            {
+                replayState = ConversationStateSerializer.Serialize(distilled.Document);
+            }
+
+            var state = distilled.Document ?? ConversationStateSerializer.Deserialize(conversation.ConversationState);
+            alreadyCaptured = state is null ? null : ConversationStateRenderer.RenderForContext(state);
+        }
 
         // The SAME provider-routed capability resolution a chat turn uses, on the model the fold will run on, where a
         // miss safely resolves NOT-capable. It is resolved here because the scoped resolver cannot live in a singleton.
@@ -337,6 +377,7 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
             UpdatedAtUtc = now,
             ModelUsed = model,
             UsedFallbackModel = usedFallbackModel,
+            ReplayState = replayState,
             ExpectedUpdatedAtUtc = conversation.CompactionSummaryUpdatedAtUtc
         };
     }
@@ -350,7 +391,20 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         for (var index = completed.Count - 1; index >= 0 && keep < maxKeep; index--)
         {
             var message = completed[index];
-            var estimate = _tokenEstimator.EstimateTokens(new ChatMessage(new ChatRole(message.Role), message.Content), budget.ModelName);
+            var replay = new ChatMessage(new ChatRole(message.Role), message.Content);
+            if (!string.IsNullOrEmpty(message.Reasoning))
+            {
+                replay.Contents.Add(new TextReasoningContent(message.Reasoning));
+            }
+
+            long estimate = _tokenEstimator.EstimateTokens(replay, budget.ModelName);
+            if (budget.IncludeToolHistory && ConversationContextBuilder.ProjectSendableToolExchanges(message,
+                    ConversationContextBudgetOptions.DefaultHistoricalToolResultExcerptChars) is { Count: > 0 } exchanges)
+            {
+                var history = new List<ChatMessage>();
+                ConversationToolExchangeMessages.Append(history, exchanges);
+                estimate += _tokenEstimator.EstimateTokens(history, budget.ModelName);
+            }
             if (keep >= 2 && tokens + estimate > tokenBudget)
             {
                 break;

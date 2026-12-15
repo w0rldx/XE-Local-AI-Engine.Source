@@ -28,6 +28,15 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class LocalDefaultChatModelResolverTests
 {
     [Test]
+    public async Task ResolveInstalledAsync_OnlyReturnsTheExactLocalChatModel()
+    {
+        var resolver = CreateResolver([], [Gguf("main", DateTimeOffset.UnixEpoch), Gguf("helper", DateTimeOffset.UnixEpoch)],
+            Resident("main", ModelRole.Chat, minutesAgo: 1));
+        AssertEx.Equal(Rt("helper"), await resolver.ResolveInstalledAsync(Rt("helper"), CancellationToken.None));
+        AssertEx.Null(await resolver.ResolveInstalledAsync(Rt("missing"), CancellationToken.None));
+    }
+
+    [Test]
     public async Task ResolveAsync_WhenNoGgufInstalled_ReturnsNull()
     {
         var resolver = CreateResolver();

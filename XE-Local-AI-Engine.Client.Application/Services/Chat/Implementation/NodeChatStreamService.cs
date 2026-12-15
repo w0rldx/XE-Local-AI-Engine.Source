@@ -353,7 +353,8 @@ public sealed class NodeChatStreamService : INodeChatStreamService
                 turnContext.Attachment,
                 turnContext.Image,
                 turnContext.Knowledge?.Message,
-                includeToolHistory: offer.AttachmentsAllowed),
+                includeToolHistory: offer.AttachmentsAllowed,
+                recoverReferences: resolution.EffectiveModel?.StartsWith("rt:llamacpp/", StringComparison.Ordinal) == true && !request.IsWorkSessionTurn),
             offer.Tools.AllowedTools,
             invocationTimeoutSeconds,
             turn.RequestId);
@@ -362,7 +363,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         // A work-session step is bounded by ConversationStepContextBound before it sends, so only a chat turn auto-compacts.
         var onTerminal = ChatCompactionTriggerHook.Compose(_logger,
             BuildMemoryExtractionHook(resolution, conversation, userMessage, selectedPath, package),
-            request.IsWorkSessionTurn ? null : ChatCompactionTriggerHook.Build(_conversationMaintenanceDispatcher, conversation.ConversationId));
+            request.IsWorkSessionTurn ? null : ChatCompactionTriggerHook.Build(_conversationMaintenanceDispatcher, conversation.ConversationId, offer.AttachmentsAllowed));
 
         return new PreparedTurn
         {

@@ -837,6 +837,6 @@ internal sealed class LlamaServerIdleReaper : IDisposable
     {
         return LlamaServerProcessSupervisor.NonRetryable(survivorHeld
             ? "The maximum number of local models are already loaded, and one slot is held by an ejected model that is still shutting down. Unload a model, raise the limit, or wait, then try again."
-            : "The maximum number of local models are already loaded. Unload a model or raise the limit, then try again.");
+            : "The maximum number of local models are already loaded. Unload a model or raise the limit, then try again.", capacity: !survivorHeld);
     }
 }

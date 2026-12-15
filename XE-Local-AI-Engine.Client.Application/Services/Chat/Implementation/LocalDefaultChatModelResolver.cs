@@ -46,7 +46,13 @@ public sealed class LocalDefaultChatModelResolver : ILocalDefaultChatModelResolv
         _providers = providers;
     }
 
-    public async Task<string?> ResolveAsync(string? persistedDefault, CancellationToken cancellationToken = default)
+    public Task<string?> ResolveAsync(string? persistedDefault, CancellationToken cancellationToken = default) =>
+        ResolveCoreAsync(persistedDefault, false, cancellationToken);
+
+    public Task<string?> ResolveInstalledAsync(string model, CancellationToken cancellationToken) =>
+        ResolveCoreAsync(model, true, cancellationToken);
+
+    private async Task<string?> ResolveCoreAsync(string? persistedDefault, bool exact, CancellationToken cancellationToken)
     {
         if (StaleModelReference.IsStale(persistedDefault, _trust))
         {
@@ -83,6 +89,11 @@ public sealed class LocalDefaultChatModelResolver : ILocalDefaultChatModelResolv
         if (chatModels.Length == 0)
         {
             return null;
+        }
+
+        if (exact)
+        {
+            return FindByName(chatModels, persistedKey) is { } selected ? RoutingId(selected) : null;
         }
 
         // A resident Chat-role model wins: the persisted default if it is one of them, else the most recently used,

@@ -23,6 +23,8 @@ public sealed class ConversationMaintenanceJob
     /// <summary>The model the turn ran on, for its calibrated token divisor and observed correction; null falls back to the default estimate.</summary>
     public string? ModelName { get; init; }
 
+    public bool IncludeToolHistory { get; init; }
+
     /// <summary>The turn's context window after the launched window was folded in (<c>TurnPolicy.ContextCapacityTokens</c>).</summary>
     public required int ContextCapacityTokens { get; init; }
 

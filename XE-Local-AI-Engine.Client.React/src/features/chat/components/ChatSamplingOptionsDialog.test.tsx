@@ -3,6 +3,7 @@
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { samplingFieldGroups } from "@/core/runtime/ChatSamplingOptions";
 import en from "@/locales/en.json";
 import { installJsdomEnvironmentMocks, renderWithMantine, testMantineTheme } from "@/test/MantineTestRender";
@@ -195,6 +196,23 @@ describe("ChatSamplingOptionsDialog", () => {
 	});
 
 	describe("for a conversation", () => {
+		it("saves swap permission only on the conversation with the selected local model", async () => {
+			const { ChatSamplingOptionsDialog } = await import("@/features/chat/components/ChatSamplingOptionsDialog");
+			const onSave = vi.fn().mockResolvedValue(undefined);
+			const compactionModel = "rt:llamacpp/helper";
+			renderWithMantine(
+				<ChatSamplingOptionsDialog
+					opened={true}
+					onClose={vi.fn()}
+					modelOptions={[{ value: compactionModel, label: "Helper" }]}
+					conversation={{ options: { compactionModel }, loaded: true, onSave }}
+				/>,
+			);
+			fireEvent.click(screen.getByRole("checkbox", { name: en.pages.chat.samplingOptions.compactSwap }));
+			fireEvent.click(screen.getByTestId("chat-sampling-save-button"));
+			await waitFor(() => expect(onSave).toHaveBeenCalledWith({ compactionModel, allowCompactionSwap: true }));
+		});
+
 		it("shows the conversation's own settings and saves an edit to it, never to this browser's defaults", async () => {
 			localStorage.setItem("xe-node-chat-sampling-options", JSON.stringify({ temperature: 1.5 }));
 			const { ChatSamplingOptionsDialog } = await import("@/features/chat/components/ChatSamplingOptionsDialog");

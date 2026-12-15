@@ -1027,9 +1027,11 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     }
 
     /// <summary>Builds a sanitized failure flagged as a deterministic (non-retryable) policy/config outcome.</summary>
-    internal static LlamaRuntimeException NonRetryable(string sanitizedMessage)
+    internal static LlamaRuntimeException NonRetryable(string sanitizedMessage) => NonRetryable(sanitizedMessage, capacity: false);
+
+    internal static LlamaRuntimeException NonRetryable(string sanitizedMessage, bool capacity)
     {
-        var ex = new LlamaRuntimeException(sanitizedMessage);
+        var ex = capacity ? new LlamaCapacityRefusedException(sanitizedMessage) : new LlamaRuntimeException(sanitizedMessage);
         ex.Data[NonRetryableMarker] = true;
         return ex;
     }

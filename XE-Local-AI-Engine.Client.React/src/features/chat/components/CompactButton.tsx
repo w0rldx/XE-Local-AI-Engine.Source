@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { nodeChatQueryKeys } from "@/core/chat/queries/NodeChatQueryKeys";
 import { toNodeChatRequestModel } from "@/core/models/NodeChatModelSelection";
+import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { toast } from "@/core/ui/notifications/Toast";
 import { nodeChatAdapter } from "@/features/chat/api/NodeChatAdapter";
@@ -27,8 +28,7 @@ export function CompactButton({ percentUsed, disabled = false }: CompactButtonPr
 	const { confirm } = useConfirm();
 	const queryClient = useQueryClient();
 	const conversationId = useNodeChatPreferencesStore((state) => state.selectedConversationId);
-	// Summarize with the model the user is chatting with; the backend honors it when it's an installed local chat model
-	// and otherwise falls back to a node-local default (a cloud selection never sends conversation content off-node).
+	// The node applies the saved compaction policy before considering the current chat model.
 	const selectedModel = useNodeChatPreferencesStore((state) => state.selectedModel);
 
 	const compactMutation = useMutation({
@@ -61,6 +61,15 @@ export function CompactButton({ percentUsed, disabled = false }: CompactButtonPr
 							{ count: result.messagesFolded, model: result.modelUsed ?? t("pages.chat.compact.aLocalModel", "a local model") },
 						),
 					);
+				} else if (result.modelUsed && result.durationMs !== undefined) {
+					toast.success(
+						t("pages.chat.samplingOptions.compactReport", {
+							count: result.messagesFolded,
+							model: withoutRuntimeScheme(result.modelUsed),
+							ms: result.durationMs,
+							swap: result.modelSwapped ? t("pages.chat.samplingOptions.compactSwapped") : "",
+						}),
+					);
 				} else {
 					toast.success(
 						t("pages.chat.compact.compacted", "Compacted {{count}} older message(s) into a summary. Your originals are kept.", {
@@ -80,9 +89,15 @@ export function CompactButton({ percentUsed, disabled = false }: CompactButtonPr
 					),
 				);
 				break;
+			case "CapacityUnavailable":
+				toast.warn(t("pages.chat.samplingOptions.compactBusy"));
+				break;
 			case "NoLocalModel":
 				toast.warn(
-					t("pages.chat.compact.noModel", "No local chat model is installed to summarize with, so compaction can't run on-node."),
+					t(
+						"pages.chat.compact.noModel",
+						"The local compaction model is unavailable. Select an installed chat model in Advanced sampling options.",
+					),
 				);
 				break;
 			default:

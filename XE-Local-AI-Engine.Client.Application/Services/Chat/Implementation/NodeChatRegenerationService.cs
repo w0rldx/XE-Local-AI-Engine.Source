@@ -357,7 +357,8 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
                 ? conversation.PlainSystemPrompt ?? string.Empty
                 : resolved?.ResolvedSystemPrompt ?? await LocalChatDefaultPrompt.LoadAsync(_localChatOptions.Value),
             OmitSystemPrompt = resolution.IsPlain && conversation.PlainSystemPrompt is null,
-            ConversationContext = BuildRegenerationContext(conversation, turn.Original, turn.SelectedPath, context),
+            ConversationContext = BuildRegenerationContext(conversation, turn.Original, turn.SelectedPath, context,
+                recoverReferences: resolution.EffectiveModel?.StartsWith("rt:llamacpp/", StringComparison.Ordinal) == true),
             ModelProfile = resolution.EffectiveModel,
             AgentDefinitionVersion = resolved?.AgentDefinitionVersion ?? AgentDefinitionVersion,
             ClientNodeId = LocalChatLoopbackDefaults.ClientNodeId,
@@ -608,7 +609,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         NodeChatPersistedMessageDto original,
         IReadOnlyDictionary<Guid, Guid>? selectedPath,
         ChatTurnPreparation.ChatTurnContext? context,
-        bool applyCompaction = true)
+        bool applyCompaction = true, bool recoverReferences = false)
     {
         // The cutoff, the compaction splice and the ordering all run in ANCHOR space (each group's earliest member
         // sequence), never on a sibling's own sequence, or a late-regenerated early turn would drop out of context.
@@ -637,7 +638,11 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
 
         // Non-destructive compaction: the synopsis replaces the messages it covers, but only while the covered sequence
         // sits BELOW the cutoff; the state is rendered as of the cutoff too, or the answer being replaced would steer its rerun.
-        if (applyCompaction && CompactionContextResolver.Resolve(conversation, leadingContext.Count, stateAsOfSequence: cutoffSequence) is { } compaction &&
+        var recovered = recoverReferences
+            ? CompactionContextResolver.Recover(selected.FirstOrDefault(message => anchorSequence(message) == cutoffSequence)?.Content,
+                selected, anchorSequence, conversation.CompactionSummaryCoversToSequence)
+            : null;
+        if (applyCompaction && CompactionContextResolver.Resolve(conversation, leadingContext.Count, stateAsOfSequence: cutoffSequence, recovered: recovered, includeReferences: recoverReferences) is { } compaction &&
             compaction.CoveredSequence < cutoffSequence)
         {
             leadingContext.Add(compaction.Summary);

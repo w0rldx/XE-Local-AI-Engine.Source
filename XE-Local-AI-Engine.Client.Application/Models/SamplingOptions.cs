@@ -11,6 +11,10 @@ namespace XE_Local_AI_Engine.Client.Models;
 /// </remarks>
 public sealed record SamplingOptions
 {
+    public string? CompactionModel { get; init; }
+
+    public bool? AllowCompactionSwap { get; init; }
+
     public float? Temperature { get; init; }
 
     public float? TopP { get; init; }

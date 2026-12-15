@@ -17,6 +17,8 @@ using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.LlamaServer;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 
@@ -24,6 +26,57 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 public sealed class ConversationCompactionServiceTests
 {
     private static readonly Guid ConversationId = Guid.NewGuid();
+
+    [Test]
+    public async Task Swap_NeverDisplacesALeasedMainModel()
+    {
+        var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
+        supervisor.ListRunningProcesses().Returns(new List<LlamaServerRunningProcess>
+        {
+            new() { ModelName = "main", Role = ModelRole.Chat, LastUsedUtc = DateTimeOffset.UnixEpoch, ActiveLeases = 1 }
+        });
+        await using var swap = new CompactionSwap(supervisor, NullLogger.Instance);
+        await swap.PrepareAsync("rt:llamacpp/main", "rt:llamacpp/helper", CancellationToken.None);
+        AssertEx.False(swap.Swapped);
+        await supervisor.DidNotReceiveWithAnyArgs().EjectAsync(default!, default, default, default);
+    }
+
+    [Test]
+    public async Task Swap_RestoresAnIdleMainModelAfterCapacityRefusal()
+    {
+        var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
+        var resident = "main";
+        supervisor.ListRunningProcesses().Returns(_ => resident is null ? [] : new List<LlamaServerRunningProcess>
+        {
+            new() { ModelName = resident, Role = ModelRole.Chat, LastUsedUtc = DateTimeOffset.UnixEpoch }
+        });
+        supervisor.EjectAsync(Arg.Any<string>(), ModelRole.Chat, false, Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            AssertEx.Equal(resident, call.Arg<string>());
+            resident = null;
+            return LlamaServerEjectOutcome.Ejected;
+        });
+        supervisor.EnsureRunningAsync(Arg.Any<string>(), ModelRole.Chat, ModelResidencyIntent.Background, Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (resident is not null)
+                {
+                    throw new LlamaCapacityRefusedException("full");
+                }
+
+                resident = call.Arg<string>();
+                return new LlamaServerEndpoint { ModelName = resident, Role = ModelRole.Chat, BaseAddress = new Uri("http://localhost") };
+            });
+        await using (var swap = new CompactionSwap(supervisor, NullLogger.Instance))
+        {
+            await swap.PrepareAsync("rt:llamacpp/main", "rt:llamacpp/helper", CancellationToken.None);
+            AssertEx.True(swap.Swapped);
+        }
+
+        AssertEx.Equal("main", resident);
+        await supervisor.Received(1).EjectAsync("helper", ModelRole.Chat, false, Arg.Any<CancellationToken>());
+        await supervisor.Received(1).EnsureRunningAsync("main", ModelRole.Chat, ModelResidencyIntent.Background, Arg.Any<CancellationToken>());
+    }
 
     [Test]
     public async Task CompactAsync_WhenConversationNotFound_ReturnsConversationNotFoundAndNeverSummarizes()

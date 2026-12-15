@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Chat;
+using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
@@ -24,6 +25,18 @@ public sealed class ConversationContextBudgeterTests
     /// </summary>
     private static int CapacityFor(int budgetTokens) =>
         (int)Math.Ceiling(budgetTokens / TokenEstimatorCalibrationStore.EstimateSafetyFactor);
+
+    [Test]
+    public void Budget_PrefersCompactedMemoryToAnOlderOrdinaryTurn()
+    {
+        var memory = User("remember");
+        memory.AdditionalProperties = new AdditionalPropertiesDictionary { [ContextMessageKinds.Key] = ContextMessageKinds.Compaction };
+        var messages = new[] { memory, User(new string('x', 500)), User("a"), User("b"), User("c"), User("d") };
+        var result = CreateSut(CharCountEstimator()).Budget(messages, CapacityFor(100), 0);
+        AssertEx.False(result.ExceedsBudget);
+        AssertEx.True(result.Messages.Contains(memory));
+        AssertEx.False(result.Messages.Contains(messages[1]));
+    }
 
     [Test]
     public void Budget_WhenUnderBudget_ReturnsInputUnchangedByReference()

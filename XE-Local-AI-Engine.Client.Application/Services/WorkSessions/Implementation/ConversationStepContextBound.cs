@@ -146,7 +146,8 @@ internal sealed class ConversationStepContextBound
         // The turns the send path keeps below the cutoff ONLY for their exchanges: it blanks their text and reasoning,
         // so counting either here would measure a request the turn will not send.
         HashSet<Guid>? exchangeOnlySurvivors = null;
-        if (CompactionContextResolver.Resolve(conversation, sortOrder: 0) is { } compaction)
+        if (CompactionContextResolver.Resolve(conversation, sortOrder: 0,
+                includeReferences: modelName?.StartsWith("rt:llamacpp/", StringComparison.Ordinal) == true) is { } compaction)
         {
             messages.Add(new ChatMessage(ChatRole.User, compaction.Summary.Content));
 

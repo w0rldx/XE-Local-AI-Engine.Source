@@ -241,6 +241,8 @@ export const nodeChatAdapter: NodeChatAdapter = {
 			summary: data.summary ?? undefined,
 			coversToSequence: data.coversToSequence ?? undefined,
 			messagesFolded: data.messagesFolded ?? 0,
+			durationMs: data.durationMs,
+			modelSwapped: data.modelSwapped,
 			updatedAtUtc: data.updatedAtUtc ?? undefined,
 			modelUsed: data.modelUsed ?? undefined,
 			usedFallbackModel: data.usedFallbackModel ?? false,

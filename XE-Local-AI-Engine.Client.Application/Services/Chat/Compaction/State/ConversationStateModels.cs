@@ -59,6 +59,16 @@ public sealed class ConversationStateDocument
     public int NextEntryNumber { get; init; } = 1;
 
     public IReadOnlyList<ConversationStateEntry> Entries { get; init; } = [];
+
+    /// <summary>Local-only references, kept apart from the text passed to the summarizer.</summary>
+    public IReadOnlyList<ConversationArtifact> Artifacts { get; init; } = [];
+}
+
+public sealed class ConversationArtifact
+{
+    public required int Sequence { get; init; }
+
+    public required string Value { get; init; }
 }
 
 /// <summary>A new entry the distiller proposes; the reducer assigns its id.</summary>
@@ -103,6 +113,8 @@ public sealed class ConversationStateDelta
 public sealed class ConversationStateToolPart
 {
     public required string Name { get; init; }
+
+    public string? Path { get; init; }
 
     public string? ArgumentsExcerpt { get; init; }
 

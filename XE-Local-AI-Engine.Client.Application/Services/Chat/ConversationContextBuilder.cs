@@ -51,7 +51,8 @@ internal static class ConversationContextBuilder
         ConversationMessageDto? imageContext = null,
         ConversationMessageDto? knowledgeContext = null,
         bool includeToolHistory = false,
-        int toolResultExcerptChars = ConversationContextBudgetOptions.DefaultHistoricalToolResultExcerptChars)
+        int toolResultExcerptChars = ConversationContextBudgetOptions.DefaultHistoricalToolResultExcerptChars,
+        bool recoverReferences = false)
     {
         // Variant siblings collapse to the selected path FIRST, or every regenerated sibling would be sent. Everything
         // below runs in ANCHOR space, never a sibling's own sequence, which would break user/assistant alternation.
@@ -73,7 +74,10 @@ internal static class ConversationContextBuilder
 
         // Non-destructive compaction: a synopsis is sent in place of the messages it covers, which only shapes what is
         // SENT. It is minted by the shared CompactionContextResolver so the regenerate path splices an identical one.
-        if (CompactionContextResolver.Resolve(conversation, leadingContext.Count) is { } compaction)
+        var recovered = recoverReferences
+            ? CompactionContextResolver.Recover(userMessage.Content, selected, anchorSequence, conversation.CompactionSummaryCoversToSequence)
+            : null;
+        if (CompactionContextResolver.Resolve(conversation, leadingContext.Count, recovered: recovered, includeReferences: recoverReferences) is { } compaction)
         {
             leadingContext.Add(compaction.Summary);
             var kept = new List<NodeChatPersistedMessageDto>(selected.Count);
@@ -247,6 +251,7 @@ internal static class ConversationContextBuilder
         }
 
         List<ConversationToolExchange>? exchanges = null;
+        HashSet<Observation>? seen = null;
         foreach (var part in parts.OrderBy(static part => part.Sequence))
         {
             if (!IsCompletedToolPart(part))
@@ -254,12 +259,20 @@ internal static class ConversationContextBuilder
                 continue;
             }
 
+            // Only collapse identical large successful observations within this reply. Keep the protocol pair and file arguments.
+            var result = ExcerptResult(part.Result, toolResultExcerptChars);
+            if (part.State == NodeChatToolPartStates.Received && result is { Length: > 400 }
+                && !(seen ??= []).Add(new Observation(part.Name, part.Args, part.Result)))
+            {
+                result = "[Identical result already returned for this call in the same reply.]";
+            }
+
             (exchanges ??= []).Add(new ConversationToolExchange
             {
                 CallId = part.ToolCallId!,
                 Name = part.Name ?? string.Empty,
                 ArgumentsJson = part.Args,
-                Result = ExcerptResult(part.Result, toolResultExcerptChars),
+                Result = result,
                 IsError = string.Equals(part.State, NodeChatToolPartStates.Failed, StringComparison.Ordinal)
             });
         }
@@ -277,6 +290,8 @@ internal static class ConversationContextBuilder
         && (string.Equals(part.State, NodeChatToolPartStates.Received, StringComparison.Ordinal)
             || string.Equals(part.State, NodeChatToolPartStates.Failed, StringComparison.Ordinal)
             || string.Equals(part.State, NodeChatToolPartStates.Denied, StringComparison.Ordinal));
+
+    private readonly record struct Observation(string? Name, string? Arguments, string? Result);
 
     private static string? ExcerptResult(string? result, int toolResultExcerptChars)
     {

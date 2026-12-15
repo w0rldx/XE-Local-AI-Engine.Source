@@ -455,6 +455,7 @@ export function ChatInputArea({
 		>
 			{developerMode ? (
 				<ChatSamplingOptionsDialog
+					modelOptions={modelOptions}
 					opened={samplingDialogOpen}
 					onClose={() => setSamplingDialogOpen(false)}
 					conversation={conversationSampling}
