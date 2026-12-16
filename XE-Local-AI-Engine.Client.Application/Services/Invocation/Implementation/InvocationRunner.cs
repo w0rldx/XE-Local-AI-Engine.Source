@@ -335,7 +335,12 @@ public sealed partial class InvocationRunner : IInvocationRunner
                 ProviderCallBudgetExceededException => "stopped",
                 _ => "failed"
             };
-            if (exception is ProviderCallBudgetExceededException)
+            if (package.ExcludeFromChatStreaming)
+            {
+                // Provider errors can quote an entire private request.
+                _logger.LogWarning("Private invocation {InvocationId} stopped with {ErrorType}.", package.InvocationId, exception.GetType().Name);
+            }
+            else if (exception is ProviderCallBudgetExceededException)
             {
                 // A designed bound: the budget already logged its own warning with the round count, so no stack trace here.
                 _logger.LogInformation("Invocation {InvocationId} stopped at its provider-call budget.", package.InvocationId);
@@ -372,7 +377,8 @@ public sealed partial class InvocationRunner : IInvocationRunner
 
             await ReportTerminalTelemetryAsync(turn, package.InvocationId);
             // The user did not ask for an eject, so the chat shows its reason instead of the plain stopped label.
-            await dispatcher.ReportInvocationFailedAsync(package.InvocationId, message, failureCategory, showCancelReason: ejectCause is not null);
+            await dispatcher.ReportInvocationFailedAsync(package.InvocationId,
+                package.ExcludeFromChatStreaming ? "The private invocation stopped." : message, failureCategory, showCancelReason: ejectCause is not null);
         }
         finally
         {
@@ -576,6 +582,8 @@ public sealed partial class InvocationRunner : IInvocationRunner
         var requestedContextTokens = turnPolicy.RequestedContextTokens ?? turnPolicy.ContextCapacityTokens;
         var localRuntime = await _localRuntimeWarmer.PrepareLocalRuntimeAsync(resolvedModel, dispatcher, package.InvocationId, stream, turn.TurnStartedTimestamp, invocationToken);
         await using var managedTurn = ManagedExternalLeaseScope.Begin(resolvedModel, localRuntime.ManagedLease);
+        stream.IsInteractiveLlamaChat = context.MessageId != Guid.Empty && !UnattendedRunScope.IsActive
+                                        && string.Equals(localRuntime.ProviderName, RuntimeIds.LlamaCpp, StringComparison.Ordinal);
         var effectiveContextTokens = localRuntime.EffectiveContextTokens;
         await EmitCpuFallbackNoticeAsync(transport, localRuntime);
 
@@ -945,12 +953,11 @@ public sealed partial class InvocationRunner : IInvocationRunner
             // follows earlier output by definition — a retry could duplicate output, so later segments run the provider send directly.
             IsFirstSegment = true,
 
-            // The per-segment update list is retained ONLY to replay a folded segment, on approval or on the one tool-call-in-reasoning re-prompt below, so a
-            // turn offering no tool never keeps it. Skills count: their approval-gated tools come through the skills context provider, not AllowedTools.
+            // Only tool turns need replay for approval or recovery. Skills supply their own approval-gated tools.
             RetainSegmentUpdates = package.AllowedTools.Count > 0 || package.Skills is { Count: > 0 },
 
-            // A thinking model can write its tool call inside the reasoning block, where llama-server keeps it as reasoning. Re-prompted once, never more.
-            ReasoningToolCallReprompted = false,
+            // Both a misplaced call and a missing final answer share one recovery attempt.
+            Reprompted = false,
             RepromptPending = false
         };
 

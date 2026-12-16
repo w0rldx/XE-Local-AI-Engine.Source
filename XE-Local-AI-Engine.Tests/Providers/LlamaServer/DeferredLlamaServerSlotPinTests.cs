@@ -134,6 +134,60 @@ public sealed class DeferredLlamaServerSlotPinTests
         AssertEx.Equal(expectedBackgroundSlot, body.RootElement.GetProperty("id_slot").GetInt32());
     }
 
+    [Test]
+    public void WideLaunch_RequiresMatchingUnifiedPoolMeasuredPlacementAndEffectiveWindow()
+    {
+        var sniffer = new LlamaServerLayerPlacementSniffer();
+        var plan = new LlamaServerLaunchPlan(65536, false, "q8_0", null, null, ChatSlots: 3);
+        var launch = LlamaServerLaunchProjection.From(GpuVariant.Cuda, ResolvedLaunchArguments.Explore(), plan, ModelRole.Chat);
+        sniffer.Add("0.00.408.721 I load_tensors: CUDA0 model buffer size = 1024.00 MiB");
+        sniffer.Add("0.00.500.001 I llama_context: n_seq_max = 3");
+        sniffer.Add("llama_context: n_ctx     = 139264");
+        sniffer.Add("llama_context: n_ctx_seq = 65536");
+        AssertEx.False(sniffer.MatchesPool(launch, 65536));
+        sniffer.Add("llama_context: kv_unified = true");
+        AssertEx.True(sniffer.MatchesPool(launch, 65536));
+        AssertEx.False(sniffer.MatchesPool(launch, 32768));
+        AssertEx.False(sniffer.MatchesPool(launch with { Parallel = 4 }, 65536));
+        sniffer.Add("llama_context: n_ctx = 73728");
+        AssertEx.False(sniffer.MatchesPool(launch, 65536));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Swarm_AcceptsOnlyItsOwnProcessGenerationAndDedicatedSlot(bool replaced)
+    {
+        using var server = CapturingServer.Start(CompletionBody, "application/json");
+        var endpoint = new LlamaServerEndpoint
+        {
+            ModelName = "qwen3:8b", Role = ModelRole.Chat, BaseAddress = server.BaseAddress, ParallelSlots = 4, VerifiedSwarmPool = true
+        };
+        using var outer = new RecordingInferenceLease();
+        using var inner = new RecordingInferenceLease();
+        using var scope = new LlamaServerSwarmScope(endpoint.ModelName);
+        var granted = LlamaServerLeaseAcquisition.Granted(outer, endpoint);
+        AssertEx.False(scope.TryBind(granted, 1));
+        AssertEx.False(scope.TryBind(granted, 4));
+        AssertEx.True(scope.TryBind(granted, 2));
+        using var client = new DeferredLlamaServerChatClient(new FakeProcessSupervisor
+            {
+                EnsureEndpoint = server.BaseAddress,
+                LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(inner, replaced ? endpoint with { } : endpoint)
+            }, endpoint.ModelName, TimeSpan.FromSeconds(30));
+        if (replaced)
+        {
+            await AssertEx.ThrowsAsync<LlamaServerModelEjectedException>(() =>
+                client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], ThinkingOffOptions(), CancellationToken.None));
+            AssertEx.Null(server.CapturedBody);
+        }
+        else
+        {
+            _ = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], ThinkingOffOptions(), CancellationToken.None);
+            AssertWireBody(server.CapturedBody, 2);
+        }
+    }
+
     private static ProcessLaunchAdmission ChatAdmission(int chatSlots) =>
         new()
         {

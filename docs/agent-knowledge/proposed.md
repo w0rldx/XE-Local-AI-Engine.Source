@@ -4,6 +4,18 @@ Pending rules awaiting operator approval. Not required reading: nothing here is 
 Add an entry in the normal format (`### <heading>`, then `**Rule:** … **Prevents:** … **Authority:** …`).
 Once the operator approves it, move the entry to its topic file and delete it here; a rejected entry is deleted.
 
+### An internal invocation can enter chat resume
+
+**Rule:** Set `RuntimePackage.ExcludeFromChatStreaming` when a private turn has its own authorized streaming and replay path.
+**Prevents:** A chat with a matching request ID exposing a private workspace answer outside its owner check.
+**Authority:** `InvocationResumeRegistry.OnInvocationStateChanged`, `ChatStreamEventForwarder.OnInvocationStateChanged` and `SwarmTurnRunner.PackageAsync`.
+
+### Grouping the generated client can break startup
+
+**Rule:** Keep the generated SDK and its authentication runtime in their default chunks. After changing chunk groups, open a signed-out route on the built app origin and verify that login renders.
+**Prevents:** A circular import calling the client configuration function before it is initialized, leaving a blank page even when the size gate and development server pass.
+**Authority:** `vite.config.ts` (`codeSplitting`), `Generated.runtime.ts` (`createClientConfig`) and `NodeAuthApi.ts` (`refreshNodeAuthToken`).
+
 ### A pinned thinking budget overwrote the thinking-off zero budget on the llama wire
 
 **Rule:** Write the thinking-budget marker only when thinking is on (`think` is not `false`); a user or benchmark pin never applies under reasoning off. **Prevents:** `ApplyReasoningBudget` patching the pin over the `reasoning_budget_tokens: 0` that `ApplyThinkingSwitch` sends, which re-enables thinking on a template that honours only the zero budget (LFM2.5) and lets a pinned run think while the user chose Off. **Authority:** `InvocationAgentFactory` (the `think is not false` gate) and its reasoning-budget tests; Direct Inference applies the same rule in `DirectInferenceService`.

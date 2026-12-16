@@ -43,6 +43,7 @@ import { Route as LayoutModelsRouteImport } from './routes/_layout/models'
 import { Route as LayoutNodeSettingsRouteImport } from './routes/_layout/node-settings'
 import { Route as LayoutSchedulerRouteImport } from './routes/_layout/scheduler'
 import { Route as LayoutSkillsRouteImport } from './routes/_layout/skills'
+import { Route as LayoutSwarmsRouteImport } from './routes/_layout/swarms'
 import { Route as LayoutToolsRouteImport } from './routes/_layout/tools'
 import { Route as LayoutUsageRouteImport } from './routes/_layout/usage'
 import { Route as LayoutExternalAppsIndexRouteImport } from './routes/_layout/external-apps.index'
@@ -232,6 +233,11 @@ const LayoutSkillsRoute = LayoutSkillsRouteImport.update({
   path: '/skills',
   getParentRoute: () => LayoutRoute,
 } as any)
+const LayoutSwarmsRoute = LayoutSwarmsRouteImport.update({
+  id: '/swarms',
+  path: '/swarms',
+  getParentRoute: () => LayoutRoute,
+} as any)
 const LayoutToolsRoute = LayoutToolsRouteImport.update({
   id: '/tools',
   path: '/tools',
@@ -367,6 +373,7 @@ export interface FileRoutesByFullPath {
   '/node-settings': typeof LayoutNodeSettingsRoute
   '/scheduler': typeof LayoutSchedulerRoute
   '/skills': typeof LayoutSkillsRoute
+  '/swarms': typeof LayoutSwarmsRoute
   '/tools': typeof LayoutToolsRoute
   '/usage': typeof LayoutUsageRoute
   '/external-apps/catalog': typeof LayoutExternalAppsCatalogRoute
@@ -419,6 +426,7 @@ export interface FileRoutesByTo {
   '/node-settings': typeof LayoutNodeSettingsRoute
   '/scheduler': typeof LayoutSchedulerRoute
   '/skills': typeof LayoutSkillsRoute
+  '/swarms': typeof LayoutSwarmsRoute
   '/tools': typeof LayoutToolsRoute
   '/usage': typeof LayoutUsageRoute
   '/': typeof LayoutIndexRoute
@@ -474,6 +482,7 @@ export interface FileRoutesById {
   '/_layout/node-settings': typeof LayoutNodeSettingsRoute
   '/_layout/scheduler': typeof LayoutSchedulerRoute
   '/_layout/skills': typeof LayoutSkillsRoute
+  '/_layout/swarms': typeof LayoutSwarmsRoute
   '/_layout/tools': typeof LayoutToolsRoute
   '/_layout/usage': typeof LayoutUsageRoute
   '/_layout/': typeof LayoutIndexRoute
@@ -530,6 +539,7 @@ export interface FileRouteTypes {
     | '/node-settings'
     | '/scheduler'
     | '/skills'
+    | '/swarms'
     | '/tools'
     | '/usage'
     | '/external-apps/catalog'
@@ -582,6 +592,7 @@ export interface FileRouteTypes {
     | '/node-settings'
     | '/scheduler'
     | '/skills'
+    | '/swarms'
     | '/tools'
     | '/usage'
     | '/'
@@ -636,6 +647,7 @@ export interface FileRouteTypes {
     | '/_layout/node-settings'
     | '/_layout/scheduler'
     | '/_layout/skills'
+    | '/_layout/swarms'
     | '/_layout/tools'
     | '/_layout/usage'
     | '/_layout/'
@@ -909,6 +921,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutSkillsRouteImport
       parentRoute: typeof LayoutRoute
     }
+    '/_layout/swarms': {
+      id: '/_layout/swarms'
+      path: '/swarms'
+      fullPath: '/swarms'
+      preLoaderRoute: typeof LayoutSwarmsRouteImport
+      parentRoute: typeof LayoutRoute
+    }
     '/_layout/tools': {
       id: '/_layout/tools'
       path: '/tools'
@@ -1063,6 +1082,7 @@ interface LayoutRouteChildren {
   LayoutNodeSettingsRoute: typeof LayoutNodeSettingsRoute
   LayoutSchedulerRoute: typeof LayoutSchedulerRoute
   LayoutSkillsRoute: typeof LayoutSkillsRoute
+  LayoutSwarmsRoute: typeof LayoutSwarmsRoute
   LayoutToolsRoute: typeof LayoutToolsRoute
   LayoutUsageRoute: typeof LayoutUsageRoute
   LayoutIndexRoute: typeof LayoutIndexRoute
@@ -1109,6 +1129,7 @@ const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutNodeSettingsRoute: LayoutNodeSettingsRoute,
   LayoutSchedulerRoute: LayoutSchedulerRoute,
   LayoutSkillsRoute: LayoutSkillsRoute,
+  LayoutSwarmsRoute: LayoutSwarmsRoute,
   LayoutToolsRoute: LayoutToolsRoute,
   LayoutUsageRoute: LayoutUsageRoute,
   LayoutIndexRoute: LayoutIndexRoute,

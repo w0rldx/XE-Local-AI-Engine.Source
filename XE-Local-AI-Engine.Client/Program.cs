@@ -306,6 +306,8 @@ namespace XE_Local_AI_Engine.Client
                .RequireAuthorization(NodeAuthorizationPolicies.Operator);
             app.MapHub<WorkSessionHub>(LocalApiRoutes.WorkSessions.Hub, ConfigureHubTransport)
                .RequireAuthorization(NodeAuthorizationPolicies.Operator);
+            app.MapHub<SwarmHub>(LocalApiRoutes.Swarms.Hub, ConfigureHubTransport)
+               .RequireAuthorization(NodeAuthorizationPolicies.Operator);
             app.MapHub<TranscriptionHub>(LocalApiRoutes.Transcription.Hub, ConfigureHubTransport)
                .RequireAuthorization(NodeAuthorizationPolicies.Operator);
 

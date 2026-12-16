@@ -5,10 +5,11 @@ using System.ComponentModel.DataAnnotations;
 public sealed class DevelopmentOptions
 {
     public const string Section = "Development";
+    internal const int MaximumArtifactBytes = 256 * 1024 * 1024;
 
     public bool Enabled { get; set; } = true;
 
-    [Range(1, 256 * 1024 * 1024)]
+    [Range(1, MaximumArtifactBytes)]
     public int MaxArtifactBytes { get; init; } = 16 * 1024 * 1024;
 
     [Range(1, 24 * 60 * 60)]

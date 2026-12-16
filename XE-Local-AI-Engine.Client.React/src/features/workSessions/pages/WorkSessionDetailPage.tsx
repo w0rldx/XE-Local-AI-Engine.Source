@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
+import { useWorkSession, useWorkSessionArtifacts, useWorkSessionCapability } from "@/core/api/useWorkSessionFiles";
 import type { ChatScope } from "@/core/models/ChatScope";
 import { FullHeightPage } from "@/core/ui/components/FullHeightPage/FullHeightPage";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
@@ -29,9 +30,6 @@ import {
 	useDeleteWorkSession,
 	usePostWorkSessionMessage,
 	useUpdateWorkSession,
-	useWorkSession,
-	useWorkSessionArtifacts,
-	useWorkSessionCapability,
 	useWorkSessionCheckpoints,
 	useWorkSessionEvents,
 	useWorkSessionFindings,

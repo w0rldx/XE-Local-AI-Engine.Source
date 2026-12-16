@@ -21,6 +21,7 @@ using XE_Local_AI_Engine.Client.Services.Scheduler;
 using XE_Local_AI_Engine.Client.Services.Training.Evaluation;
 using XE_Local_AI_Engine.Client.Services.Training.Export;
 using XE_Local_AI_Engine.Client.Services.Training.Runs;
+using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Client.Services.WorkSessions;
 
 /// <summary>
@@ -56,6 +57,7 @@ public sealed class DomainValidationExceptionHandler : IExceptionHandler
             or AgentDefinitionValidationException
             or AgentSkillValidationException
             or WorkSessionValidationException
+            or SwarmValidationException
             or EntraConnectionNotConfiguredException
             or SkillImportException
             or AppUpdateException

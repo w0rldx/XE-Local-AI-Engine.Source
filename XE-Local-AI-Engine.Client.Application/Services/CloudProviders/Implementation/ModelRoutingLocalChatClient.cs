@@ -7,7 +7,9 @@ using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
+using XE_Local_AI_Engine.Providers.OpenAICompat;
 
 /// <summary>
 ///     The single local-branch <see cref="IChatClient" />: per request it reads <see cref="ChatOptions.ModelId" />,
@@ -117,6 +119,12 @@ public sealed class ModelRoutingLocalChatClient : IChatClient, ILocalChatClientC
             ? await _runtimeSettings.GetDefaultModelNameAsync(cancellationToken)
             : options.ModelId;
         var providerName = await _resolver.ResolveProviderNameForModelAsync(modelName, cancellationToken);
+        if (ExternalProviderCallScope.Current is { } approved
+            && (approved.ModelId != modelName || providerName != ExternalProviderConstants.ProviderName))
+        {
+            throw new InvalidOperationException("This request requires its approved external provider.");
+        }
+
         if (NodeManagedLlamaRoutingScope.CurrentModel is { } requiredModel
             && (!string.Equals(modelName, requiredModel, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(providerName, EngineRuntimeModelProvider.Name, StringComparison.OrdinalIgnoreCase)

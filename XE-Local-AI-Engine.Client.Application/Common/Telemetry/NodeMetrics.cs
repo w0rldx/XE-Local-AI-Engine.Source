@@ -124,6 +124,10 @@ public static class NodeMetrics
             unit: "ms",
             description: "Local-chat admission, context construction, and pre-run persistence duration before queueing.");
 
+    /// <summary>Elapsed from Swarm request entry at each observed lifecycle event. Only phase and admission mode are tags.</summary>
+    public static readonly Histogram<double> SwarmElapsedMs =
+        Meter.CreateHistogram<double>("swarm_elapsed_ms", unit: "ms", description: "Elapsed time at each Swarm turn lifecycle event.");
+
     public static readonly Histogram<double> AgentHarnessQueueDurationMs =
         Meter.CreateHistogram<double>("agent_harness_queue_duration_ms",
             unit: "ms",

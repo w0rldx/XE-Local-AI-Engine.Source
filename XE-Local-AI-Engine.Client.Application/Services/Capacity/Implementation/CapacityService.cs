@@ -46,9 +46,11 @@ public sealed class CapacityService : ICapacityService
     private readonly ILogger<CapacityService> _logger;
     private readonly IHardwareProfiler? _hardwareProfiler;
     private readonly IGpuWorkGate? _gpuWorkGate;
+    private readonly LlamaServerLaunchPolicyOptions _launchOptions;
 
     /// <param name="hardwareProfiler">The raw profile <see cref="TryReserveFixedFootprintAsync" /> measures; null refuses every fixed footprint.</param>
     /// <param name="gpuWorkGate">Read only to name the vLLM server in a memory refusal; null names nothing.</param>
+    /// <param name="launchOptions">The reserves used by process allocation.</param>
     public CapacityService(IActiveCloudChatClientFactory cloudFactory,
         InferenceRuntimeRegistry runtimes,
         IRuntimeDeviceAudit runtimeAudit,
@@ -60,7 +62,8 @@ public sealed class CapacityService : ICapacityService
         LlamaServerSupervisorOptions supervisorOptions,
         ILogger<CapacityService> logger,
         IHardwareProfiler? hardwareProfiler = null,
-        IGpuWorkGate? gpuWorkGate = null)
+        IGpuWorkGate? gpuWorkGate = null,
+        LlamaServerLaunchPolicyOptions? launchOptions = null)
     {
         ArgumentNullException.ThrowIfNull(cloudFactory);
         _cloudFactory = cloudFactory;
@@ -84,6 +87,7 @@ public sealed class CapacityService : ICapacityService
         _logger = logger;
         _hardwareProfiler = hardwareProfiler;
         _gpuWorkGate = gpuWorkGate;
+        _launchOptions = launchOptions ?? new LlamaServerLaunchPolicyOptions();
     }
 
     /// <inheritdoc />
@@ -341,6 +345,20 @@ public sealed class CapacityService : ICapacityService
         out bool requiredWindowRefused)
     {
         requiredWindowRefused = false;
+        // Optional widening may never force a smaller window, different placement or a launch over the live reserve.
+        while (footprint.Admission?.Allocation.ChatSlots > LlamaServerChatSlots.Count
+               && (_supervisorOptions.Speculative.RequiresExternalDraftModel
+                   || !HasSwarmHeadroom(profile, _ledger.Reserved, footprint.Resources, _launchOptions)))
+        {
+            if (!_footprintProvider.TryDownTierForAdmission(footprint, out var smaller)
+                || smaller.Admission is null || smaller.Admission.Allocation.ChatSlots >= footprint.Admission.Allocation.ChatSlots)
+            {
+                return false;
+            }
+
+            footprint = smaller;
+        }
+
         if (FitsResourceBudget(profile, footprint.Resources, hasUnmeasuredGpuLoad))
         {
             if (request.AllowAdmissionDownTier && footprint.Admission?.Allocation.Placement == ProcessPlacementMode.ExpertOffload
@@ -568,6 +586,16 @@ public sealed class CapacityService : ICapacityService
 
     private static string Describe(IEnumerable<RunningKey> keys) =>
         string.Join(", ", keys.Select(static key => $"'{key.ModelName}' ({key.Role})"));
+
+    /// <summary>Extra slots require both readings and leave the launch reserves available for other users.</summary>
+    internal static bool HasSwarmHeadroom(HardwareProfile profile, ResourceFootprint reserved, ResourceFootprint request, LlamaServerLaunchPolicyOptions options) =>
+        profile is { GpuProbeIndeterminate: false, GpuAccelAvailable: true, VramKnown: true, VramBytes: > 0, AvailableVramBytes: > 0,
+            TotalRamBytes: > 0, AvailableRamBytes: > 0 }
+        && FitsWithReserve(profile.AvailableVramBytes.Value, reserved.GpuBytes, options.GpuReserveBytes(profile.VramBytes.Value), request.GpuBytes)
+        && FitsWithReserve(profile.AvailableRamBytes, reserved.RamBytes, options.RamReserveBytes(profile.TotalRamBytes), request.RamBytes);
+
+    private static bool FitsWithReserve(long available, long pending, long reserve, long demand) =>
+        pending >= 0 && demand >= 0 && available >= reserve && available - reserve - pending >= demand;
 
     /// <summary>Whether the footprint fits every non-zero resource axis of the live free baseline, less the in-flight ledger reservations.</summary>
     /// <remarks>

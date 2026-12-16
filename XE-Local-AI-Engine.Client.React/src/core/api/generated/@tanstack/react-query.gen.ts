@@ -79,6 +79,7 @@ import {
 	createScheduledJob,
 	createSkill,
 	createSlashCommand,
+	createSwarm,
 	createTrainingDefinition,
 	createTrainingRun,
 	createTranscriptionSession,
@@ -248,6 +249,8 @@ import {
 	getStableDiffusionCppSourceBuildPrerequisites,
 	getStableDiffusionCppSourceBuildStatus,
 	getSupportBundle,
+	getSwarm,
+	getSwarmArtifact,
 	getToolCapableModels,
 	getToolCatalog,
 	getToolMock,
@@ -339,6 +342,8 @@ import {
 	listSkillResources,
 	listSkills,
 	listSlashCommands,
+	listSwarmEvents,
+	listSwarms,
 	listToolMocks,
 	listTrainingArtifacts,
 	listTrainingDatasets,
@@ -429,6 +434,7 @@ import {
 	selectLocalModel,
 	selectTranscriptionModel,
 	sendGraphWorkflowChatMessage,
+	sendSwarmCommand,
 	setAppUpdateChannel,
 	setHfToken,
 	setLogLevel,
@@ -685,6 +691,9 @@ import type {
 	CreateSlashCommandData,
 	CreateSlashCommandError,
 	CreateSlashCommandResponse,
+	CreateSwarmData,
+	CreateSwarmError,
+	CreateSwarmResponse,
 	CreateTrainingDefinitionData,
 	CreateTrainingDefinitionResponse,
 	CreateTrainingRunData,
@@ -1099,6 +1108,11 @@ import type {
 	GetStableDiffusionCppSourceBuildStatusResponse,
 	GetSupportBundleData,
 	GetSupportBundleResponse,
+	GetSwarmArtifactData,
+	GetSwarmArtifactError,
+	GetSwarmArtifactResponse,
+	GetSwarmData,
+	GetSwarmResponse,
 	GetToolCapableModelsData,
 	GetToolCapableModelsResponse,
 	GetToolCatalogData,
@@ -1309,6 +1323,12 @@ import type {
 	ListSkillsResponse,
 	ListSlashCommandsData,
 	ListSlashCommandsResponse,
+	ListSwarmEventsData,
+	ListSwarmEventsError,
+	ListSwarmEventsResponse,
+	ListSwarmsData,
+	ListSwarmsError,
+	ListSwarmsResponse,
 	ListToolMocksData,
 	ListToolMocksResponse,
 	ListTrainingArtifactsData,
@@ -1545,6 +1565,9 @@ import type {
 	SendGraphWorkflowChatMessageData,
 	SendGraphWorkflowChatMessageError,
 	SendGraphWorkflowChatMessageResponse,
+	SendSwarmCommandData,
+	SendSwarmCommandError,
+	SendSwarmCommandResponse,
 	SetAppUpdateChannelData,
 	SetAppUpdateChannelError,
 	SetAppUpdateChannelResponse,
@@ -10858,6 +10881,194 @@ export const getSkillResourceOptions = (options: Options<GetSkillResourceData>) 
 			return data;
 		},
 		queryKey: getSkillResourceQueryKey(options),
+	});
+
+export const listSwarmsQueryKey = (options: Options<ListSwarmsData>) => createQueryKey("listSwarms", options, false, ["Swarms"]);
+
+export const listSwarmsOptions = (options: Options<ListSwarmsData>) =>
+	queryOptions<ListSwarmsResponse, AxiosError<ListSwarmsError>, ListSwarmsResponse, ReturnType<typeof listSwarmsQueryKey>>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await listSwarms({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: listSwarmsQueryKey(options),
+	});
+
+export const listSwarmsInfiniteQueryKey = (options: Options<ListSwarmsData>): QueryKey<Options<ListSwarmsData>> =>
+	createQueryKey("listSwarms", options, true, ["Swarms"]);
+
+export const listSwarmsInfiniteOptions = (options: Options<ListSwarmsData>) => {
+	const opts = infiniteQueryOptions<
+		ListSwarmsResponse,
+		AxiosError<ListSwarmsError>,
+		InfiniteData<ListSwarmsResponse>,
+		QueryKey<Options<ListSwarmsData>>,
+		number | Pick<QueryKey<Options<ListSwarmsData>>[0], "body" | "headers" | "path" | "query">
+	>(
+		// @ts-ignore
+		{
+			queryFn: async ({ pageParam, queryKey, signal }) => {
+				// @ts-ignore
+				const page: Pick<QueryKey<Options<ListSwarmsData>>[0], "body" | "headers" | "path" | "query"> =
+					typeof pageParam === "object"
+						? pageParam
+						: {
+								query: {
+									offset: pageParam,
+								},
+							};
+				const params = createInfiniteParams(queryKey, page);
+				const { data } = await listSwarms({
+					...options,
+					...params,
+					signal,
+					throwOnError: true,
+				});
+				return data;
+			},
+			queryKey: listSwarmsInfiniteQueryKey(options),
+		},
+	);
+	return opts as Omit<typeof opts, "initialData">;
+};
+
+export const createSwarmMutation = (
+	options?: Partial<Options<CreateSwarmData>>,
+): UseMutationOptions<CreateSwarmResponse, AxiosError<CreateSwarmError>, Options<CreateSwarmData>> => {
+	const mutationOptions: UseMutationOptions<CreateSwarmResponse, AxiosError<CreateSwarmError>, Options<CreateSwarmData>> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await createSwarm({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const getSwarmQueryKey = (options: Options<GetSwarmData>) => createQueryKey("getSwarm", options, false, ["Swarms"]);
+
+export const getSwarmOptions = (options: Options<GetSwarmData>) =>
+	queryOptions<GetSwarmResponse, AxiosError<DefaultError>, GetSwarmResponse, ReturnType<typeof getSwarmQueryKey>>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getSwarm({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getSwarmQueryKey(options),
+	});
+
+export const sendSwarmCommandMutation = (
+	options?: Partial<Options<SendSwarmCommandData>>,
+): UseMutationOptions<SendSwarmCommandResponse, AxiosError<SendSwarmCommandError>, Options<SendSwarmCommandData>> => {
+	const mutationOptions: UseMutationOptions<
+		SendSwarmCommandResponse,
+		AxiosError<SendSwarmCommandError>,
+		Options<SendSwarmCommandData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await sendSwarmCommand({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const listSwarmEventsQueryKey = (options: Options<ListSwarmEventsData>) =>
+	createQueryKey("listSwarmEvents", options, false, ["Swarms"]);
+
+export const listSwarmEventsOptions = (options: Options<ListSwarmEventsData>) =>
+	queryOptions<
+		ListSwarmEventsResponse,
+		AxiosError<ListSwarmEventsError>,
+		ListSwarmEventsResponse,
+		ReturnType<typeof listSwarmEventsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await listSwarmEvents({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: listSwarmEventsQueryKey(options),
+	});
+
+export const listSwarmEventsInfiniteQueryKey = (options: Options<ListSwarmEventsData>): QueryKey<Options<ListSwarmEventsData>> =>
+	createQueryKey("listSwarmEvents", options, true, ["Swarms"]);
+
+export const listSwarmEventsInfiniteOptions = (options: Options<ListSwarmEventsData>) => {
+	const opts = infiniteQueryOptions<
+		ListSwarmEventsResponse,
+		AxiosError<ListSwarmEventsError>,
+		InfiniteData<ListSwarmEventsResponse>,
+		QueryKey<Options<ListSwarmEventsData>>,
+		number | Pick<QueryKey<Options<ListSwarmEventsData>>[0], "body" | "headers" | "path" | "query">
+	>(
+		// @ts-ignore
+		{
+			queryFn: async ({ pageParam, queryKey, signal }) => {
+				// @ts-ignore
+				const page: Pick<QueryKey<Options<ListSwarmEventsData>>[0], "body" | "headers" | "path" | "query"> =
+					typeof pageParam === "object"
+						? pageParam
+						: {
+								query: {
+									after: pageParam,
+								},
+							};
+				const params = createInfiniteParams(queryKey, page);
+				const { data } = await listSwarmEvents({
+					...options,
+					...params,
+					signal,
+					throwOnError: true,
+				});
+				return data;
+			},
+			queryKey: listSwarmEventsInfiniteQueryKey(options),
+		},
+	);
+	return opts as Omit<typeof opts, "initialData">;
+};
+
+export const getSwarmArtifactQueryKey = (options: Options<GetSwarmArtifactData>) =>
+	createQueryKey("getSwarmArtifact", options, false, ["Swarms"]);
+
+export const getSwarmArtifactOptions = (options: Options<GetSwarmArtifactData>) =>
+	queryOptions<
+		GetSwarmArtifactResponse,
+		AxiosError<GetSwarmArtifactError>,
+		GetSwarmArtifactResponse,
+		ReturnType<typeof getSwarmArtifactQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getSwarmArtifact({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getSwarmArtifactQueryKey(options),
 	});
 
 export const getToolCatalogQueryKey = (options?: Options<GetToolCatalogData>) =>

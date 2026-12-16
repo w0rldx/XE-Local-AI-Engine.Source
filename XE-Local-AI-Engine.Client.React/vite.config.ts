@@ -165,12 +165,12 @@ export default defineConfig(({ command, mode }) => {
 							// modulepreload, the 3 MB editor. The higher priority claims the helper first; CheckBundleBudget fails if
 							// index.html preloads a lazy asset again.
 							{ name: "preload-helper", test: /vite[\\/]preload-helper/, priority: 1 },
-							// At 50 shared entries the Mantine chunk combines startup imports without pulling route-only controls
+							// At 43 shared entries the Mantine chunk combines startup imports without pulling route-only controls
 							// or their dependencies into the first page. Grouping all of Mantine would preload them.
 							{
 								name: "mantine",
 								test: /node_modules[\\/]@mantine[\\/](core|hooks)[\\/]/,
-								minShareCount: 50,
+								minShareCount: 43,
 								includeDependenciesRecursively: false,
 							},
 							// Everything from monaco-editor (core + the lazily-loaded Monarch grammars) lands in ONE chunk named

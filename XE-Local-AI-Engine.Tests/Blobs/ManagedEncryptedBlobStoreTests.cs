@@ -36,6 +36,14 @@ public sealed class ManagedEncryptedBlobStoreTests : IDisposable
     }
 
     [Test]
+    public async Task Read_AfterDeletion_IsMissing()
+    {
+        var (scopeId, blobId, hash) = await WriteAsync();
+        _store.DeleteScope(scopeId);
+        AssertEx.Equal(ManagedBlobReadStatus.Missing, (await _store.ReadAsync(scopeId, blobId, hash, Content.Length)).Status);
+    }
+
+    [Test]
     public async Task Read_AfterWrite_IsFound()
     {
         var (scopeId, blobId, hash) = await WriteAsync();
@@ -44,6 +52,20 @@ public sealed class ManagedEncryptedBlobStoreTests : IDisposable
 
         AssertEx.Equal(ManagedBlobReadStatus.Found, result.Status);
         AssertEx.True(result.Content.Span.SequenceEqual(Content));
+    }
+
+    [Test]
+    public async Task Read_WhenTheCiphertextExceedsTheLimit_RejectsBeforeAllocatingItsLength()
+    {
+        var (scopeId, blobId, hash) = await WriteAsync();
+        await using (var file = new FileStream(BlobPath(scopeId, blobId), FileMode.Open, FileAccess.Write))
+        {
+            file.SetLength(2048);
+        }
+
+        var result = await _store.ReadAsync(scopeId, blobId, hash, Content.Length);
+        AssertEx.Equal(ManagedBlobReadStatus.Tampered, result.Status);
+        AssertEx.True(result.Content.IsEmpty);
     }
 
     [Test]

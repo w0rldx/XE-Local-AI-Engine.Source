@@ -172,7 +172,8 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
             throw;
         }
 
-        return allocation is not null && _adjustedAllocations.TryGetValue(key, out var adjusted)
+        allocation = WithSwarmCapacity(modelName, allocation);
+        return allocation is not null && _adjustedAllocations.TryGetValue(key, out var adjusted) && IsSmaller(adjusted, allocation)
             ? adjusted
             : allocation;
     }
@@ -186,10 +187,10 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
             return false;
         }
 
-        // The background slot goes first, at the same window: slot 2 never costs the window. A frozen or overridden window keeps its size.
+        // Remove optional slots before maintenance, then consider a smaller window.
         if (current.ChatSlots > 1)
         {
-            downTiered = BuildAllocation(current.CacheKey, context, current.ProcessContextTokens, chatSlots: 1, current.Source);
+            downTiered = BuildAllocation(current.CacheKey, context, current.ProcessContextTokens, current.ChatSlots - 1, current.Source);
             return true;
         }
 
@@ -281,7 +282,7 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
             if (context.Role == ModelRole.Chat && effective.ChatSlots > 1)
             {
                 // The stable-priced cap is what sticks; the retry keeps the placement and budget the failed launch was booked at.
-                var slotCap = CommitAdjustedAllocation(BuildAllocation(current.CacheKey, context, effective.ProcessContextTokens, chatSlots: 1, effective.Source));
+                var slotCap = CommitAdjustedAllocation(BuildAllocation(current.CacheKey, context, effective.ProcessContextTokens, effective.ChatSlots - 1, effective.Source));
                 downTiered = BuildAllocationAtPlacement(context, current, slotCap.ProcessContextTokens, slotCap.ChatSlots);
                 return true;
             }
@@ -730,9 +731,9 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
         var useGpu = estimation.UseGpu;
         var gpuBudget = estimation.GpuBudget;
 
-        // A chat process with its background slot (LlamaServerChatSlots): the slot's headroom KV rides the window, its state the allowance.
-        var backgroundSlot = chatSlots > 1;
-        var estimatedTokens = backgroundSlot ? checked(contextTokens + LlamaServerChatSlots.BackgroundHeadroomTokens) : contextTokens;
+        var quantizedPool = chatSlots > LlamaServerChatSlots.Count && kvCacheQuant is null
+            && _options.EnableGpuKvCacheQuantization && _options.KvCacheType is LlamaServerKvCacheTypes.Q8_0 or LlamaServerKvCacheTypes.Q4_0;
+        var estimatedTokens = PoolPricingTokens(contextTokens, chatSlots, quantizedPool);
         var estimate = Estimate(facts, estimatedTokens, estimation.Profile, kvCacheQuant);
         if (useGpu
             && forcedPlacement == ProcessPlacementMode.ExpertOffload
@@ -742,7 +743,7 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
             estimate = EstimateExpertOffload(facts, estimatedTokens, estimation.Profile, kvCacheQuant);
         }
 
-        var slotStateBytes = backgroundSlot ? BackgroundSlotStateAllowanceBytes : 0;
+        var slotStateBytes = (chatSlots - 1) * BackgroundSlotStateAllowanceBytes;
         var estimatedBytes = MemoryFitEstimator.AddBytes(estimate.EstimatedBytes, slotStateBytes);
         ResourceFootprint footprint;
         ProcessPlacementMode placement;
@@ -782,6 +783,7 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
             ContentIdentity = contentIdentity,
             CacheKey = key,
             ChatSlots = chatSlots,
+            RequiresQuantizedSwarmPool = quantizedPool,
             GpuPlacementBudgetBytes = useGpu ? processGpuBudget : null
         };
     }
@@ -892,12 +894,10 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
     }
 
     private long UsableGpuBudget(long total) =>
-        Math.Max(0, total - Math.Max(LlamaServerLaunchPolicyOptions.MinimumGpuReserveBytes,
-            (long)(total * _options.GpuReserveFraction)));
+        Math.Max(0, total - _options.GpuReserveBytes(total));
 
     private long UsableRamBudget(long total) =>
-        Math.Max(0, total - Math.Max(LlamaServerLaunchPolicyOptions.MinimumRamReserveBytes,
-            (long)(total * _options.RamReserveFraction)));
+        Math.Max(0, total - _options.RamReserveBytes(total));
 
     private int? ResolveTrainCeiling(long? contextLength)
     {

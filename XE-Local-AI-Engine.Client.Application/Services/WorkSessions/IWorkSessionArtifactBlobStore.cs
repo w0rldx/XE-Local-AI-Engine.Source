@@ -58,4 +58,7 @@ public interface IWorkSessionArtifactBlobStore
     ///     before it can hold an artifact, so a session id on disk with no row is a deleted session's leftover bytes.
     /// </remarks>
     IReadOnlyList<Guid> ListSessionIdsLastWrittenBefore(DateTimeOffset cutoffUtc);
+
+    /// <summary>For startup recovery only, before a tool or copy operation can stage an uncommitted blob.</summary>
+    IReadOnlyList<Guid> ListStagedIds(Guid sessionId);
 }

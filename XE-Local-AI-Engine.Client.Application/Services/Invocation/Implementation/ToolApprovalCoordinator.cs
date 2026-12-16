@@ -111,6 +111,11 @@ public sealed class ToolApprovalCoordinator
     /// <summary>The effective startup snapshot used by approval and question waits, also bounding work-session parks.</summary>
     internal TimeSpan PendingToolCallAge => _maxPendingToolCallAge;
 
+    // A detached decision has no live invocation to park. Keep its private nonce out of the chat approval and session caches.
+    internal Task RecordPrivateDecisionAsync(Guid invocationId, string name, ToolCategory category, bool approved, long latencyMs, CancellationToken cancellationToken) =>
+        _approvalAuditRecorder.RecordAsync(invocationId, name, category, approved ? ApprovalDecisions.Approve : ApprovalDecisions.Deny,
+            ApprovalDecisionSources.Local, latencyMs, cancellationToken);
+
     public ToolApprovalCoordinator(Lazy<IWorkerEventDispatcher> eventDispatcher,
         PendingToolCallRegistry pendingToolCallRegistry,
         IToolApprovalAuditRecorder approvalAuditRecorder,

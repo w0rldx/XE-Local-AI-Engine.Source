@@ -4375,6 +4375,7 @@ export type XeLocalAiEngineClientEndpointsModelFitV1GpuMemoryResponse = {
 	totalVramBytes: number;
 	usedVramBytes: number;
 	availableVramBytes: number;
+	utilizationPercent?: number | null;
 };
 
 export type XeLocalAiEngineClientEndpointsModelFitV1HardwareProfileResponse = {
@@ -6223,6 +6224,47 @@ export type XeLocalAiEngineClientEndpointsSkillsV1UpdateSkillRequest = {
 	generationMetadata?: XeLocalAiEngineClientEndpointsCommonGenerationMetadata | null;
 };
 
+export type XeLocalAiEngineClientEndpointsSwarmsV1ListSwarmsRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1ListSwarmsResponse = {
+	workspaces: Array<XeLocalAiEngineClientServicesSwarmsSwarmSummary>;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1SwarmArtifactRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1SwarmCommandRequest = {
+	command: XeLocalAiEngineClientServicesSwarmsSwarmCommand;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse = {
+	workspaceId: string;
+	sequence: number;
+	operationId: string;
+	occurredAtUtc: number;
+	kind: string;
+	participantId: string | null;
+	taskId: string | null;
+	attemptId: string | null;
+	invocationId: string | null;
+	revisionId: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventsRequest = {
+	[key: string]: never;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventsResponse = {
+	events: Array<XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsSwarmsV1SwarmRequest = {
+	[key: string]: never;
+};
+
 export type XeLocalAiEngineClientEndpointsTrainingBaseArtifactsV1BaseArtifactBlockedResponse = {
 	reason: string;
 	message: string;
@@ -7959,6 +8001,313 @@ export type XeLocalAiEngineClientServicesNodeSettingsModelRate = {
 };
 
 export type XeLocalAiEngineClientServicesPersistenceNodeDbAutomaticBackupOutcome = "NotRun" | "Succeeded" | "Skipped" | "Failed";
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmArtifact = {
+	revisionId: string;
+	mediaType: string;
+	contentHash: string;
+	content: string;
+	isBase64?: boolean;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmCommand = {
+	operationId: string;
+	expectedVersion: number;
+	action: string;
+	participantId?: string | null;
+	senderId?: string | null;
+	text?: string | null;
+	inputTaskIds?: Array<string>;
+	invite?: XeLocalAiEngineClientServicesSwarmsSwarmRosterEntry | null;
+	taskId?: string | null;
+	proposal?: XeLocalAiEngineClientServicesSwarmsSwarmProposal | null;
+	decision?: XeLocalAiEngineClientServicesSwarmsSwarmDecision | null;
+	knowledge?: XeLocalAiEngineClientServicesSwarmsSwarmKnowledgeRequest | null;
+	promotionId?: string | null;
+	copy?: XeLocalAiEngineClientServicesSwarmsSwarmCopy | null;
+	route?: XeLocalAiEngineClientServicesSwarmsSwarmRoute | null;
+	waitFor?: XeLocalAiEngineClientServicesSwarmsSwarmCondition | null;
+	revisionId?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmCondition = {
+	kind: string;
+	senderId?: string | null;
+	key?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmCopy = {
+	sessionId: string;
+	sessionVersion: number;
+	sourceId: string;
+	contentHash: string;
+	audience: string;
+	name?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmDecision = {
+	effectId: string;
+	digest: string;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmDelivery = {
+	id: string;
+	recipientId: string;
+	sequence: number;
+	senderId?: string | null;
+	sourceTaskId?: string | null;
+	subscriptionId?: string | null;
+	postId?: string | null;
+	consumedBy?: string | null;
+	revoked?: boolean;
+	revisionId?: string | null;
+	text?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmDetail = {
+	workspaceId: string;
+	version: number;
+	state: XeLocalAiEngineClientServicesSwarmsSwarmState;
+	activeSwarmSlots?: number | null;
+	totalSwarmSlots?: number | null;
+	canRelease?: boolean;
+	canManageMembers?: boolean;
+	knowledgeDestinations?: Array<string>;
+	toolOffers?: Array<XeLocalAiEngineClientServicesSwarmsSwarmToolOffer>;
+	summaryTargets?: Array<string>;
+	providerTargets?: Array<string>;
+	restrictedRevisions?: Array<string>;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmEffect = {
+	id: string;
+	participantId: string;
+	request: XeLocalAiEngineClientServicesSwarmsSwarmProposal;
+	destination: string;
+	audience: string;
+	digest: string;
+	lineage: Array<string>;
+	createdAtUtc: number;
+	expiresAtUtc: number;
+	invocationId?: string | null;
+	approvedAtUtc?: number | null;
+	claimedAtUtc?: number | null;
+	status?: string;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmFile = {
+	artifactId: string;
+	name: string;
+	mediaType: string;
+	sourceSessionId: string;
+	sourceArtifactId: string;
+	sessionVersion: number;
+	revision: XeLocalAiEngineClientServicesSwarmsSwarmRevision;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmGrant = {
+	senderId: string;
+	recipientId: string;
+	enabled?: boolean;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmKnowledgeRequest = {
+	revisionId: string;
+	contentHash: string;
+	kind: string;
+	collectionId?: string | null;
+	audience?: string | null;
+	retainCopy?: boolean;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmNote = {
+	revisionId: string;
+	contentHash: string;
+	kind: string;
+	createdAtUtc: number;
+	withdrawn?: boolean;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmParticipant = {
+	id: string;
+	definitionId: string;
+	definitionVersion: number;
+	model?: string | null;
+	modelFingerprint?: string | null;
+	parentId?: string | null;
+	parentTaskId?: string | null;
+	parentDeadlineUtc?: number | null;
+	retired?: boolean;
+	artifactId: string;
+	label: string;
+	objective: string;
+	reasoningEffort: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmPost = {
+	id: string;
+	sequence: number;
+	createdAtUtc: number;
+	expiresAtUtc: number;
+	kind: string;
+	schemaVersion: number;
+	hops: number;
+	parentId?: string | null;
+	key?: string | null;
+	version?: number | null;
+	senderId?: string | null;
+	sourceTaskId?: string | null;
+	text?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmPromotion = {
+	id: string;
+	release: XeLocalAiEngineClientServicesSwarmsSwarmKnowledgeRequest;
+	claimedAtUtc: number;
+	documentId?: string | null;
+	duplicate?: boolean;
+	status?: string;
+	indexStatus?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmProposal = {
+	taskId: string;
+	kind: string;
+	target: string;
+	argumentsJson?: string | null;
+	displaySummary?: boolean;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmRelease = {
+	revisionId: string;
+	sessionId: string;
+	artifactId: string;
+	name: string;
+	contentHash: string;
+	sequence: number;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmRevision = {
+	id: string;
+	number: number;
+	parentId: string | null;
+	sequence: number;
+	sizeBytes: number;
+	operationId?: string | null;
+	contentHash?: string | null;
+	deleted?: boolean;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmRosterEntry = {
+	definitionId: string;
+	definitionVersion?: number | null;
+	label: string;
+	objective: string;
+	reasoningEffort?: string | null;
+	readFrom?: Array<number>;
+	model?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmRoute = {
+	kind: string;
+	recipients: Array<string>;
+	schemaVersion?: number;
+	key?: string | null;
+	expectedVersion?: number | null;
+	replyTo?: string | null;
+	lifetimeMinutes?: number;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmSetup = {
+	operationId: string;
+	title: string;
+	model: string;
+	assignment: string;
+	participants: Array<XeLocalAiEngineClientServicesSwarmsSwarmRosterEntry>;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmState = {
+	title: string;
+	model: string;
+	assignment: string;
+	participants: Array<XeLocalAiEngineClientServicesSwarmsSwarmParticipant>;
+	grants: Array<XeLocalAiEngineClientServicesSwarmsSwarmGrant>;
+	tasks: Array<XeLocalAiEngineClientServicesSwarmsSwarmTask>;
+	notes?: Array<XeLocalAiEngineClientServicesSwarmsSwarmNote>;
+	promotions?: Array<XeLocalAiEngineClientServicesSwarmsSwarmPromotion>;
+	effects?: Array<XeLocalAiEngineClientServicesSwarmsSwarmEffect>;
+	posts?: Array<XeLocalAiEngineClientServicesSwarmsSwarmPost>;
+	deliveries?: Array<XeLocalAiEngineClientServicesSwarmsSwarmDelivery>;
+	files?: Array<XeLocalAiEngineClientServicesSwarmsSwarmFile>;
+	releases?: Array<XeLocalAiEngineClientServicesSwarmsSwarmRelease>;
+	subscriptions?: Array<XeLocalAiEngineClientServicesSwarmsSwarmTopicSubscription>;
+	status?: string;
+	reason?: string | null;
+	deadlineUtc?: number | null;
+	attempts?: number;
+	nextParticipant?: number;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmSummary = {
+	workspaceId: string;
+	title: string;
+	status: string;
+	updatedAtUtc: number;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmTask = {
+	id: string;
+	participantId: string;
+	instruction: string;
+	inputTaskIds: Array<string>;
+	route?: XeLocalAiEngineClientServicesSwarmsSwarmRoute | null;
+	waitFor?: XeLocalAiEngineClientServicesSwarmsSwarmCondition | null;
+	historyTaskIds?: Array<string>;
+	deliveryIds?: Array<string>;
+	status?: string;
+	attempts?: number;
+	effectId?: string | null;
+	childRequest?: string | null;
+	childDeadlineUtc?: number | null;
+	readThrough?: number;
+	attemptId?: string | null;
+	invocationId?: string | null;
+	queuedAtUtc?: number | null;
+	startedAtUtc?: number | null;
+	expiresAtUtc?: number | null;
+	completedAtUtc?: number | null;
+	inputTokens?: number | null;
+	outputTokens?: number | null;
+	firstFragmentMs?: number | null;
+	timing?: XeLocalAiEngineClientServicesSwarmsSwarmTiming | null;
+	result?: XeLocalAiEngineClientServicesSwarmsSwarmRevision | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmTiming = {
+	permitWaitMs?: number;
+	modelReadyMs?: number | null;
+	firstReasoningMs?: number | null;
+	elapsedMs?: number;
+	tokensPerSecond?: number | null;
+	slot?: number | null;
+	admission?: string | null;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmToolOffer = {
+	participantId: string;
+	name: string;
+	parameterSchema: string;
+};
+
+export type XeLocalAiEngineClientServicesSwarmsSwarmTopicSubscription = {
+	id: string;
+	recipientId: string;
+	topic: string;
+	senderId?: string | null;
+	revisionId?: string | null;
+	acknowledgedThrough?: number;
+	enabled?: boolean;
+};
 
 export type XeLocalAiEngineClientServicesTrainingDatasetsDatasetDefinitionBodyV1 = {
 	schemaVersion?: number;
@@ -21019,6 +21368,228 @@ export type GetSkillResourceResponses = {
 };
 
 export type GetSkillResourceResponse = GetSkillResourceResponses[keyof GetSkillResourceResponses];
+
+export type ListSwarmsData = {
+	body?: never;
+	path?: never;
+	query: {
+		offset: number;
+	};
+	url: "/api/local/v1/swarms";
+};
+
+export type ListSwarmsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+};
+
+export type ListSwarmsError = ListSwarmsErrors[keyof ListSwarmsErrors];
+
+export type ListSwarmsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsSwarmsV1ListSwarmsResponse;
+};
+
+export type ListSwarmsResponse = ListSwarmsResponses[keyof ListSwarmsResponses];
+
+export type CreateSwarmData = {
+	body: XeLocalAiEngineClientServicesSwarmsSwarmSetup;
+	path?: never;
+	query?: never;
+	url: "/api/local/v1/swarms";
+};
+
+export type CreateSwarmErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+	413: MicrosoftAspNetCoreMvcProblemDetails;
+};
+
+export type CreateSwarmError = CreateSwarmErrors[keyof CreateSwarmErrors];
+
+export type CreateSwarmResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse;
+};
+
+export type CreateSwarmResponse = CreateSwarmResponses[keyof CreateSwarmResponses];
+
+export type GetSwarmData = {
+	body?: never;
+	path: {
+		workspaceId: string;
+	};
+	query?: never;
+	url: "/api/local/v1/swarms/{workspaceId}";
+};
+
+export type GetSwarmErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+};
+
+export type GetSwarmResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientServicesSwarmsSwarmDetail;
+};
+
+export type GetSwarmResponse = GetSwarmResponses[keyof GetSwarmResponses];
+
+export type SendSwarmCommandData = {
+	body: XeLocalAiEngineClientEndpointsSwarmsV1SwarmCommandRequest;
+	path: {
+		workspaceId: string;
+	};
+	query?: never;
+	url: "/api/local/v1/swarms/{workspaceId}/commands";
+};
+
+export type SendSwarmCommandErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+	413: MicrosoftAspNetCoreMvcProblemDetails;
+};
+
+export type SendSwarmCommandError = SendSwarmCommandErrors[keyof SendSwarmCommandErrors];
+
+export type SendSwarmCommandResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse;
+};
+
+export type SendSwarmCommandResponse = SendSwarmCommandResponses[keyof SendSwarmCommandResponses];
+
+export type ListSwarmEventsData = {
+	body?: never;
+	path: {
+		workspaceId: string;
+	};
+	query: {
+		after: number;
+	};
+	url: "/api/local/v1/swarms/{workspaceId}/events";
+};
+
+export type ListSwarmEventsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+};
+
+export type ListSwarmEventsError = ListSwarmEventsErrors[keyof ListSwarmEventsErrors];
+
+export type ListSwarmEventsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsSwarmsV1SwarmEventsResponse;
+};
+
+export type ListSwarmEventsResponse = ListSwarmEventsResponses[keyof ListSwarmEventsResponses];
+
+export type GetSwarmArtifactData = {
+	body?: never;
+	path: {
+		workspaceId: string;
+		revisionId: string;
+	};
+	query?: never;
+	url: "/api/local/v1/swarms/{workspaceId}/revisions/{revisionId}";
+};
+
+export type GetSwarmArtifactErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type GetSwarmArtifactError = GetSwarmArtifactErrors[keyof GetSwarmArtifactErrors];
+
+export type GetSwarmArtifactResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientServicesSwarmsSwarmArtifact;
+};
+
+export type GetSwarmArtifactResponse = GetSwarmArtifactResponses[keyof GetSwarmArtifactResponses];
 
 export type GetToolCatalogData = {
 	body?: never;

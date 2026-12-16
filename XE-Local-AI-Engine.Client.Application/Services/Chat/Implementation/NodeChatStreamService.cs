@@ -176,7 +176,13 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         using var runCancellation = new CancellationTokenSource();
         using var registration = _cancellationRegistry.Register(correlation, () =>
         {
-            _invocationRunner.Cancel(requestId);
+            // Until this send owns a lease, its caller-provided id can belong to a different turn.
+            if (_eventDispatcher.GetLiveInvocations().Any(state => state.InvocationId == requestId
+                    && state.ConversationId == correlation.ConversationId && !state.ExcludeFromChatStreaming))
+            {
+                _invocationRunner.Cancel(requestId);
+            }
+
 #pragma warning disable MA0045 // INodeChatStreamCancellationRegistry.Register takes a synchronous Action; a cancel callback has no async form to convert to.
             runCancellation.Cancel();
 #pragma warning restore MA0045
@@ -425,6 +431,14 @@ public sealed class NodeChatStreamService : INodeChatStreamService
                 queueDurationMs);
             await _invocationRunner.RunAsync(context, cancellationToken);
         }
+        catch (Exception exception) when (lease is null)
+        {
+            // No assignment to end. Closing this send's channel lets its pump settle its own queued row.
+            if (exception is not OperationCanceledException)
+            {
+                _logger.LogError(exception, "Local node chat admission failed. RequestId={RequestId}", requestId);
+            }
+        }
         catch (OperationCanceledException)
         {
             await _eventDispatcher.ReportInvocationFailedAsync(requestId,
@@ -504,7 +518,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         await _mutationGuard.EnsureMutableAsync(request.ConversationId, cancellationToken);
 
         await InvocationSlotAdmission.EnsureNoLiveWorkflowRunAsync(_graphWorkflows, request.ConversationId, cancellationToken);
-        InvocationSlotAdmission.EnsureNoParkedTurn(_eventDispatcher, request.ConversationId);
+        InvocationSlotAdmission.EnsureNoParkedTurn(_eventDispatcher, request.ConversationId, request.RequestId);
 
         await _preparation.ValidateAttachmentsAsync(request.ConversationId, request.AttachmentFileIds, cancellationToken);
 

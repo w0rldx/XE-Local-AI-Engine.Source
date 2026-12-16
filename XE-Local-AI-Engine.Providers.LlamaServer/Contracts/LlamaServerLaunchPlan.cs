@@ -35,7 +35,8 @@ public readonly record struct LlamaServerLaunchPlan(
     {
         return this with
         {
-            UseKvCacheQuantization = false
+            UseKvCacheQuantization = false,
+            ChatSlots = Math.Min(ChatSlots, LlamaServerChatSlots.Count)
         };
     }
 }

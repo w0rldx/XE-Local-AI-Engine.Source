@@ -60,6 +60,23 @@ public sealed class ManagedWorkSessionArtifactBlobStoreTests : IDisposable
     }
 
     [Test]
+    public async Task LoweringTheWriteLimit_KeepsExistingArtifactsReadableAtTheirStoredSize()
+    {
+        var session = Guid.NewGuid();
+        var artifact = Guid.NewGuid();
+        var content = new byte[2 * 1024 * 1024];
+        var saved = await CreateStore(maxArtifactBytes: 4 * 1024 * 1024).WriteAsync(session, artifact, content);
+        var reduced = CreateStore();
+
+        var read = await reduced.ReadAsync(session, artifact, saved.ContentHash, saved.ByteCount);
+        AssertEx.Equal(WorkSessionArtifactReadStatus.Found, read.Status);
+        AssertEx.True(read.Content.Span.SequenceEqual(content));
+        _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => reduced.WriteAsync(session, Guid.NewGuid(), content));
+        var wrongSize = await reduced.ReadAsync(session, artifact, saved.ContentHash, long.MaxValue);
+        AssertEx.True(wrongSize.Content.IsEmpty);
+    }
+
+    [Test]
     public async Task OversizedWrite_FailsBeforeAnythingReachesDisk()
     {
         var store = CreateStore(maxArtifactBytes: 4);

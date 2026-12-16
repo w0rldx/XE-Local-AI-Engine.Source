@@ -76,6 +76,7 @@ describe("nodeCapabilities", () => {
 			chat: "/chat",
 			development: "/development",
 			workSessions: "/work-sessions",
+			swarms: "/swarms",
 			knowledgeBase: "/knowledge-base",
 			nodeSettings: "/node-settings",
 			cloudProviders: "/cloud-providers",

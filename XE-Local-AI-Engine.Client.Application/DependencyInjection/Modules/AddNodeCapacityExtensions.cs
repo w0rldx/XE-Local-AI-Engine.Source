@@ -38,6 +38,7 @@ internal static class AddNodeCapacityExtensions
         builder.Services.AddSingleton<IProcessLaunchAdmissionRegistry, ProcessLaunchAdmissionRegistry>();
         builder.Services.AddSingleton<IPendingFootprintLedger, PendingFootprintLedger>();
         builder.Services.AddScoped<ICapacityService, CapacityService>();
+        builder.Services.AddSingleton<SwarmSlotAdmission>();
 
         // The supervisor's admission hook for cold embedder, reranker and chat spawns. Singleton over IServiceScopeFactory: injecting the
         // Scoped capacity service would be a cycle, since that service depends on the supervisor.

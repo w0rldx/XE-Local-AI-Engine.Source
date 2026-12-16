@@ -49,6 +49,12 @@ public sealed class ManagedDevelopmentArtifactStoreTests : IDisposable
         AssertEx.Equal(DevelopmentArtifactReadStatus.Found, read.Status);
         AssertEx.True(read.Content.Span.SequenceEqual(content.Span));
 
+        var reduced = new ManagedDevelopmentArtifactBlobStore(new TestDataDirectory(_root), _keyHolder,
+            Options.Create(new DevelopmentOptions { MaxArtifactBytes = 4 }));
+        var existing = await reduced.ReadAsync(projectId, artifactId, written.ContentHash, written.ByteCount);
+        AssertEx.Equal(DevelopmentArtifactReadStatus.Found, existing.Status);
+        AssertEx.True(existing.Content.Span.SequenceEqual(content.Span));
+
         var path = Path.Combine(_root, "development", "artifacts", projectId.ToString("N"), artifactId.ToString("N") + ".blob");
         var bytes = await File.ReadAllBytesAsync(path);
         bytes[^1] ^= 0x5A;

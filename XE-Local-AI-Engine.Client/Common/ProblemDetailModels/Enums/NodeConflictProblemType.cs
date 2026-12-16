@@ -66,6 +66,9 @@ public enum NodeConflictProblemType
     /// </remarks>
     WorkSessionVersionConflict,
 
+    /// <summary>A conflicting workspace operation, stale version or unavailable transition.</summary>
+    SwarmConflict,
+
     /// <summary>
     ///     Both ways a graph-workflow definition write can lose, under one member because from the client's side they
     ///     are one story — somebody else got there first.

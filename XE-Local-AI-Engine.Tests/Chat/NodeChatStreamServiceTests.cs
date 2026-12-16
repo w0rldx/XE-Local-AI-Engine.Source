@@ -235,6 +235,50 @@ public sealed class NodeChatStreamServiceTests
     }
 
     [Test]
+    public async Task SendMessageAsync_CannotAttachToAnotherTurnsIdOrCancelItWhileQueued()
+    {
+        var dispatcher = CreateRealDispatcher();
+        var holder = RuntimePackageBuilderFor(Guid.NewGuid()) with { ExcludeFromChatStreaming = true };
+        var id = holder.InvocationId;
+        var conversation = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var request = new NodeChatStreamRequest(conversation, "hello", MessageId: message, RequestId: id);
+        var correlation = new NodeChatMessageCorrelation { ConversationId = conversation, MessageId = message, RequestId = id };
+        var registry = new NodeChatStreamCancellationRegistry();
+        var runner = Substitute.For<IInvocationRunner>();
+        NodeChatTerminalizeMessageRequest? terminal = null;
+        var persistence = CreatePersistence(conversation, message, id, row => terminal = row);
+        var service = CreateParkingService(persistence, runner, dispatcher, registry);
+        await using (await dispatcher.ReportInvocationAssignedAsync(holder))
+        {
+            _ = await AssertEx.ThrowsAsync<NodeChatStreamAlreadyActiveException>(() => DrainAsync(service.SendMessageAsync(request)));
+            await persistence.DidNotReceive().PersistUserMessageAsync(Arg.Any<NodeChatPersistUserMessageRequest>(), Arg.Any<CancellationToken>());
+        }
+
+        // The private turn can also take the slot after the chat preflight but before the chat lease.
+        await using var send = service.SendMessageAsync(request).GetAsyncEnumerator();
+        while (await send.MoveNextAsync() && send.Current.Type != ChatStreamEventTypes.AssistantQueued)
+        {
+            AssertEx.False(send.Current.Type == ChatStreamEventTypes.AssistantStreaming);
+        }
+
+        AssertEx.Equal(ChatStreamEventTypes.AssistantQueued, send.Current.Type);
+        await using var lease = await dispatcher.ReportInvocationAssignedAsync(holder);
+        var next = send.MoveNextAsync().AsTask();
+        await AssertEx.EventuallyAsync(() => registry.TryCancel(correlation), TimeSpan.FromSeconds(10));
+        var hasEvent = await next.WaitAsync(TimeSpan.FromSeconds(10));
+        while (hasEvent)
+        {
+            AssertEx.False(send.Current.Type == ChatStreamEventTypes.AssistantDelta);
+            hasEvent = await send.MoveNextAsync();
+        }
+
+        runner.DidNotReceive().Cancel(id);
+        AssertEx.Equal(NodeChatMessageStatusValues.Cancelled, AssertEx.NotNull(terminal).Status);
+        AssertEx.Equal(id, dispatcher.GetLiveInvocations().Single().InvocationId);
+    }
+
+    [Test]
     public async Task SendMessageAsync_EmitsQueuedBeforeStreaming()
     {
         var conversationId = Guid.NewGuid();

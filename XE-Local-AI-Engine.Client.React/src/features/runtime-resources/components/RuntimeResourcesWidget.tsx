@@ -15,19 +15,13 @@ import useWindowDimensions from "@/core/layout/hooks/useWindowDimensions";
 import type { RunningModel } from "@/core/loaded-models/models/RunningModelsModels";
 import { useEjectImageRuntime, useEjectTranscriptionRuntime } from "@/core/loaded-models/queries/useEjectRuntimes";
 import { useEjectRunningModel, useRunningModels } from "@/core/loaded-models/queries/useRunningModels";
+import { HIGH_USAGE_PERCENT, type MemoryUsage, usagePercent, useRuntimeResources } from "@/core/runtime/useRuntimeResources";
 import { FocusableDisabledButton } from "@/core/ui/components/FocusableDisabledButton/FocusableDisabledButton";
 import { toast } from "@/core/ui/notifications/Toast";
 import { RuntimeResidentRow } from "@/features/runtime-resources/components/RuntimeResidentRow";
-import {
-	HIGH_USAGE_PERCENT,
-	type MemoryUsage,
-	type ResidentRuntime,
-	type RuntimeResident,
-	usagePercent,
-} from "@/features/runtime-resources/models/RuntimeResourcesModels";
+import type { ResidentRuntime, RuntimeResident } from "@/features/runtime-resources/models/RuntimeResourcesModels";
 import { useEjectModelLabWarmWorker } from "@/features/runtime-resources/queries/useEjectModelLabWarmWorker";
 import { useRuntimeResidents } from "@/features/runtime-resources/queries/useRuntimeResidents";
-import { useRuntimeResources } from "@/features/runtime-resources/queries/useRuntimeResources";
 
 type ResidentState = "exited" | "unresponsive" | "busy" | "transient" | "idle";
 

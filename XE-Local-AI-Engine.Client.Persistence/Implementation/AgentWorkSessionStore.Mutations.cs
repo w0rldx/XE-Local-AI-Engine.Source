@@ -97,49 +97,74 @@ public sealed partial class AgentWorkSessionStore
         return ExecuteMutationAsync(command.SessionId,
             command.ExpectedVersion,
             command.OperationId,
-            async session =>
-            {
-                if (await _dbContext.AgentWorkSessionArtifacts.AnyAsync(entity => entity.Id == command.ArtifactId, cancellationToken))
-                {
-                    throw new WorkSessionConcurrencyException($"Work session artifact '{command.ArtifactId}' already exists.");
-                }
-
-                var existing = await _dbContext.AgentWorkSessionArtifacts
-                                               .SingleOrDefaultAsync(entity => entity.SessionId == session.Id && entity.Name == command.Name, cancellationToken);
-                byte[]? detail = null;
-                Guid? supersededId = null;
-                if (existing is not null)
-                {
-                    // Saving under an existing name replaces it. The row goes now; the bytes are the caller's to sweep
-                    // after the commit, which is why the reference travels on both the event and the result.
-                    supersededId = existing.Id;
-                    detail = Utf8(JsonSerializer.Serialize(new ArtifactReplacementDetail(existing.Id, existing.ManagedReference)));
-                    _dbContext.AgentWorkSessionArtifacts.Remove(existing);
-                }
-
-                _dbContext.AgentWorkSessionArtifacts.Add(new AgentWorkSessionArtifact
-                {
-                    Id = command.ArtifactId,
-                    SessionId = session.Id,
-                    Sequence = NextSequence(session),
-                    Kind = command.Kind,
-                    Name = command.Name,
-                    MediaType = command.MediaType,
-                    ContentSha256 = command.ContentSha256,
-                    SizeBytes = command.SizeBytes,
-                    IsValid = true,
-                    ManagedReference = command.ManagedReference,
-                    CreatedStep = session.StepCount
-                });
-                return new MutationOutcome
-                {
-                    EventType = "ArtifactSaved",
-                    Outcome = command.Kind.ToString(),
-                    DetailJson = detail,
-                    SupersededArtifactId = supersededId
-                };
-            },
+            session => StageArtifactAsync(session, command, replace: true, cancellationToken),
             cancellationToken);
+    }
+
+    // The calling workspace store holds the SQLite write transaction and commits both journals together.
+    internal async Task<long> StageReleaseAsync(AppendWorkSessionArtifactCommand command, CancellationToken cancellationToken)
+    {
+        var session = await _dbContext.AgentWorkSessions.SingleOrDefaultAsync(row => row.Id == command.SessionId, cancellationToken);
+        if (session is null || session.Version != command.ExpectedVersion
+            || session.Status is not (AgentWorkSessionStatus.Draft or AgentWorkSessionStatus.Paused))
+        {
+            throw new SwarmConflictException("The selected destination must be an unchanged draft or paused session.");
+        }
+
+        var outcome = await StageArtifactAsync(session, command, replace: false, cancellationToken);
+        var sequence = AddEvent(session, outcome.EventType, outcome.Outcome, command.OperationId, outcome.DetailJson);
+        session.Version++;
+        session.UpdatedAtUtc = Now();
+        return sequence;
+    }
+
+    private async Task<MutationOutcome> StageArtifactAsync(AgentWorkSession session, AppendWorkSessionArtifactCommand command,
+        bool replace, CancellationToken cancellationToken)
+    {
+        if (await _dbContext.AgentWorkSessionArtifacts.AnyAsync(entity => entity.Id == command.ArtifactId, cancellationToken))
+        {
+            throw new WorkSessionConcurrencyException($"Work session artifact '{command.ArtifactId}' already exists.");
+        }
+
+        var existing = await _dbContext.AgentWorkSessionArtifacts
+                                       .SingleOrDefaultAsync(entity => entity.SessionId == session.Id && entity.Name == command.Name, cancellationToken);
+        byte[]? detail = null;
+        Guid? supersededId = null;
+        if (existing is not null)
+        {
+            if (!replace)
+            {
+                throw new SwarmConflictException("Choose a new name. Releasing a copy cannot replace another session artifact.");
+            }
+
+            // Saving under an existing name replaces it. The row goes now; the bytes are the caller's to sweep
+            // after the commit, which is why the reference travels on both the event and the result.
+            supersededId = existing.Id;
+            detail = Utf8(JsonSerializer.Serialize(new ArtifactReplacementDetail(existing.Id, existing.ManagedReference)));
+            _dbContext.AgentWorkSessionArtifacts.Remove(existing);
+        }
+
+        _dbContext.AgentWorkSessionArtifacts.Add(new AgentWorkSessionArtifact
+        {
+            Id = command.ArtifactId,
+            SessionId = session.Id,
+            Sequence = NextSequence(session),
+            Kind = command.Kind,
+            Name = command.Name,
+            MediaType = command.MediaType,
+            ContentSha256 = command.ContentSha256,
+            SizeBytes = command.SizeBytes,
+            IsValid = true,
+            ManagedReference = command.ManagedReference,
+            CreatedStep = session.StepCount
+        });
+        return new MutationOutcome
+        {
+            EventType = "ArtifactSaved",
+            Outcome = command.Kind.ToString(),
+            DetailJson = detail,
+            SupersededArtifactId = supersededId
+        };
     }
 
     public Task<WorkSessionMutationResult> AppendCheckpointAsync(AppendWorkSessionCheckpointCommand command, CancellationToken cancellationToken = default)

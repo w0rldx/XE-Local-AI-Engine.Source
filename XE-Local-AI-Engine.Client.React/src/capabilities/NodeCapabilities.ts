@@ -213,6 +213,7 @@ export const nodeRoutePaths = {
 	development: "/development",
 	// Agent work sessions list — gated on nodeCapabilities.workSessions. The detail route is /work-sessions/{id}.
 	workSessions: "/work-sessions",
+	swarms: "/swarms",
 	// External Integrations — four sibling routes, each with its own beforeLoad capability gate. The bare
 	// /integrations prefix has no entry: its index route redirects to integrationTriggers.
 	integrationTriggers: "/integrations/triggers",

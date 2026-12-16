@@ -12,6 +12,9 @@ using XE_Local_AI_Engine.AI.Agent.Invocation;
 /// </remarks>
 internal static class InvocationEfficiencyTelemetry
 {
+    internal static void SwarmPhase(string phase, bool shared, double elapsedMs) =>
+        NodeMetrics.SwarmElapsedMs.Record(elapsedMs, new TagList { { "phase", phase }, { "shared", shared } });
+
     internal static void Record(InvocationEfficiencyRecord record, Activity? activity, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(record);

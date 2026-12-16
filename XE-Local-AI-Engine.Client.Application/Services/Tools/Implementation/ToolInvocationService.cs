@@ -386,9 +386,10 @@ internal sealed class ToolInvocationService : IToolInvocationService
 
     // From HeadlessToolExecutor.TryParseArguments (minus the element it does not need): the arguments are cloned property-by-property into an
     // ordinal bag, which is what both the validator and AIFunction read. The parser's own message is the one deliberate departure — see the catch.
-    private static bool TryParseArguments(string argumentsJson,
+    internal static bool TryParseArguments(string argumentsJson,
         [NotNullWhen(true)] out AIFunctionArguments? arguments,
-        [NotNullWhen(false)] out string? error)
+        [NotNullWhen(false)] out string? error,
+        bool uniqueStringsOnly = false)
     {
         arguments = null;
         error = null;
@@ -406,6 +407,12 @@ internal sealed class ToolInvocationService : IToolInvocationService
             var bag = new AIFunctionArguments(StringComparer.Ordinal);
             foreach (var property in element.EnumerateObject())
             {
+                if (uniqueStringsOnly && (property.Value.ValueKind != JsonValueKind.String || bag.ContainsKey(property.Name)))
+                {
+                    error = "Expected unique, string-valued tool arguments.";
+                    return false;
+                }
+
                 bag[property.Name] = property.Value;
             }
 

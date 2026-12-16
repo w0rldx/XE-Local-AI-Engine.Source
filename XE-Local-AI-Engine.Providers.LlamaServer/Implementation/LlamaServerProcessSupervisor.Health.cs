@@ -8,6 +8,23 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 /// </summary>
 public sealed partial class LlamaServerProcessSupervisor
 {
+    private static LlamaServerEndpoint MeasuredEndpoint(ProcessKey key, LlamaServerLaunchSpec spec, ProcessContextAllocation? admitted,
+        LlamaServerLaunchPlacement placement, LlamaServerLayerPlacementSniffer? placementSniffer, int? effectiveContext)
+    {
+        var launch = LlamaServerLaunchProjection.FromArgumentsOrNull(spec.Arguments);
+        return new LlamaServerEndpoint
+        {
+            ModelName = key.ModelName,
+            Role = key.Role,
+            BaseAddress = spec.BaseAddress,
+            ParallelSlots = launch?.Parallel ?? 1,
+            VerifiedSwarmPool = key.Role == ModelRole.Chat && placement.Outcome == LlamaServerPlacementOutcome.Full
+                && admitted is { Placement: ProcessPlacementMode.GpuResident } allocation
+                && allocation.ChatSlots == launch?.Parallel && allocation.ProcessContextTokens == effectiveContext
+                && placementSniffer?.MatchesPool(launch, effectiveContext) == true
+        };
+    }
+
     /// <inheritdoc />
     public Task<IReadOnlyList<LlamaServerProcessHealth>> CheckHealthAsync(CancellationToken ct)
     {

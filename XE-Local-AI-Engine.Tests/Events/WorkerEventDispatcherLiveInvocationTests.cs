@@ -1,8 +1,12 @@
 namespace XE_Local_AI_Engine.Tests.Events;
 
 using System.Reflection;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using XE_Local_AI_Engine.Client.Models;
+using XE_Local_AI_Engine.Client.Services.Chat;
+using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Events.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
@@ -16,6 +20,35 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 [Category(TestCategories.Unit)]
 public sealed class WorkerEventDispatcherLiveInvocationTests
 {
+    [Test]
+    public async Task PrivateInvocation_CannotBeStreamedOrResumedThroughChatEvenWithItsId()
+    {
+        var dispatcher = CreateDispatcher();
+        var registry = new InvocationResumeRegistry(dispatcher, TimeProvider.System, NullLogger<InvocationResumeRegistry>.Instance);
+        var id = Guid.NewGuid();
+        var channel = Channel.CreateUnbounded<InvocationState>();
+        var correlation = new NodeChatMessageCorrelation { ConversationId = Guid.NewGuid(), MessageId = id, RequestId = id };
+        var sequence = new NodeChatStreamSequence();
+        var sink = new ChatStreamEventSink(correlation, sequence, new ChatStreamBudgetOptions(), TimeProvider.System);
+        using var forwarder = new ChatStreamEventForwarder(dispatcher, correlation, id, channel.Writer, sink, sequence, new NodeChatPartAccumulator(), TimeProvider.System);
+        var package = RuntimePackageBuilder.Valid().WithInvocationId(id).WithConversationId(Guid.NewGuid()).Build() with { ExcludeFromChatStreaming = true };
+        await using (await dispatcher.ReportInvocationAssignedAsync(package))
+        {
+            await dispatcher.ReportInvocationStreamChunkAsync(id, "private answer");
+            await dispatcher.ReportInvocationThinkingChunkAsync(id, "private reasoning");
+            AssertEx.Equal("private answer", AssertEx.NotNull(dispatcher.CurrentInvocation).StreamedContent);
+            AssertEx.False(registry.TryGetLiveInvocation(id, out _));
+            AssertEx.False(channel.Reader.TryRead(out _));
+            _ = AssertEx.Throws<InvalidOperationException>(() => registry.ResumeAsync(id, CancellationToken.None));
+        }
+
+        await using var normal = await AssignAsync(dispatcher, id);
+        await dispatcher.ReportInvocationStreamChunkAsync(id, "ordinary chat");
+        AssertEx.True(registry.TryGetLiveInvocation(id, out _));
+        AssertEx.True(channel.Reader.TryRead(out var state));
+        AssertEx.False(AssertEx.NotNull(state).ExcludeFromChatStreaming);
+    }
+
     [Test]
     public async Task AnUpdateToALiveTurnThatIsNotTheLatest_IsApplied_AndItsTerminalIsPublished()
     {

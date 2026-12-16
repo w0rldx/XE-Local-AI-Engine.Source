@@ -1,8 +1,14 @@
 namespace XE_Local_AI_Engine.Client.Services.Events;
 
+using System.Runtime.InteropServices;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
+
+/// <summary>Dedicated Swarm sequences on one verified managed process.</summary>
+[StructLayout(LayoutKind.Auto)]
+public readonly record struct SwarmSlotUsage(int Active, int Total);
 
 /// <summary>
 ///     Abstraction for worker event dispatcher behavior.
@@ -91,6 +97,17 @@ public interface IWorkerEventDispatcher
     ///     terminates. Cancelling <paramref name="cancellationToken" /> while the turn is still queued aborts the wait.
     /// </remarks>
     Task<IAsyncDisposable> ReportInvocationAssignedAsync(RuntimePackage package, CancellationToken cancellationToken = default);
+
+    /// <summary>Assign directly on an already verified pool, otherwise take the ordinary exclusive permit.</summary>
+    Task<IAsyncDisposable> AssignSwarmAsync(RuntimePackage package, LlamaServerSwarmScope demand, CancellationToken cancellationToken) =>
+        ReportInvocationAssignedAsync(package, cancellationToken);
+
+    /// <summary>Move the exclusive holder to an available sequence after a successful cold start.</summary>
+    Task<bool> TryPromoteSwarmAsync(Guid invocationId, LlamaServerSwarmScope demand, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
+    /// <summary>Live count of leased extra sequences and total verified capacity on this model.</summary>
+    SwarmSlotUsage SwarmSlots(string modelName) => default;
 
     Task ReportInvocationStreamChunkAsync(Guid invocationId, string chunk);
 

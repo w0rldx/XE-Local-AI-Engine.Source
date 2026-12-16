@@ -20,11 +20,11 @@ using XE_Local_AI_Engine.Client.Services.WebAccess;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 // The single-agent stream loop: one provider segment at a time, the per-update tool-call lifecycle, the approval round-trips,
-// the tool-call-in-reasoning re-prompt, and the end-of-turn checks (leaked think text, empty answer, output limit).
+// the one recovery pass, and the end-of-turn checks (leaked think text, empty answer, output limit).
 public sealed partial class InvocationRunner
 {
     // One provider segment of the single-agent loop: budget the grown history, stream the segment, then run its approval
-    // round-trips or arm the one tool-call-in-reasoning re-prompt. RunSingleAgentAsync repeats it while either is pending.
+    // round-trips or arm one recovery pass. RunSingleAgentAsync repeats it while either is pending.
     private async Task RunSegmentAsync(SingleAgentLoop loop,
         RuntimePackage package,
         string resolvedModel,
@@ -35,7 +35,8 @@ public sealed partial class InvocationRunner
     {
         // Growth point (b): re-budget the approval-grown message list before each provider round — a cheap passthrough on the first iteration, and a bound on
         // the folded tool-call + approval history on a resume. The protected recent turns carry the in-flight round and are never trimmed, so the list stays valid.
-        var budgetedMessages = await ApplyContextBudgetAsync(loop.CurrentMessages, package, loop.ToolBudgetDefinitions, resolvedModel, "tool-loop", turnPolicy, transport, loop.BudgetGate);
+        var tools = loop.AnswerOnly ? [] : loop.ToolBudgetDefinitions;
+        var budgetedMessages = await ApplyContextBudgetAsync(loop.CurrentMessages, package, tools, resolvedModel, "tool-loop", turnPolicy, transport, loop.BudgetGate);
         if (!ReferenceEquals(budgetedMessages, loop.CurrentMessages))
         {
             loop.CurrentMessages = budgetedMessages as List<ChatMessage> ?? [.. budgetedMessages];
@@ -86,19 +87,17 @@ public sealed partial class InvocationRunner
 
         loop.OpenToolCalls.Clear();
 
-        // The first segment has drained; any resume segment past this point follows earlier output and must not be
-        // retried (a retry there would replay already-streamed chunks).
-        loop.IsFirstSegment = false;
-
         if (loop.PendingApprovals.Count > 0)
         {
             await ResolvePendingApprovalsAsync(loop, segmentUpdates, package, invocationToken);
         }
-        else if (!loop.FinalRoundHasOutput && loop.RetainSegmentUpdates && !loop.ReasoningToolCallReprompted && !invocationToken.IsCancellationRequested
-                 && ReasoningCarriesToolCall(stream, loop.FinalRoundReasoningStart))
+        else if (!loop.FinalRoundHasOutput && loop.RetainSegmentUpdates && !loop.Reprompted && !invocationToken.IsCancellationRequested)
         {
-            ArmReasoningToolCallReprompt(loop, segmentUpdates, stream);
+            TryArmReprompt(loop, segmentUpdates, stream);
         }
+
+        // Retrying a later segment could duplicate output already streamed to the user.
+        loop.IsFirstSegment = false;
     }
 
     // One streamed update of a segment: answer text, reasoning, usage and finish reason, plus the tool-call lifecycle events and
@@ -159,15 +158,15 @@ public sealed partial class InvocationRunner
                         usage = usageContent.Details;
                         break;
 
-                    case FunctionCallContent functionCall:
+                    case FunctionCallContent functionCall when !loop.AnswerOnly:
                         await ReportFunctionCallAsync(loop, functionCall, textChunk, thinkingBuilder, package, transport, stream);
                         break;
 
-                    case FunctionResultContent functionResult:
+                    case FunctionResultContent functionResult when !loop.AnswerOnly:
                         await ReportFunctionResultAsync(loop, functionResult, package, transport, stream);
                         break;
 
-                    case ToolApprovalRequestContent approvalRequest:
+                    case ToolApprovalRequestContent approvalRequest when !loop.AnswerOnly:
                         // FunctionInvokingChatClient surfaces this for an ApprovalRequiredAIFunction instead of executing the tool. Capture EVERY
                         // request in the segment, deduped across re-emitting chunks; the outer loop then runs each round-trip and resumes threadlessly.
                         if (!ToolApprovalCoordinator.IsDuplicatePendingApproval(approvalRequest, loop.PendingApprovals, loop.PendingApprovalKeys))
@@ -340,10 +339,13 @@ public sealed partial class InvocationRunner
         }
 
         loop.OpenToolCalls.Close(resultCallId);
-        var toolName = loop.PendingLocalToolCalls.TryGetValue(resultCallId, out var requested)
-            ? requested.Name
-            : resultCallId;
+        var matched = loop.PendingLocalToolCalls.TryGetValue(resultCallId, out var requested);
+        var toolName = matched ? requested.Name : resultCallId;
         var toolResultText = functionResult.Result?.ToString();
+        var isError = functionResult.Exception is not null || ToolFailureText.GetCodeOrNull(functionResult.Result) is not null;
+        var isDenied = ToolInvocationObservabilityChatClient.IsDeniedResult(functionResult.Result);
+        var repair = ToolArgumentRepairResult.Read(toolResultText);
+        loop.LastToolSucceeded = matched && !isError && !isDenied && repair is null && !string.IsNullOrWhiteSpace(toolResultText);
 
         // A result starts a new model round, which must produce its own text or call to count as an answer.
         loop.FinalRoundHasOutput = false;
@@ -360,15 +362,15 @@ public sealed partial class InvocationRunner
             ToolName = toolName,
             Phase = ToolCallLifecyclePhase.Completed,
             Result = toolResultText,
-            IsError = functionResult.Exception is not null || ToolFailureText.GetCodeOrNull(functionResult.Result) is not null,
-            IsDenied = ToolInvocationObservabilityChatClient.IsDeniedResult(functionResult.Result),
+            IsError = isError,
+            IsDenied = isDenied,
             Media = ToolResultMedia.Get(functionResult.Result),
             DurationMs = ToolExecutionTimingScope.GetOrNull(resultCallId)
         }));
 
         // ToolArgumentRepairAIFunction returns this structured result instead of throwing once repeated invalid-argument calls disable
         // a tool for the rest of the run; without this it is visible only in the tool-result JSON. Once per tool — every further call returns the same marker.
-        if (ToolArgumentRepairResult.Read(toolResultText) is { Disabled: true } && loop.NotifiedDisabledTools.Add(toolName))
+        if (repair is { Disabled: true } && loop.NotifiedDisabledTools.Add(toolName))
         {
             await transport.EmitNoticeAsync(TurnNoticeKind.ToolDisabled,
                 BuildToolDisabledNoticeMessage(toolName),
@@ -486,29 +488,49 @@ public sealed partial class InvocationRunner
         }
 
         // Installed once, at the first denial: the filter reads the live set, and it wraps the agent's whole pipeline, so the function invoker never sees the tool either.
+        var denied = loop.DeniedToolNames;
+        ConfigureToolOffer(loop, options =>
+        {
+            if (options.Tools is { Count: > 0 } tools)
+            {
+                options.Tools = [.. tools.Where(tool => !denied.Contains(tool.Name))];
+            }
+        });
+    }
+
+    private static void ConfigureToolOffer(SingleAgentLoop loop, Action<ChatOptions> configure)
+    {
         var runOptions = loop.AgentContext.RunOptions as ChatClientAgentRunOptions ?? new ChatClientAgentRunOptions();
         var innerFactory = runOptions.ChatClientFactory;
-        var denied = loop.DeniedToolNames;
-        runOptions.ChatClientFactory = client => (innerFactory?.Invoke(client) ?? client)
-                                                 .AsBuilder()
-                                                 .ConfigureOptions(options =>
-                                                 {
-                                                     if (options.Tools is { Count: > 0 } tools)
-                                                     {
-                                                         options.Tools = [.. tools.Where(tool => !denied.Contains(tool.Name))];
-                                                     }
-                                                 })
-                                                 .Build();
+        runOptions.ChatClientFactory = client => (innerFactory?.Invoke(client) ?? client).AsBuilder().ConfigureOptions(configure).Build();
         loop.AgentContext.RunOptions = runOptions;
     }
 
-    // The one re-prompt after a final round whose reasoning holds an unparsed tool call: replay the segment without its reasoning
-    // plus a user nudge, with thinking off for the rest of the turn.
-    private static void ArmReasoningToolCallReprompt(SingleAgentLoop loop, List<AgentResponseUpdate> segmentUpdates, StreamState stream)
+    private static void TryArmReprompt(SingleAgentLoop loop, List<AgentResponseUpdate> segmentUpdates, StreamState stream)
     {
-        // The folded segment keeps every executed call and result but no reasoning, so the unparsed call is not replayed. The nudge recovers
-        // a small thinking model that wrote its call into the reasoning.
-        loop.ReasoningToolCallReprompted = true;
+        if (!ReasoningCarriesToolCall(stream, loop.FinalRoundReasoningStart))
+        {
+            // Recover only a completed local tool turn. Approval resumes and non-chat callers keep their original stop.
+            if (!stream.IsInteractiveLlamaChat || !loop.IsFirstSegment || !loop.LastToolSucceeded
+                || !loop.FinalRoundFinished || stream.FinishReason != ChatFinishReason.Stop.Value
+                || stream.ReasoningBuilder.Length == loop.FinalRoundReasoningStart
+                || loop.AgentContext.RunOptions is not (null or ChatClientAgentRunOptions)
+                || ProviderCallBudget.Current is not { CanRepeatLastRound: true })
+            {
+                return;
+            }
+
+            // EmptyToolOfferChatClient bypasses the function invoker even if the model emits another call.
+            loop.AnswerOnly = true;
+            ConfigureToolOffer(loop, static options =>
+            {
+                options.Tools = null;
+                options.ToolMode = null;
+            });
+        }
+
+        // Replay the executed calls and results without turning the private reasoning into an answer.
+        loop.Reprompted = true;
         foreach (var folded in segmentUpdates.ToAgentResponse().Messages)
         {
             var kept = folded.Contents.Where(static content => content is not TextReasoningContent).ToList();
@@ -518,7 +540,10 @@ public sealed partial class InvocationRunner
             }
         }
 
-        loop.CurrentMessages.Add(new ChatMessage(ChatRole.User, ReasoningToolCallRepromptMessage));
+        if (!loop.AnswerOnly)
+        {
+            loop.CurrentMessages.Add(new ChatMessage(ChatRole.User, ReasoningToolCallRepromptMessage));
+        }
 
         // Thinking stays off for the rest of the turn: back on after the re-prompt, the 9B put its next call in the reasoning
         // again (2 of 6 measured), with thinking off it never did. The next turn's budget starts with it on.
@@ -785,7 +810,11 @@ public sealed partial class InvocationRunner
 
         public required bool RetainSegmentUpdates { get; init; }
 
-        public required bool ReasoningToolCallReprompted { get; set; }
+        public bool LastToolSucceeded { get; set; }
+
+        public bool AnswerOnly { get; set; }
+
+        public required bool Reprompted { get; set; }
 
         public required bool RepromptPending { get; set; }
 

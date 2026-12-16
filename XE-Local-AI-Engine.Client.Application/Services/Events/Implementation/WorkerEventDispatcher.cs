@@ -1,7 +1,9 @@
 namespace XE_Local_AI_Engine.Client.Services.Events.Implementation;
 
 using System.Diagnostics.CodeAnalysis;
+using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
+using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
 ///     Represents worker event dispatcher.
@@ -13,8 +15,10 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
 {
     private readonly IInvocationHistory _invocationHistory;
 
-    // One ACTIVE invocation at a time, node-wide: every turn takes this slot through ReportInvocationAssignedAsync and holds it
-    // until its lease is disposed, except while parked on a human (ReleaseSlotForPark, then ReacquireSlotAsync on resume).
+    // Exactly one ordinary holder. Wide managed pools also have individually leased, tool-free Swarm sequences.
+    private readonly Dictionary<Guid, LlamaServerSwarmScope> _swarmHolders = new();
+    private readonly SwarmSlotAdmission? _swarmAdmission;
+    private string? _foregroundModel;
     private readonly SemaphoreSlim _invocationQueue = new(initialCount: 1, maxCount: 1);
     private readonly IInvocationRunner _invocationRunner;
     private readonly ILogger<WorkerEventDispatcher> _logger;
@@ -37,7 +41,8 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
     public WorkerEventDispatcher(IInvocationRunner invocationRunner,
         IInvocationHistory invocationHistory,
         ILogger<WorkerEventDispatcher> logger,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        SwarmSlotAdmission? swarmAdmission = null)
     {
         ArgumentNullException.ThrowIfNull(invocationRunner);
         _invocationRunner = invocationRunner;
@@ -47,6 +52,7 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
         _logger = logger;
         ArgumentNullException.ThrowIfNull(timeProvider);
         _timeProvider = timeProvider;
+        _swarmAdmission = swarmAdmission;
     }
 
     public event EventHandler<InvocationStateChangedEventArgs>? InvocationStateChanged;
@@ -65,13 +71,17 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
     // (see IWorkerEventDispatcher.CurrentInvocation). Internal callers hold _syncRoot; SlotHolder and GetLiveInvocations return locked clones.
     public InvocationState? CurrentInvocation { get; private set; }
 
+    // Prefer interactive work. Dictionary enumeration is stable until the next take or release.
+    private InvocationState? PreferredHolder() =>
+        _slotHolderId is { } holderId ? FindState(holderId) : _swarmHolders.Keys.Select(FindState).FirstOrDefault();
+
     public InvocationState? SlotHolder
     {
         get
         {
             lock (_syncRoot)
             {
-                return _slotHolderId is { } holderId ? FindState(holderId)?.Clone() : null;
+                return PreferredHolder()?.Clone();
             }
         }
     }
@@ -99,7 +109,7 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
     {
         lock (_syncRoot)
         {
-            var current = _slotHolderId is { } holderId ? FindState(holderId) : null;
+            var current = PreferredHolder();
             if (current is null && CurrentInvocation is { } last && !_live.ContainsKey(last.InvocationId))
             {
                 current = last;

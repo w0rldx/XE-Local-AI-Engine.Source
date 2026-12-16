@@ -24,6 +24,19 @@ using XE_Local_AI_Engine.Tests.Testing.Builders;
 public sealed class NodeMetricsInstrumentPublicationTests
 {
     [Test]
+    public void SwarmElapsed_ReportsPhaseAndSharingWithoutWorkspaceOrModelIdentifiers()
+    {
+        using var capture = new NodeMeterCapture();
+        InvocationEfficiencyTelemetry.SwarmPhase("permit", true, 12.5);
+        var reading = capture.Doubles("swarm_elapsed_ms").Single();
+        AssertEx.Equal(12.5, reading.Value);
+        AssertEx.Equal("permit", (string?)reading.Tag("phase"));
+        AssertEx.True(reading.Tag("shared") is true);
+        AssertEx.Null(reading.Tag("workspace"));
+        AssertEx.Null(reading.Tag("model"));
+    }
+
+    [Test]
     public void TurnToModelLoadStartMs_RecordsOnNodeMeter_WithProviderTag()
     {
         using var capture = new NodeMeterCapture();

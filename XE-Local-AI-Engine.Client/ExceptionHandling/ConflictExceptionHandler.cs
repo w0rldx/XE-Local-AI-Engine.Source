@@ -57,6 +57,7 @@ public class ConflictExceptionHandler : IExceptionHandler
             StaleModelReferenceException => NodeConflictProblemType.ModelStaleReference,
             WorkSessionInvalidTransitionException => NodeConflictProblemType.WorkSessionInvalidTransition,
             WorkSessionConcurrencyException => NodeConflictProblemType.WorkSessionVersionConflict,
+            SwarmConflictException => NodeConflictProblemType.SwarmConflict,
             GraphWorkflowDefinitionConflictException => NodeConflictProblemType.GraphWorkflowDefinitionConflict,
             GraphWorkflowRunConflictException => NodeConflictProblemType.GraphWorkflowRunConflict,
             GraphWorkflowGateAlreadyDecidedException => NodeConflictProblemType.GraphWorkflowGateAlreadyDecided,

@@ -20,6 +20,36 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class ExternalOpenAiChatClientWireTests
 {
     [Test]
+    public async Task PrivateApproval_RejectsSubstitutionAndADuplicateDispatchBeforeSending()
+    {
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
+        var recorder = new OpenAiWireRecorder();
+        using var client = new ExternalOpenAiChatClient(registry, ExternalProviderTestData.ModelId, recorder.CreateHandler);
+        var executions = 0;
+        using var approval = new ExternalProviderCallScope(ExternalProviderTestData.ModelId, "text only", "approved", 64, (_, _) =>
+        {
+            executions++;
+            throw new InvalidOperationException("The grant is no longer active.");
+        });
+        var options = new ChatOptions { ModelId = ExternalProviderTestData.ModelId };
+        _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() => SendAsync("substitution"));
+        _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "approved")], options, CancellationToken.None));
+        AssertEx.Equal(0, executions);
+        _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => SendAsync("approved"));
+        _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() => SendAsync("approved"));
+        AssertEx.Equal(1, executions);
+        AssertEx.Empty(recorder.Requests);
+
+        async Task SendAsync(string text)
+        {
+            ChatMessage[] messages = [new(ChatRole.System, "text only"), new(ChatRole.User, text)];
+            await using var updates = client.GetStreamingResponseAsync(messages, options, CancellationToken.None).GetAsyncEnumerator();
+            _ = await updates.MoveNextAsync();
+        }
+    }
+
+    [Test]
     public async Task Send_UsesTheConnectionsWireIdAndNormalizedEndpoint()
     {
         var recorder = new OpenAiWireRecorder();

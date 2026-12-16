@@ -7,6 +7,47 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 
 public sealed partial class ProcessContextAllocationResolver
 {
+    private static int PoolPricingTokens(int window, int slots, bool quantized)
+    {
+        var pool = LlamaServerChatSlots.PoolTokens(window, slots);
+        if (!quantized)
+        {
+            return pool;
+        }
+
+        // Charge the ordinary pool at FP16 for safe retry. For extra windows Q8_0 costs 34 bytes per 32 values
+        // (17/32 of FP16), also an upper bound for Q4_0. Only pricing changes, never the requested token count.
+        var ordinary = LlamaServerChatSlots.PoolTokens(window, LlamaServerChatSlots.Count);
+        return checked(ordinary + (int)(((long)(pool - ordinary) * 17 + 31) / 32));
+    }
+
+    private ProcessContextAllocation? WithSwarmCapacity(string modelName, ProcessContextAllocation? allocation)
+    {
+        // A shared cached decision always describes an ordinary launch. Demand and sticky OOM caps are applied per caller.
+        if (allocation is { Source: ProcessContextAllocationSource.HardwareTier, IsTransient: false,
+                Placement: ProcessPlacementMode.GpuResident, ChatSlots: LlamaServerChatSlots.Count }
+            && LlamaServerSwarmScope.Requested(modelName)
+            && _hardwareAllocationContexts.TryGetValue(allocation.CacheKey, out var context)
+            && context.Role == ModelRole.Chat && context.KvCacheQuant is null
+            && MemoryFitEstimator.EstimateKvCacheFootprint(context.Facts.BlockCount ?? 0, context.Facts.AttentionHeadCountKV ?? 0,
+                context.Facts.EmbeddingLength ?? 0, context.Facts.AttentionHeadCount ?? 0, allocation.ProcessContextTokens,
+                KvCacheQuant.F16, MemoryFitEstimator.AttentionShapeOf(context.Facts)).BytesAtContext > 0
+            && context.Profile is { GpuProbeIndeterminate: false, AvailableVramBytes: > 0, AvailableRamBytes: > 0 }
+            && context.ProcessGpuBudget is > 0 && context.TrainCeiling is > 0)
+        {
+            for (var slots = LlamaServerChatSlots.Maximum; slots > LlamaServerChatSlots.Count; slots--)
+            {
+                var wider = BuildAllocation(allocation.CacheKey, context, allocation.ProcessContextTokens, slots, allocation.Source);
+                if (wider.Placement == allocation.Placement && FitsStableBudgets(wider.Footprint, context.Variant, context.Profile, context.ProcessGpuBudget))
+                {
+                    return wider;
+                }
+            }
+        }
+
+        return allocation;
+    }
+
     public bool TryPlaceWithinLiveBudget(ProcessContextAllocation current, LiveBudget live, PlacementStage stage, out ProcessContextAllocation placed)
     {
         ArgumentNullException.ThrowIfNull(current);

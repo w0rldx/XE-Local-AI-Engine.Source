@@ -3,13 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Invocation;
 using System.Runtime.CompilerServices;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using XE_Local_AI_Engine.AI.Agent.DependencyInjection;
-using XE_Local_AI_Engine.AI.Agent.Invocation;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
@@ -45,11 +39,11 @@ public sealed class InvocationRunnerToolTimingTests
             }, ToolB)
         ];
         using var model = new TwoCallRoundChatClient(time);
-        await using var pipeline = BuildPipeline(model, time);
+        await using var pipeline = InvocationRunnerTestSupport.BuildPipeline(model, time);
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         var lifecycle = new List<ToolCallLifecyclePayload>();
         dispatcher.ReportToolCallLifecycleAsync(Arg.Do<ToolCallLifecyclePayload>(lifecycle.Add)).Returns(Task.CompletedTask);
-        var runner = InvocationRunnerTestSupport.CreateRunner(RealPipelineFactory(pipeline, tools), eventDispatcher: dispatcher);
+        var runner = InvocationRunnerTestSupport.CreateRunner(InvocationRunnerTestSupport.RealPipelineFactory(pipeline, tools), eventDispatcher: dispatcher);
         var package = RuntimePackageBuilder.Valid().WithAllowedTool(ToolA).WithAllowedTool(ToolB).Build();
 
         await InvocationRunnerTestSupport.RunAsync(runner, package);
@@ -94,42 +88,6 @@ public sealed class InvocationRunnerToolTimingTests
         {
             FinishReason = ChatFinishReason.Stop
         };
-    }
-
-    private static ServiceProvider BuildPipeline(IChatClient model, TimeProvider time)
-    {
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
-        _ = services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
-        _ = services.AddSingleton(time);
-        _ = services.AddSingleton(model);
-        _ = services.DecorateChatClientPipeline();
-        return services.BuildServiceProvider();
-    }
-
-    // The production agent over the production decorated pipeline, offering exactly the given tools.
-    private static IInvocationAgentFactory RealPipelineFactory(ServiceProvider pipeline, IReadOnlyList<AITool> tools)
-    {
-        var factory = Substitute.For<IInvocationAgentFactory>();
-        factory.CreateAsync(Arg.Any<InvocationAgentDefinition>(), Arg.Any<CancellationToken>())
-               .Returns(callInfo =>
-               {
-                   var definition = callInfo.Arg<InvocationAgentDefinition>();
-                   return Task.FromResult(new InvocationAgentContext
-                   {
-                       Agent = InvocationAgentFactory.BuildApprovalValidatedAgent(pipeline.GetRequiredService<IChatClient>(),
-                           "tool-timing",
-                           "Tool execution timing end to end.",
-                           [.. tools],
-                           NullLoggerFactory.Instance,
-                           pipeline,
-                           instructions: definition.Instructions),
-                       Session = null,
-                       SeedMessages = definition.ConversationContext.Prepend(new ChatMessage(ChatRole.System, definition.Instructions)).ToList()
-                   });
-               });
-
-        return factory;
     }
 
     // Round one streams call A, spends 1000 ms "generating", then streams call B in the same round. Round two spends 1000 ms and answers.

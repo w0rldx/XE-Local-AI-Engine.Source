@@ -19,7 +19,8 @@ internal static class RuntimeResourcesMapper
                     Index = gpu.Index,
                     TotalVramBytes = gpu.TotalVramBytes,
                     UsedVramBytes = gpu.UsedVramBytes,
-                    AvailableVramBytes = gpu.AvailableVramBytes
+                    AvailableVramBytes = gpu.AvailableVramBytes,
+                    UtilizationPercent = gpu.UtilizationPercent
                 })
             ]
         };

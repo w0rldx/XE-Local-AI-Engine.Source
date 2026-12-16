@@ -27,6 +27,7 @@ internal sealed class ManagedEncryptedBlobStore
     private readonly INodeSqliteKeyHolder _keyHolder;
     private readonly string _leafSegment;
     private readonly int _maxBytes;
+    private readonly int _maxStoredBytes;
     private readonly string _subject;
 
     public ManagedEncryptedBlobStore(INodeDataDirectory dataDirectory,
@@ -35,7 +36,8 @@ internal sealed class ManagedEncryptedBlobStore
         string leafSegment,
         string aadColumn,
         int maxBytes,
-        string subject)
+        string subject,
+        int? maxStoredBytes = null)
     {
         ArgumentNullException.ThrowIfNull(dataDirectory);
         _dataDirectory = dataDirectory;
@@ -45,6 +47,7 @@ internal sealed class ManagedEncryptedBlobStore
         _leafSegment = leafSegment;
         _aadColumn = aadColumn;
         _maxBytes = maxBytes;
+        _maxStoredBytes = maxStoredBytes ?? maxBytes;
         _subject = subject;
     }
 
@@ -79,7 +82,7 @@ internal sealed class ManagedEncryptedBlobStore
 #pragma warning restore CA1849
             }
 
-            var verifiedEncrypted = await File.ReadAllBytesAsync(tempPath, cancellationToken);
+            var verifiedEncrypted = await ReadBoundedAsync(tempPath, content.Length, cancellationToken);
             var verifiedPlaintext = Decrypt(scopeId, blobId, verifiedEncrypted);
             var verifiedHash = Convert.ToHexString(SHA256.HashData(verifiedPlaintext));
             if (verifiedPlaintext.LongLength != content.Length || !string.Equals(verifiedHash, contentHash, StringComparison.Ordinal))
@@ -118,18 +121,17 @@ internal sealed class ManagedEncryptedBlobStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedHash);
         var path = BlobPath(scopeId, blobId);
-        if (!File.Exists(path))
-        {
-            return Failure(ManagedBlobReadStatus.Missing);
-        }
-
         byte[] plaintext;
         try
         {
-            var encrypted = await File.ReadAllBytesAsync(path, cancellationToken);
+            var encrypted = await ReadBoundedAsync(path, expectedByteCount, cancellationToken);
             plaintext = Decrypt(scopeId, blobId, encrypted);
         }
-        catch (Exception exception) when (exception is AuthenticationTagMismatchException or CryptographicException or InvalidDataException)
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Failure(ManagedBlobReadStatus.Missing);
+        }
+        catch (Exception exception) when (exception is CryptographicException or InvalidDataException or EndOfStreamException)
         {
             return Failure(ManagedBlobReadStatus.Tampered);
         }
@@ -150,7 +152,7 @@ internal sealed class ManagedEncryptedBlobStore
     }
 
     /// <summary>
-    ///     Best-effort removal of one blob. A blob that cannot be removed stays on disk for good: nothing sweeps it, and nothing can.
+    ///     Best-effort removal of one blob. Never sweep individual files while a writer can still commit their row.
     /// </summary>
     /// <remarks>
     ///     Every writer of this store commits the blob BEFORE the row that names it (<c>SaveArtifactToolHandler</c> states that order as
@@ -241,7 +243,7 @@ internal sealed class ManagedEncryptedBlobStore
         byte[] plaintext;
         try
         {
-            plaintext = Decrypt(scopeId, blobId, await File.ReadAllBytesAsync(path, cancellationToken));
+            plaintext = Decrypt(scopeId, blobId, await ReadBoundedAsync(path, content.Length, cancellationToken));
         }
         catch (Exception exception) when (exception is AuthenticationTagMismatchException or CryptographicException or InvalidDataException)
         {
@@ -259,6 +261,22 @@ internal sealed class ManagedEncryptedBlobStore
             ContentHash = contentHash,
             ByteCount = content.Length
         };
+    }
+
+    private async Task<byte[]> ReadBoundedAsync(string path, long expectedByteCount, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 4096, useAsync: true);
+        var length = stream.Length;
+        var payloadBytes = length - Cipher.NonceSize - Cipher.TagSize;
+        // A lower write limit still permits existing artifacts at their recorded size, up to the store's absolute ceiling.
+        if (payloadBytes > _maxStoredBytes || (payloadBytes > _maxBytes && payloadBytes != expectedByteCount))
+        {
+            throw new InvalidDataException("The encrypted artifact exceeds its storage limit.");
+        }
+
+        var bytes = new byte[checked((int)length)];
+        await stream.ReadExactlyAsync(bytes.AsMemory(), cancellationToken);
+        return bytes;
     }
 
     private byte[] Encrypt(Guid scopeId, Guid blobId, ReadOnlySpan<byte> plaintext)
@@ -290,6 +308,28 @@ internal sealed class ManagedEncryptedBlobStore
     private string ScopesDirectory()
     {
         return Path.Combine(_dataDirectory.Root, _folderSegment, _leafSegment);
+    }
+
+    // Call only before the session writers start. A live write can precede its row by an arbitrary interval.
+    internal IReadOnlyList<Guid> ListStagedIds(Guid scopeId)
+    {
+        var root = ScopesDirectory();
+        var directory = new DirectoryInfo(Path.Combine(root, scopeId.ToString("N")));
+        if (!directory.Exists || directory.LinkTarget is not null || !PathContainment.IsUnderRoot(directory.FullName, root))
+        {
+            return [];
+        }
+
+        var ids = new List<Guid>();
+        foreach (var file in directory.EnumerateFiles("*.blob"))
+        {
+            if (file.LinkTarget is null && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out var id))
+            {
+                ids.Add(id);
+            }
+        }
+
+        return ids;
     }
 
     private string BlobPath(Guid scopeId, Guid blobId)

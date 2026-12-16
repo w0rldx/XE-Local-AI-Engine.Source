@@ -214,6 +214,9 @@ import type {
 	CreateSlashCommandData,
 	CreateSlashCommandErrors,
 	CreateSlashCommandResponses,
+	CreateSwarmData,
+	CreateSwarmErrors,
+	CreateSwarmResponses,
 	CreateTrainingDefinitionData,
 	CreateTrainingDefinitionErrors,
 	CreateTrainingDefinitionResponses,
@@ -721,6 +724,12 @@ import type {
 	GetSupportBundleData,
 	GetSupportBundleErrors,
 	GetSupportBundleResponses,
+	GetSwarmArtifactData,
+	GetSwarmArtifactErrors,
+	GetSwarmArtifactResponses,
+	GetSwarmData,
+	GetSwarmErrors,
+	GetSwarmResponses,
 	GetToolCapableModelsData,
 	GetToolCapableModelsErrors,
 	GetToolCapableModelsResponses,
@@ -994,6 +1003,12 @@ import type {
 	ListSlashCommandsData,
 	ListSlashCommandsErrors,
 	ListSlashCommandsResponses,
+	ListSwarmEventsData,
+	ListSwarmEventsErrors,
+	ListSwarmEventsResponses,
+	ListSwarmsData,
+	ListSwarmsErrors,
+	ListSwarmsResponses,
 	ListToolMocksData,
 	ListToolMocksErrors,
 	ListToolMocksResponses,
@@ -1261,6 +1276,9 @@ import type {
 	SendGraphWorkflowChatMessageData,
 	SendGraphWorkflowChatMessageErrors,
 	SendGraphWorkflowChatMessageResponses,
+	SendSwarmCommandData,
+	SendSwarmCommandErrors,
+	SendSwarmCommandResponses,
 	SetAppUpdateChannelData,
 	SetAppUpdateChannelErrors,
 	SetAppUpdateChannelResponses,
@@ -1556,6 +1574,7 @@ import {
 	zCreateScheduledJobResponse,
 	zCreateSkillResponse,
 	zCreateSlashCommandResponse,
+	zCreateSwarmResponse,
 	zCreateTrainingDefinitionResponse,
 	zCreateTrainingRunResponse,
 	zCreateTranscriptionSessionResponse,
@@ -1725,6 +1744,8 @@ import {
 	zGetStableDiffusionCppSourceBuildPrerequisitesResponse,
 	zGetStableDiffusionCppSourceBuildStatusResponse,
 	zGetSupportBundleResponse,
+	zGetSwarmArtifactResponse,
+	zGetSwarmResponse,
 	zGetToolCapableModelsResponse,
 	zGetToolCatalogResponse,
 	zGetToolMockResponse,
@@ -1816,6 +1837,8 @@ import {
 	zListSkillResourcesResponse,
 	zListSkillsResponse,
 	zListSlashCommandsResponse,
+	zListSwarmEventsResponse,
+	zListSwarmsResponse,
 	zListToolMocksResponse,
 	zListTrainingArtifactsResponse,
 	zListTrainingDatasetsResponse,
@@ -1904,6 +1927,7 @@ import {
 	zSelectLocalModelResponse,
 	zSelectTranscriptionModelResponse,
 	zSendGraphWorkflowChatMessageResponse,
+	zSendSwarmCommandResponse,
 	zSetAppUpdateChannelResponse,
 	zSetHfTokenResponse,
 	zSetLogLevelResponse,
@@ -11213,6 +11237,146 @@ export const getSkillResource = <ThrowOnError extends boolean = true>(
 			},
 		],
 		url: "/api/local/v1/skills/{skillId}/resources/{resourceName}",
+		...options,
+	});
+
+export const listSwarms = <ThrowOnError extends boolean = true>(
+	options: Options<ListSwarmsData, ThrowOnError>,
+): RequestResult<ListSwarmsResponses, ListSwarmsErrors, ThrowOnError> =>
+	(options.client ?? client).get<ListSwarmsResponses, ListSwarmsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zListSwarmsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms",
+		...options,
+	});
+
+export const createSwarm = <ThrowOnError extends boolean = true>(
+	options: Options<CreateSwarmData, ThrowOnError>,
+): RequestResult<CreateSwarmResponses, CreateSwarmErrors, ThrowOnError> =>
+	(options.client ?? client).post<CreateSwarmResponses, CreateSwarmErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zCreateSwarmResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const getSwarm = <ThrowOnError extends boolean = true>(
+	options: Options<GetSwarmData, ThrowOnError>,
+): RequestResult<GetSwarmResponses, GetSwarmErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetSwarmResponses, GetSwarmErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetSwarmResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}",
+		...options,
+	});
+
+export const sendSwarmCommand = <ThrowOnError extends boolean = true>(
+	options: Options<SendSwarmCommandData, ThrowOnError>,
+): RequestResult<SendSwarmCommandResponses, SendSwarmCommandErrors, ThrowOnError> =>
+	(options.client ?? client).post<SendSwarmCommandResponses, SendSwarmCommandErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zSendSwarmCommandResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/commands",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const listSwarmEvents = <ThrowOnError extends boolean = true>(
+	options: Options<ListSwarmEventsData, ThrowOnError>,
+): RequestResult<ListSwarmEventsResponses, ListSwarmEventsErrors, ThrowOnError> =>
+	(options.client ?? client).get<ListSwarmEventsResponses, ListSwarmEventsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zListSwarmEventsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/events",
+		...options,
+	});
+
+export const getSwarmArtifact = <ThrowOnError extends boolean = true>(
+	options: Options<GetSwarmArtifactData, ThrowOnError>,
+): RequestResult<GetSwarmArtifactResponses, GetSwarmArtifactErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetSwarmArtifactResponses, GetSwarmArtifactErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetSwarmArtifactResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/revisions/{revisionId}",
 		...options,
 	});
 

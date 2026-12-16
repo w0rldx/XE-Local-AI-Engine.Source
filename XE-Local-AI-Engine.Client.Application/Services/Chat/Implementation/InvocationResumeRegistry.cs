@@ -316,6 +316,11 @@ public sealed class InvocationResumeRegistry : IInvocationResumeRegistry
     private void OnInvocationStateChanged(object? sender, InvocationStateChangedEventArgs args)
     {
         var state = args.State;
+        if (state.ExcludeFromChatStreaming)
+        {
+            return;
+        }
+
         var terminal = IsTerminal(state.Status);
 
         if (!terminal)

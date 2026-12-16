@@ -25,7 +25,8 @@ public sealed class ManagedDevelopmentArtifactBlobStore : IDevelopmentArtifactBl
             "artifacts",
             "development_artifact_blob",
             options.Value.MaxArtifactBytes,
-            "Development artifact");
+            "Development artifact",
+            DevelopmentOptions.MaximumArtifactBytes);
     }
 
     public async Task<DevelopmentArtifactBlobWriteResult> WriteAsync(Guid projectId,

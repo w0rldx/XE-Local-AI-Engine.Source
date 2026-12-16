@@ -199,6 +199,10 @@ wrapper. It therefore writes the strict metadata-only `ApprovalDecision` row thr
 `IUnattendedApprovalAuditRecorder`, with source `graph-action:<definitionId>`, BEFORE calling the custom-tool executor.
 A failed write refuses the call and the executor never runs ([Graph Workflows](21-graph-workflows.md) §4.3).
 
+#### Private Swarm actions
+
+[Consent, dispatch and retention](reference/12-admin-api-surface.md#private-swarm-actions).
+
 ### 3.2 Authentication & authorization
 
 Three authentication schemes are registered. **JWT bearer** is the default and gates everything the

@@ -183,12 +183,12 @@ public sealed record LlamaServerLaunchProjection
         var isChat = role == ModelRole.Chat;
 
         // Chat runs the admitted slot count; a policy-free spawn (replay profiling, smoke load, evaluation) admitted none, so it runs one.
-        // With two, the pool grows by the background headroom and each slot stays capped at the window the policy chose.
+        // Each sequence keeps the original window even when extra Swarm slots are admitted.
         var parallel = isChat ? plan?.ChatSlots ?? 1 : 1;
         var slotContextTokens = parallel > 1 ? contextTokens : null;
         if (slotContextTokens is { } window)
         {
-            contextTokens = checked(window + LlamaServerChatSlots.BackgroundHeadroomTokens);
+            contextTokens = LlamaServerChatSlots.PoolTokens(window, parallel);
         }
 
         return new LlamaServerLaunchProjection

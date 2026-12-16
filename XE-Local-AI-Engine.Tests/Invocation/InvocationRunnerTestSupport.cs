@@ -18,6 +18,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using OpenAI.Chat;
 using XE_Local_AI_Engine.AI.Agent.Configuration;
+using XE_Local_AI_Engine.AI.Agent.DependencyInjection;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Orchestration;
@@ -1463,6 +1464,43 @@ internal static class InvocationRunnerTestSupport
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
         dispatcher.ReportApprovalLifecycleAsync(Arg.Do<ApprovalLifecyclePayload>(cards.Enqueue)).Returns(Task.CompletedTask);
         return (dispatcher, cards);
+    }
+
+    internal static ServiceProvider BuildPipeline(IChatClient model, TimeProvider time)
+    {
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        _ = services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        _ = services.AddSingleton(time);
+        _ = services.AddSingleton(model);
+        _ = services.DecorateChatClientPipeline();
+        return services.BuildServiceProvider();
+    }
+
+    // The production agent over the production decorated pipeline, offering exactly the given tools.
+    internal static IInvocationAgentFactory RealPipelineFactory(ServiceProvider pipeline, IReadOnlyList<AITool> tools)
+    {
+        var factory = Substitute.For<IInvocationAgentFactory>();
+        factory.CreateAsync(Arg.Any<InvocationAgentDefinition>(), Arg.Any<CancellationToken>())
+               .Returns(callInfo =>
+               {
+                   var definition = callInfo.Arg<InvocationAgentDefinition>();
+                   return Task.FromResult(new InvocationAgentContext
+                   {
+                       Agent = InvocationAgentFactory.BuildApprovalValidatedAgent(pipeline.GetRequiredService<IChatClient>(),
+                           "tool-loop",
+                           "Tool execution end to end.",
+                           [.. tools],
+                           NullLoggerFactory.Instance,
+                           pipeline,
+                           instructions: definition.Instructions),
+                       Session = null,
+                       RunOptions = new ChatClientAgentRunOptions { ChatOptions = new ChatOptions() },
+                       SeedMessages = definition.ConversationContext.Prepend(new ChatMessage(ChatRole.System, definition.Instructions)).ToList()
+                   });
+               });
+
+        return factory;
     }
 
     internal static IInvocationAgentFactory RealPipelineFactory(IChatClient model, UserQuestionAnswerStash stash)

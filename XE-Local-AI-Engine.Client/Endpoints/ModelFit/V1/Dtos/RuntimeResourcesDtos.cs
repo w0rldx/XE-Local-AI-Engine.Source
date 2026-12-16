@@ -21,4 +21,6 @@ public sealed class GpuMemoryResponse
     public required long UsedVramBytes { get; init; }
 
     public required long AvailableVramBytes { get; init; }
+
+    public int? UtilizationPercent { get; init; }
 }

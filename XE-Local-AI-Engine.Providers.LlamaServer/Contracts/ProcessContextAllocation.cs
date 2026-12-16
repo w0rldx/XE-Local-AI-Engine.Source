@@ -20,10 +20,13 @@ public sealed record ProcessContextAllocation
     public required string CacheKey { get; init; }
 
     /// <summary>
-    ///     The slot count a chat process launches with: <see cref="LlamaServerChatSlots.Count" />, or 1 when the second slot
+    ///     The ordinary chat slots plus any admitted Swarm capacity, or 1 when the second slot
     ///     would cost window or residency. Ignored for every other role, which always runs one slot.
     /// </summary>
     public int ChatSlots { get; init; } = LlamaServerChatSlots.Count;
+
+    /// <summary>Only the optional slots depend on a quantized KV cache. The ordinary pool always fits without it.</summary>
+    public bool RequiresQuantizedSwarmPool { get; init; }
 
     /// <summary>The process GPU budget, before its reserve, this allocation was priced at; <see langword="null" /> when it books no GPU.</summary>
     public long? GpuPlacementBudgetBytes { get; init; }

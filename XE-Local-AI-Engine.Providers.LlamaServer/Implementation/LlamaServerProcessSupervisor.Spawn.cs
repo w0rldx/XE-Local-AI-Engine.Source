@@ -804,13 +804,7 @@ public sealed partial class LlamaServerProcessSupervisor
                 handle.ProcessId,
                 omittedOptions).ConfigureAwait(false);
 
-        var endpoint = new LlamaServerEndpoint
-        {
-            ModelName = key.ModelName,
-            Role = key.Role,
-            BaseAddress = spec.BaseAddress,
-            ParallelSlots = LlamaServerLaunchProjection.FromArgumentsOrNull(spec.Arguments)?.Parallel ?? 1
-        };
+        var endpoint = MeasuredEndpoint(key, spec, profilingOwned ? null : inputs.Admitted?.Allocation, placement, placementSniffer, effectiveContext);
         var running = new RunningProcess(handle, endpoint, port, _timeProvider.GetUtcNow())
         {
             EffectiveContextTokens = effectiveContext,

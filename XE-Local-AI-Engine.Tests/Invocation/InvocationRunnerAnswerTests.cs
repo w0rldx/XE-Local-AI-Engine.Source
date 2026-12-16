@@ -7,6 +7,7 @@ using NSubstitute;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
+using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
@@ -169,6 +170,155 @@ public sealed class InvocationRunnerAnswerTests
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload =>
             payload.Kind == TurnNoticeKind.EmptyAnswer
             && payload.Message == "The model tried to call a tool inside its reasoning, where the call cannot run, and stopped without an answer."));
+    }
+
+    [Test]
+    [Arguments("answer")]
+    [Arguments("reasoning")]
+    [Arguments("unsolicited-call")]
+    public async Task RunAsync_WhenLocalChatOnlyReasonsAfterATool_OneAnswerPassCannotExecuteAnotherTool(string recovery)
+    {
+        const string tool = "read_value";
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var executions = 0;
+        var read = AIFunctionFactory.Create(() =>
+        {
+            Interlocked.Increment(ref executions);
+            return "stored value";
+        }, tool);
+        var offers = new List<int>();
+        var thinkingOff = new List<bool>();
+        var replay = new List<AIContent>();
+        using var model = Substitute.For<IChatClient>();
+        model.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+             .Returns(call =>
+             {
+                 var options = call.Arg<ChatOptions?>();
+                 offers.Add(options?.Tools?.Count ?? 0);
+                 thinkingOff.Add(options?.AdditionalProperties?.TryGetValue("think", out var think) == true && think is false);
+                 if (offers.Count == 3)
+                 {
+                     replay.AddRange(call.Arg<IEnumerable<ChatMessage>>().SelectMany(static message => message.Contents));
+                 }
+
+                 AIContent output = offers.Count switch
+                 {
+                     1 => new FunctionCallContent("call-1", tool),
+                     2 => new TextReasoningContent("private deliberation"),
+                     3 when recovery == "unsolicited-call" => new FunctionCallContent("call-2", tool),
+                     3 when recovery == "reasoning" => new TextReasoningContent("still thinking"),
+                     _ => new TextContent("answer")
+                 };
+                 return new[]
+                 {
+                     new ChatResponseUpdate(ChatRole.Assistant, [output])
+                     {
+                         FinishReason = output is FunctionCallContent ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop
+                     }
+                 }.ToAsyncEnumerable();
+             });
+        await using var pipeline = BuildPipeline(model, TimeProvider.System);
+        var runner = CreateRunner(RealPipelineFactory(pipeline, [read]), eventDispatcher: dispatcher, providerResolver: CreateLlamaCppResolver(4096));
+        var package = RuntimePackageBuilder.Valid().WithAllowedTool(tool).WithReasoningEffort("medium").Build();
+
+        await RunAsync(runner, package);
+
+        await dispatcher.DidNotReceive().ReportInvocationFailedAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<FailureCategory>());
+        AssertEx.Equal("1,1,0", string.Join(",", offers), "the recovery withholds every tool before function invocation");
+        AssertEx.Equal("False,False,True", string.Join(",", thinkingOff));
+        AssertEx.Equal(1, executions);
+        AssertEx.Equal("call-1", replay.OfType<FunctionCallContent>().Single().CallId);
+        AssertEx.Equal("stored value", replay.OfType<FunctionResultContent>().Single().Result?.ToString());
+        AssertEx.False(replay.OfType<TextReasoningContent>().Any());
+        await dispatcher.Received(1).ReportToolCallLifecycleAsync(Arg.Is<ToolCallLifecyclePayload>(payload => payload.Phase == ToolCallLifecyclePhase.Requested));
+        await dispatcher.Received(1).ReportToolCallLifecycleAsync(Arg.Is<ToolCallLifecyclePayload>(payload => payload.Phase == ToolCallLifecyclePhase.Completed));
+        if (recovery == "answer")
+        {
+            await dispatcher.Received(1).ReportInvocationStreamChunkAsync(package.InvocationId, "answer");
+            await dispatcher.DidNotReceive().ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer));
+        }
+        else
+        {
+            await dispatcher.DidNotReceive().ReportInvocationStreamChunkAsync(Arg.Any<Guid>(), Arg.Any<string>());
+            await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer));
+        }
+    }
+
+    [Test]
+    [Arguments("length")]
+    [Arguments("content_filter")]
+    [Arguments("missing-finish")]
+    [Arguments("no-reasoning")]
+    [Arguments("no-tool")]
+    [Arguments("tool-error")]
+    [Arguments("disabled")]
+    [Arguments("denied")]
+    [Arguments("remote")]
+    [Arguments("unattended")]
+    [Arguments("non-chat")]
+    [Arguments("budget-spent")]
+    public async Task RunAsync_WhenAnswerRecoveryIsIneligible_LeavesTheEmptyAnswerNotice(string boundary)
+    {
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var segments = 0;
+        var factory = CreateMessageCapturingFactory(_ => Updates(), _ => segments++);
+        var runner = CreateRunner(factory, eventDispatcher: dispatcher, providerResolver: CreateLlamaCppResolver(4096));
+        var builder = RuntimePackageBuilder.Valid().WithAllowedTool("test-tool");
+        var package = boundary switch
+        {
+            "unattended" => builder.AsUnattended().Build(),
+            "remote" => builder.WithModel(ExternalModel).Build(),
+            _ => builder.Build()
+        };
+
+        using var cap = ProviderCallBudget.BeginCallCapScope(boundary == "budget-spent" ? 2 : 3);
+        if (boundary == "non-chat")
+        {
+            await RunPlainAsync(runner, package);
+        }
+        else
+        {
+            await RunAsync(runner, package);
+        }
+
+        AssertEx.Equal(1, segments);
+        await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer));
+
+        async IAsyncEnumerable<AgentResponseUpdate> Updates()
+        {
+            var budget = AssertEx.NotNull(ProviderCallBudget.Current);
+            budget.RegisterProviderRound(100);
+            if (boundary == "no-tool")
+            {
+                yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("thinking")]) { FinishReason = ChatFinishReason.Stop };
+                yield break;
+            }
+
+            yield return new AgentResponseUpdate(ChatRole.Assistant, [new FunctionCallContent("call-1", "test-tool")])
+            {
+                FinishReason = ChatFinishReason.Stop
+            };
+            var result = boundary switch
+            {
+                "tool-error" => "[tool error: timeout] The tool timed out.",
+                "disabled" => ToolArgumentRepairResult.ToolDisabled("test-tool"),
+                "denied" => "Tool call invocation was rejected by the user.",
+                _ => "ok"
+            };
+            yield return new AgentResponseUpdate(ChatRole.Tool, [new FunctionResultContent("call-1", result)]);
+            budget.RegisterProviderRound(110);
+            await Task.Yield();
+            List<AIContent> contents = boundary == "no-reasoning" ? [] : [new TextReasoningContent("thinking")];
+            yield return new AgentResponseUpdate(ChatRole.Assistant, contents)
+            {
+                FinishReason = boundary switch
+                {
+                    "length" or "content_filter" => new ChatFinishReason(boundary),
+                    "missing-finish" => null,
+                    _ => ChatFinishReason.Stop
+                }
+            };
+        }
     }
 
     [Test]

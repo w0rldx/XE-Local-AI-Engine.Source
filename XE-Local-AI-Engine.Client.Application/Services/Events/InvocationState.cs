@@ -17,6 +17,8 @@ public sealed class InvocationState
 {
     public Guid InvocationId { get; init; }
 
+    internal bool ExcludeFromChatStreaming { get; init; }
+
     public Guid ConversationId { get; init; }
 
     /// <summary>
@@ -270,6 +272,7 @@ public sealed class InvocationState
         return new InvocationState
         {
             InvocationId = InvocationId,
+            ExcludeFromChatStreaming = ExcludeFromChatStreaming,
             ConversationId = ConversationId,
             TraceId = TraceId,
             Status = Status,

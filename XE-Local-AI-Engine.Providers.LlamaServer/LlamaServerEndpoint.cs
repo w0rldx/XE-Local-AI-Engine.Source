@@ -23,4 +23,7 @@ public sealed record LlamaServerEndpoint
     ///     process the node did not launch (an external endpoint), so a request never names a slot that may not exist.
     /// </summary>
     public int ParallelSlots { get; init; } = 1;
+
+    /// <summary>The resident GPU placement, aggregate KV pool, sequence count and effective window match a managed wide launch.</summary>
+    public bool VerifiedSwarmPool { get; internal init; }
 }

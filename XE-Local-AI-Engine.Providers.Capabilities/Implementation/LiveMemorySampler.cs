@@ -107,7 +107,7 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
     {
         var result = await _processProbe
                            .RunAsync(NvidiaSmi,
-                               ["--query-gpu=memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"],
+                               ["--query-gpu=memory.total,memory.used,memory.free,utilization.gpu", "--format=csv,noheader,nounits"],
                                TimeSpan.FromSeconds(_options.HardwareProbeTimeoutSeconds),
                                CancellationToken.None)
                            .ConfigureAwait(false);
@@ -116,7 +116,7 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
         return result is { TimedOut: false, ExitCode: 0 } ? ParseNvidiaCsv(result.StandardOutput) : [];
     }
 
-    // Each GPU is one row of total, used and free MiB in device-index order. A banner line has no comma and takes no
+    // Each GPU reports total, used and free MiB, plus optional device activity. A banner line has no comma and takes no
     // index; a malformed or partial device row keeps its index but is dropped, so later devices keep their numbering.
     private static List<GpuMemorySample> ParseNvidiaCsv(string stdout)
     {
@@ -131,7 +131,7 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
             }
 
             var deviceIndex = index++;
-            if (columns.Length == 3
+            if (columns.Length is 3 or 4
                 && TryParseMib(columns[0], out var total)
                 && total > 0
                 && TryParseMib(columns[1], out var used)
@@ -142,7 +142,9 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
                     Index = deviceIndex,
                     TotalVramBytes = total,
                     UsedVramBytes = used,
-                    AvailableVramBytes = free
+                    AvailableVramBytes = free,
+                    UtilizationPercent = columns.Length == 4 && int.TryParse(columns[3].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var percent)
+                        && percent is >= 0 and <= 100 ? percent : null
                 });
             }
         }

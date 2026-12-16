@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
 
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.AI;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
 
 /// <summary>
@@ -77,7 +78,7 @@ public sealed class RuntimeChatClient : IChatClient
 
         // A metadata lookup carries no model id. Keep a node-managed invocation on the local branch without applying
         // the exact-model send check; streaming and non-streaming dispatch still validate their ChatOptions.ModelId.
-        if (NodeManagedLlamaRoutingScope.CurrentModel is not null)
+        if (NodeManagedLlamaRoutingScope.CurrentModel is not null || ExternalProviderCallScope.Current is not null)
         {
             return _localClient.Value.GetService(serviceType, serviceKey);
         }
@@ -99,6 +100,18 @@ public sealed class RuntimeChatClient : IChatClient
     private IChatClient ResolveActiveClient(ChatOptions? options)
     {
         var requestedModelId = options?.ModelId;
+        if (ExternalProviderCallScope.Current is { } approved)
+        {
+            if (requestedModelId != approved.ModelId || NodeManagedLlamaRoutingScope.CurrentModel is not null
+                || _activeCloudFactory.IsCloudProviderSelected(requestedModelId))
+            {
+                throw new CloudEgressAuthorizationException("The approved request cannot change provider.");
+            }
+
+            AuthorizeDevelopmentLocalRequest(options, requestedModelId);
+            return _localClient.Value;
+        }
+
         if (NodeManagedLlamaRoutingScope.CurrentModel is { } requiredModel)
         {
             if (!string.Equals(requestedModelId, requiredModel, StringComparison.OrdinalIgnoreCase))

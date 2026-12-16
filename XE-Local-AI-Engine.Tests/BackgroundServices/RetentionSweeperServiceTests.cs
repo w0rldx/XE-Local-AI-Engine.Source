@@ -477,6 +477,8 @@ public sealed class RetentionSweeperServiceTests : IDisposable
             _inner.DeleteSession(sessionId);
         }
 
+        public IReadOnlyList<Guid> ListStagedIds(Guid sessionId) => _inner.ListStagedIds(sessionId);
+
         public IReadOnlyList<Guid> ListSessionIdsLastWrittenBefore(DateTimeOffset cutoffUtc) =>
             _inner.ListSessionIdsLastWrittenBefore(cutoffUtc);
     }

@@ -14,6 +14,19 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class ProviderCallBudgetTests
 {
     [Test]
+    [Arguments(200, 100)]
+    [Arguments(100, 200)]
+    public void InputCap_OnlyTightensTheNodeLimit(int nodeLimit, int callerLimit)
+    {
+        using var cap = ProviderCallBudget.BeginCallCapScope(2, callerLimit);
+        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { MaxCumulativeInputTokens = nodeLimit });
+        var budget = AssertEx.NotNull(ProviderCallBudget.Current);
+        budget.RegisterProviderRound(100);
+        var exceeded = AssertEx.Throws<ProviderCallBudgetExceededException>(() => budget.RegisterProviderRound(1));
+        AssertEx.Equal(ProviderCallBudget.CeilingExceededMessage, exceeded.Message);
+    }
+
+    [Test]
     public void RegisterProviderRound_WhenTheStepCapTrips_ReportsTheStepMessage()
     {
         using var cap = ProviderCallBudget.BeginCallCapScope(maxProviderCalls: 1);

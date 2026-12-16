@@ -90,6 +90,11 @@ public sealed class RuntimeStatePackagingTests
         },
         new()
         {
+            ProjectGlob = "swarms/**",
+            GitIgnorePattern = "XE-Local-AI-Engine.Client/swarms/"
+        },
+        new()
+        {
             ProjectGlob = "dead-letter-queue/**",
             GitIgnorePattern = "XE-Local-AI-Engine.Client/dead-letter-queue/"
         },
@@ -165,12 +170,14 @@ public sealed class RuntimeStatePackagingTests
     public void EveryRuntimeDirectory_IsRefusedByTheReleasePackagerGuard()
     {
         var guard = File.ReadAllText(RepositoryPaths.Combine("publish", "package-rc.sh"));
+        var windowsGuard = File.ReadAllText(RepositoryPaths.Combine("publish", "package-tester-win.ps1"));
         var missing = RuntimeDirectoryProtections
                       .Select(static protection => protection.ProjectGlob.Replace("/**", string.Empty, StringComparison.Ordinal))
-                      .Where(directory => !guard.Contains($"\"{directory}|", StringComparison.Ordinal))
+                      .Where(directory => !guard.Contains($"\"{directory}|", StringComparison.Ordinal)
+                          || !windowsGuard.Contains($"Pattern = \"{directory}\"", StringComparison.Ordinal))
                       .ToArray();
 
-        AssertEx.Empty(missing, $"assert_publish_output_clean does not name: {string.Join(", ", missing)}");
+        AssertEx.Empty(missing, $"A release guard is missing {string.Join(", ", missing)}.");
     }
 
     /// <summary>Off local mode the data root is the project directory, and the Web SDK's json glob takes a file a node writes there.</summary>

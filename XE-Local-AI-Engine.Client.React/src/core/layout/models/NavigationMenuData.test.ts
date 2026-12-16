@@ -137,6 +137,7 @@ describe("navigationLinks", () => {
 			nodeRoutePaths.commands,
 			nodeRoutePaths.agents,
 			nodeRoutePaths.workSessions,
+			nodeRoutePaths.swarms,
 			nodeRoutePaths.skills,
 			nodeRoutePaths.customTools,
 			nodeRoutePaths.mcp,

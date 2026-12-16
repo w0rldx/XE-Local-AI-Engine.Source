@@ -100,6 +100,14 @@ internal static class ResponsesEndpoint
         });
 
         await Emit("response.output_item.added", Item(0, Reasoning()));
+        if (script?.ReasoningSummary is { } summary)
+        {
+            await Emit("response.reasoning_summary_text.delta", new JsonObject
+            {
+                ["item_id"] = ReasoningId, ["output_index"] = 0, ["summary_index"] = 0, ["delta"] = summary
+            });
+        }
+
         await Emit("response.output_item.done", Item(0, Reasoning()));
 
         if (script?.ToolCall is { } toolCall)

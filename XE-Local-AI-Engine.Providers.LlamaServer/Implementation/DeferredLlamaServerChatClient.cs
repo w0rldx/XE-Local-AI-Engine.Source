@@ -138,7 +138,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             try
             {
                 var response = StripLeadingThinkTags(await resolved.Client
-                                                                   .GetResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.ParallelSlots), cancellationToken)
+                                                                   .GetResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
                                                                    .ConfigureAwait(false));
                 if (response.Usage is { } usage)
                 {
@@ -196,7 +196,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             }
 
             var enumerator =
-                resolved.Client.GetStreamingResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.ParallelSlots), cancellationToken)
+                resolved.Client.GetStreamingResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
                         .GetAsyncEnumerator(cancellationToken);
             var retry = false;
             var reasoningControlAdvertised = false;
@@ -362,11 +362,10 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     ///     single-slot fallback (or an external endpoint) gets slot 0 for everyone. Last in the chain, composing every
     ///     earlier patch: an unpinned request lets the server pick a slot, and background work on the chat's slot evicts its prompt.
     /// </remarks>
-    internal static ChatOptions ApplySlotPin(ChatOptions? options, ModelResidencyIntent residencyIntent, int parallelSlots)
+    internal static ChatOptions ApplySlotPin(ChatOptions? options, ModelResidencyIntent residencyIntent, LlamaServerEndpoint endpoint)
     {
-        var slot = residencyIntent == ModelResidencyIntent.Background && parallelSlots > 1
-            ? LlamaServerChatSlots.Background
-            : LlamaServerChatSlots.Foreground;
+        var background = endpoint.ParallelSlots > 1 ? LlamaServerChatSlots.Background : LlamaServerChatSlots.Foreground;
+        var slot = residencyIntent == ModelResidencyIntent.Background ? background : LlamaServerSwarmScope.ResolveSlot(endpoint);
         return OpenAICompatibleRequestBody.Chain(options ?? new ChatOptions(),
             body => OpenAICompatibleRequestBody.SetField(body, "$.id_slot", slot));
     }
@@ -768,7 +767,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             var current = Volatile.Read(ref _inner);
             if (current is not null && _innerEndpoint == endpoint.BaseAddress)
             {
-                return new ResolvedChatClient(current, endpoint.BaseAddress, bound, endpoint.ParallelSlots);
+                return new ResolvedChatClient(current, endpoint, bound);
             }
 
             if (current is not null)
@@ -784,7 +783,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
 #pragma warning restore CA2000
             _innerEndpoint = endpoint.BaseAddress;
             Volatile.Write(ref _inner, built);
-            return new ResolvedChatClient(built, endpoint.BaseAddress, bound, endpoint.ParallelSlots);
+            return new ResolvedChatClient(built, endpoint, bound);
         }
         finally
         {
@@ -835,7 +834,10 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     }
 
     /// <summary><see cref="Bound" /> marks an endpoint that came from the endpoint binding — see ResolveEndpointCoreAsync.</summary>
-    private readonly record struct ResolvedChatClient(IChatClient Client, Uri BaseAddress, bool Bound, int ParallelSlots);
+    private readonly record struct ResolvedChatClient(IChatClient Client, LlamaServerEndpoint Endpoint, bool Bound)
+    {
+        public Uri BaseAddress => Endpoint.BaseAddress;
+    }
 
     /// <summary>The adapter to send through and the lease held for the request, if one was taken.</summary>
     private readonly record struct LeasedChatClient(ResolvedChatClient Resolved, ILlamaServerInferenceLease? Lease);

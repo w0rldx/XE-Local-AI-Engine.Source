@@ -64,6 +64,7 @@ public static class NodeApplicationServiceCollectionExtensions
         // After AddNodeChat: hosted services start in registration order, so the chat restart recovery terminalizes
         // rows orphaned by a crash before the work-session reconciler collapses those sessions to Interrupted.
         builder.AddNodeWorkSessions(configuration);
+        builder.AddNodeSwarms();
         builder.AddNodeDevelopment(configuration, startupSettings);
 
         // Hosted-service START order: after chat restart recovery, so the coordinator never adopts an execution chat is repairing,

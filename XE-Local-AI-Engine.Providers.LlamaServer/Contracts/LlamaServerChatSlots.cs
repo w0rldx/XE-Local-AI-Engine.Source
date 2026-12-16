@@ -1,19 +1,30 @@
 namespace XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
-///     The two-slot shape of a chat-role <c>llama-server</c> process: turns a user waits on use <see cref="Foreground" />,
+///     The reserved slots of a chat-role <c>llama-server</c> process: turns a user waits on use <see cref="Foreground" />,
 ///     post-turn work uses <see cref="Background" />.
 /// </summary>
 /// <remarks>
 ///     So post-turn work (memory extraction, distill, compaction) never evicts the chat's cached prompt or its context
-///     checkpoints. Both slots share ONE unified KV pool sized window + <see cref="BackgroundHeadroomTokens" />, each capped at the
+///     checkpoints. Each extra Swarm slot adds a full window to the unified KV pool of window + <see cref="BackgroundHeadroomTokens" />, each capped at the
 ///     window, so the chat window the server reports per slot is unchanged. Why and what it costs: wiki 03,
 ///     "LlamaServerProcessSupervisor — process lifecycle".
 /// </remarks>
 public static class LlamaServerChatSlots
 {
-    /// <summary>The <c>--parallel</c> value of every chat-role spawn.</summary>
+    /// <summary>The ordinary number of slots before adding any Swarm capacity.</summary>
     public const int Count = 2;
+
+    /// <summary>At most two additional full-window slots can be assigned to independent Swarm requests.</summary>
+    public const int Maximum = Count + 2;
+
+    /// <summary>Reserve a full window per interactive or Swarm sequence plus the bounded background prompt.</summary>
+    public static int PoolTokens(int window, int slots)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(slots, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(slots, Maximum);
+        return slots == 1 ? window : checked(window * (slots - 1) + BackgroundHeadroomTokens);
+    }
 
     /// <summary>The <c>id_slot</c> every interactive and transient chat request names.</summary>
     public const int Foreground = 0;

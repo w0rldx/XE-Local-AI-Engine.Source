@@ -13,6 +13,7 @@ public sealed partial class WorkerEventDispatcher
         return new InvocationState
         {
             InvocationId = runtimePackage.InvocationId,
+            ExcludeFromChatStreaming = runtimePackage.ExcludeFromChatStreaming,
             ConversationId = runtimePackage.ConversationId,
             // Capture the W3C trace id of the ambient (request/hub) activity so the monitor can surface a copyable correlation id. The
             // pre-spawn spans are children of that activity and share the id, so the row links straight to the run's exported trace; a default (all-zero) id is absent.
@@ -125,8 +126,14 @@ public sealed partial class WorkerEventDispatcher
             if (_slotHolderId == invocationId)
             {
                 _slotHolderId = null;
+                _foregroundModel = null;
                 SignalSlotChanged();
                 release = true;
+            }
+
+            if (_swarmHolders.Remove(invocationId))
+            {
+                SignalSlotChanged();
             }
 
             _ = _live.Remove(invocationId);
@@ -150,6 +157,7 @@ public sealed partial class WorkerEventDispatcher
             }
 
             _slotHolderId = null;
+            _foregroundModel = null;
             SignalSlotChanged();
             snapshot = FindState(invocationId)?.Clone();
         }
@@ -165,7 +173,7 @@ public sealed partial class WorkerEventDispatcher
 
     public async Task ReacquireSlotAsync(Guid invocationId, CancellationToken cancellationToken)
     {
-        await _invocationQueue.WaitAsync(cancellationToken);
+        await AcquireForegroundAsync(null, cancellationToken);
 
         // Nothing that can throw sits between the wait and this assignment, or a cancel in the gap would leak the permit.
         InvocationState? snapshot;

@@ -15,6 +15,7 @@ using System.ComponentModel.DataAnnotations;
 public sealed class WorkSessionOptions
 {
     public const string Section = "WorkSessions";
+    internal const int MaximumArtifactBytes = 64 * 1024 * 1024;
 
     public bool Enabled { get; set; }
 
@@ -46,7 +47,7 @@ public sealed class WorkSessionOptions
     public int MaxParkedSeconds { get; init; } = 300;
 
     /// <summary>The cap on one saved artifact, enforced by the blob store and by the <c>save_artifact</c> tool.</summary>
-    [Range(1, 64 * 1024 * 1024)]
+    [Range(1, MaximumArtifactBytes)]
     public int MaxArtifactBytes { get; init; } = 1024 * 1024;
 
     /// <summary>Wall-clock budget for one step. Zero inherits the node's maximum message request timeout.</summary>

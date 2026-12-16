@@ -117,7 +117,7 @@ public sealed class ProviderCallBudget
             _maxProviderCalls = options.MaxProviderCallsPerInvocation;
         }
 
-        _maxCumulativeInputTokens = options.MaxCumulativeInputTokens;
+        _maxCumulativeInputTokens = Math.Min(options.MaxCumulativeInputTokens, AmbientCallCap.Value?.MaxInputTokens ?? int.MaxValue);
         _startedTimestamp = startedTimestamp;
     }
 
@@ -129,6 +129,9 @@ public sealed class ProviderCallBudget
 
     /// <summary>Total raw provider rounds registered so far this invocation.</summary>
     public int ProviderCalls => Volatile.Read(ref _providerCalls);
+
+    // A best-effort answer pass drops the tool schemas. The actual send still checks its own cost atomically.
+    internal bool CanRepeatLastRound => ProviderCalls < _maxProviderCalls && CumulativeInputTokens + (LastRoundContext?.EstimatedInputTokens ?? 0) <= _maxCumulativeInputTokens;
 
     /// <summary>Total estimated input tokens registered so far this invocation.</summary>
     public long CumulativeInputTokens => Interlocked.Read(ref _cumulativeInputTokens);
@@ -199,8 +202,8 @@ public sealed class ProviderCallBudget
     }
 
     /// <summary>
-    ///     Tightens <see cref="ProviderCallBudgetOptions.MaxProviderCallsPerInvocation" /> for every scope created in
-    ///     the current async flow, and returns a disposable restoring the prior value.
+    ///     Tightens the provider-call and cumulative input-token ceilings for scopes created in this async flow.
+    ///     Disposing the handle restores the previous limits.
     /// </summary>
     /// <remarks>
     ///     Seed it BEFORE the run begins: the runner creates its own scope from the node options, so this is the only
@@ -209,11 +212,12 @@ public sealed class ProviderCallBudget
     ///     <see cref="AsyncLocal{T}" /> written inside the run does not flow back: every budget created inside registers
     ///     itself, and <see cref="ProviderCallCapScope.CaptureConsumption" /> answers once the run has landed.
     /// </remarks>
-    public static ProviderCallCapScope BeginCallCapScope(int maxProviderCalls)
+    public static ProviderCallCapScope BeginCallCapScope(int maxProviderCalls, int maxInputTokens = int.MaxValue)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxProviderCalls);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInputTokens);
 
-        var scope = new ProviderCallCapScope(maxProviderCalls, AmbientCallCap.Value);
+        var scope = new ProviderCallCapScope(maxProviderCalls, maxInputTokens, AmbientCallCap.Value);
         AmbientCallCap.Value = scope;
         return scope;
     }
@@ -433,11 +437,14 @@ public sealed class ProviderCallCapScope : IDisposable
     private readonly List<ProviderCallBudget> _budgets = [];
     private bool _disposed;
 
-    internal ProviderCallCapScope(int maxProviderCalls, ProviderCallCapScope? previous)
+    internal ProviderCallCapScope(int maxProviderCalls, int maxInputTokens, ProviderCallCapScope? previous)
     {
         MaxProviderCalls = maxProviderCalls;
+        MaxInputTokens = maxInputTokens;
         _previous = previous;
     }
+
+    internal int MaxInputTokens { get; }
 
     /// <summary>The per-scope call ceiling this handle seeded. Tighten-only against the configured invocation ceiling.</summary>
     public int MaxProviderCalls { get; }

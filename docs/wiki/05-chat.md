@@ -290,10 +290,12 @@ chat never counts `spawn_subagent`. A compiled orchestration aggregates its part
 for tools, because participants carry their own. `Detail` lists the switch codes `mcp-tools`, `web-tools`, `sub-agents`,
 never a tool name.
 
-When a turn's last model round (the one after its last tool result, or the only round) produces neither text nor a
-tool call, the runner ends the turn with an `EmptyAnswer` notice ("The model stopped without an answer.") carrying
-the provider's finish reason as detail, instead of completing as an empty answer. A cancelled turn gets no such
-notice. The "Invocation completed" log line carries `FinishReason`, so a silent stop is diagnosable.
+In interactive llama.cpp chat, if a model reasons after a successful tool result and stops without answering,
+the runner can [ask once for the answer](reference/04-ai-agent-runtime.md#answer-recovery) with tools and thinking off.
+
+If the final round produces neither text nor a call, the runner emits `EmptyAnswer` ("The model stopped without
+an answer.") with the provider's finish reason as detail. Cancellation suppresses the notice. The "Invocation
+completed" log records `FinishReason`.
 
 ### `ask_user` in the offer
 

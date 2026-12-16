@@ -10,4 +10,7 @@ public sealed class GpuMemorySample
     public required long UsedVramBytes { get; init; }
 
     public required long AvailableVramBytes { get; init; }
+
+    /// <summary>Device-wide activity over the driver sample interval. Absent when the device cannot report it.</summary>
+    public int? UtilizationPercent { get; init; }
 }

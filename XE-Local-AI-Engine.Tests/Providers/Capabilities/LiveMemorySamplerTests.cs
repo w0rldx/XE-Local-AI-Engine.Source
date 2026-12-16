@@ -18,7 +18,7 @@ public sealed class LiveMemorySamplerTests
     [Test]
     public async Task Sample_ParsesEveryNvidiaRow_AndMemInfo()
     {
-        var probe = new ScriptedProbe("24564, 4000, 20000\n49140, 9140, 40000\n");
+        var probe = new ScriptedProbe("24564, 4000, 20000, 83\n49140, 9140, 40000, [N/A]\n");
         var sample = await CreateSampler(probe).SampleAsync(CancellationToken.None);
 
         AssertEx.Equal(32000000L * 1024, sample.TotalRamBytes);
@@ -32,8 +32,10 @@ public sealed class LiveMemorySamplerTests
         AssertEx.Equal(49140L * Mib, sample.Gpus[1].TotalVramBytes);
         AssertEx.Equal(9140L * Mib, sample.Gpus[1].UsedVramBytes);
         AssertEx.Equal(40000L * Mib, sample.Gpus[1].AvailableVramBytes);
+        AssertEx.Equal(83, sample.Gpus[0].UtilizationPercent);
+        AssertEx.Null(sample.Gpus[1].UtilizationPercent);
         var query = string.Join(separator: ' ', probe.LastArguments!);
-        AssertEx.True(query.Contains("--query-gpu=memory.total,memory.used,memory.free", StringComparison.Ordinal), query);
+        AssertEx.True(query.Contains("--query-gpu=memory.total,memory.used,memory.free,utilization.gpu", StringComparison.Ordinal), query);
         AssertEx.True(probe.LastTimeout > TimeSpan.Zero, "the probe must run under a finite deadline.");
     }
 

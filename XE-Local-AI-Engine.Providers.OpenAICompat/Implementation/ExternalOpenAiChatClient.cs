@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Providers.OpenAICompat.Implementation;
 using System.ClientModel.Primitives;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
+using OpenAI.Responses;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
 
@@ -61,6 +62,11 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        if (ExternalProviderCallScope.Current is not null)
+        {
+            throw new ExternalProviderBindingChangedException();
+        }
+
         var (client, model) = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
         return await client.GetResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false);
     }
@@ -69,10 +75,110 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        if (ExternalProviderCallScope.Current is { } grant)
+        {
+            await foreach (var response in ApprovedAsync(grant, messages, options, cancellationToken).ConfigureAwait(false))
+            {
+                yield return response;
+            }
+
+            yield break;
+        }
+
         var (client, model) = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
         await foreach (var update in client.GetStreamingResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false))
         {
             yield return update;
+        }
+    }
+
+    // Never cache a one-use grant or hand the transport ambient messages, tools or metadata.
+    private async IAsyncEnumerable<ChatResponseUpdate> ApprovedAsync(ExternalProviderCallScope grant,
+        IEnumerable<ChatMessage> messages, ChatOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var input = messages.ToArray();
+        if (grant.ModelId != _modelId || options?.ModelId != _modelId || options.Tools is { Count: > 0 }
+            || !Matches(input, options, grant))
+        {
+            throw new ExternalProviderBindingChangedException();
+        }
+
+        var transport = await _registry.FindTransportBindingAsync(_modelId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ExternalProviderModelUnavailableException();
+        var binding = transport.Binding;
+        VerifyStillAuthorized(binding);
+        var registration = binding.Registration;
+        var expected = grant.DisplaySummary is null ? ExternalProviderApiSurface.ChatCompletions : ExternalProviderApiSurface.Responses;
+        if (registration.ModelId != grant.ModelId || registration.Model.ApiSurface != expected
+            || (grant.DisplaySummary is not null && !registration.Model.SupportsReasoning))
+        {
+            throw new ExternalProviderBindingChangedException();
+        }
+
+        using var target = Build(registration, transport.ApiKey, EndpointIdentity.From(registration, transport.ApiKey), grant, binding);
+        ChatMessage[] approved = [new(ChatRole.System, grant.Instructions), new(ChatRole.User, grant.Prompt)];
+        var approvedOptions = new ChatOptions
+        {
+            ModelId = registration.Model.WireId,
+            MaxOutputTokens = Math.Min(grant.MaxOutputTokens, options.MaxOutputTokens ?? grant.MaxOutputTokens)
+        };
+        if (grant.DisplaySummary is not null)
+        {
+            approvedOptions = OpenAICompatibleResponsesRequest.Stateless(approvedOptions, includeReasoning: true, effort: null,
+                parallelToolCalls: null, includeEncryptedReasoning: false);
+        }
+
+        await foreach (var update in target.Client.GetStreamingResponseAsync(approved, approvedOptions, cancellationToken).ConfigureAwait(false))
+        {
+            // Only a typed public summary delta can reach the private live reader. Never pass reasoning items or provider state to chat.
+#pragma warning disable OPENAI001
+            if (update.RawRepresentation is StreamingResponseReasoningSummaryTextDeltaUpdate { Delta: { Length: > 0 } delta })
+            {
+                grant.DisplaySummary?.Invoke(delta);
+            }
+#pragma warning restore OPENAI001
+
+            update.Contents = [.. update.Contents.Where(static item => item is TextContent or UsageContent)];
+            update.RawRepresentation = null;
+            yield return update;
+        }
+    }
+
+    private static bool Matches(ChatMessage[] messages, ChatOptions options, ExternalProviderCallScope grant)
+    {
+        static bool TextOnly(ChatMessage message, ChatRole role, string content) =>
+            message.Role == role && message.Contents is [TextContent text] && text.Text == content;
+
+        return (messages is [var user] && options.Instructions == grant.Instructions && TextOnly(user, ChatRole.User, grant.Prompt))
+            || (messages is [var system, var request] && string.IsNullOrEmpty(options.Instructions)
+                && TextOnly(system, ChatRole.System, grant.Instructions) && TextOnly(request, ChatRole.User, grant.Prompt));
+    }
+
+    private sealed class ApprovedSendHandler : DelegatingHandler
+    {
+        private readonly ExternalProviderCallScope _grant;
+        private readonly ExternalProviderBinding _binding;
+
+        public ApprovedSendHandler(ExternalProviderCallScope grant, ExternalProviderBinding binding, HttpMessageHandler inner)
+            : base(inner)
+        {
+            ArgumentNullException.ThrowIfNull(grant);
+            ArgumentNullException.ThrowIfNull(binding);
+            _grant = grant;
+            _binding = binding;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = _grant.DisplaySummary is null ? "chat/completions" : "responses";
+            var endpoint = new Uri(OpenAICompatibleBaseAddress.Normalize(_binding.Registration.Connection.BaseUrl), path);
+            if (request.Method != HttpMethod.Post || request.RequestUri != endpoint)
+            {
+                throw new ExternalProviderBindingChangedException();
+            }
+
+            await _grant.AuthorizeAsync(_binding, cancellationToken).ConfigureAwait(false);
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -197,7 +303,9 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
 #pragma warning disable CA2000
     private ResolvedEndpoint Build(ExternalProviderModelRegistration registration,
         string? apiKey,
-        EndpointIdentity identity)
+        EndpointIdentity identity,
+        ExternalProviderCallScope? grant = null,
+        ExternalProviderBinding? binding = null)
     {
         // Refused before anything is built: a surface this client cannot speak is never sent as Chat Completions instead.
         var surface = registration.Model.ApiSurface;
@@ -216,7 +324,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
                         AllowAutoRedirect = false
                     };
 
-        var guarded = new ExternalEndpointGuardHandler(baseAddress, inner);
+        var guarded = new ExternalEndpointGuardHandler(baseAddress, grant is null ? inner : new ApprovedSendHandler(grant, binding!, inner));
         string[] secrets = apiKey is null ? [] : [apiKey];
         var httpClient = new HttpClient(new SecretEchoGuardHandler(secrets, guarded), disposeHandler: true)
         {

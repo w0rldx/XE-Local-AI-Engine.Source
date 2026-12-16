@@ -5,20 +5,17 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
+import { useWorkSessionCapability, useWorkSessionList } from "@/core/api/useWorkSessionFiles";
 import { formatTimestamp } from "@/core/formatting/TimeFormatting";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { PageHeader } from "@/core/ui/components/PageHeader/PageHeader";
 import { PageShell } from "@/core/ui/components/PageShell/PageShell";
 import { CreateWorkSessionDialog } from "@/features/workSessions/components/CreateWorkSessionDialog";
-import { WorkSessionsDisabledAlert } from "@/features/workSessions/components/WorkSessionsDisabledAlert";
 import { WorkSessionStatusBadge } from "@/features/workSessions/components/WorkSessionStatusBadge";
+import { WorkSessionsDisabledAlert } from "@/features/workSessions/components/WorkSessionsDisabledAlert";
 import { useWorkSessionAgentOptions } from "@/features/workSessions/hooks/useWorkSessionAgentOptions";
 import { toWorkSessionKind, toWorkSessionStatus } from "@/features/workSessions/models/WorkSessionModels";
-import {
-	useCreateWorkSession,
-	useWorkSessionCapability,
-	useWorkSessionList,
-} from "@/features/workSessions/queries/useWorkSessions";
+import { useCreateWorkSession } from "@/features/workSessions/queries/useWorkSessions";
 
 export function WorkSessionsPage() {
 	const { t } = useTranslation();

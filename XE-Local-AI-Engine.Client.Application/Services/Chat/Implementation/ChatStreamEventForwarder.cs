@@ -77,7 +77,8 @@ internal sealed class ChatStreamEventForwarder : IDisposable
 
     private void OnInvocationStateChanged(object? sender, InvocationStateChangedEventArgs args)
     {
-        if (args.State.InvocationId == _requestId)
+        // A caller can supply a request id matching a private turn while waiting for the dispatcher.
+        if (args.State.InvocationId == _requestId && !args.State.ExcludeFromChatStreaming)
         {
             _stateWriter.TryWrite(args.State);
         }

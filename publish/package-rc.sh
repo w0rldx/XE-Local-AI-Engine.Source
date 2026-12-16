@@ -234,6 +234,7 @@ assert_publish_output_clean() {
     "development|local data from a used checkout, past the project's Remove lists"
     "dev-workflows|local data from a used checkout, past the project's Remove lists"
     "work-sessions|local data from a used checkout, past the project's Remove lists"
+    "swarms|local data from a used checkout, past the project's Remove lists"
     "benchmarks|local data from a used checkout, past the project's Remove lists"
     "tmp|local data from a used checkout, past the project's Remove lists"
     "model-catalog-remote-cache.json|local data from a used checkout, past the project's Remove lists"

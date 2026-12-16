@@ -802,6 +802,7 @@ $forbiddenPublishArtifacts = @(
     @{ Pattern = "development"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "dev-workflows"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "work-sessions"; Reason = "local data from a used checkout, past the project's Remove lists" },
+    @{ Pattern = "swarms"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "benchmarks"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "tmp"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "model-catalog-remote-cache.json"; Reason = "local data from a used checkout, past the project's Remove lists" },

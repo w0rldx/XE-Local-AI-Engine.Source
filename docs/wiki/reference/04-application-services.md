@@ -18,11 +18,45 @@ Continues [Agent Mode](../04-agent-mode.md#2-application-services-clientapplicat
 | **Monitoring** | `PlaybookMonitorService` | Cohort monitoring of enabled playbook actions. |
 | **Memory** | `MemoryExtractionService`, `MemoryExtractionDispatcher`, `DefaultMemoryExtractionAgent` | Adaptive agent memory: post-run node-local extraction → Suggested/Extracted, token-budgeted. |
 | **Approval/audit** | `NodeToolApprovalPolicy`, `IToolApprovalAuditRecorder`, `ToolApprovalAuditRecorder` | Tighten-only category/name approval policy plus content-free approval-decision telemetry. |
+| **Swarms** | `SwarmService`, `SwarmSupervisor`, `SwarmTurns`, `SwarmTurnRunner`, `SwarmArtifacts`, `SwarmEffects`, `SwarmKnowledge` | [Swarm Studio](../04-agent-mode.md#6-swarm-studio) schedules bounded turns, routes authorized messages and revisions, and checks one-time action approvals. |
 | **Usage** | `AgentExecutionLogQueryService` (the endpoint's read door onto `IAgentExecutionLogStore`), `IUsageRateResolver`, `GetAgentUsageSummaryEndpoint` | Retained token-usage aggregation and operator-configured USD cost estimates; no message content. |
 | **Capacity** | `CapacityService`, `ModelFootprintProvider`, `PendingFootprintLedger`, `SpawnSerializer`, `SpawnContext` | Capacity gate for spawning a model process (Allow / QueueSameModel / reject). |
 | **Capacity/Sub-agent** | `SubAgentSpawnService` + `Tools/SpawnSubAgentToolHandler` | The `spawn_subagent` tool: capacity-gated, depth- and fan-out-capped child agents. |
 | **Coder** | `CoderWorkspaceReader`, `Tools/{ListFiles,ReadFile,SearchText}ToolHandler`, `WorkspacePathGuard` | Read-only "coder mode": list/read/search files behind a path guard. |
 | **Custom Tools** | `CustomToolService`, `CustomToolCatalog`, `HttpFetchExecutor`, `HostProcessExecutor` | Operator-authored HTTP/command tools; live SQLite catalog, author-time validation, secret masking, execution guards, forced approval. |
+
+### Swarm turns and approvals
+
+The node admits up to eight active workspaces. The SQLite write transaction checks the limit before a
+group can start. `SwarmSupervisor` wakes on committed work. `SwarmTurns.ClaimAsync` rotates among groups
+and among ready participants within each group. Each group gets a turn before the others cycle again.
+At most two attempts can run at once. Sharing a managed llama.cpp process requires verified spare slots.
+If the next ready group needs a different local model, it keeps its place while the active turn finishes.
+A busy participant cannot claim another task. Each attempt reserves one of 32 turns, with at most 12 per
+participant or parent family. The task board holds up to 24 tasks and the mailbox accepts up to 32 operator
+notes. Each run has a 30-minute deadline. Each local inference turn has five minutes including the dispatcher
+wait, one provider call, an estimated 16,384 input tokens and up to 2,048 output tokens.
+Existing node limits can reduce these allowances.
+
+`SwarmTurnRunner` rebuilds context from the assignment, directed notes, authorized input revisions and up to
+three previous answers by the same participant. It uses the normal dispatcher, capacity checks and agent runtime.
+Ordinary inference offers no tools or skills and writes no adaptive memory. Waiting holds no inference lease.
+Changing a pinned agent definition or losing the selected model blocks further inference. A participant in an
+older workspace inherits the original workspace model. For new selections, the node checks the GGUF content
+fingerprint when available. vLLM requires a verified, offered model. The managed coordinator checks the launch
+identity and reserves the fixed footprint. The adapter holds the generation lease through the turn.
+These requests run one at a time.
+
+Each [Swarm Studio](../04-agent-mode.md#6-swarm-studio) proposal authorizes at most one action after approval.
+
+- A registered provider receives the task instruction and the selected inputs, up to 12 KiB. Private notes,
+  agent instructions and conversation history stay on the node. Choose a participant with no pinned local
+  definition model and no requested reasoning effort. The node limits each provider authority to one
+  in-flight call and eight starts per minute. A remote attempt has a 90-second deadline.
+- For a local tool, supply a validated JSON object of up to 4,096 bytes or select a single authorized input
+  containing that object. The catalog, agent definition and node policy must all permit the selected tool.
+  Eligible tools are `Calculate`, `GetCurrentTime` and, on Linux with the required sandbox controls,
+  `run_python`. The latter runs offline with enforced resource limits. A tool has at most 15 seconds.
 
 ## 2.1 Per-message agent selection & attribution
 

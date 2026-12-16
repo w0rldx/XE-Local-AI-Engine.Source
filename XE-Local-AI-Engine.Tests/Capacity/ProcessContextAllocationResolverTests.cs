@@ -245,6 +245,88 @@ public sealed class ProcessContextAllocationResolverTests
     }
 
     [Test]
+    [Arguments(8)]
+    [Arguments(12)]
+    [Arguments(16)]
+    [Arguments(32)]
+    public async Task Swarm_CannotTradeBaseWindowPlacementOrUnmeasuredHeadroomForParallelism(int vramGb)
+    {
+        var budget = vramGb * Gb;
+        var profile = Profile(64 * Gb, budget, vramKnown: true);
+        var resolver = BuildResolver(profile, processBudget: budget);
+        var standard = await ResolveChatAsync(resolver);
+        using var demand = new LlamaServerSwarmScope(Model);
+        var candidate = await ResolveChatAsync(resolver);
+        AssertEx.Equal(standard.ProcessContextTokens, candidate.ProcessContextTokens);
+        AssertEx.Equal(standard.Placement, candidate.Placement);
+        AssertEx.True(candidate.ChatSlots >= standard.ChatSlots && candidate.ChatSlots <= 4);
+        if (candidate.ChatSlots > 2)
+        {
+            AssertEx.True(candidate.Footprint.GpuBytes + new LlamaServerLaunchPolicyOptions().GpuReserveBytes(budget) <= budget);
+        }
+
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with { AvailableVramBytes = null }, default, default, new LlamaServerLaunchPolicyOptions()));
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with { GpuProbeIndeterminate = true }, default, default, new LlamaServerLaunchPolicyOptions()));
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with { AvailableRamBytes = 0 }, default, default, new LlamaServerLaunchPolicyOptions()));
+    }
+
+    [Test]
+    public async Task Swarm_QuantizedExtrasPreserveFullPrecisionRetryAndLiveReserve()
+    {
+        const long budget = 32 * Gb;
+        var profile = Profile(64 * Gb, budget, vramKnown: true) with { AvailableVramBytes = 30_000L * 1024 * 1024 };
+        var options = new LlamaServerLaunchPolicyOptions();
+        var resolver = BuildResolver(profile, budget, Qwen38DenseFacts(), options);
+        var ordinary = await ResolveChatAsync(resolver);
+        using var demand = new LlamaServerSwarmScope(Model);
+        var wide = await ResolveChatAsync(resolver);
+        AssertEx.True(wide.RequiresQuantizedSwarmPool);
+        AssertEx.Equal(65536, wide.ProcessContextTokens);
+        AssertEx.True(wide.ChatSlots >= 3);
+        var shared = wide;
+        if (wide.ChatSlots == 4)
+        {
+            AssertEx.True(resolver.TryDownTierForAdmission(wide, out shared));
+        }
+
+        AssertEx.Equal(3, shared.ChatSlots);
+        AssertEx.True(shared.Footprint.GpuBytes > ordinary.Footprint.GpuBytes + ChatSlotStateAllowanceBytes);
+        AssertEx.True(CapacityService.HasSwarmHeadroom(profile, default, shared.Footprint, options));
+        AssertEx.True(resolver.TryDownTierForAdmission(shared, out var retry));
+        AssertEx.Equal(ordinary, retry);
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile, new ResourceFootprint(long.MaxValue, 0), shared.Footprint, options));
+        var unknown = await ResolveChatAsync(BuildResolver(profile, budget, Facts(blockCount: null)));
+        AssertEx.True(unknown.ChatSlots <= 2);
+    }
+
+    [Test]
+    public async Task Swarm_DemandAddsOnlyAffordableSlotsWithoutChangingOtherLaunches()
+    {
+        var resolver = BuildResolver(Profile(96 * Gb, 80 * Gb, vramKnown: true), processBudget: 80 * Gb);
+        var ordinary = await ResolveChatAsync(resolver);
+        AssertEx.Equal(2, ordinary.ChatSlots);
+        using (var demand = new LlamaServerSwarmScope(Model))
+        {
+            var wide = await ResolveChatAsync(resolver);
+            AssertEx.Equal(4, wide.ChatSlots);
+            AssertEx.Equal(ordinary.ProcessContextTokens, wide.ProcessContextTokens);
+            AssertEx.Equal(ordinary.Placement, wide.Placement);
+            AssertEx.True(wide.Footprint.GpuBytes >= ordinary.Footprint.GpuBytes + 2 * ChatSlotStateAllowanceBytes);
+            AssertEx.True(resolver.TryDownTierForAdmission(wide, out var narrower));
+            AssertEx.Equal(3, narrower.ChatSlots);
+            AssertEx.True(resolver.TryDownTierForAdmission(narrower, out var standard));
+            AssertEx.Equal(ordinary, standard);
+            AssertEx.True(resolver.TryDownTierAfterOutOfMemory(wide, out var capped));
+            AssertEx.Equal(narrower, capped);
+            AssertEx.Equal(narrower, await ResolveChatAsync(resolver));
+            var frozen = AssertEx.NotNull(await Resolve(resolver, ResolvedLaunchArguments.Replay(ctxSize: 16384), null));
+            AssertEx.Equal(1, frozen.ChatSlots);
+        }
+
+        AssertEx.Equal(ordinary, await ResolveChatAsync(resolver));
+    }
+
+    [Test]
     public async Task Resolve_WithAQuantizedKvType_ReservesStrictlyFewerBytesAtTheSameWindow()
     {
         // A benchmark run frozen at q8_0/q4_0 holds a smaller KV cache than the fp16 figure,

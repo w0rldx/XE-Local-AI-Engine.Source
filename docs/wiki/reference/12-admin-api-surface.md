@@ -41,6 +41,29 @@ all three checks pass unchanged and no relaxation is needed for that topology. N
 WSL mirrored networking.
 
 
+### Private Swarm actions
+
+[Swarm Studio](../04-agent-mode.md#6-swarm-studio) uses the local operator policy and a workspace owner
+derived from the authenticated subject. Knowing a workspace, invocation or approval ID grants no access.
+The ordinary chat approval endpoint cannot decide a Swarm proposal. `SwarmService` records a decision
+in the encrypted workspace. For tools, `ToolApprovalCoordinator.RecordPrivateDecisionAsync` also sends
+the decision metadata to the existing approval audit. Private content stays out of that audit, chat replay
+and the invocation monitor. The monitor can show operational IDs, counts and timing.
+
+`SwarmEffects` binds a one-use approval to the owner, workspace, participant, task, immutable inputs,
+payload, destination, policy and node process. `SwarmTurns.ClaimActionAsync` checks the current binding
+and authority before and after the durable claim. `ExternalOpenAiChatClient` verifies the final destination
+and sends the bounded text request with redirects and automatic retries disabled. The connection must use
+HTTPS or loopback HTTP. Cloud connections also need the effective local-data and unattended-run grants.
+An interrupted dispatch remains blocked until the operator reconciles its outcome.
+
+`SwarmTools` rechecks the catalog and tool policy. Built-in reads keep the restricted invocation contract.
+Python requires the existing offline compute gateway with filesystem isolation, enforced ceilings,
+network policy, cancellation and kill support. Membership and tool grants cannot authorize a host patch.
+`SwarmArtifacts` and `SwarmKnowledge` require separate consent for an independently retained copy.
+The workspace hub carries no private tool results or reasoning. Only a separately authorized live reader
+can receive a provider's public summary. Reconnection does not restore that subscription.
+
 ## 3.2 Authentication & authorization
 
 Three authentication schemes are registered. **JWT bearer** is the default and gates everything the

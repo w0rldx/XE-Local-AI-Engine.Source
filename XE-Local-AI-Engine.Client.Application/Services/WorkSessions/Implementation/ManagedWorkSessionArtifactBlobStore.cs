@@ -23,7 +23,8 @@ public sealed class ManagedWorkSessionArtifactBlobStore : IWorkSessionArtifactBl
             "artifacts",
             "work_session_artifact_blob",
             options.Value.MaxArtifactBytes,
-            "work session artifact");
+            "work session artifact",
+            WorkSessionOptions.MaximumArtifactBytes);
     }
 
     public async Task<WorkSessionArtifactBlobWriteResult> WriteAsync(Guid sessionId,
@@ -63,6 +64,8 @@ public sealed class ManagedWorkSessionArtifactBlobStore : IWorkSessionArtifactBl
     {
         _blobs.DeleteScope(sessionId);
     }
+
+    public IReadOnlyList<Guid> ListStagedIds(Guid sessionId) => _blobs.ListStagedIds(sessionId);
 
     public IReadOnlyList<Guid> ListSessionIdsLastWrittenBefore(DateTimeOffset cutoffUtc)
     {

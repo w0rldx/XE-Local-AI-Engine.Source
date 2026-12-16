@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Client.Persistence;
 using System.Collections;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
@@ -284,6 +285,15 @@ internal static class NodeEncryptedColumns
 
         NodeScoped<TrainingArtifact>(entity => entity.Id)
             .Optional(entity => entity.QualityDecisionJson, "training_artifact_quality_decision_json"),
+
+        Entity<SwarmWorkspace>(entity => entity.Id, entity => entity.Id)
+            .Required(entity => entity.StateJson, entity => string.Create(CultureInfo.InvariantCulture, $"swarm_state_{entity.OwnerId}_{entity.Version}_{entity.IsActive}")),
+
+        Entity<SwarmEvent>(entity => entity.WorkspaceId, entity => entity.Id)
+            .Required(entity => entity.RequestHash, entity => string.Create(CultureInfo.InvariantCulture, $"swarm_request_{entity.Sequence}_{entity.Kind}_{entity.ParticipantId}_{entity.TaskId}_{entity.AttemptId}_{entity.InvocationId}_{entity.RevisionId}_{entity.OccurredAtUtc}")),
+
+        Entity<WorkspaceArtifactRevision>(entity => entity.WorkspaceId, entity => entity.Id)
+            .Required(entity => entity.ContentHash, entity => string.Create(CultureInfo.InvariantCulture, $"workspace_revision_{entity.ArtifactId}_{entity.Number}_{entity.ParentId}_{entity.AuthorId}_{entity.TaskId}_{entity.OperationId}_{entity.Sequence}_{entity.SizeBytes}")),
 
         // The Development layout exactly: the session's own id fills both AAD slots on the session row, and the owning session id the conversation slot on every
         // child row, so a writer cannot re-parent a task, finding, checkpoint or event onto another session and have its text read back as that session's work.

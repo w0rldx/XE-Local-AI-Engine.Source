@@ -34,6 +34,7 @@ public sealed class GetRuntimeResourcesEndpointTests
                     Index = 0,
                     TotalVramBytes = 24_000,
                     UsedVramBytes = 4_000,
+                    UtilizationPercent = 68,
                     AvailableVramBytes = 20_000
                 },
                 new GpuMemorySample
@@ -56,7 +57,8 @@ public sealed class GetRuntimeResourcesEndpointTests
         AssertEx.Equal(32_000L, root.GetProperty("availableRamBytes").GetInt64());
         var gpus = root.GetProperty("gpus").EnumerateArray().ToArray();
         AssertEx.Equal(expected: 2, gpus.Length);
-        AssertEx.Equal("availableVramBytes,index,totalVramBytes,usedVramBytes", PropertyNames(gpus[0]));
+        AssertEx.Equal("availableVramBytes,index,totalVramBytes,usedVramBytes,utilizationPercent", PropertyNames(gpus[0]));
+        AssertEx.Equal(68, gpus[0].GetProperty("utilizationPercent").GetInt32());
         AssertEx.Equal(expected: 2, gpus[1].GetProperty("index").GetInt32());
         AssertEx.Equal(48_000L, gpus[1].GetProperty("totalVramBytes").GetInt64());
         AssertEx.Equal(8_000L, gpus[1].GetProperty("usedVramBytes").GetInt64());

@@ -220,6 +220,7 @@ public static class ConfigureServices
         // Hub-backed work-session event publisher — supersedes the no-op the work-session module registers with
         // TryAddSingleton, so a change committed by the supervisor or by a state tool reaches the session view live.
         builder.Services.AddSingleton<IWorkSessionEventPublisher, WorkSessionEventPublisher>();
+        builder.Services.AddHostedService<SwarmHubEventRelay>();
 
         // Same posture for graph workflows, whose publishing store decorator announces every committed run mutation.
         builder.Services.AddSingleton<IGraphWorkflowEventPublisher, GraphWorkflowEventPublisher>();

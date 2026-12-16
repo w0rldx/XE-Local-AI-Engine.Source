@@ -5,7 +5,7 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 
-/// <summary>Takes the node's one invocation slot for a chat turn, queueing behind the turn that holds it.</summary>
+/// <summary>Takes the node's foreground slot. A verified Swarm pool may serve other sequences at the same time.</summary>
 /// <remarks>
 ///     A turn parked on an approval or an <c>ask_user</c> question gives the slot back (<c>HumanPark</c>), so a queued turn only ever
 ///     waits behind a running one and needs no notice naming a parked holder. <see cref="TurnNoticeKind.QueuedBehindParkedTurn" /> is no
@@ -14,9 +14,14 @@ using XE_Local_AI_Engine.Client.Services.GraphWorkflows;
 internal static class InvocationSlotAdmission
 {
     /// <summary>Refuses a turn into a conversation that has a live turn off the slot: parked on a card, or answered and waiting to resume.</summary>
-    public static void EnsureNoParkedTurn(IWorkerEventDispatcher dispatcher, Guid conversationId)
+    public static void EnsureNoParkedTurn(IWorkerEventDispatcher dispatcher, Guid conversationId, Guid? requestId = null)
     {
         var snapshot = dispatcher.GetLiveSnapshot();
+        if (requestId.HasValue && snapshot.Live.Any(state => state.InvocationId == requestId.Value))
+        {
+            throw new NodeChatStreamAlreadyActiveException();
+        }
+
         var holderId = snapshot.Current is { } current && snapshot.Live.Any(state => state.InvocationId == current.InvocationId)
             ? current.InvocationId
             : (Guid?)null;
@@ -39,5 +44,5 @@ internal static class InvocationSlotAdmission
     }
 
     public static Task<IAsyncDisposable> AcquireAsync(IWorkerEventDispatcher dispatcher, RuntimePackage package, CancellationToken cancellationToken) =>
-        dispatcher.ReportInvocationAssignedAsync(package, cancellationToken);
+        dispatcher.ReportInvocationAssignedAsync(package with { ForegroundChat = true }, cancellationToken);
 }

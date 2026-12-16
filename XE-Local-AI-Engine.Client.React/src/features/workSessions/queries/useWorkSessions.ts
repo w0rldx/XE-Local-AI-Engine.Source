@@ -12,13 +12,9 @@ import {
 	createWorkSessionMutation,
 	deleteWorkSessionMutation,
 	getWorkSessionArtifactContentOptions,
-	getWorkSessionCapabilityOptions,
-	getWorkSessionOptions,
-	listWorkSessionArtifactsOptions,
 	listWorkSessionCheckpointsOptions,
 	listWorkSessionEventsOptions,
 	listWorkSessionFindingsOptions,
-	listWorkSessionsOptions,
 	listWorkSessionTasksOptions,
 	pauseWorkSessionMutation,
 	postWorkSessionMessageMutation,
@@ -59,34 +55,6 @@ export const workSessionEventsPageSize = 200;
 /** The server clamps `limit` at 500; asking for more is silently truncated, so the tab stops offering "load more" there. */
 export const workSessionEventsMaxLimit = 500;
 
-/**
- * Whether this node serves work sessions at all — the ONE route that still answers when the feature is off, every
- * other one being 404ed by request-path middleware with a bodyless response the client cannot tell from a broken
- * route. The list query is gated on its answer, so a disabled node fires no doomed request. Same shape as
- * `useDevelopmentCapability`, which is the pattern this follows.
- */
-export function useWorkSessionCapability() {
-	return useQuery({
-		...getWorkSessionCapabilityOptions(),
-		staleTime: 30_000,
-	});
-}
-
-export function useWorkSessionList(options: FeedOptions = {}) {
-	return useQuery({
-		...listWorkSessionsOptions(),
-		enabled: options.enabled ?? true,
-		refetchInterval: options.pollIntervalMs ?? false,
-	});
-}
-
-export function useWorkSession(sessionId: string | undefined, options: FeedOptions = {}) {
-	return useQuery({
-		...getWorkSessionOptions({ path: { sessionId: sessionId ?? "" } }),
-		...feedQuerySettings(sessionId, options),
-	});
-}
-
 export function useWorkSessionTasks(sessionId: string | undefined, options: FeedOptions = {}) {
 	return useQuery({
 		...listWorkSessionTasksOptions({ path: { sessionId: sessionId ?? "" }, query: FULL_FEED }),
@@ -97,13 +65,6 @@ export function useWorkSessionTasks(sessionId: string | undefined, options: Feed
 export function useWorkSessionFindings(sessionId: string | undefined, options: FeedOptions = {}) {
 	return useQuery({
 		...listWorkSessionFindingsOptions({ path: { sessionId: sessionId ?? "" }, query: FULL_FEED }),
-		...feedQuerySettings(sessionId, options),
-	});
-}
-
-export function useWorkSessionArtifacts(sessionId: string | undefined, options: FeedOptions = {}) {
-	return useQuery({
-		...listWorkSessionArtifactsOptions({ path: { sessionId: sessionId ?? "" }, query: FULL_FEED }),
 		...feedQuerySettings(sessionId, options),
 	});
 }

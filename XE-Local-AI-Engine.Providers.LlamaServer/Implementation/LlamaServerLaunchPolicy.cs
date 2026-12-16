@@ -38,6 +38,7 @@ internal sealed class LlamaServerLaunchPolicy : ILlamaServerLaunchPolicy
         ArgumentNullException.ThrowIfNull(allocation);
 
         var threads = ResolveCpuThreads(variant, resolved);
+        var fallbackSlots = allocation.RequiresQuantizedSwarmPool ? LlamaServerChatSlots.Count : allocation.ChatSlots;
 
         // A CPU build never replays a frozen GPU profile, whose -ngl/-ts/-ot/-ctk are GPU-specific, so a CPU spawn always gets the
         // deterministic policy context plus the CPU thread policy, whether or not a profile exists.
@@ -48,7 +49,7 @@ internal sealed class LlamaServerLaunchPolicy : ILlamaServerLaunchPolicy
                 _options.KvCacheType,
                 threads.Threads,
                 threads.ThreadsBatch,
-                ChatSlots: allocation.ChatSlots);
+                ChatSlots: fallbackSlots);
         }
 
         // GPU: a frozen-profile replay pins its own -c / KV / FA verbatim (highest precedence), so the policy leaves the
@@ -60,7 +61,7 @@ internal sealed class LlamaServerLaunchPolicy : ILlamaServerLaunchPolicy
                 _options.KvCacheType,
                 threads.Threads,
                 threads.ThreadsBatch,
-                ChatSlots: allocation.ChatSlots);
+                ChatSlots: fallbackSlots);
         }
 
         // GPU explore: the shared allocation's context plus the KV-cache quantization + flash attention optimization,
@@ -75,7 +76,9 @@ internal sealed class LlamaServerLaunchPolicy : ILlamaServerLaunchPolicy
             threads.Threads,
             threads.ThreadsBatch,
             allocation.Placement == ProcessPlacementMode.ExpertOffload,
-            ChatSlots: allocation.ChatSlots)
+            ChatSlots: useKvQuant && _options.KvCacheType is LlamaServerKvCacheTypes.Q8_0 or LlamaServerKvCacheTypes.Q4_0
+                ? allocation.ChatSlots
+                : fallbackSlots)
         {
             FitTargetBytes = allocation.FitTargetBytes,
             MoeCacheMiB = allocation.MoeCacheMiB

@@ -780,18 +780,20 @@ false positives are a thinking-capable model whose answer opens with a quoted bl
 `</think>` has no open tag before it: the text before that tag moves to the reasoning, because a stray close tag after
 deliberation looks the same.
 
-**A tool call written inside the reasoning** (Qwen3.5 0.8B and 9B with thinking on write the next
-`<tool_call>` block before `</think>`, and llama-server keeps it as reasoning) is re-prompted once: when a tool-offering
-single-agent turn's final round produced nothing and its reasoning contains `<tool_call>`, the runner replays the
-segment's executed calls and results without reasoning, adds one user message asking for the call outside the
-reasoning, and streams one more round. From the re-prompt on, the rest of the turn runs with thinking off, the switch
-effort `none` sets (`think:false`, the llama.cpp disable-thinking marker, no budget): the runner calls
-`ProviderCallBudget.TurnThinkingOff` and `ProviderCallBudgetChatClient` applies it to the re-prompt round and every
-later provider round of the turn. The next turn has its own budget and starts on its normal effort. A second such round
-is not retried; its `EmptyAnswer` notice says the model tried to call a tool inside its reasoning. Probed at b10201:
-thinking off avoided it 3/3, the nudge recovered it 5/5 (`.tmp/model-matrix-data/phase2/track-1b/probe-summary.txt`).
-Live on the 9B, a thinking-on re-prompt recovered 1 of 3; a thinking-off re-prompt with later rounds back on thinking
-completed 2 of 6, because the next call landed in the reasoning again; effort none completed 3 of 3.
+#### Answer recovery
+
+`InvocationRunner.TryArmReprompt` shares one attempt between two cases. Both keep the executed calls and
+results, omit reasoning from the replay and use `ProviderCallBudget.TurnThinkingOff` for the rest of the turn.
+`ProviderCallBudgetChatClient` applies effort `none` on each subsequent request (`think:false`, the llama.cpp
+marker and no reasoning budget). Restoring thinking earlier can put the next call back inside the reasoning.
+The next turn uses its own effort.
+
+- **Misplaced call.** A tool-enabled model can write `<tool_call>` inside reasoning and produce no answer.
+  A user message asks for a real call outside reasoning. A second such stop gets a specific `EmptyAnswer` notice.
+- **Missing answer.** In interactive llama.cpp chat, reasoning and `stop` alone after a successful tool result can
+  trigger one answer with all tools withheld before invocation. `EmptyToolOfferChatClient` bypasses the invoker.
+  No approval resume, unattended or remote turn qualifies. The same deadline and provider budgets apply.
+  An unsolicited call cannot execute. A second empty answer still gets a notice.
 
 Because these are fixed counts and neither caller knows the launched window here, the value is a **ceiling,
 not a promise**. `DeferredLlamaServerChatClient.ClampToGenerationRoom` narrows it to half the room a smaller

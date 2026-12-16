@@ -417,6 +417,23 @@ public sealed class LlamaServerLaunchProjectionTests
     }
 
     [Test]
+    [Arguments(2, 73728)]
+    [Arguments(3, 139264)]
+    [Arguments(4, 204800)]
+    public void SwarmPool_PreservesThePerSequenceWindowAndActualLaunchIdentity(int parallel, int pool)
+    {
+        var plan = new LlamaServerLaunchPlan(65536, false, "q8_0", null, null, ChatSlots: parallel);
+        var spec = LlamaServerLaunchArgumentComposer.BuildLaunchSpec(ChatKey, ExecutablePath, ModelFilePath, Port,
+            GpuVariant.Cuda, ResolvedLaunchArguments.Explore(), chatCacheReuse: 0, plan: plan);
+        var effective = AssertEx.NotNull(LlamaServerLaunchProjection.FromArgumentsOrNull(spec.Arguments));
+        AssertEx.Equal(parallel, effective.Parallel);
+        AssertEx.Equal(65536, effective.SlotContextTokens);
+        AssertEx.Equal(pool, effective.ContextTokens);
+        var single = LlamaServerLaunchProjection.From(GpuVariant.Cuda, ResolvedLaunchArguments.Explore(), plan with { ChatSlots = 1 }, ModelRole.Chat);
+        AssertEx.False(string.Equals(effective.ComputeIdentity(), single.ComputeIdentity(), StringComparison.Ordinal));
+    }
+
+    [Test]
     public void TryFromArguments_ForAnEmittedVector_RoundTripsToTheProjectionItWasRenderedFrom()
     {
         // The whole point of reading the argv back: for a vector nothing perturbed, the effective projection must be

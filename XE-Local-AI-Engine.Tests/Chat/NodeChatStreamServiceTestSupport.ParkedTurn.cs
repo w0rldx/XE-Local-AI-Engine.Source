@@ -46,7 +46,8 @@ internal static partial class NodeChatStreamServiceTestSupport
         return events;
     }
 
-    internal static NodeChatStreamService CreateParkingService(INodeChatPersistenceService persistence, IInvocationRunner runner, IWorkerEventDispatcher dispatcher)
+    internal static NodeChatStreamService CreateParkingService(INodeChatPersistenceService persistence, IInvocationRunner runner, IWorkerEventDispatcher dispatcher,
+        INodeChatStreamCancellationRegistry? cancellationRegistry = null)
     {
         return new NodeChatStreamService(persistence,
             new ChatInvocationStatePump(ChatPumpTestFactory.Create(persistence), TimeProvider.System),
@@ -59,7 +60,7 @@ internal static partial class NodeChatStreamServiceTestSupport
             dispatcher,
             Options.Create(new LocalChatAgentOptions()),
             StubNodeRuntimeSettings.Create().Build(),
-            new NodeChatStreamCancellationRegistry(),
+            cancellationRegistry ?? new NodeChatStreamCancellationRegistry(),
             CreateOfferProvider(),
             CreateDefaultAgentProvider(),
             CreateNodeSettingsStore(),

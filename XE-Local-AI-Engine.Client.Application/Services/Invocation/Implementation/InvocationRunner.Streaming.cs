@@ -43,6 +43,8 @@ public sealed partial class InvocationRunner
 
         public string ProviderTag { get; set; } = "remote";
 
+        public bool IsInteractiveLlamaChat { get; set; }
+
         public bool FirstOutputRecorded { get; set; }
 
         public StringBuilder ResponseBuilder { get; } = new();

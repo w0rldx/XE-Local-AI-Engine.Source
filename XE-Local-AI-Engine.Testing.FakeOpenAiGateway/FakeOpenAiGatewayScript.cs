@@ -4,6 +4,7 @@ namespace XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
 public sealed record FakeOpenAiGatewayScript
 {
     public string? CompletionText { get; init; }
+    public string? ReasoningSummary { get; init; }
 
     public FakeOpenAiGatewayToolCall? ToolCall { get; init; }
 

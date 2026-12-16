@@ -6,6 +6,12 @@ public sealed record RuntimePackage
 {
     public required Guid InvocationId { get; init; }
 
+    // Only the owner's private channel may expose this invocation's output.
+    internal bool ExcludeFromChatStreaming { get; init; }
+
+    // Only the foreground chat admission path opts in. Benchmarks and other exclusive work keep their node-wide permit.
+    internal bool ForegroundChat { get; init; }
+
     public required Guid ConversationId { get; init; }
 
     public required Guid ClientNodeId { get; init; }

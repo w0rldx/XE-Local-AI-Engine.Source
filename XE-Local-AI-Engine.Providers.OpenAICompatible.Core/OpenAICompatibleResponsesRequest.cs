@@ -55,7 +55,8 @@ public static class OpenAICompatibleResponsesRequest
     public static ChatOptions Stateless(ChatOptions? options,
         bool includeReasoning,
         ResponseReasoningEffortLevel? effort,
-        bool? parallelToolCalls)
+        bool? parallelToolCalls,
+        bool includeEncryptedReasoning = true)
     {
         var result = options ?? new ChatOptions();
         result.RawRepresentationFactory = _ =>
@@ -79,7 +80,10 @@ public static class OpenAICompatibleResponsesRequest
                     responseOptions.ReasoningOptions.ReasoningEffortLevel = level;
                 }
 
-                responseOptions.IncludedProperties.Add(IncludedResponseProperty.ReasoningEncryptedContent);
+                if (includeEncryptedReasoning)
+                {
+                    responseOptions.IncludedProperties.Add(IncludedResponseProperty.ReasoningEncryptedContent);
+                }
             }
 
             return responseOptions;

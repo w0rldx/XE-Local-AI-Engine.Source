@@ -162,6 +162,7 @@ export const allNavigationLinks: INavigationLink[] = [
 				promoteInSimple: { id: "agents", icon: IconRobot },
 			},
 			{ translationKey: "navigation.workSessions", to: nodeRoutePaths.workSessions, capability: "workSessions", simple: false },
+			{ translationKey: "navigation.swarms", to: nodeRoutePaths.swarms, capability: "agentManagement", simple: false },
 			{ translationKey: "navigation.skills", to: nodeRoutePaths.skills, capability: "agentManagement", simple: false },
 			{ translationKey: "navigation.customTools", to: nodeRoutePaths.customTools, capability: "agentManagement", simple: false },
 			{ translationKey: "navigation.mcp", to: nodeRoutePaths.mcp, capability: "mcpServers", simple: false },

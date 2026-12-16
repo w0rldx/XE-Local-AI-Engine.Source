@@ -79,7 +79,7 @@ internal sealed class LlamaServerLaunchCandidateBuilder
 
         var plan = await _launchPolicy.ResolveAsync(key.Role, variant, resolved, allocation, ct).ConfigureAwait(false);
 
-        // INVARIANT: the only optimization a safe candidate may drop is KV-cache quantization. Expert offload is carried through untouched (dropping it would
+        // Safe retries drop KV quantization and optional slots that may rely on it. Expert offload stays untouched (dropping it would
         // launch the over-subscription the capability gate refuses), so a plan carrying only that gets no retry — which is what keeps fallback attribution sound.
         if (plan.UseKvCacheQuantization)
         {
