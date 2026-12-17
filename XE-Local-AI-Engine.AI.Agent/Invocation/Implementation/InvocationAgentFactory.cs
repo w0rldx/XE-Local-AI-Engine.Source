@@ -15,21 +15,6 @@ internal sealed class InvocationAgentFactory : IInvocationAgentFactory
     // The keys with no strongly-typed ChatOptions property live in the shared SamplingOptionKeys because this assembly writes
     // them and DeferredLlamaServerChatClient.ApplySamplingPassthrough reads them.
 
-    /// <summary>
-    ///     In-process marker on <see cref="ChatOptions.AdditionalProperties" /> that tells the llama.cpp chat client to
-    ///     inject <c>chat_template_kwargs.enable_thinking=false</c> into the outbound request.
-    /// </summary>
-    /// <remarks>
-    ///     Set ONLY when reasoning is explicitly OFF on a thinking-capable model, because the llama.cpp OpenAI adapter
-    ///     ignores the <c>think:false</c> written alongside it. The key never reaches any wire; only
-    ///     <c>DeferredLlamaServerChatClient</c> consumes it, and the literal is intentionally duplicated there because
-    ///     the AI.Agent assembly does not reference the LlamaServer provider. Keep the two in sync.
-    /// </remarks>
-    internal const string LlamaDisableThinkingMarkerKey = "xe.llama.disable_thinking";
-
-    /// <summary>Forwards to <see cref="ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey" />; kept alongside the disable-thinking marker so both llama.cpp markers read the same here.</summary>
-    internal const string LlamaReasoningBudgetMarkerKey = ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey;
-
     // The MAF skill-discovery tools an agent WITH skills also carries; they reach the model through AIContextProviders,
     // so the factory counts them off ToolRelevanceChatClient's own list to measure the array the send-time hop will.
     private static readonly int MafSkillToolCount = ToolRelevanceChatClient.SkillToolNames.Length;
@@ -104,7 +89,7 @@ internal sealed class InvocationAgentFactory : IInvocationAgentFactory
             // The marker is inert on Codex and unnecessary for non-thinking models.
             if (think is false)
             {
-                additionalProperties[LlamaDisableThinkingMarkerKey] = true;
+                additionalProperties[ChatMarkerKeys.DisableThinkingMarkerKey] = true;
             }
 
             // Only an enforceable budget is sent (llama.cpp ignores it otherwise), never under thinking off (it would overwrite the off switch's zero
@@ -115,7 +100,7 @@ internal sealed class InvocationAgentFactory : IInvocationAgentFactory
             {
                 if (definition.ReasoningBudgetEnforceable)
                 {
-                    additionalProperties[LlamaReasoningBudgetMarkerKey] = budgetTokens;
+                    additionalProperties[ChatMarkerKeys.ReasoningBudgetMarkerKey] = budgetTokens;
                 }
                 else
                 {

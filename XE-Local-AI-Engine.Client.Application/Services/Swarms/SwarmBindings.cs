@@ -51,26 +51,35 @@ public sealed class SwarmBindings
 
     internal async Task<ModelBinding> ModelAsync(string model, CancellationToken cancellationToken)
     {
+        var fingerprint = await ValidateModelAsync(model, cancellationToken);
+        var capabilities = await _capabilities.ResolveAsync(model, cancellationToken);
+        if (capabilities.IsCloud)
+        {
+            throw new SwarmValidationException("The selected model must run on this node.");
+        }
+
+        return new ModelBinding(capabilities, fingerprint);
+    }
+
+    private async Task<string?> ValidateModelAsync(string model, CancellationToken cancellationToken)
+    {
         if (StaleModelReference.IsStale(model, _trust) || !_runtimes.TryFindForModel(model, out var runtime, out var key))
         {
             throw new SwarmValidationException("Select an available managed model.");
         }
 
-        string? fingerprint;
         switch (runtime.RuntimeId)
         {
             case RuntimeIds.LlamaCpp:
                 if (_attached.Resolve(key, ModelRole.Chat) is not null
-                    || !await NodeLocalModelGate.IsInstalledNodeLocalLlamaModelAsync(model, _models, _trust, _providers, cancellationToken)
-                    || !LocalGgufModelKindClassifier.IsChatModel(key, await _classifications.GetByNameAsync(key, cancellationToken),
-                        await LocalGgufModelKindClassifier.ReadDecisionTypeAsync(_models, key, cancellationToken)))
+                    || !await NodeLocalModelGate.RoutesToLocalEngineAsync(model, _trust, _providers, cancellationToken)
+                    || await _models.ReadInstalledModelAsync(key, cancellationToken) is not { IsAvailable: true } installed
+                    || !LocalGgufModelKindClassifier.IsChatModel(key, await _classifications.GetByNameAsync(key, cancellationToken), installed.DecisionType))
                 {
                     throw new SwarmValidationException("Select an installed node-managed llama.cpp chat model.");
                 }
 
-                var installed = await _models.ListInstalledModelsAsync(cancellationToken);
-                fingerprint = installed.FirstOrDefault(entry => entry.ModelName == key)?.ModelContentFingerprint;
-                break;
+                return installed.ModelContentFingerprint;
             case RuntimeIds.Vllm:
                 if (await _trust.ResolveAsync(model, cancellationToken) != ModelTrustLocality.Local
                     || !runtime.TryGet<IRuntimeVerification>(out var verification)
@@ -80,19 +89,10 @@ public sealed class SwarmBindings
                     throw new SwarmValidationException("Verify this managed vLLM model before selecting it.");
                 }
 
-                fingerprint = verified.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                break;
+                return verified.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
             default:
                 throw new SwarmValidationException("This runtime cannot serve workspace participants.");
         }
-
-        var capabilities = await _capabilities.ResolveAsync(model, cancellationToken);
-        if (capabilities.IsCloud)
-        {
-            throw new SwarmValidationException("The selected model must run on this node.");
-        }
-
-        return new ModelBinding(capabilities, fingerprint);
     }
 
     internal async Task<AgentDefinitionRecord> DefinitionAsync(Guid definitionId, int? version, string model, CancellationToken cancellationToken)
@@ -111,17 +111,34 @@ public sealed class SwarmBindings
         return definition;
     }
 
-    internal async Task RevalidateAsync(SwarmState state, CancellationToken cancellationToken)
+    // Admission and the write transaction must pin exactly the same participants, including indirect inputs and history.
+    internal static IEnumerable<SwarmParticipant> Participants(SwarmState state, SwarmTask? task)
     {
-        foreach (var group in state.Participants.Where(member => !member.Retired).GroupBy(member => Model(state, member), StringComparer.Ordinal))
+        if (task is null)
         {
-            var (_, current) = await ModelAsync(group.Key, cancellationToken);
+            return state.Participants.Where(member => !member.Retired);
+        }
+
+        var participants = new HashSet<Guid>();
+        if (!SwarmAssignments.Authorized(state, task, participantIds: participants))
+        {
+            throw new SwarmConflictException("The assignment is no longer authorized for this attempt.");
+        }
+
+        return state.Participants.Where(member => participants.Contains(member.Id));
+    }
+
+    internal async Task RevalidateAsync(SwarmState state, SwarmTask? task, CancellationToken cancellationToken)
+    {
+        foreach (var group in Participants(state, task).GroupBy(member => Model(state, member), StringComparer.Ordinal))
+        {
+            var current = await ValidateModelAsync(group.Key, cancellationToken);
             if (group.Any(member => member.Model is not null && member.ModelFingerprint != current))
             {
                 throw new SwarmValidationException("The selected model has changed. Check its current verification.");
             }
 
-            foreach (var member in group.DistinctBy(item => item.DefinitionId))
+            foreach (var member in group.DistinctBy(item => KeyValuePair.Create(item.DefinitionId, item.DefinitionVersion)))
             {
                 _ = await DefinitionAsync(member.DefinitionId, member.DefinitionVersion, group.Key, cancellationToken);
             }

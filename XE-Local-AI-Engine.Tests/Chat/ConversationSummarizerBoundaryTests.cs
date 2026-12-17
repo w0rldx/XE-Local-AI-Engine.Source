@@ -7,7 +7,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -301,8 +300,8 @@ public sealed class ConversationSummarizerBoundaryTests
                                                            && properties["think"] is false),
             "Every fold on a thinking-capable model must send the think:false field.");
         AssertEx.True(client.Options.All(static options => options?.AdditionalProperties is { } properties
-                                                           && properties.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey)
-                                                           && properties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey] is true),
+                                                           && properties.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey)
+                                                           && properties[ChatMarkerKeys.DisableThinkingMarkerKey] is true),
             "llama.cpp ignores think:false, so every fold must also carry the disable-thinking template marker.");
     }
 
@@ -332,7 +331,7 @@ public sealed class ConversationSummarizerBoundaryTests
         AssertEx.NotEmpty(client.Options);
         AssertEx.True(client.Options.All(static options => options?.AdditionalProperties?.ContainsKey("think") != true),
             "A non-thinking model must never be sent the think field.");
-        AssertEx.True(client.Options.All(static options => options?.AdditionalProperties?.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey) != true),
+        AssertEx.True(client.Options.All(static options => options?.AdditionalProperties?.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey) != true),
             "A native-reasoning model must never be sent enable_thinking=false — the harmony template has no such kwarg.");
     }
 

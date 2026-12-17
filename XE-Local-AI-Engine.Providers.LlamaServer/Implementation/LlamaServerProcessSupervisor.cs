@@ -47,8 +47,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     private readonly ILlamaCppBinaryManager _binaryManager;
     private readonly ILlamaServerCapabilityManifestProbe _capabilityManifestProbe;
 
-    // Single-flight ensure-running gate, one semaphore per (model, role) key. Held only for the short reuse/decision
-    // section, NOT for the whole spawn — the spawn itself runs detached (see _inflightSpawns).
+    // Serving and profiling take this key before entering the runtime gate. Only this key stays held during pooled admission.
     private readonly ConcurrentDictionary<ProcessKey, SemaphoreSlim> _ensureGates = new();
 
     // WHICH logical call flow is the exclusive profiling operation that pinned a process, and which process it pinned.
@@ -263,7 +262,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         _runtimeMutationGate.BeginOperation();
         try
         {
-            EnsureDecision decision;
+            var key = new ProcessKey(modelName, role);
 
             // SHARED: this section orders against operator runtime mutations, not against other ensures. Everything it touches is already concurrency-safe — the
             // reuse probe claim is a CAS, the spawn decision runs under the per-key _ensureGates single-flight, the tables are concurrent — so ensures run side by side.
@@ -282,12 +281,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
                     };
                 }
 
-                if (_sourceBuildActivity.ActiveBuildId is not null)
-                {
-                    throw new LlamaRuntimeException("A llama.cpp source build is in progress; wait for it to complete before starting a local model.");
-                }
-
-                var key = new ProcessKey(modelName, role);
+                ThrowIfSourceBuildActive();
 
                 // Re-entrancy: an exclusive profiling operation holds this key's single-flight gate across its WHOLE body callback, so the body's own ensure must be
                 // answered from the pinned process — routed into the exclusion below it would park on a semaphore its own frame holds. Other callers still queue.
@@ -315,18 +309,16 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
                         return reused;
                     }
                 }
-
-                // Decide (under the single-flight gate, held only briefly) between a reuse and joining/starting the DETACHED
-                // spawn, then await the spawn WITHOUT binding its lifetime to this caller's token.
-                decision = await DecideEnsureAsync(key, intent, ct).ConfigureAwait(false);
-                if (decision.Reused is { } reusedEndpoint)
-                {
-                    return reusedEndpoint;
-                }
             }
             finally
             {
                 _runtimeMutationGate.ExitShared();
+            }
+
+            var decision = await DecideEnsureAsync(key, intent, ct).ConfigureAwait(false);
+            if (decision.Reused is { } reusedEndpoint)
+            {
+                return reusedEndpoint;
             }
 
             // DecideEnsureAsync has registered the detached task in _inflightSpawns, so the mutation ordering gate is released before readiness completes: a mutation
@@ -404,8 +396,16 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
             : null;
     }
 
+    private void ThrowIfSourceBuildActive()
+    {
+        if (_sourceBuildActivity.ActiveBuildId is not null)
+        {
+            throw new LlamaRuntimeException("A llama.cpp source build is in progress; wait for it to complete before starting a local model.");
+        }
+    }
+
     /// <summary>
-    ///     The single-flight decision, taken under the per-key gate held only briefly: reuse a now-registered process,
+    ///     The single-flight decision under the per-key gate: reuse a now-registered process,
     ///     or return the shared DETACHED spawn task, creating it if none is in flight.
     /// </summary>
     /// <remarks>
@@ -440,6 +440,51 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     /// <summary>One pass of <see cref="DecideEnsureAsync" />, under the per-key gate; a spawn whose publication was refused comes back for the caller to wait out.</summary>
     private async Task<EnsureDecision> TryDecideEnsureUnderGateAsync(ProcessKey key, ModelResidencyIntent intent, CancellationToken ct)
     {
+        long? qualifiedAtGeneration;
+        using (await EnterRuntimeMutationSharedAsync(ct).ConfigureAwait(false))
+        {
+            if (await ReuseOrJoinAsync(key, intent, ct).ConfigureAwait(false) is { } decision)
+            {
+                return decision;
+            }
+
+            qualifiedAtGeneration = QualifyNewLaunch(key, intent);
+            if (_pooledLaunchAdmission is null)
+            {
+                return RegisterSpawn(key, intent, qualifiedAtGeneration, capacityReservation: null);
+            }
+        }
+
+        // All roles enter the same capacity ledger. A chat eviction can take shared runtime access from inside admission.
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdownCts.Token);
+        var capacityReservation = await AdmitPooledLaunchAsync(key, intent, linked.Token).ConfigureAwait(false);
+        try
+        {
+            using var shared = await EnterRuntimeMutationSharedAsync(ct).ConfigureAwait(false);
+            if (await ReuseOrJoinAsync(key, intent, ct).ConfigureAwait(false) is { } decision)
+            {
+                return decision;
+            }
+
+            // A request waiting for capacity cannot clear an eject that opened after it qualified.
+            if (QualifyNewLaunch(key, intent) > qualifiedAtGeneration)
+            {
+                throw new OperatorEjectedException(OperatorEjectedMessage);
+            }
+
+            var transferred = capacityReservation;
+            capacityReservation = null;
+            return RegisterSpawn(key, intent, qualifiedAtGeneration, transferred);
+        }
+        finally
+        {
+            capacityReservation?.Dispose();
+        }
+    }
+
+    private async Task<EnsureDecision?> ReuseOrJoinAsync(ProcessKey key, ModelResidencyIntent intent, CancellationToken ct)
+    {
+        ThrowIfSourceBuildActive();
         // Re-check under the gate — a detached spawn may have registered a live process while we waited (it
         // registers into _processes before removing itself from _inflightSpawns, so a reuse here never misses it).
         _processes.TryGetValue(key, out var existing);
@@ -468,14 +513,14 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         // the same key.
         if (_inflightSpawns.TryGetValue(key, out var inflight))
         {
-            return Join(inflight);
+            return Join(key, inflight, intent);
         }
 
-        // Above capacity admission and both of its early returns: a Background launch of an operator-ejected key is refused before anything is booked.
-        var qualifiedAtGeneration = QualifyNewLaunch(key, intent);
+        return null;
+    }
 
-        // Cold launches pass the capacity gate here, after the reuse and join arms, so N concurrent cold ensures decide once and a resident model never does.
-        var capacityReservation = await AdmitPooledLaunchAsync(key, intent, ct).ConfigureAwait(false);
+    private EnsureDecision RegisterSpawn(ProcessKey key, ModelResidencyIntent intent, long? qualifiedAtGeneration, IDisposable? capacityReservation)
+    {
         IProcessLaunchTicket? launchTicket = null;
         try
         {
@@ -487,7 +532,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
             var started = CreateDetachedSpawn(admission, launchTicket, capacityReservation, intent, qualifiedAtGeneration);
             if (!_inflightSpawns.TryAdd(key, started))
             {
-                return Join(_inflightSpawns[key]);
+                return Join(key, _inflightSpawns[key], intent);
             }
 
             // The published immutable in-flight record now owns the ticket and the reservation. Clear the locals before starting the
@@ -513,16 +558,12 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
             launchTicket?.Dispose();
             capacityReservation?.Dispose();
         }
-
-        // The spawn's admission was decided once, by the caller that started it; a joiner never re-admits it.
-        EnsureDecision Join(InflightSpawn joined) =>
-            TryJoinInflightSpawn(key, joined, intent)
-                ? new EnsureDecision(Reused: null, joined.Task)
-                : new EnsureDecision(Reused: null, SpawnTask: null)
-                {
-                    Refused = joined
-                };
     }
+
+    private EnsureDecision Join(ProcessKey key, InflightSpawn joined, ModelResidencyIntent intent) =>
+        TryJoinInflightSpawn(key, joined, intent)
+            ? new EnsureDecision(Reused: null, joined.Task)
+            : new EnsureDecision(Reused: null, SpawnTask: null) { Refused = joined };
 
     /// <summary>
     ///     Starts the detached spawn for <paramref name="launchTicket" /> on its OWN lifetime — the shutdown token, never a
@@ -633,58 +674,6 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     private static Task<RunningProcess> AwaitDetachedSpawnAsync(Task<RunningProcess> spawnTask, CancellationToken ct)
     {
         return spawnTask.WaitAsync(ct);
-    }
-
-    /// <summary>
-    ///     Runs the capacity admission for a cold launch: the pooled-role hook, or the chat hook, which may unload idle chat
-    ///     models unless the launch is <see cref="ModelResidencyIntent.Background" />. <see langword="null" /> for a host
-    ///     with no gate wired and for a chat launch a caller already admitted.
-    /// </summary>
-    /// <remarks>
-    ///     A refusal is a capacity policy outcome, not a crash, so it is re-flagged non-retryable and surfaces to the caller
-    ///     before any launcher call.
-    /// </remarks>
-    private async Task<IDisposable?> AdmitPooledLaunchAsync(ProcessKey key, ModelResidencyIntent intent, CancellationToken ct)
-    {
-        if (_pooledLaunchAdmission is null)
-        {
-            return null;
-        }
-
-        // A caller that ran its own decision (a sub-agent dispatch) published the admission this launch consumes; deciding again would reject on it.
-        if (key.Role == ModelRole.Chat && _launchAdmissions.Snapshot(key.ModelName, key.Role).HasRequestedKey)
-        {
-            _logger.LogInformation("Chat launch of model {ModelName} uses the admission its caller already published; no second capacity decision.",
-                key.ModelName);
-            return null;
-        }
-
-        try
-        {
-            return key.Role == ModelRole.Chat
-                ? await _pooledLaunchAdmission.AdmitChatAsync(key.ModelName,
-                                                  mayUnloadIdleModels: intent != ModelResidencyIntent.Background,
-                                                  (protectedModels, token) => EvictIdleChatForMemoryAsync(key, protectedModels, token),
-                                                  ct)
-                                              .ConfigureAwait(false)
-                : await _pooledLaunchAdmission.AdmitAsync(key.ModelName, key.Role, ct).ConfigureAwait(false);
-        }
-        catch (LlamaRuntimeException ex)
-        {
-            ex.Data[NonRetryableMarker] = true;
-            _logger.LogWarning("Capacity refused a {Role} llama-server launch for model {ModelName}: {Reason}", key.Role, key.ModelName, ex.Message);
-            throw;
-        }
-    }
-
-    /// <summary>The chat hook's eviction callback: unloads one idle chat process for <paramref name="requesting" />'s load, or names one only a lease kept.</summary>
-    private async Task<IdleChatEvictionResult> EvictIdleChatForMemoryAsync(ProcessKey requesting, IReadOnlyCollection<string> protectedModels, CancellationToken ct)
-    {
-        var (evicted, busy) = await _reaper.TryEvictIdleChatForMemoryAsync(requesting, protectedModels, ct).ConfigureAwait(false);
-        return new IdleChatEvictionResult(Describe(evicted), Describe(busy));
-
-        static string? Describe(ProcessKey? key) =>
-            key is { } k ? $"'{k.ModelName}' ({k.Role})" : null;
     }
 
     /// <summary>
@@ -883,18 +872,14 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         _runtimeMutationGate.BeginOperation();
         try
         {
-            // EXCLUSIVE: a profiling spawn must be the only model loading on the host for its measurement to mean
-            // anything, so it excludes every ensure for its whole eviction + spawn window.
-            await _runtimeMutationGate.EnterExclusiveAsync(ct).ConfigureAwait(false);
-            var runtimeGateHeld = true;
+            // Never wait for a cold admission's key while holding the runtime gate it must re-enter.
+            var key = new ProcessKey(modelName, role);
+            var gate = _ensureGates.GetOrAdd(key, static _ => new SemaphoreSlim(initialCount: 1, maxCount: 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var key = new ProcessKey(modelName, role);
-
-                // Take the SAME single-flight gate the normal ensure path uses, so a concurrent user EnsureRunningAsync for this
-                // key queues behind the exclusive profiling spawn instead of racing it.
-                var gate = _ensureGates.GetOrAdd(key, static _ => new SemaphoreSlim(initialCount: 1, maxCount: 1));
-                await gate.WaitAsync(ct).ConfigureAwait(false);
+                await _runtimeMutationGate.EnterExclusiveAsync(ct).ConfigureAwait(false);
+                var runtimeGateHeld = true;
                 try
                 {
                     // A sibling-role ensure may have registered a detached spawn before this operation took the runtime-mutation gate, and no NEW ensure can register
@@ -1009,15 +994,15 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
                 }
                 finally
                 {
-                    gate.Release();
+                    if (runtimeGateHeld)
+                    {
+                        _runtimeMutationGate.ExitExclusive();
+                    }
                 }
             }
             finally
             {
-                if (runtimeGateHeld)
-                {
-                    _runtimeMutationGate.ExitExclusive();
-                }
+                gate.Release();
             }
         }
         finally
@@ -1198,7 +1183,7 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
         ///     <see cref="LlamaServerProcessSupervisor._processes" /> until profiling's teardown removes it: normal
         ///     inference never reuses it and is never killed by that teardown. Deliberately independent of
         ///     <see cref="IsProfilingPinned" />, which is set only after registration and cleared before removal. A
-        ///     refused chat parks on the per-key gate holding only the SHARED mutation gate, so the bounded, cancellable wait cannot invert against the exclusive gate.
+        ///     refused chat waits for the per-key gate without holding the runtime gate.
         /// </remarks>
         public bool IsProfilingOwned { get; init; }
 

@@ -127,7 +127,7 @@ public sealed class PooledRoleLaunchAdmission : ILlamaServerPooledLaunchAdmissio
                 if (eviction.EvictedModel is { } victim)
                 {
                     evicted.Add(victim);
-                    await WaitForFreedVramAsync(audit, baseline, ct);
+                    await WaitForFreedVramAsync(audit, baseline, _timeProvider, ct);
                     decision = await capacity.DecideAsync(request, ct);
                     continue;
                 }
@@ -214,18 +214,18 @@ public sealed class PooledRoleLaunchAdmission : ILlamaServerPooledLaunchAdmissio
 
     /// <summary>Re-probes global free VRAM until it rises above <paramref name="baseline" /> or <see cref="FreedVramWaitCap" /> has passed.</summary>
     /// <remarks>A killed process releases its VRAM asynchronously, so the decision right after the kill can still see it held.</remarks>
-    private async Task WaitForFreedVramAsync(IRuntimeDeviceAudit audit, long? baseline, CancellationToken ct)
+    internal static async Task WaitForFreedVramAsync(IRuntimeDeviceAudit audit, long? baseline, TimeProvider timeProvider, CancellationToken ct)
     {
-        var started = _timeProvider.GetTimestamp();
+        var started = timeProvider.GetTimestamp();
         while (true)
         {
             var free = (await audit.GetEffectiveProfileAsync(forceRefreshProfile: true, ct)).AvailableVramBytes;
-            if (baseline is null || free > baseline || _timeProvider.GetElapsedTime(started) >= FreedVramWaitCap)
+            if (baseline is null || free > baseline || timeProvider.GetElapsedTime(started) >= FreedVramWaitCap)
             {
                 return;
             }
 
-            await Task.Delay(FreedVramPollInterval, _timeProvider, ct);
+            await Task.Delay(FreedVramPollInterval, timeProvider, ct);
         }
     }
 }

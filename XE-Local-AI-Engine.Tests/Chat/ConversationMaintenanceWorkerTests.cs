@@ -21,6 +21,20 @@ public sealed class ConversationMaintenanceWorkerTests
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
 
     [Test]
+    public async Task Distill_WhenCapacityIsUnavailable_SkipsAtDebug()
+    {
+        await using var harness = new ConversationMaintenanceHarness();
+        harness.OnDistill = () => throw new LlamaCapacityRefusedException("full");
+        var job = ConversationMaintenanceHarness.Job(Guid.NewGuid(), kind: ConversationMaintenanceKind.Distill);
+
+        await harness.Worker.ProcessJobAsync(job, CancellationToken.None);
+
+        AssertEx.Equal(job.ConversationId, harness.Distillations.Single());
+        AssertEx.True(harness.Logger.HasEntry(LogLevel.Debug, "insufficient capacity"));
+        AssertEx.False(harness.Logger.Entries.Any(static entry => entry.Level >= LogLevel.Warning), harness.Logger.AllText);
+    }
+
+    [Test]
     public async Task Worker_RunsEachJobInItsOwnScope()
     {
         await using var harness = new ConversationMaintenanceHarness();

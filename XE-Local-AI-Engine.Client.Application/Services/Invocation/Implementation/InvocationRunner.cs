@@ -582,8 +582,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
         var requestedContextTokens = turnPolicy.RequestedContextTokens ?? turnPolicy.ContextCapacityTokens;
         var localRuntime = await _localRuntimeWarmer.PrepareLocalRuntimeAsync(resolvedModel, dispatcher, package.InvocationId, stream, turn.TurnStartedTimestamp, invocationToken);
         await using var managedTurn = ManagedExternalLeaseScope.Begin(resolvedModel, localRuntime.ManagedLease);
-        stream.IsInteractiveLlamaChat = context.MessageId != Guid.Empty && !UnattendedRunScope.IsActive
-                                        && string.Equals(localRuntime.ProviderName, RuntimeIds.LlamaCpp, StringComparison.Ordinal);
+        stream.IsInteractiveLlamaChat = AllowsAnswerRecovery(turn, localRuntime.ProviderName);
         var effectiveContextTokens = localRuntime.EffectiveContextTokens;
         await EmitCpuFallbackNoticeAsync(transport, localRuntime);
 
@@ -629,6 +628,9 @@ public sealed partial class InvocationRunner : IInvocationRunner
 
         await RunAndCompleteTurnAsync(turn, selection, transport, turnPolicy, preWarmPolicy, effectiveContextTokens, toolResultBudget, invocationToken);
     }
+
+    private static bool AllowsAnswerRecovery(TurnExecution turn, string? providerName) =>
+        turn.Context.MessageId != Guid.Empty && !UnattendedRunScope.IsActive && string.Equals(providerName, RuntimeIds.LlamaCpp, StringComparison.Ordinal);
 
     // RunAsync's try body, part three: the send (orchestration, or the single agent with its one swap fallback) and the completion report.
     private async Task RunAndCompleteTurnAsync(TurnExecution turn,
@@ -695,6 +697,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
                 // launched window, and carrying them in would size this turn's history — and the definition's num_ctx — against a window this model never had.
                 var retryRuntime = await _localRuntimeWarmer.PrepareLocalRuntimeAsync(resolvedModel, dispatcher, package.InvocationId, stream, turn.TurnStartedTimestamp, invocationToken);
                 await using var retryManagedTurn = ManagedExternalLeaseScope.Begin(resolvedModel, retryRuntime.ManagedLease);
+                stream.IsInteractiveLlamaChat = AllowsAnswerRecovery(turn, retryRuntime.ProviderName);
                 var retryContextTokens = retryRuntime.EffectiveContextTokens;
                 var retryPolicy = preWarmPolicy.WithEffectiveContext(retryContextTokens);
                 await dispatcher.ReportTurnContextWindowAsync(package.InvocationId, retryPolicy.ContextCapacityTokens, retryPolicy.ReservedOutputTokens);

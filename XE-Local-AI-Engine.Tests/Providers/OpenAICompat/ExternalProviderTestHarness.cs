@@ -149,6 +149,9 @@ internal sealed class RecordedRequest
 internal sealed class OpenAiWireRecorder
 {
     private readonly List<RecordedRequest> _requests = [];
+    private int _disposedHandlers;
+
+    public int DisposedHandlers => Volatile.Read(ref _disposedHandlers);
 
     /// <summary>Produces the response for the n-th request (0-based), so a multi-turn exchange can be scripted.</summary>
     public Func<int, HttpResponseMessage> Responder { get; set; } = static _ => Completion("ok");
@@ -224,6 +227,16 @@ internal sealed class OpenAiWireRecorder
         public RecordingHandler(OpenAiWireRecorder recorder)
         {
             _recorder = recorder;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _ = Interlocked.Increment(ref _recorder._disposedHandlers);
+            }
+
+            base.Dispose(disposing);
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

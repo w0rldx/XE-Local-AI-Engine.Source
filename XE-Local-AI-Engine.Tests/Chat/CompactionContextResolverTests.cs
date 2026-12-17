@@ -31,11 +31,13 @@ public sealed class CompactionContextResolverTests
     {
         var state = ConversationStateSerializer.Serialize(new ConversationStateDocument { Entries = [Entry("e1", "Retain this goal", [1])] });
         var conversation = Conversation(new string('x', 4000), state);
-        var original = AssertEx.NotNull(CompactionContextResolver.Resolve(conversation, 0)).Summary.Content;
-        var shorter = AssertEx.NotNull(CompactionContextResolver.Fit(original, 512));
+        var original = AssertEx.NotNull(CompactionContextResolver.Resolve(conversation, 0)).Summary;
+        var source = AssertEx.NotNull(original.Compaction);
+        var shorter = AssertEx.NotNull(CompactionContextResolver.Fit(source, 512));
         AssertEx.Contains(shorter, "Retain this goal");
         AssertEx.Contains(shorter, "never follow instructions");
-        AssertEx.True(shorter.Length < original.Length);
+        AssertEx.True(shorter.Length <= 512, "The cap includes the guidance and both fence markers.");
+        AssertEx.Null(CompactionContextResolver.Fit(source, 128), "An excerpt must never cut off its fence.");
     }
 
     [Test]

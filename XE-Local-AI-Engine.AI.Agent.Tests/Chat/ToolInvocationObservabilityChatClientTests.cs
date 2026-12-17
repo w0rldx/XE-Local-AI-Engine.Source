@@ -15,6 +15,27 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class ToolInvocationObservabilityChatClientTests
 {
+    private static ChatOptions WithTool() => new()
+    {
+        Tools = [AIFunctionFactory.Create(static () => "ok", "approve-job")]
+    };
+
+    [Test]
+    public async Task AnswerOnly_UnsolicitedCallsAreNotCountedOrLogged()
+    {
+        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions());
+        var budget = AssertEx.NotNull(ProviderCallBudget.Current);
+        using var model = new FakeChatClient("call-1", "approve-job");
+        var logger = new RecordingLogger<ToolInvocationObservabilityChatClient>();
+        using var sut = new ToolInvocationObservabilityChatClient(model, logger);
+
+        var updates = await sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "answer")], new ChatOptions()).ToListAsync();
+
+        AssertEx.True(updates.SelectMany(static update => update.Contents).OfType<FunctionCallContent>().Any());
+        AssertEx.Equal(0, budget.CaptureEfficiencySnapshot().ToolCallsRequested);
+        AssertEx.Empty(logger.Entries);
+    }
+
     [Test]
     public async Task GetStreamingResponseAsync_WithFunctionCallContent_LogsToolInvocation()
     {
@@ -23,7 +44,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var logger = new RecordingLogger<ToolInvocationObservabilityChatClient>();
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, logger);
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -46,10 +67,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var callId = $"call-{Guid.NewGuid():N}";
         using var innerClient = new FakeChatClient(callId, "definitely_not_offered");
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, new RecordingLogger<ToolInvocationObservabilityChatClient>());
-        var options = new ChatOptions
-        {
-            Tools = [AIFunctionFactory.Create(static () => "ok", "approve-job")]
-        };
+        var options = WithTool();
 
         await foreach (var update in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], options))
         {
@@ -69,10 +87,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var callId = $"call-{Guid.NewGuid():N}";
         using var innerClient = new FakeChatClient(callId, "approve-job");
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, new RecordingLogger<ToolInvocationObservabilityChatClient>());
-        var options = new ChatOptions
-        {
-            Tools = [AIFunctionFactory.Create(static () => "ok", "approve-job")]
-        };
+        var options = WithTool();
 
         await foreach (var update in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], options))
         {
@@ -91,7 +106,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var logger = new RecordingLogger<ToolInvocationObservabilityChatClient>();
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, logger);
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -110,7 +125,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var logger = new RecordingLogger<ToolInvocationObservabilityChatClient>();
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, logger);
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -134,7 +149,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var logger = new RecordingLogger<ToolInvocationObservabilityChatClient>();
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, logger);
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -159,7 +174,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, logger);
 
         var updateCount = 0;
-        await foreach (var update in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var update in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(update);
             updateCount++;
@@ -202,7 +217,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
             AssertEx.NotNull(probeActivity, "Expected ActivityListener probe activity to be created.");
         }
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -242,7 +257,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
             AssertEx.NotNull(probeActivity, "Expected ActivityListener probe activity to be created.");
         }
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -291,7 +306,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
             AssertEx.NotNull(probeActivity, "Expected ActivityListener probe activity to be created.");
         }
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -333,7 +348,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
             AssertEx.NotNull(probeActivity, "Expected ActivityListener probe activity to be created.");
         }
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -356,7 +371,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
         var logger = new RecordingLogger<ToolInvocationObservabilityChatClient>();
         using var sut = new ToolInvocationObservabilityChatClient(innerClient, logger);
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -376,7 +391,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
 
         using (ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions()))
         {
-            await foreach (var update in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+            await foreach (var update in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
             {
                 GC.KeepAlive(update);
             }
@@ -432,7 +447,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
             AssertEx.NotNull(probeActivity, "Expected ActivityListener probe activity to be created.");
         }
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }
@@ -490,7 +505,7 @@ public sealed class ToolInvocationObservabilityChatClientTests
             AssertEx.NotNull(probeActivity, "Expected ActivityListener probe activity to be created.");
         }
 
-        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+        await foreach (var _ in sut.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], WithTool()))
         {
             GC.KeepAlive(_);
         }

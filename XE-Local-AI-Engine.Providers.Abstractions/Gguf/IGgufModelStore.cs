@@ -74,6 +74,10 @@ public interface IGgufModelStore
     /// <summary>Enumerates the installed GGUF models as normalized host-agent descriptors.</summary>
     Task<IReadOnlyList<LocalModelDescriptor>> ListInstalledModelsAsync(CancellationToken ct);
 
+    /// <summary>Reads one exact installed identity. Manifest-backed stores must not repair or rescan during this check.</summary>
+    async Task<LocalModelDescriptor?> ReadInstalledModelAsync(string modelName, CancellationToken ct) =>
+        (await ListInstalledModelsAsync(ct).ConfigureAwait(false)).FirstOrDefault(entry => entry.ModelName == modelName);
+
     /// <summary>
     ///     Resolves the canonical <c>{repoId}:{quant}</c> model name a request would be stored under — the SAME identity
     ///     <see cref="EnsureModelAsync" /> registers — WITHOUT downloading.

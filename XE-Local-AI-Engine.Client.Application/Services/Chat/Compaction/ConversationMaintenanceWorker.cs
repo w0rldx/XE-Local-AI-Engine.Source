@@ -128,6 +128,10 @@ public sealed class ConversationMaintenanceWorker : BackgroundService
                     {
                         await work(scope.ServiceProvider, job, token);
                     }
+                    catch (LlamaCapacityRefusedException)
+                    {
+                        _logger.LogDebug("Background {Kind} for conversation {ConversationId} skipped for insufficient capacity.", job.Kind, job.ConversationId);
+                    }
                     catch (Exception exception) when (exception is OperatorEjectedException or LlamaServerModelEjectedException)
                     {
                         _logger.LogDebug("Background {Kind} for conversation {ConversationId} skipped: the operator ejected its model.", job.Kind, job.ConversationId);

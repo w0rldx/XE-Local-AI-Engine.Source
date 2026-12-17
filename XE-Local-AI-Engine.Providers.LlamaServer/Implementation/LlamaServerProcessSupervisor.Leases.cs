@@ -31,6 +31,52 @@ public sealed partial class LlamaServerProcessSupervisor
     }
 
     /// <inheritdoc />
+    public async Task<bool> TryEvictIdleAsync(string modelName, ModelRole role, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        _runtimeMutationGate.BeginOperation();
+        try
+        {
+            var key = new ProcessKey(modelName, role);
+            // Cancellation abandons a caller's wait, but a detached load can still publish its process.
+            RunningProcess? running;
+            if (_inflightSpawns.TryGetValue(key, out var spawn))
+            {
+                try
+                {
+                    running = await spawn.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    return false;
+                }
+            }
+            else if (!_processes.TryGetValue(key, out running))
+            {
+                return false;
+            }
+
+            return await TryEvictIdleAsync(key, running, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _runtimeMutationGate.EndOperation();
+        }
+    }
+
+    internal async Task<bool> TryEvictIdleAsync(ProcessKey key, RunningProcess running, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (running.IsProfilingOwned || running.IsProfilingPinned
+            || running.ActiveLeases > 0 || !running.TryBeginEvict(forProfiling: false, out _))
+        {
+            return false;
+        }
+
+        return await _reaper.RemoveProcessAsync(key, running, LlamaServerUnloadReason.MemoryForAnotherModel).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task EvictAsync(string modelName, ModelRole role, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);

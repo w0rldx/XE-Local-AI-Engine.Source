@@ -76,7 +76,7 @@ internal sealed class HardwareProfiler : IHardwareProfiler
 
     private async Task<ProbeOutcome> ProbeAsync(CancellationToken ct)
     {
-        var (totalRam, availableRam) = ProbeRam();
+        var (totalRam, availableRam) = ProbeRam(_environment);
 
         // ONE bounded nvidia-smi call yields name + total + free for every GPU, replacing the former three sequential
         // unbounded invocations.
@@ -147,21 +147,18 @@ internal sealed class HardwareProfiler : IHardwareProfiler
         return new ProbeOutcome(profile, Cacheable: !nvidia.TimedOut);
     }
 
-    private RamSnapshot ProbeRam()
+    internal static OsMemoryStatus ProbeRam(IHardwareProbeEnvironment environment)
     {
-        if (_environment.IsLinux)
+        if (environment.IsLinux
+            && environment.ReadProcMemInfo() is { } memInfo
+            && TryParseMemInfoKilobytes(memInfo, "MemTotal", out var totalKb)
+            && TryParseMemInfoKilobytes(memInfo, "MemAvailable", out var availableKb))
         {
-            var memInfo = _environment.ReadProcMemInfo();
-            if (memInfo is not null
-                && TryParseMemInfoKilobytes(memInfo, "MemTotal", out var totalKb)
-                && TryParseMemInfoKilobytes(memInfo, "MemAvailable", out var availableKb))
-            {
-                return new RamSnapshot(totalKb * 1024L, availableKb * 1024L);
-            }
+            return new OsMemoryStatus(totalKb * 1024L, availableKb * 1024L);
         }
 
-        // Windows (and Linux fallback when meminfo is unavailable): OS query.
-        return new RamSnapshot(_environment.GetTotalPhysicalMemoryBytes(), _environment.GetAvailableMemoryBytes());
+        return environment.ReadOsMemoryStatus()
+               ?? new OsMemoryStatus(environment.GetTotalPhysicalMemoryBytes(), environment.GetAvailableMemoryBytes());
     }
 
     // Non-NVIDIA vendor detection: Linux /sys/class/drm vendor ids, else the Windows adapter-name query. NVIDIA is
@@ -431,10 +428,6 @@ internal sealed class HardwareProfiler : IHardwareProfiler
 
         return false;
     }
-
-    // The host's physical memory in bytes as the probe read it: the installed total and the currently available slice.
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct RamSnapshot(long TotalRamBytes, long AvailableRamBytes);
 
     // A probed profile and whether it may be cached (false whenever nvidia-smi timed out).
     [StructLayout(LayoutKind.Auto)]

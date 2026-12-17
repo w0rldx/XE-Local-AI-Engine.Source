@@ -15,12 +15,12 @@ public sealed class ExternalProviderCallScope : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxOutputTokens);
         ArgumentNullException.ThrowIfNull(authorize);
-        if (Active.Value is not null || !ExternalModelId.TryParse(modelId, out _, out _))
+        if (Active.Value is not null || ExternalModelId.Canonicalize(modelId) is not { } canonical)
         {
             throw new InvalidOperationException("An approved request must select one registered external model.");
         }
 
-        ModelId = modelId;
+        ModelId = canonical;
         Instructions = instructions;
         Prompt = prompt;
         MaxOutputTokens = maxOutputTokens;

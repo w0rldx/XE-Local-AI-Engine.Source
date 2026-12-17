@@ -9,8 +9,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.AI.Agent.Configuration;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -295,7 +296,7 @@ public sealed class ProviderCallBudgetChatClientTests
     }
 
     /// <summary>
-    ///     Requested is the marker the hop received; applied is only what the consuming provider stamped on that round's
+    ///     Requested is the marker the hop sent; applied is only what the consuming provider stamped on that round's
     ///     usage, so a llama.cpp round shows both while a cloud round with the same inert marker shows no applied budget.
     /// </summary>
     [Test]
@@ -333,7 +334,7 @@ public sealed class ProviderCallBudgetChatClientTests
     }
 
     [Test]
-    public async Task ARoundAfterThinkingIsTurnedOff_ShowsTheRequestedBudgetButNoneApplied()
+    public async Task ARoundAfterThinkingIsTurnedOff_ShowsNoRequestedOrAppliedBudget()
     {
         using var inner = new CapturingChatClient
         {
@@ -350,7 +351,7 @@ public sealed class ProviderCallBudgetChatClientTests
         }
 
         var snapshot = AssertEx.NotNull(budget.LastRoundContext);
-        AssertEx.Equal(expected: 4096, snapshot.RequestedReasoningBudgetTokens);
+        AssertEx.Null(snapshot.RequestedReasoningBudgetTokens);
         AssertEx.Null(snapshot.ReasoningBudgetTokens, "the thinking-off resend carries no budget marker, so the provider applied none");
     }
 
@@ -365,7 +366,7 @@ public sealed class ProviderCallBudgetChatClientTests
                 OutputTokenCount = 5,
                 AdditionalCounts = new AdditionalPropertiesDictionary<long>
                 {
-                    [ProviderCallBudgetChatClient.AppliedReasoningBudgetUsageKey] = 900
+                    [ChatMarkerKeys.AppliedReasoningBudgetUsageKey] = 900
                 }
             }
         };
@@ -380,7 +381,7 @@ public sealed class ProviderCallBudgetChatClientTests
 
         AssertEx.Equal(expected: 2, inner.Calls);
         var snapshot = AssertEx.NotNull(budget.LastRoundContext);
-        AssertEx.Equal(expected: 4096, snapshot.RequestedReasoningBudgetTokens);
+        AssertEx.Equal(Math.Max(1, (1800 - snapshot.EstimatedInputTokens) / 2), snapshot.RequestedReasoningBudgetTokens);
         AssertEx.Equal(expected: 900, snapshot.ReasoningBudgetTokens, "the resent round's usage lands on the snapshot that replaced the rejected one");
     }
 
@@ -406,7 +407,7 @@ public sealed class ProviderCallBudgetChatClientTests
     private static ChatOptions BudgetOptions(int budgetTokens)
     {
         var options = LargeWindowOptions();
-        options.AdditionalProperties![ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = budgetTokens;
+        options.AdditionalProperties![ChatMarkerKeys.ReasoningBudgetMarkerKey] = budgetTokens;
         return options;
     }
 
@@ -417,11 +418,11 @@ public sealed class ProviderCallBudgetChatClientTests
         {
             OutputTokenCount = 10
         };
-        if (stamps && options?.AdditionalProperties?.TryGetValue<int>(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey, out var marker) == true)
+        if (stamps && options?.AdditionalProperties?.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var marker) == true)
         {
             usage.AdditionalCounts = new AdditionalPropertiesDictionary<long>
             {
-                [ProviderCallBudgetChatClient.AppliedReasoningBudgetUsageKey] = marker / 2
+                [ChatMarkerKeys.AppliedReasoningBudgetUsageKey] = marker / 2
             };
         }
 
@@ -551,7 +552,7 @@ public sealed class ProviderCallBudgetChatClientTests
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["num_ctx"] = 2000,
-                [ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = 24576
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 24576
             }
         };
 
@@ -564,10 +565,10 @@ public sealed class ProviderCallBudgetChatClientTests
         }
 
         var sent = AssertEx.NotNull(inner.ReceivedOptions.Single());
-        AssertEx.True(sent.AdditionalProperties!.TryGetValue<int>(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey, out var narrowed));
+        AssertEx.True(sent.AdditionalProperties!.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var narrowed));
         AssertEx.True(narrowed < 24576, "a budget larger than the window can hold must not survive this hop");
         AssertEx.True(narrowed <= 1000, $"the budget must fit the room the prompt leaves, but was {narrowed}");
-        AssertEx.Equal(expected: 24576, options.AdditionalProperties[ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey],
+        AssertEx.Equal(expected: 24576, options.AdditionalProperties[ChatMarkerKeys.ReasoningBudgetMarkerKey],
             "the caller's options must not be mutated; narrowing clones");
     }
 
@@ -582,11 +583,14 @@ public sealed class ProviderCallBudgetChatClientTests
         using var sut = new ProviderCallBudgetChatClient(inner, NullLogger<ProviderCallBudgetChatClient>.Instance);
         var options = new ChatOptions
         {
+            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High },
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["num_ctx"] = 65536,
                 ["think"] = "medium",
-                [ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = 2048
+                [ReasoningOptionsResolver.CodexReasoningEffortKey] = "high",
+                [ReasoningOptionsResolver.ExternalReasoningEffortMarkerKey] = "high",
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 2048
             }
         };
 
@@ -604,14 +608,17 @@ public sealed class ProviderCallBudgetChatClientTests
 
         foreach (var round in inner.ReceivedOptions.Take(2))
         {
-            var properties = AssertEx.NotNull(round).AdditionalProperties!;
-            AssertEx.Equal<object?>(true, properties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey]);
+            var properties = AssertEx.NotNull(AssertEx.NotNull(round).AdditionalProperties);
+            AssertEx.Null(round?.Reasoning);
+            AssertEx.False(properties.ContainsKey(ReasoningOptionsResolver.CodexReasoningEffortKey));
+            AssertEx.False(properties.ContainsKey(ReasoningOptionsResolver.ExternalReasoningEffortMarkerKey));
+            AssertEx.Equal<object?>(true, properties[ChatMarkerKeys.DisableThinkingMarkerKey]);
             AssertEx.Equal<object?>(false, properties["think"]);
-            AssertEx.False(properties.ContainsKey(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey), "no thinking budget with thinking off");
+            AssertEx.False(properties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey), "no thinking budget with thinking off");
         }
 
         AssertEx.True(ReferenceEquals(options, inner.ReceivedOptions[2]), "the next turn keeps its own options");
-        AssertEx.False(options.AdditionalProperties.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey), "the caller's options are not mutated");
+        AssertEx.False(options.AdditionalProperties.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey), "the caller's options are not mutated");
     }
 
     [Test]
@@ -630,7 +637,7 @@ public sealed class ProviderCallBudgetChatClientTests
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["num_ctx"] = 65536,
-                [ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = 2048
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 2048
             }
         };
 
@@ -684,7 +691,7 @@ public sealed class ProviderCallBudgetChatClientTests
         };
         if (defaultCap)
         {
-            options.AdditionalProperties[InvocationAgentDefinition.DefaultOutputCapMarkerKey] = true;
+            options.AdditionalProperties[ChatMarkerKeys.DefaultOutputCapMarkerKey] = true;
         }
 
         using (ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions
@@ -1167,6 +1174,46 @@ public sealed class ProviderCallBudgetChatClientTests
         """{"error":{"code":400,"message":"request (2000 tokens) exceeds the available context size (1800 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":2000,"n_ctx":1800}}""";
 
     private const string GatewayOverflowBody = """{"error":{"message":"maximum context length exceeded","type":"invalid_request_error","code":"context_length_exceeded"}}""";
+
+    [Test]
+    public async Task StreamRetry_OnlyWaivesAChargeAfterARegisteredAttemptAndOnlyForOneRound()
+    {
+        using var inner = new CapturingChatClient();
+        using var sut = new ProviderCallBudgetChatClient(inner, NullLogger<ProviderCallBudgetChatClient>.Instance);
+        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { MaxProviderCallsPerInvocation = 1 });
+        var budget = AssertEx.NotNull(ProviderCallBudget.Current);
+        using var attempt = budget.BeginStreamEstablishment();
+        ChatMessage[] messages = [new(ChatRole.User, "hi")];
+        var failed = messages.Where(static _ => throw new HttpRequestException("message retrieval failed"));
+
+        _ = await AssertEx.ThrowsAsync<HttpRequestException>(() => DrainAsync(sut.GetStreamingResponseAsync(failed)));
+        AssertEx.Equal(0, budget.ProviderCalls);
+        attempt.Retry();
+        _ = await DrainAsync(sut.GetStreamingResponseAsync(messages));
+        AssertEx.Equal(1, budget.ProviderCalls);
+        var charge = budget.CumulativeInputTokens;
+        AssertEx.True(charge > 0);
+
+        attempt.Retry();
+        _ = await DrainAsync(sut.GetStreamingResponseAsync(messages));
+        AssertEx.Equal(1, budget.ProviderCalls);
+        AssertEx.Equal(charge, budget.CumulativeInputTokens);
+        _ = await AssertEx.ThrowsAsync<ProviderCallBudgetExceededException>(() => DrainAsync(sut.GetStreamingResponseAsync(messages)));
+        AssertEx.Equal(2, inner.ReceivedMessageSets.Count);
+    }
+
+    [Test]
+    public async Task ApprovedExternalCall_WhenRejectedForContextSize_IsNeverResent()
+    {
+        using var grant = new ExternalProviderCallScope("ext:one/model", "instructions", "prompt", 128, static (_, _) => Task.CompletedTask);
+        using var scope = ProviderCallBudget.BeginScope(ReportedContextBudgetOptions());
+        using var inner = new RejectingThenStreamingChatClient(rejections: 1, GatewayOverflowBody);
+        using var sut = OverflowRecoveringClient(inner, new RecordingCalibrationStore());
+
+        await AssertEx.ThrowsAsync<ProviderRejectionException>(() => DrainAsync(sut.GetStreamingResponseAsync(LongRound(), LargeWindowOptions())));
+
+        AssertEx.Equal(1, inner.Calls);
+    }
 
     [Test]
     public async Task GetStreamingResponseAsync_WhenTheProviderRejectsTheRoundForContextSize_RaisesTheCorrectionAndResendsOnce()

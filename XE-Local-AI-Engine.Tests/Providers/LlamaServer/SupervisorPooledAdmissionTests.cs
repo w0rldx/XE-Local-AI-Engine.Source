@@ -96,6 +96,149 @@ public sealed class SupervisorPooledAdmissionTests
     }
 
     [Test]
+    public async Task ChatAdmission_WaitingForABusyResident_AllowsMutationCheckAndResidentReuse()
+    {
+        var launcher = new FakeProcessLauncher();
+        var hook = Substitute.For<ILlamaServerPooledLaunchAdmission>();
+        var busy = new TaskCompletionSource<IdleChatEvictionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hook.AdmitChatAsync("incoming", true,
+                Arg.Any<Func<IReadOnlyCollection<string>, CancellationToken, Task<IdleChatEvictionResult>>>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var evict = call.ArgAt<Func<IReadOnlyCollection<string>, CancellationToken, Task<IdleChatEvictionResult>>>(2);
+                var ct = call.ArgAt<CancellationToken>(3);
+                busy.TrySetResult(await evict([], ct));
+                await resume.Task.WaitAsync(ct);
+                AssertEx.NotNull((await evict([], ct)).EvictedModel);
+                return (IDisposable?)null;
+            });
+        await using var supervisor = SupervisorFactory.Create(launcher, pooledLaunchAdmission: hook);
+        var resident = await supervisor.EnsureRunningAsync("resident", ModelRole.Chat, CancellationToken.None);
+        var lease = AssertEx.NotNull(supervisor.TryAcquireInferenceLease("resident", ModelRole.Chat).Lease);
+        var incoming = supervisor.EnsureRunningAsync("incoming", ModelRole.Chat, CancellationToken.None);
+        var joiner = supervisor.EnsureRunningAsync("incoming", ModelRole.Chat, CancellationToken.None);
+        try
+        {
+            AssertEx.NotNull((await busy.Task.WaitAsync(TestBudgets.Contended)).BusyModel);
+            var mutation = supervisor.AcquireRuntimeMutationLeaseOrNullAsync(CancellationToken.None);
+            var reuse = supervisor.EnsureRunningAsync("resident", ModelRole.Chat, CancellationToken.None);
+            AssertEx.Null(await mutation.WaitAsync(TestBudgets.Contended));
+            AssertEx.Equal(resident, await reuse.WaitAsync(TestBudgets.Contended));
+        }
+        finally
+        {
+            lease.Dispose();
+            resume.TrySetResult();
+        }
+
+        AssertEx.Equal(await incoming.WaitAsync(TestBudgets.Contended), await joiner.WaitAsync(TestBudgets.Contended));
+        AssertEx.Equal(expected: 2, launcher.LaunchCount);
+    }
+
+    [Test]
+    public async Task PooledAdmission_EmbeddingWaitingOnChatLedger_DoesNotBlockExclusiveThenEviction()
+    {
+        using var ledger = new PendingFootprintLedger();
+        using var deadline = new CancellationTokenSource(TestBudgets.Contended);
+        var hook = Substitute.For<ILlamaServerPooledLaunchAdmission>();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hook.AdmitChatAsync("chat", true, Arg.Any<Func<IReadOnlyCollection<string>, CancellationToken, Task<IdleChatEvictionResult>>>(),
+            Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var ct = call.Arg<CancellationToken>();
+            using var decision = await ledger.EnterDecisionAsync(ct);
+            held.SetResult();
+            await resume.Task.WaitAsync(ct);
+            var evict = call.ArgAt<Func<IReadOnlyCollection<string>, CancellationToken, Task<IdleChatEvictionResult>>>(2);
+            _ = await evict([], ct);
+            return (IDisposable?)null;
+        });
+        hook.AdmitAsync("embed", ModelRole.Embedding, Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            waiting.SetResult();
+            using var decision = await ledger.EnterDecisionAsync(call.Arg<CancellationToken>());
+            return (IDisposable?)null;
+        });
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher, pooledLaunchAdmission: hook);
+        var chat = supervisor.EnsureRunningAsync("chat", ModelRole.Chat, deadline.Token);
+        await held.Task.WaitAsync(deadline.Token);
+        var embedding = supervisor.EnsureRunningAsync("embed", ModelRole.Embedding, deadline.Token);
+        await waiting.Task.WaitAsync(deadline.Token);
+
+        await using (AssertEx.NotNull(await supervisor.AcquireRuntimeMutationLeaseOrNullAsync(deadline.Token)))
+        {
+            resume.SetResult();
+            await AssertEx.EventuallyAsync(supervisor.HasRuntimeGateWaiters, TestBudgets.Contended, "Chat eviction should wait for the mutation.");
+            AssertEx.Equal(0, launcher.LaunchCount);
+        }
+
+        await Task.WhenAll(chat, embedding).WaitAsync(deadline.Token);
+        AssertEx.Equal(2, launcher.LaunchCount);
+    }
+
+    [Test]
+    [Arguments(ModelResidencyIntent.Background)]
+    [Arguments(ModelResidencyIntent.Interactive)]
+    [Arguments(ModelResidencyIntent.Transient)]
+    public async Task OperatorEject_DuringAdmission_RefusesBeforeSpawnAndReturnsReservation(ModelResidencyIntent intent)
+    {
+        var launcher = new FakeProcessLauncher();
+        var hook = Substitute.For<ILlamaServerPooledLaunchAdmission>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var admitted = new TaskCompletionSource<IDisposable?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reservation = Substitute.For<IDisposable>();
+        hook.AdmitChatAsync("chat", Arg.Any<bool>(), Arg.Any<Func<IReadOnlyCollection<string>, CancellationToken, Task<IdleChatEvictionResult>>>(),
+            Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            entered.SetResult();
+            return admitted.Task.WaitAsync(call.Arg<CancellationToken>());
+        });
+        await using var supervisor = SupervisorFactory.Create(launcher, pooledLaunchAdmission: hook);
+        var load = supervisor.EnsureRunningAsync("chat", ModelRole.Chat, intent, CancellationToken.None);
+        await entered.Task.WaitAsync(TestBudgets.Contended);
+        await supervisor.EjectAsync("chat", ModelRole.Chat, false, CancellationToken.None, operatorRequested: true);
+        admitted.SetResult(reservation);
+
+        await AssertEx.ThrowsAsync<OperatorEjectedException>(() => load.WaitAsync(TestBudgets.Contended));
+        reservation.Received(1).Dispose();
+        AssertEx.Equal(0, launcher.LaunchCount);
+        AssertEx.True(supervisor.IsBackgroundLaunchBlocked("chat", ModelRole.Chat));
+    }
+
+    [Test]
+    public async Task ChatAdmission_MustReenterTheRuntimeGateBeforeRegisteringASpawn()
+    {
+        var launcher = new FakeProcessLauncher();
+        var hook = Substitute.For<ILlamaServerPooledLaunchAdmission>();
+        var admitting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var granted = new TaskCompletionSource<IDisposable?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        hook.AdmitChatAsync("incoming", true,
+                Arg.Any<Func<IReadOnlyCollection<string>, CancellationToken, Task<IdleChatEvictionResult>>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                admitting.TrySetResult();
+                return granted.Task.WaitAsync(call.ArgAt<CancellationToken>(3));
+            });
+        await using var supervisor = SupervisorFactory.Create(launcher, pooledLaunchAdmission: hook);
+        var incoming = supervisor.EnsureRunningAsync("incoming", ModelRole.Chat, CancellationToken.None);
+        await admitting.Task.WaitAsync(TestBudgets.Contended);
+        await using (AssertEx.NotNull(await supervisor.AcquireRuntimeMutationLeaseOrNullAsync(CancellationToken.None).WaitAsync(TestBudgets.Contended)))
+        {
+            granted.SetResult(null);
+            await AssertEx.EventuallyAsync(supervisor.HasRuntimeGateWaiters, TestBudgets.Contended, "admitted chat must wait for runtime mutation");
+            AssertEx.Equal(expected: 0, supervisor.CountInflightSpawns());
+            AssertEx.Equal(expected: 0, launcher.LaunchCount);
+        }
+
+        await incoming.WaitAsync(TestBudgets.Contended);
+        AssertEx.Equal(expected: 1, launcher.LaunchCount);
+    }
+
+    [Test]
     public async Task ChatEnsure_WithAnAdmissionAlreadyPublished_SkipsTheHook_AndConsumesIt()
     {
         var launcher = new FakeProcessLauncher();

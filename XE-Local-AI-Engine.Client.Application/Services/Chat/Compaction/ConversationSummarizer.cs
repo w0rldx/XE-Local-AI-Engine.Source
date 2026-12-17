@@ -7,7 +7,6 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Chat;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Common;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
@@ -228,7 +227,7 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
             chatOptions.AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["think"] = false,
-                [InvocationAgentFactory.LlamaDisableThinkingMarkerKey] = true
+                [ChatMarkerKeys.DisableThinkingMarkerKey] = true
             };
         }
 

@@ -742,6 +742,30 @@ public sealed class GgufStoreTests
     }
 
     [Test]
+    public async Task ReadInstalledModel_ChecksOneHeaderAndNeverRepairsAnUnreadableManifest()
+    {
+        using var dir = new TempDirectory("xe-hf-test");
+        var options = Infra.Options(dir.Path);
+        using var registry = Infra.Registry(options);
+        var header = new GgufHeaderBytesBuilder().WithString("general.architecture", "qwen2")
+            .WithUint32("qwen2.context_length", value: 32768).Build();
+        var entry = await SeedInstalledModel(dir, registry, "qwen2-Q4_K_M.gguf", header);
+        using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) =>
+            throw new InvalidOperationException("Revalidating a binding must not download."));
+        using var http = new HttpClient(handler);
+        var download = Infra.DownloadClient(http, Infra.NoTokenStore(), Infra.AbundantSpace(), options);
+        var store = Infra.Store(download, Infra.DiscoveryWith(), registry, options);
+
+        var descriptor = AssertEx.NotNull(await store.ReadInstalledModelAsync(entry.ModelName, CancellationToken.None));
+        AssertEx.Equal(32768, descriptor.MaxContextTokens);
+        AssertEx.True(descriptor.IsAvailable);
+        var path = dir.FilePath("index.json");
+        await File.WriteAllTextAsync(path, "{");
+        AssertEx.Null(await store.ReadInstalledModelAsync(entry.ModelName, CancellationToken.None));
+        AssertEx.Equal("{", await File.ReadAllTextAsync(path));
+    }
+
+    [Test]
     public async Task GgufStore_ListInstalled_PopulatesMaxContextTokens_FromLocalHeader()
     {
         using var dir = new TempDirectory("xe-hf-test");

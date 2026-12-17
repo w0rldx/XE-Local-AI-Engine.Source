@@ -43,6 +43,12 @@ internal static class NodeLocalModelGate
             return false;
         }
 
+        return await RoutesToLocalEngineAsync(canonicalName, modelTrustResolver, localModelProviderResolver, cancellationToken);
+    }
+
+    internal static async Task<bool> RoutesToLocalEngineAsync(string canonicalName, IModelTrustResolver modelTrustResolver,
+        ILocalModelProviderResolver localModelProviderResolver, CancellationToken cancellationToken)
+    {
         if (await modelTrustResolver.ResolveAsync(canonicalName, cancellationToken) != ModelTrustLocality.Local)
         {
             return false;

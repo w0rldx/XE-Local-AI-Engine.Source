@@ -17,6 +17,7 @@ using XE_Local_AI_Engine.Client.Services.Invocation.Policy;
 using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.WebAccess;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 // The single-agent stream loop: one provider segment at a time, the per-update tool-call lifecycle, the approval round-trips,
@@ -64,7 +65,7 @@ public sealed partial class InvocationRunner
                 isSuspended: () => loop.OpenToolCalls.Any || loop.AwaitingRoundOutput);
         }
 
-        var segmentStream = loop.IsFirstSegment
+        var segmentStream = loop.IsFirstSegment && ExternalProviderCallScope.Current is null
             ? _providerStreamResilience.ExecuteStreamingAsync(resolvedModel, ProviderSend, invocationToken)
             : ProviderSend(invocationToken);
 
@@ -508,14 +509,18 @@ public sealed partial class InvocationRunner
 
     private static void TryArmReprompt(SingleAgentLoop loop, List<AgentResponseUpdate> segmentUpdates, StreamState stream)
     {
+        if (ProviderCallBudget.Current is { CanRepeatLastRound: false })
+        {
+            return;
+        }
+
         if (!ReasoningCarriesToolCall(stream, loop.FinalRoundReasoningStart))
         {
             // Recover only a completed local tool turn. Approval resumes and non-chat callers keep their original stop.
             if (!stream.IsInteractiveLlamaChat || !loop.IsFirstSegment || !loop.LastToolSucceeded
                 || !loop.FinalRoundFinished || stream.FinishReason != ChatFinishReason.Stop.Value
                 || stream.ReasoningBuilder.Length == loop.FinalRoundReasoningStart
-                || loop.AgentContext.RunOptions is not (null or ChatClientAgentRunOptions)
-                || ProviderCallBudget.Current is not { CanRepeatLastRound: true })
+                || loop.AgentContext.RunOptions is not (null or ChatClientAgentRunOptions))
             {
                 return;
             }
@@ -572,7 +577,7 @@ public sealed partial class InvocationRunner
             loop.FinalRoundHasOutput = hasAnswer;
         }
 
-        var finalRoundReasoned = stream.ReasoningBuilder.Length > loop.FinalRoundReasoningStart;
+        var finalRoundReasoned = loop.AnswerOnly || stream.ReasoningBuilder.Length > loop.FinalRoundReasoningStart;
 
         // Not for a cancelled turn: the caller reports the cancellation. A round that reasoned and answered nothing ran out
         // while thinking whatever the finish reason: a budget-forced end finishes "stop", the window "length".

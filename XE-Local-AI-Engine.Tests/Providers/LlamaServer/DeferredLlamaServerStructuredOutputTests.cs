@@ -5,6 +5,7 @@ using System.ClientModel.Primitives;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenAI;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -189,7 +190,7 @@ public sealed class DeferredLlamaServerStructuredOutputTests
         var options = SchemaOptions(AuthoredSchema, "teacher_sample");
         options.AdditionalProperties = new AdditionalPropertiesDictionary
         {
-            [DeferredLlamaServerChatClient.DisableThinkingMarkerKey] = true
+            [ChatMarkerKeys.DisableThinkingMarkerKey] = true
         };
 
         var body = await CaptureAsync(options);

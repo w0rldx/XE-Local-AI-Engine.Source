@@ -67,12 +67,13 @@ internal sealed class ProcessProbe : IProcessProbe
                 return null;
             }
 
-            var standardOutput = await process.StandardOutput.ReadToEndAsync(timeoutCts.Token).ConfigureAwait(false);
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            var standardOutput = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var drainError = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeoutCts.Token);
+            await Task.WhenAll(standardOutput, drainError, process.WaitForExitAsync(timeoutCts.Token)).ConfigureAwait(false);
             return new ProcessProbeResult
             {
                 ExitCode = process.ExitCode,
-                StandardOutput = standardOutput
+                StandardOutput = await standardOutput.ConfigureAwait(false)
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

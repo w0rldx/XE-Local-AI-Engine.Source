@@ -177,6 +177,8 @@ internal sealed class EngineRuntimeTestHost : IAsyncDisposable
             })
         ];
         _ = store.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(descriptors);
+        _ = store.ReadInstalledModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                 .Returns(call => descriptors.FirstOrDefault(entry => entry.ModelName == call.ArgAt<string>(0)));
         _ = store.ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                  .Returns(call => keys.Contains(call.ArgAt<string>(0), StringComparer.Ordinal));
         _ = store.ResolveModelFootprintFactsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((GgufModelFootprintFacts?)null);

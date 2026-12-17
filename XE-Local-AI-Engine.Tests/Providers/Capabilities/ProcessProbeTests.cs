@@ -21,6 +21,18 @@ public sealed class ProcessProbeTests
 
     [Test]
     [RunOn(OS.Linux)]
+    public async Task ProcessProbe_DrainsStderrLargerThanThePipeBeforeReadingStdout()
+    {
+        var result = await CreateProbe().RunAsync("sh", ["-c", "head -c 4194304 /dev/zero >&2 && printf ready"], TimeSpan.FromSeconds(10), CancellationToken.None);
+
+        var value = AssertEx.NotNull(result);
+        AssertEx.False(value.TimedOut);
+        AssertEx.Equal(0, value.ExitCode);
+        AssertEx.Equal("ready", value.StandardOutput);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
     public async Task ProcessProbe_NormalExit_ReturnsExitCodeAndStdout()
     {
         var probe = CreateProbe();

@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Integration;
 
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
@@ -40,6 +41,82 @@ public sealed class SwarmRoutingTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Attempt_RechecksTheAuthorAndItsInputsButIgnoresAnUnrelatedIdleDefinition(bool changeSource)
+    {
+        await using var host = await StartAsync(manual: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<SwarmService>();
+        var turns = scope.ServiceProvider.GetRequiredService<SwarmTurns>();
+        var agents = scope.ServiceProvider.GetRequiredService<IAgentDefinitionStore>();
+        var author = await AddAgentAsync(scope.ServiceProvider);
+        var reviewer = await agents.AddAsync(Agent() with { Name = "Reviewer" }, Token);
+        var owner = Guid.NewGuid();
+        var setup = new SwarmSetup
+        {
+            OperationId = Guid.NewGuid(), Title = "Drafts", Assignment = "Check the text.", Model = Model,
+            Participants =
+            [
+                new SwarmRosterEntry { DefinitionId = author.Id, Label = "Author", Objective = "Draft." },
+                new SwarmRosterEntry { DefinitionId = reviewer.Id, Label = "Reviewer", Objective = "Review.", ReadFrom = [0] }
+            ]
+        };
+        var id = (await service.CreateAsync(owner, setup, Token)).WorkspaceId;
+        _ = await service.CommandAsync(owner, id, Command("Resume", 1), Token);
+        var first = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        host.Store.ClearReceivedCalls();
+        if (!changeSource)
+        {
+            _ = await agents.UpdateAsync(reviewer.Id, Agent() with { Name = "Reviewer", Instructions = "Changed" }, Token);
+        }
+
+        _ = await turns.StartAsync(first, Token);
+        await turns.PublishAsync(first, Answer("Draft"), Token);
+        await host.Store.DidNotReceive().ListInstalledModelsAsync(Arg.Any<CancellationToken>());
+        await host.Store.Received(2).ReadInstalledModelAsync(Key, Arg.Any<CancellationToken>());
+        var second = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        if (changeSource)
+        {
+            _ = await turns.StartAsync(second, Token);
+            var current = await turns.CurrentAsync(second, "Running", Token);
+            var task = current.State.Tasks.Single(item => item.Id == second.TaskId);
+            _ = await agents.UpdateAsync(author.Id, Agent() with { Instructions = "Changed" }, Token);
+
+            _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommitAsync(current, "Published", Token, task));
+            _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => turns.PublishAsync(second, Answer("Review"), Token));
+        }
+        else
+        {
+            _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => turns.StartAsync(second, Token));
+        }
+
+        var detail = await service.GetAsync(owner, id, Token);
+        AssertEx.Equal("Completed", detail.State.Tasks[0].Status);
+        AssertEx.Null(detail.State.Tasks[1].Result);
+    }
+
+    [Test]
+    [Arguments("auto")]
+    [Arguments("minimal")]
+    [Arguments("xhigh")]
+    public async Task SavedAgent_WithUnsupportedLocalEffort_NamesTheAllowedValuesAndAcceptsAnOverride(string effort)
+    {
+        await using var host = await StartAsync(manual: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var agents = scope.ServiceProvider.GetRequiredService<IAgentDefinitionStore>();
+        var saved = await agents.AddAsync(Agent() with { ReasoningEffort = effort }, Token);
+        var bindings = scope.ServiceProvider.GetRequiredService<SwarmBindings>();
+        var entry = Setup(saved.Id).Participants[0];
+        var error = await AssertEx.ThrowsAsync<SwarmValidationException>(() =>
+            SwarmAssignments.BindAsync(entry, Model, [], bindings, Token));
+
+        AssertEx.Contains(error.Message, "none, on, low, medium or high");
+        var approved = await SwarmAssignments.BindAsync(Setup(saved.Id, effort: " Medium ").Participants[0], Model, [], bindings, Token);
+        AssertEx.Equal("medium", approved.ReasoningEffort);
+    }
+
+    [Test]
     public async Task ReplacingContentUnderTheSameName_BlocksTheNextAttempt()
     {
         await using var host = await StartAsync(manual: true);
@@ -49,8 +126,8 @@ public sealed class SwarmRoutingTests
         var owner = Guid.NewGuid();
         var id = (await service.CreateAsync(owner, Setup(definition.Id), Token)).WorkspaceId;
         var store = scope.ServiceProvider.GetRequiredService<IGgufModelStore>();
-        var previous = (await store.ListInstalledModelsAsync(Token)).Single();
-        store.ListInstalledModelsAsync(Arg.Any<CancellationToken>()).Returns(new[] { previous with { ModelContentFingerprint = "different" } });
+        var previous = AssertEx.NotNull(await store.ReadInstalledModelAsync(Key, Token));
+        store.ReadInstalledModelAsync(Key, Arg.Any<CancellationToken>()).Returns(previous with { ModelContentFingerprint = "different" });
         _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CommandAsync(owner, id, Command("Resume", 1), Token));
         AssertEx.Equal(0, (await service.GetAsync(owner, id, Token)).State.Attempts);
         AssertEx.Empty(host.ChatRequests());

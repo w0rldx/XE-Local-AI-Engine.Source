@@ -3,8 +3,6 @@ namespace XE_Local_AI_Engine.Client.Services.Events.Implementation;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
-using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 public sealed partial class WorkerEventDispatcher
@@ -25,26 +23,7 @@ public sealed partial class WorkerEventDispatcher
             return PublishAssignment(external);
         }
 
-        var foreground = package.ForegroundChat ? package.ModelProfile : null;
-        await AcquireForegroundAsync(foreground, cancellationToken);
-        InvocationState snapshot;
-        try
-        {
-            lock (_syncRoot)
-            {
-                snapshot = Assign(package);
-                _slotHolderId = package.InvocationId;
-                _foregroundModel = foreground;
-                SignalSlotChanged();
-            }
-        }
-        catch
-        {
-            _ = _invocationQueue.Release();
-            throw;
-        }
-
-        return PublishAssignment(snapshot);
+        return PublishAssignment(await _slots.AssignForegroundAsync(package, cancellationToken));
     }
 
     private InvocationState Assign(RuntimePackage package)
@@ -74,152 +53,16 @@ public sealed partial class WorkerEventDispatcher
         }
     }
 
-    private async Task AcquireForegroundAsync(string? foreground, CancellationToken cancellationToken)
-    {
-        await _invocationQueue.WaitAsync(cancellationToken);
-        try
-        {
-            // While the semaphore is taken but no holder has been published, new direct grants yield to this waiter.
-            while (true)
-            {
-                Task changed;
-                LlamaServerEndpoint? pool;
-                lock (_syncRoot)
-                {
-                    if (_swarmHolders.Count == 0)
-                    {
-                        return;
-                    }
-
-                    changed = _slotChanged.Task;
-                    pool = _swarmHolders.Values.First().Endpoint;
-                }
-
-                if (pool is not null && _swarmAdmission is not null && Matches(foreground, pool.ModelName)
-                    && await _swarmAdmission.CanShareAsync(pool, cancellationToken))
-                {
-                    return;
-                }
-
-                await changed.WaitAsync(cancellationToken);
-            }
-        }
-        catch
-        {
-            _ = _invocationQueue.Release();
-            throw;
-        }
-    }
-
-    public SwarmSlotUsage SwarmSlots(string modelName)
-    {
-        var pool = _swarmAdmission?.Pool(modelName);
-        lock (_syncRoot)
-        {
-            return new SwarmSlotUsage(_swarmHolders.Values.Count(holder => string.Equals(holder.ModelName, modelName, StringComparison.Ordinal)),
-                pool is null ? 0 : pool.ParallelSlots - LlamaServerChatSlots.Count);
-        }
-    }
+    public SwarmSlotUsage SwarmSlots(string modelName) => _slots.SwarmSlots(modelName);
 
     public async Task<IAsyncDisposable> AssignSwarmAsync(RuntimePackage package, LlamaServerSwarmScope demand, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(package);
-        ArgumentNullException.ThrowIfNull(demand);
-        if (!package.ExcludeFromChatStreaming || !package.RequireNodeManagedLlama || !Matches(package.ModelProfile, demand.ModelName))
-        {
-            throw new InvalidOperationException("The Swarm request and managed model must match.");
-        }
-
-        var snapshot = await AssignOnPoolOrNullAsync(package.InvocationId, demand, package, cancellationToken);
+        var snapshot = await _slots.AssignSwarmOrNullAsync(package, demand, cancellationToken);
         return snapshot is null ? await ReportInvocationAssignedAsync(package, cancellationToken) : PublishAssignment(snapshot);
     }
 
-    public async Task<bool> TryPromoteSwarmAsync(Guid invocationId, LlamaServerSwarmScope demand, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(demand);
-        if (await AssignOnPoolOrNullAsync(invocationId, demand, null, cancellationToken) is null)
-        {
-            return false;
-        }
-
-        _ = _invocationQueue.Release();
-        return true;
-    }
-
-    private async Task<InvocationState?> AssignOnPoolOrNullAsync(Guid invocationId, LlamaServerSwarmScope demand, RuntimePackage? package, CancellationToken cancellationToken)
-    {
-        if (_swarmAdmission?.Pool(demand.ModelName) is not { } pool || !await _swarmAdmission.CanShareAsync(pool, cancellationToken))
-        {
-            return null;
-        }
-
-        var grant = _swarmAdmission.Acquire(demand.ModelName);
-        var transferred = false;
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            lock (_syncRoot)
-            {
-                if (!ReferenceEquals(grant.Endpoint, pool) || !CanGrant(invocationId, package, pool))
-                {
-                    return null;
-                }
-
-                for (var slot = LlamaServerChatSlots.Count; slot < pool.ParallelSlots; slot++)
-                {
-                    if (_swarmHolders.Values.Any(holder => holder.Slot == slot) || !demand.TryBind(grant, slot))
-                    {
-                        continue;
-                    }
-
-                    transferred = true;
-                    InvocationState snapshot;
-                    if (package is null)
-                    {
-                        snapshot = _live[invocationId].Clone();
-                        _slotHolderId = null;
-                        _foregroundModel = null;
-                    }
-                    else
-                    {
-                        snapshot = Assign(package);
-                    }
-
-                    _swarmHolders.Add(invocationId, demand);
-                    SignalSlotChanged();
-                    return snapshot;
-                }
-
-                return null;
-            }
-        }
-        finally
-        {
-            if (!transferred)
-            {
-                grant.Lease?.Dispose();
-            }
-        }
-    }
-
-    private bool CanGrant(Guid invocationId, RuntimePackage? package, LlamaServerEndpoint pool)
-    {
-        if (_swarmHolders.Values.Any(holder => !ReferenceEquals(holder.Endpoint, pool)))
-        {
-            return false;
-        }
-
-        if (package is null)
-        {
-            return _slotHolderId == invocationId && _live.TryGetValue(invocationId, out var state)
-                && state.ExcludeFromChatStreaming && Matches(state.ModelUsed, pool.ModelName);
-        }
-
-        return _slotHolderId is null ? _invocationQueue.CurrentCount != 0 : Matches(_foregroundModel, pool.ModelName);
-    }
-
-    private static bool Matches(string? profile, string modelName) =>
-        string.Equals(profile, RuntimeModelId.Format(RuntimeIds.LlamaCpp, modelName), StringComparison.Ordinal);
+    public Task<bool> TryPromoteSwarmAsync(Guid invocationId, LlamaServerSwarmScope demand, CancellationToken cancellationToken) =>
+        _slots.TryPromoteSwarmAsync(invocationId, demand, cancellationToken);
 
     public Task DispatchApprovalResolvedAsync(ApprovalResolvedEvent evt, ApprovalScope scope = ApprovalScope.Once)
     {

@@ -171,8 +171,8 @@ internal sealed class SwarmTurns
         task.Attempts++;
         task.Status = "Queued";
         task.AttemptId = Guid.NewGuid();
-        var tool = effect?.Request.Kind == "Tool";
-        task.InvocationId = tool ? effect!.Id : Guid.NewGuid();
+        var tool = effect?.Request.Kind == "Tool" ? effect : null;
+        task.InvocationId = tool?.Id ?? Guid.NewGuid();
         task.ReadThrough = effect is null ? document.Version : state.Tasks.LastOrDefault(item =>
             item.ParticipantId == task.ParticipantId && item.Result is not null)?.ReadThrough ?? 0;
         task.HistoryTaskIds = effect is null ? SwarmAssignments.History(state, task.ParticipantId) : [];
@@ -184,7 +184,7 @@ internal sealed class SwarmTurns
         _ = await _service.CommitAsync(document, "Queued", cancellationToken, task);
         return new SwarmAttempt
         {
-            ToolName = tool ? effect!.Request.Target : null,
+            ToolName = tool?.Request.Target,
             DisplaySummary = effect?.Request.DisplaySummary == true,
             WorkspaceId = document.WorkspaceId,
             ParticipantId = task.ParticipantId,
@@ -237,7 +237,7 @@ internal sealed class SwarmTurns
             throw new SwarmConflictException("No active approval for this request.");
         }
 
-        await _bindings.RevalidateAsync(document.State, cancellationToken);
+        await _bindings.RevalidateAsync(document.State, task, cancellationToken);
         _ = await _effects.VerifyAsync(document, task, effect, binding, cancellationToken);
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         if (effect.ExpiresAtUtc <= now || attempt.ExpiresAtUtc <= now || (binding is not null && !_signals.TryChargeEndpoint(effect.Destination, now)))
@@ -327,8 +327,8 @@ internal sealed class SwarmTurns
         for (var retries = 0; retries <= SwarmAssignments.MaxMessages; retries++)
         {
             var document = await CurrentAsync(attempt, status, cancellationToken);
-            await _bindings.RevalidateAsync(document.State, cancellationToken);
             var task = document.State.Tasks.Single(item => item.Id == attempt.TaskId);
+            await _bindings.RevalidateAsync(document.State, task, cancellationToken);
             try
             {
                 return (await commit(document, task)).Sequence;

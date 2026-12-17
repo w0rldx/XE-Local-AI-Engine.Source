@@ -100,7 +100,7 @@ public sealed class DeferredLlamaServerSamplingPassthroughTests
             TopK = 12,
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.DisableThinkingMarkerKey] = true,
+                [ChatMarkerKeys.DisableThinkingMarkerKey] = true,
                 [SamplingOptionKeys.MinP] = 0.02f
             }
         };

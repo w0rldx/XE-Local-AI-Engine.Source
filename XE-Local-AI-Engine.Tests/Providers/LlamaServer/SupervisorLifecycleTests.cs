@@ -56,6 +56,62 @@ public sealed class SupervisorLifecycleTests
     }
 
     [Test]
+    public async Task TryEvictIdle_WhileLeased_DoesNotStartADrainOrRefuseANewLease()
+    {
+        var launcher = new FakeProcessLauncher();
+        await using var supervisor = SupervisorFactory.Create(launcher);
+        await supervisor.EnsureRunningAsync("resident", ModelRole.Chat, CancellationToken.None);
+
+        using (AssertEx.NotNull(supervisor.TryAcquireInferenceLease("resident", ModelRole.Chat).Lease))
+        {
+            AssertEx.False(await supervisor.TryEvictIdleAsync("resident", ModelRole.Chat, CancellationToken.None));
+            using var next = AssertEx.NotNull(supervisor.TryAcquireInferenceLease("resident", ModelRole.Chat).Lease);
+            AssertEx.False(launcher.Handles.Single().WasTreeKilled);
+        }
+
+        AssertEx.True(await supervisor.TryEvictIdleAsync("resident", ModelRole.Chat, CancellationToken.None));
+        AssertEx.True(launcher.Handles.Single().WasTreeKilled);
+    }
+
+    [Test]
+    public async Task TryEvictIdle_ConcurrentDetach_DoesNotClaimTheUnloadOrKillTheReplacement()
+    {
+        var telemetry = new FakeLlamaServerLoadTelemetry();
+        await using var supervisor = SupervisorFactory.Create(loadTelemetry: telemetry);
+        await supervisor.EnsureRunningAsync("main", ModelRole.Chat, CancellationToken.None);
+        var observed = AssertEx.NotNull(supervisor.GetRegisteredProcess("main", ModelRole.Chat));
+        await supervisor.EvictAsync("main", ModelRole.Chat, CancellationToken.None);
+        await supervisor.EnsureRunningAsync("main", ModelRole.Chat, CancellationToken.None);
+
+        var key = new LlamaServerProcessSupervisor.ProcessKey("main", ModelRole.Chat);
+        AssertEx.False(await supervisor.TryEvictIdleAsync(key, observed, CancellationToken.None));
+        AssertEx.Empty(telemetry.Unloads);
+        AssertEx.Equal(1, supervisor.CountRunningProcesses());
+        AssertEx.True(await supervisor.TryEvictIdleAsync("main", ModelRole.Chat, CancellationToken.None));
+        AssertEx.Equal("(main, Chat, MemoryForAnotherModel)", telemetry.Unloads.Single());
+    }
+
+    [Test]
+    public async Task TryEvictIdle_WhenTheCallerCancelledDuringReadiness_ReclaimsTheDetachedLoad()
+    {
+        var launcher = new FakeProcessLauncher();
+        var probe = new GatedHealthProbe();
+        await using var supervisor = SupervisorFactory.Create(launcher, probe);
+        using var cts = new CancellationTokenSource();
+        var load = supervisor.EnsureRunningAsync("helper", ModelRole.Chat, cts.Token);
+        await AssertEx.EventuallyAsync(() => probe.Waiting == 1, TestBudgets.Contended, "helper must park in readiness");
+        await cts.CancelAsync();
+        await AssertEx.ThrowsAsync<OperationCanceledException>(() => load);
+
+        var reclaim = supervisor.TryEvictIdleAsync("helper", ModelRole.Chat, CancellationToken.None);
+        probe.Release();
+
+        AssertEx.True(await reclaim.WaitAsync(TestBudgets.Contended));
+        AssertEx.Equal(expected: 0, supervisor.CountRunningProcesses());
+        AssertEx.True(launcher.Handles.Single().WasTreeKilled);
+    }
+
+    [Test]
     public async Task EnsureRunning_ConcurrentSameKeyWhileParked_SpawnsExactlyOnce()
     {
         var launcher = new FakeProcessLauncher();

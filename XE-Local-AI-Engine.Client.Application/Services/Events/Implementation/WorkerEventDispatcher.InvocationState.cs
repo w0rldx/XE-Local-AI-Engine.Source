@@ -14,6 +14,7 @@ public sealed partial class WorkerEventDispatcher
         {
             InvocationId = runtimePackage.InvocationId,
             ExcludeFromChatStreaming = runtimePackage.ExcludeFromChatStreaming,
+            ForegroundModel = runtimePackage.ForegroundChat ? runtimePackage.ModelProfile : null,
             ConversationId = runtimePackage.ConversationId,
             // Capture the W3C trace id of the ambient (request/hub) activity so the monitor can surface a copyable correlation id. The
             // pre-spawn spans are children of that activity and share the id, so the row links straight to the run's exported trace; a default (all-zero) id is absent.
@@ -120,29 +121,11 @@ public sealed partial class WorkerEventDispatcher
     // Called once by a lease's dispose: frees the slot only while that lease's invocation holds it, and drops a turn that never reported a terminal.
     private void ReleaseLease(Guid invocationId)
     {
-        var release = false;
         lock (_syncRoot)
         {
-            if (_slotHolderId == invocationId)
-            {
-                _slotHolderId = null;
-                _foregroundModel = null;
-                SignalSlotChanged();
-                release = true;
-            }
-
-            if (_swarmHolders.Remove(invocationId))
-            {
-                SignalSlotChanged();
-            }
-
+            _ = _slots.ReleaseSlot(invocationId);
             _ = _live.Remove(invocationId);
             _ = _ended.Remove(invocationId);
-        }
-
-        if (release)
-        {
-            _ = _invocationQueue.Release();
         }
     }
 
@@ -151,18 +134,14 @@ public sealed partial class WorkerEventDispatcher
         InvocationState? snapshot;
         lock (_syncRoot)
         {
-            if (_slotHolderId != invocationId)
+            if (!_slots.ReleaseSlot(invocationId, forPark: true))
             {
                 return false;
             }
 
-            _slotHolderId = null;
-            _foregroundModel = null;
-            SignalSlotChanged();
             snapshot = FindState(invocationId)?.Clone();
         }
 
-        _ = _invocationQueue.Release();
         if (snapshot is not null)
         {
             PublishStateChanged(snapshot);
@@ -173,29 +152,11 @@ public sealed partial class WorkerEventDispatcher
 
     public async Task ReacquireSlotAsync(Guid invocationId, CancellationToken cancellationToken)
     {
-        await AcquireForegroundAsync(null, cancellationToken);
-
-        // Nothing that can throw sits between the wait and this assignment, or a cancel in the gap would leak the permit.
-        InvocationState? snapshot;
-        lock (_syncRoot)
-        {
-            _slotHolderId = invocationId;
-            SignalSlotChanged();
-            snapshot = FindState(invocationId)?.Clone();
-        }
-
+        var snapshot = await _slots.ReacquireSlotAsync(invocationId, cancellationToken);
         if (snapshot is not null)
         {
             PublishStateChanged(snapshot);
         }
-    }
-
-    // Caller must hold _syncRoot. Its continuations run asynchronously, so completing it under the lock runs no waiter here.
-    private void SignalSlotChanged()
-    {
-        var changed = _slotChanged;
-        _slotChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _ = changed.TrySetResult();
     }
 
     private void PublishStateChanged(InvocationState state)

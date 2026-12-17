@@ -5,7 +5,6 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Chat;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
@@ -131,7 +130,7 @@ internal sealed class DefaultMemoryExtractionAgent : IMemoryExtractionAgent
             chatOptions.AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["think"] = false,
-                [InvocationAgentFactory.LlamaDisableThinkingMarkerKey] = true
+                [ChatMarkerKeys.DisableThinkingMarkerKey] = true
             };
         }
 

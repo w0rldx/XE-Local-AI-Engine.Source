@@ -6,6 +6,7 @@ using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Client.Common.Telemetry;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Services.Events;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 public sealed partial class InvocationRunner
@@ -263,10 +264,6 @@ public sealed partial class InvocationRunner
 
     internal sealed class UsageSnapshot
     {
-        // Byte-identical to DeferredLlamaServerChatClient.ReasoningUncountedUsageKey, which this assembly cannot see: a
-        // round that emitted reasoning its count failed to measure. Read as > 0 because MEAI sums additional counts.
-        internal const string ReasoningUncountedUsageKey = "xe.llama.reasoning_uncounted";
-
         public required int? InputTokens { get; init; }
 
         public required int? OutputTokens { get; init; }
@@ -288,7 +285,7 @@ public sealed partial class InvocationRunner
             var totalTokens = ToNullableInt(usage.TotalTokenCount)
                               ?? SumIfAny(inputTokens, outputTokens);
             // A usage MEAI already summed across rounds can carry a partial count beside the stamp.
-            var reasoningUncounted = usage.AdditionalCounts?.TryGetValue(ReasoningUncountedUsageKey, out var uncounted) == true && uncounted > 0;
+            var reasoningUncounted = usage.AdditionalCounts?.TryGetValue(ChatMarkerKeys.ReasoningUncountedUsageKey, out var uncounted) == true && uncounted > 0;
 
             return new UsageSnapshot
             {

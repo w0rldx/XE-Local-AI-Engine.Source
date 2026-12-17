@@ -21,9 +21,9 @@ using OpenAIChatResponseFormat = OpenAI.Chat.ChatResponseFormat;
 ///     rather than blocking the sync factory.
 /// </summary>
 /// <remarks>
-///     The inner MEAI OpenAI adapter is built once, keyed by the resolved endpoint, behind a single-flight gate so
-///     concurrent first calls ensure-run once. The supervisor owns the underlying process; this wrapper owns only the
-///     inner adapter it constructs and disposes it on <see cref="Dispose" />. A request whose endpoint is gone
+///     The supervisor owns the process and coalesces concurrent starts. Each send keeps the adapter for its
+///     endpoint alive through completion, even if another call replaces it or the wrapper is disposed.
+///     A request whose endpoint is gone
 ///     self-heals ONCE before any output has streamed. Self-heal, leases, refusals and the outbound body patches:
 ///     docs/wiki/03-local-runtime-and-providers.md, "Deferred chat / embedding clients".
 /// </remarks>
@@ -48,25 +48,6 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     // suffices; the extra rounds cover back-to-back measurements, and the bound is what stops an unbroken benchmark queue from parking a request indefinitely.
     private const int MaxReEnsures = 3;
 
-    // In-process marker, duplicated from InvocationAgentFactory.LlamaDisableThinkingMarkerKey because AI.Agent does not reference this assembly. Present and true means
-    // reasoning is OFF on a thinking-capable model, so the outbound request must carry the enable-thinking switch. See wiki 03, section Deferred chat / embedding clients.
-    internal const string DisableThinkingMarkerKey = "xe.llama.disable_thinking";
-
-    // In-process marker, duplicated from ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey because AI.Agent does not reference this assembly. It carries the
-    // turn's thinking budget in tokens, which must ride the outbound body: llama-server otherwise thinks until the window is exhausted and the turn has no answer.
-    internal const string ReasoningBudgetMarkerKey = "xe.llama.reasoning_budget_tokens";
-
-    // In-process marker, duplicated from InvocationAgentDefinition.DefaultOutputCapMarkerKey for the same reason: MaxOutputTokens is the node's default limit.
-    internal const string DefaultOutputCapMarkerKey = "xe.default_output_cap";
-
-    // UsageDetails.AdditionalCounts key carrying the thinking budget this client put on the wire, duplicated in
-    // ProviderCallBudgetChatClient.AppliedReasoningBudgetUsageKey, which reads it per round. See wiki 03.
-    internal const string AppliedReasoningBudgetUsageKey = "xe.llama.reasoning_budget_applied";
-
-    // UsageDetails.AdditionalCounts key set to 1 on a round that emitted reasoning but has no count, duplicated in
-    // InvocationRunner.UsageSnapshot.ReasoningUncountedUsageKey, so a turn total never sums only the counted rounds.
-    internal const string ReasoningUncountedUsageKey = "xe.llama.reasoning_uncounted";
-
     // Bounds the /tokenize call that counts a round's reasoning; it sits before the final usage update, so it must stay short.
     private static readonly TimeSpan ReasoningCountTimeout = TimeSpan.FromSeconds(2);
 
@@ -82,18 +63,14 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     // OpenAICompatibleRequestBody: MEAI's adapter uses the body returned by ChatOptions.RawRepresentationFactory as its serialization base, patch included, at MEAI 10.7.
     private static ReadOnlySpan<byte> DisableThinkingKwargs => "{\"enable_thinking\":false}"u8;
 
-    private readonly SemaphoreSlim _initGate = new(initialCount: 1, maxCount: 1);
+    private readonly LlamaServerAdapterCache<IChatClient> _adapters;
     private readonly string _modelName;
-    private readonly TimeSpan _networkTimeout;
     private readonly ILlamaServerProcessSupervisor _supervisor;
     private readonly ITokenEstimatorCalibrationScheduler _calibrationScheduler;
     private readonly ILlamaServerEndpointBinding? _endpointBinding;
     private readonly ModelResidencyIntent _residencyIntent;
     private readonly ILlamaServerNativeClient? _nativeClient;
     private readonly ILogger _logger;
-
-    private IChatClient? _inner;
-    private Uri? _innerEndpoint;
 
     /// <summary>Creates the deferred client; a null <paramref name="nativeClient" /> leaves an unreported reasoning token count null.</summary>
     public DeferredLlamaServerChatClient(ILlamaServerProcessSupervisor supervisor,
@@ -103,14 +80,17 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         ILlamaServerEndpointBinding? endpointBinding = null,
         ModelResidencyIntent residencyIntent = ModelResidencyIntent.Interactive,
         ILlamaServerNativeClient? nativeClient = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        Func<Uri, IChatClient>? clientFactory = null)
     {
         ArgumentNullException.ThrowIfNull(supervisor);
         _supervisor = supervisor;
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
         _modelName = modelName;
-        _networkTimeout = networkTimeout;
         _calibrationScheduler = calibrationScheduler ?? new NullTokenEstimatorCalibrationScheduler();
+        _adapters = new LlamaServerAdapterCache<IChatClient>(
+            clientFactory ?? (address => LlamaServerOpenAIAdapterFactory.CreateChatClient(address, modelName, networkTimeout)),
+            () => _calibrationScheduler.Invalidate(_modelName));
         _endpointBinding = endpointBinding;
         _residencyIntent = residencyIntent;
         _nativeClient = nativeClient;
@@ -127,16 +107,11 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         while (true)
         {
             var (resolved, lease) = await EnsureLeasedInnerAsync(cancellationToken).ConfigureAwait(false);
-
-            // Never from a bound endpoint: that is the benchmark's transient profiling port, and seeding the
-            // calibration target with it queues a probe against a process that is about to be torn down.
-            if (!resolved.Bound)
-            {
-                _calibrationScheduler.Schedule(_modelName, resolved.BaseAddress);
-            }
+            using var adapter = resolved.Binding;
 
             try
             {
+                ScheduleCalibration(resolved);
                 var response = StripLeadingThinkTags(await resolved.Client
                                                                    .GetResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
                                                                    .ConfigureAwait(false));
@@ -166,7 +141,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
                 }
 
                 healed = true;
-                InvalidateInner();
+                _adapters.Invalidate(resolved.Binding);
             }
             finally
             {
@@ -187,25 +162,19 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         {
             // Same lease classification as the non-streaming path: every refusal fails or re-ensures before the stream opens.
             var (resolved, lease) = await EnsureLeasedInnerAsync(cancellationToken).ConfigureAwait(false);
+            using var adapter = resolved.Binding;
 
-            // Never from a bound endpoint: that is the benchmark's transient profiling port, and seeding the
-            // calibration target with it queues a probe against a process that is about to be torn down.
-            if (!resolved.Bound)
-            {
-                _calibrationScheduler.Schedule(_modelName, resolved.BaseAddress);
-            }
-
-            var enumerator =
-                resolved.Client.GetStreamingResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
-                        .GetAsyncEnumerator(cancellationToken);
-            var retry = false;
-            var reasoningControlAdvertised = false;
-            var stripper = new LeadingThinkTagStripper();
-            var reasoning = new StringBuilder();
-            var usageSeen = false;
-            ChatResponseUpdate? lastUpdate = null;
             try
             {
+                ScheduleCalibration(resolved);
+                await using var enumerator = resolved.Client
+                    .GetStreamingResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken);
+                var reasoningControlAdvertised = false;
+                var stripper = new LeadingThinkTagStripper();
+                var reasoning = new StringBuilder();
+                var usageSeen = false;
+                ChatResponseUpdate? lastUpdate = null;
                 var first = true;
                 while (true)
                 {
@@ -234,7 +203,6 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
                         }
 
                         healed = true;
-                        retry = true;
                         break;
                     }
 
@@ -305,16 +273,19 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             finally
             {
                 lease?.Dispose();
-                await enumerator.DisposeAsync().ConfigureAwait(false);
-            }
-
-            if (!retry)
-            {
-                yield break;
             }
 
             // Reached only via the self-heal break: drop the dead adapter, then the outer loop re-ensures + retries.
-            InvalidateInner();
+            _adapters.Invalidate(resolved.Binding);
+        }
+    }
+
+    private void ScheduleCalibration(ResolvedChatClient resolved)
+    {
+        // A bound endpoint is a benchmark's temporary profiling port.
+        if (!resolved.Bound)
+        {
+            _calibrationScheduler.Schedule(_modelName, resolved.BaseAddress);
         }
     }
 
@@ -327,11 +298,11 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             return this;
         }
 
-        var inner = Volatile.Read(ref _inner);
+        using var inner = _adapters.AcquireCurrent();
         if (inner is not null)
         {
             // Once built, the adapter's own metadata wins: it carries the endpoint actually resolved.
-            return inner.GetService(serviceType, serviceKey);
+            return inner.Adapter.GetService(serviceType, serviceKey);
         }
 
         // Before first use there is no inner adapter, but MEAI's OpenTelemetryChatClient snapshots ChatClientMetadata in ITS constructor and never refreshes it, so a
@@ -346,11 +317,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         return null;
     }
 
-    public void Dispose()
-    {
-        _inner?.Dispose();
-        _initGate.Dispose();
-    }
+    public void Dispose() => _adapters.Dispose();
 
     /// <summary>
     ///     Returns a clone of <paramref name="options" /> whose request body names the chat process's slot:
@@ -371,7 +338,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     }
 
     /// <summary>
-    ///     When the turn carries the <see cref="DisableThinkingMarkerKey" /> marker, returns a clone of
+    ///     When the turn carries the <see cref="ChatMarkerKeys.DisableThinkingMarkerKey" /> marker, returns a clone of
     ///     <paramref name="options" /> whose request body carries the enable-thinking switch off and a zero reasoning budget.
     /// </summary>
     /// <remarks>
@@ -385,7 +352,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         // Gating: the marker is set upstream by InvocationAgentFactory and by ConversationSummarizer.FoldAsync, both resting on the same safety argument — a
         // deliberate SUPERSET gate that stays inert on a template ignoring the kwarg. Tighten BOTH producers, never this site; the argument is in wiki 03.
         if (options?.AdditionalProperties is not { } properties
-            || !properties.TryGetValue(DisableThinkingMarkerKey, out var raw)
+            || !properties.TryGetValue(ChatMarkerKeys.DisableThinkingMarkerKey, out var raw)
             || raw is not true)
         {
             return options;
@@ -402,7 +369,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     }
 
     /// <summary>
-    ///     When the turn carries the <see cref="ReasoningBudgetMarkerKey" /> marker, returns a clone of
+    ///     When the turn carries the <see cref="ChatMarkerKeys.ReasoningBudgetMarkerKey" /> marker, returns a clone of
     ///     <paramref name="options" /> whose request body carries the reasoning budget, so llama-server caps the
     ///     reasoning phase instead of letting it run until the context window is exhausted.
     /// </summary>
@@ -428,26 +395,26 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     ///     positive marker clamped to the generation room, or <see langword="null" /> when the turn carries none.
     /// </summary>
     internal static int? ResolveAppliedReasoningBudget(ChatOptions? options) =>
-        ReadInt32OrNull(options?.AdditionalProperties, ReasoningBudgetMarkerKey) is { } markerTokens && markerTokens > 0
+        ReadInt32OrNull(options?.AdditionalProperties, ChatMarkerKeys.ReasoningBudgetMarkerKey) is { } markerTokens && markerTokens > 0
             ? ClampToGenerationRoom(markerTokens, options!)
             : null;
 
     /// <summary>
     ///     Completes one round's usage in place: stamps the applied thinking budget under
-    ///     <see cref="AppliedReasoningBudgetUsageKey" />, and counts the round's reasoning text with the same server's
+    ///     <see cref="ChatMarkerKeys.AppliedReasoningBudgetUsageKey" />, and counts the round's reasoning text with the same server's
     ///     <c>/tokenize</c> when the provider reported no reasoning token count.
     /// </summary>
     /// <remarks>
     ///     The count is best effort: empty reasoning stays unmeasured (null, not 0), and a missing native client, the
     ///     short timeout, a failed call or an unreadable body leave it null without failing the turn. Only the caller's
     ///     own cancellation propagates. A round whose reasoning stays uncounted is stamped with
-    ///     <see cref="ReasoningUncountedUsageKey" />. It counts the text the parser emitted, without the closing think tag. See wiki 03.
+    ///     <see cref="ChatMarkerKeys.ReasoningUncountedUsageKey" />. It counts the text the parser emitted, without the closing think tag. See wiki 03.
     /// </remarks>
     private async Task CompleteRoundUsageAsync(UsageDetails usage, string reasoning, int? appliedBudget, Uri baseAddress, CancellationToken cancellationToken)
     {
         if (appliedBudget is { } applied)
         {
-            (usage.AdditionalCounts ??= [])[AppliedReasoningBudgetUsageKey] = applied;
+            (usage.AdditionalCounts ??= [])[ChatMarkerKeys.AppliedReasoningBudgetUsageKey] = applied;
         }
 
         if (usage.ReasoningTokenCount is not null || reasoning.Length == 0)
@@ -475,7 +442,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
 
         if (usage.ReasoningTokenCount is null)
         {
-            (usage.AdditionalCounts ??= [])[ReasoningUncountedUsageKey] = 1;
+            (usage.AdditionalCounts ??= [])[ChatMarkerKeys.ReasoningUncountedUsageKey] = 1;
         }
     }
 
@@ -501,7 +468,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
     }
 
     private static bool IsReasoningControlArmed(ChatOptions? options) =>
-        ReadInt32OrNull(options?.AdditionalProperties, ReasoningBudgetMarkerKey) is > 0;
+        ReadInt32OrNull(options?.AdditionalProperties, ChatMarkerKeys.ReasoningBudgetMarkerKey) is > 0;
 
     // Non-streaming twin of the per-update strip in GetStreamingResponseAsync: a summarizer fold or a JSON job reads
     // response.Text whole, so residue tags at its head would land in the summary or break the parse.
@@ -547,7 +514,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
 
         // A default limit already holds the budget plus the answer cap, so halving it would shorten the configured budget.
         if (options.MaxOutputTokens is { } maxOutput && maxOutput > 0
-                                                     && options.AdditionalProperties?.ContainsKey(DefaultOutputCapMarkerKey) != true)
+                                                     && options.AdditionalProperties?.ContainsKey(ChatMarkerKeys.DefaultOutputCapMarkerKey) != true)
         {
             room = room is { } known ? Math.Min(known, maxOutput) : maxOutput;
         }
@@ -704,10 +671,11 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         var reEnsures = 0;
         while (true)
         {
-            var resolved = await EnsureInnerAsync(ct).ConfigureAwait(false);
-            if (resolved.Bound)
+            var (endpoint, bound) = await ResolveEndpointCoreAsync(ct).ConfigureAwait(false);
+            using var candidate = _adapters.Acquire(endpoint.BaseAddress, ct);
+            if (bound)
             {
-                return new LeasedChatClient(resolved, Lease: null);
+                return new LeasedChatClient(new ResolvedChatClient(candidate.Acquire(), endpoint, bound), Lease: null);
             }
 
             var acquisition = TryAcquireLease();
@@ -721,12 +689,13 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             {
                 if (acquisition.Endpoint is not { } granted)
                 {
-                    return new LeasedChatClient(resolved, lease);
+                    return new LeasedChatClient(new ResolvedChatClient(candidate.Acquire(), endpoint, bound), lease);
                 }
 
                 try
                 {
-                    return new LeasedChatClient(await BindInnerAsync(granted, bound: false, ct).ConfigureAwait(false), lease);
+                    var binding = _adapters.Acquire(granted.BaseAddress, ct);
+                    return new LeasedChatClient(new ResolvedChatClient(binding, granted, bound), lease);
                 }
                 catch
                 {
@@ -737,57 +706,16 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
 
             if (!acquisition.ProcessProfiling && _supervisor.IsExternallyAttached(_modelName, ModelRole.Chat))
             {
-                return new LeasedChatClient(resolved, Lease: null);
+                return new LeasedChatClient(new ResolvedChatClient(candidate.Acquire(), endpoint, bound), Lease: null);
             }
 
             // A profiling spawn commonly holds the freed port, so the cached adapter would send INTO the measurement; the next ensure parks on the
-            // per-key gate profiling holds through teardown. InvalidateInner also invalidates the calibration target.
-            InvalidateInner();
+            // per-key gate profiling holds through teardown. Drop the calibration target with the adapter.
+            _adapters.Invalidate(candidate);
             if (++reEnsures > MaxReEnsures)
             {
                 throw new LlamaRuntimeException(acquisition.ProcessProfiling ? ModelProfilingMessage : ModelUnavailableMessage);
             }
-        }
-    }
-
-    private async Task<ResolvedChatClient> EnsureInnerAsync(CancellationToken ct)
-    {
-        // Resolve the CURRENT endpoint for every real request. Besides allowing the supervisor to cheaply confirm the
-        // process is live, this is the request-triggered due check for calibration; no timer ever polls a cached target.
-        var (endpoint, bound) = await ResolveEndpointCoreAsync(ct).ConfigureAwait(false);
-        return await BindInnerAsync(endpoint, bound, ct).ConfigureAwait(false);
-    }
-
-    // Returns the cached adapter when it already talks to the endpoint's address, otherwise replaces it with one that does.
-    private async Task<ResolvedChatClient> BindInnerAsync(LlamaServerEndpoint endpoint, bool bound, CancellationToken ct)
-    {
-        await _initGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var current = Volatile.Read(ref _inner);
-            if (current is not null && _innerEndpoint == endpoint.BaseAddress)
-            {
-                return new ResolvedChatClient(current, endpoint, bound);
-            }
-
-            if (current is not null)
-            {
-                _calibrationScheduler.Invalidate(_modelName);
-                current.Dispose();
-            }
-
-            // The created adapter is transferred into _inner immediately and remains owned by this wrapper; both
-            // InvalidateInner and Dispose release it. CA2000 cannot follow that ownership through ResolvedChatClient.
-#pragma warning disable CA2000
-            var built = LlamaServerOpenAIAdapterFactory.CreateChatClient(endpoint.BaseAddress, _modelName, _networkTimeout);
-#pragma warning restore CA2000
-            _innerEndpoint = endpoint.BaseAddress;
-            Volatile.Write(ref _inner, built);
-            return new ResolvedChatClient(built, endpoint, bound);
-        }
-        finally
-        {
-            _initGate.Release();
         }
     }
 
@@ -823,19 +751,11 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             ? _supervisor.TryAcquireInferenceLease(_modelName, ModelRole.Chat)
             : _supervisor.TryAcquireInferenceLease(_modelName, ModelRole.Chat, _residencyIntent);
 
-    // Drops the cached adapter so the next EnsureInnerAsync re-resolves the endpoint and re-spawns the server via the
-    // supervisor. Idempotent and safe under concurrency (the loser of the swap simply disposes nothing).
-    private void InvalidateInner()
-    {
-        var stale = Interlocked.Exchange(ref _inner, null);
-        _innerEndpoint = null;
-        _calibrationScheduler.Invalidate(_modelName);
-        stale?.Dispose();
-    }
-
     /// <summary><see cref="Bound" /> marks an endpoint that came from the endpoint binding — see ResolveEndpointCoreAsync.</summary>
-    private readonly record struct ResolvedChatClient(IChatClient Client, LlamaServerEndpoint Endpoint, bool Bound)
+    private readonly record struct ResolvedChatClient(LlamaServerAdapterCache<IChatClient>.Binding Binding, LlamaServerEndpoint Endpoint, bool Bound)
     {
+        public IChatClient Client => Binding.Adapter;
+
         public Uri BaseAddress => Endpoint.BaseAddress;
     }
 

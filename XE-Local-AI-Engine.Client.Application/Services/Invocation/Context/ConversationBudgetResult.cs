@@ -41,7 +41,10 @@ public sealed record ConversationBudgetResult
     /// </summary>
     public required int ProtectedResultsExcerptedCount { get; init; }
 
-    /// <summary>Total characters omitted across every truncated tool result, Pass 1 and Pass 5 combined.</summary>
+    /// <summary>Whether the surviving synopsis was shortened for this send.</summary>
+    internal bool CompactionExcerpted { get; init; }
+
+    /// <summary>Total characters omitted from the synopsis and tool results.</summary>
     public required int CharsTruncated { get; init; }
 
     /// <summary>Estimated total tokens of the input list before budgeting.</summary>

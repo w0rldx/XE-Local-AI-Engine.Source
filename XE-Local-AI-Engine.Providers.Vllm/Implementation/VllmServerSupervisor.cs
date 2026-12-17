@@ -53,7 +53,7 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     private readonly TimeProvider _timeProvider;
     private Server? _current;
     private bool _disposed;
-    private bool _starting;
+    private Task? _starting;
 
     /// <param name="socketDirectory">Null off Linux or without a node data directory: every start is then refused.</param>
     public VllmServerSupervisor(IVllmRuntimeService runtime,
@@ -72,9 +72,13 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
         _layout = layout;
         _socketDirectory = socketDirectory;
         _receipts = receipts;
+        RecordSpawnAsync = receipts.TrackAsync;
         _timeProvider = timeProvider;
         _logger = logger;
     }
+
+    /// <summary>Seam over <see cref="ProcessSpawnReceiptStore.TrackAsync" />.</summary>
+    internal Func<IProcessTreeHandle, string, string, CancellationToken, Task<IProcessTreeHandle>> RecordSpawnAsync { get; init; }
 
     internal TimeSpan ReadinessBudget { get; init; } = DefaultReadinessBudget;
 
@@ -92,17 +96,18 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
             throw Refusal(VllmServerStartFailure.Refused, "The managed vLLM runtime runs on Linux only.");
         }
 
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationTokenSource startCts;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_starting || _current is not null)
+            if (_starting is not null || _current is not null)
             {
                 throw Refusal(VllmServerStartFailure.AlreadyRunning, "A vLLM server is already starting, running, or not confirmed stopped.");
             }
 
-            _starting = true;
             startCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+            _starting = finished.Task;
         }
 
         try
@@ -114,7 +119,8 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
             startCts.Dispose();
             lock (_sync)
             {
-                _starting = false;
+                _starting = null;
+                finished.SetResult();
             }
         }
     }
@@ -142,7 +148,7 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     /// <summary>Tree-kills the current generation; one whose kill is unverified keeps its receipt for the next startup's reaper.</summary>
     public async ValueTask DisposeAsync()
     {
-        Server? server;
+        Task? starting;
         lock (_sync)
         {
             if (_disposed)
@@ -151,10 +157,21 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
             }
 
             _disposed = true;
-            server = _current;
+            starting = _starting;
         }
 
         await _shutdown.CancelAsync().ConfigureAwait(false);
+        if (starting is not null)
+        {
+            await starting.ConfigureAwait(false);
+        }
+
+        Server? server;
+        lock (_sync)
+        {
+            server = _current;
+        }
+
         if (server is not null)
         {
             server.MarkStopRequested();
@@ -181,36 +198,52 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
         var drains = new List<Task>(capacity: 2);
         var startInfo = new ProcessStartInfo();
         spec.ApplyTo(startInfo, SetsidLocator.ResolveAbsolutePath());
-        var launched = LinuxProcessGroupHandle.Start(() => StartProcess(startInfo, tail, label, drains), tail, _logger);
-        var server = new Server(request.Generation, launched);
+        LinuxProcessGroupHandle launched;
+        Server server;
+        int processId;
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ct.ThrowIfCancellationRequested();
+            launched = LinuxProcessGroupHandle.Start(() => StartProcess(startInfo, tail, label, drains), tail, _logger);
+            processId = launched.ProcessId;
+            server = new Server(request.Generation, launched);
             _current = server;
         }
 
         VllmServerStartFailure failure;
         try
         {
-            var tracked = await _receipts.TrackAsync(launched, spec.InterpreterPath, label, CancellationToken.None).ConfigureAwait(false);
+            var tracked = await RecordSpawnAsync(launched, spec.InterpreterPath, label, CancellationToken.None).ConfigureAwait(false);
             if (ReferenceEquals(tracked, launched))
             {
                 failure = VllmServerStartFailure.ReceiptNotRecorded;
             }
+            else if (!server.TryAttachReceipt(tracked))
+            {
+                // A concurrent stop verified the raw handle before the receipt became available.
+                tracked.Dispose();
+                ct.ThrowIfCancellationRequested();
+                // CancelAsync marks shutdown before its callback cancels the linked start token.
+                _shutdown.Token.ThrowIfCancellationRequested();
+                failure = VllmServerStartFailure.Failed;
+            }
             else
             {
-                server.Handle = tracked;
-                _logger.LogInformation("vLLM server spawned for {Label} (pid {ProcessId}).", label, launched.ProcessId);
+                ct.ThrowIfCancellationRequested();
+                _logger.LogInformation("vLLM server spawned for {Label} (pid {ProcessId}).", label, processId);
                 var outcome = await ProcessReadinessRace.RunAsync(tracked, token => WaitForHealthAsync(spec.SocketPath, token), _timeProvider, ct)
                                                         .ConfigureAwait(false);
-                if (outcome == ProcessReadinessOutcome.Ready)
+                ct.ThrowIfCancellationRequested();
+                if (outcome == ProcessReadinessOutcome.Ready && !server.StopRequested)
                 {
-                    _logger.LogInformation("vLLM server ready for {Label} (pid {ProcessId}).", label, launched.ProcessId);
+                    _logger.LogInformation("vLLM server ready for {Label} (pid {ProcessId}).", label, processId);
                     _ = WatchExitAsync(server, onExit);
                     return new VllmServerStarted
                     {
                         Generation = request.Generation,
                         SocketPath = spec.SocketPath,
-                        ProcessId = launched.ProcessId
+                        ProcessId = processId
                     };
                 }
 
@@ -278,9 +311,9 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
             throw;
         }
 
-        // vLLM logs on stdout and tracebacks on stderr: both feed the one failure tail.
-        drains.Add(Task.Run(() => DrainAsync(process.StandardOutput, tail, label), CancellationToken.None));
-        drains.Add(Task.Run(() => DrainAsync(process.StandardError, tail, label), CancellationToken.None));
+        // Open both pipes before a failed receipt can tear down the process.
+        drains.Add(DrainAsync(process.StandardOutput, tail, label));
+        drains.Add(DrainAsync(process.StandardError, tail, label));
         return process;
     }
 
@@ -288,7 +321,8 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     {
         try
         {
-            while (await reader.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
+            using var pipe = reader;
+            while (await pipe.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
             {
                 tail.Append(line);
                 _logger.LogDebug("vllm-server[{Label}] {Line}", label, line);
@@ -363,9 +397,20 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
 
     private async Task WatchExitAsync(Server server, Action<VllmServerExit> onExit)
     {
+        IProcessTreeHandle handle;
+        lock (server.Sync)
+        {
+            if (server.Gone || server.StopRequested)
+            {
+                return;
+            }
+
+            handle = server.Handle;
+        }
+
         try
         {
-            await server.Handle.WaitForExitAsync(Timeout.InfiniteTimeSpan, _shutdown.Token).ConfigureAwait(false);
+            await handle.WaitForExitAsync(Timeout.InfiniteTimeSpan, _shutdown.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
         {
@@ -377,8 +422,8 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
             return;
         }
 
-        var exitCode = server.Handle.ExitCode;
-        var tail = server.Handle.StderrTail;
+        var exitCode = handle.ExitCode;
+        var tail = handle.StderrTail;
         var verified = await TearDownAsync(server).ConfigureAwait(false);
         _logger.LogWarning("vLLM server generation {Generation} exited unasked (code {ExitCode}); group {Verdict}.", server.Generation, exitCode,
             verified ? "verified gone" : "NOT verified gone");
@@ -403,14 +448,14 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     {
         lock (server.Sync)
         {
+            if (server.Teardown is { IsCompleted: false } running)
+            {
+                return running;
+            }
+
             if (server.Gone)
             {
                 return Task.FromResult(true);
-            }
-
-            if (server.Teardown is not { IsCompleted: true } and { } running)
-            {
-                return running;
             }
 
             server.Teardown = Task.Run(() => KillAndVerify(server), CancellationToken.None);
@@ -421,7 +466,12 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     /// <summary>Group TERM, grace, group KILL, then the group probe; a verified generation's handle is disposed (deleting its receipt) and its socket removed.</summary>
     private bool KillAndVerify(Server server)
     {
-        var handle = server.Handle;
+        IProcessTreeHandle handle;
+        lock (server.Sync)
+        {
+            handle = server.Handle;
+        }
+
         handle.TreeKill();
         var verified = handle.HasExited && SpinWait.SpinUntil(() => GroupGone(handle.ProcessId), GroupVerifyBound);
         if (!verified)
@@ -434,6 +484,8 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
         lock (server.Sync)
         {
             server.Gone = true;
+            // Receipt publication may have wrapped the raw handle during the kill.
+            handle = server.Handle;
         }
 
         handle.Dispose();
@@ -492,7 +544,21 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
 
         public long Generation { get; }
 
-        public IProcessTreeHandle Handle { get; set; }
+        public IProcessTreeHandle Handle { get; private set; }
+
+        public bool TryAttachReceipt(IProcessTreeHandle tracked)
+        {
+            lock (Sync)
+            {
+                if (Gone)
+                {
+                    return false;
+                }
+
+                Handle = tracked;
+                return true;
+            }
+        }
 
         public bool Gone { get; set; }
 

@@ -18,6 +18,7 @@ using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Agents;
 using XE_Local_AI_Engine.Client.Services.Benchmarks;
 using XE_Local_AI_Engine.Client.Services.Benchmarks.Implementation;
+using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.Chat.Implementation;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
@@ -425,6 +426,30 @@ public sealed class InvocationRunnerContextBudgetTests
             && payload.Kind == TurnNoticeKind.HistoryTruncated
             && payload.Message.Contains("reasoning removed from 1 message(s)", StringComparison.Ordinal)
             && !payload.Message.Contains("The originals are kept", StringComparison.Ordinal)));
+    }
+
+    [Test]
+    public async Task RunAsync_WhenOnlyTheSynopsisIsShortened_ReportsTheExcerptWithoutZeroCounts()
+    {
+        var conversation = new NodeChatConversationDto
+        {
+            ConversationId = Guid.NewGuid(), Title = null, UserId = null, CreatedAtUtc = 0, LastSeenUtc = 0, Purged = false, Messages = [],
+            CompactionSummary = new string('s', 40000), CompactionSummaryCoversToSequence = 5
+        };
+        var summary = AssertEx.NotNull(CompactionContextResolver.Resolve(conversation, sortOrder: -1)).Summary;
+        var package = RuntimePackageBuilder.Valid().WithUserMessage("continue").Build();
+        package = package with { ConversationContext = [summary, .. package.ConversationContext] };
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var runner = CreateRunner(eventDispatcher: dispatcher,
+            contextBudgetOptions: new ConversationContextBudgetOptions { DefaultContextTokens = 4096, ReservedOutputTokenFloor = 0 });
+
+        await RunAsync(runner, package);
+
+        await dispatcher.DidNotReceive().ReportInvocationFailedAsync(package.InvocationId, Arg.Any<string>(), Arg.Any<FailureCategory>());
+        await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.HistoryTruncated
+            && payload.Message.Contains("summary shortened", StringComparison.Ordinal)
+            && !payload.Message.Contains("0 older", StringComparison.Ordinal)
+            && !payload.Message.Contains("0 tool", StringComparison.Ordinal)));
     }
 
     [Test]

@@ -202,6 +202,24 @@ public sealed class HardwareProfilerTests
     }
 
     [Test]
+    public async Task HardwareProfiler_Windows_PrefersTheCurrentOsStatusToGcMemory()
+    {
+        var environment = new FakeEnvironment
+        {
+            IsWindows = true,
+            OsMemoryStatus = new OsMemoryStatus(16384L * Mib, 6144L * Mib),
+            TotalRamBytes = 1,
+            AvailableRamBytes = 1
+        };
+        var profiler = new HardwareProfiler(new FakeProcessProbe(), environment, new HardwareProfilerOptions());
+
+        var profile = await profiler.GetProfileAsync(forceRefresh: true, CancellationToken.None);
+
+        AssertEx.Equal(16384L * Mib, profile.TotalRamBytes);
+        AssertEx.Equal(6144L * Mib, profile.AvailableRamBytes);
+    }
+
+    [Test]
     public async Task HardwareProfiler_Windows_ReportsVramAndVendor()
     {
         // NVIDIA on Windows is covered by the shared nvidia-smi branch → VRAM parsed, vendor NVIDIA, GPU accel available.
@@ -751,10 +769,9 @@ public sealed class HardwareProfilerTests
             return AvailableRamBytes;
         }
 
-        public OsMemoryStatus? ReadOsMemoryStatus()
-        {
-            return null;
-        }
+        public OsMemoryStatus? OsMemoryStatus { get; init; }
+
+        public OsMemoryStatus? ReadOsMemoryStatus() => OsMemoryStatus;
 
         public long GetFreeDiskBytes(string path)
         {

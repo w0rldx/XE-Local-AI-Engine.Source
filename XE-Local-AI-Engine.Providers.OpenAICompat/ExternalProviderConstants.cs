@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Providers.OpenAICompat;
 
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 
 public static class ExternalProviderConstants
 {
@@ -38,9 +39,5 @@ public static class ExternalProviderConstants
     /// <summary>
     ///     The in-process marker carrying the turn's thinking budget in tokens, already narrowed per provider round.
     /// </summary>
-    /// <remarks>
-    ///     Duplicated from <c>ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey</c>, which this project cannot
-    ///     reference; a test pins the two spellings together.
-    /// </remarks>
-    public const string ReasoningBudgetMarkerKey = "xe.llama.reasoning_budget_tokens";
+    public const string ReasoningBudgetMarkerKey = ChatMarkerKeys.ReasoningBudgetMarkerKey;
 }

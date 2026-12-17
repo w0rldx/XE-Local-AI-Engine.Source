@@ -702,9 +702,9 @@ default budget is clamped down to `InvocationAgentDefinition.EffectiveContextTok
 A third llama.cpp marker rides the same dictionary. `xe.llama.disable_thinking` tells the llama.cpp chat
 client to inject `chat_template_kwargs.enable_thinking=false`, and is set **only** when reasoning is
 explicitly off on a thinking-capable model: the llama.cpp OpenAI adapter ignores the `think: false` written
-alongside it, so a Qwen3-class chat template would keep emitting a reasoning block. Like the budget marker its literal is duplicated in
-`DeferredLlamaServerChatClient`, because the AI.Agent assembly does not reference the LlamaServer provider —
-keep the two in sync. An explicit sampling `ReasoningBudgetTokens` wins over the effort-derived ladder, so
+alongside it, so a Qwen3-class chat template would keep emitting a reasoning block. The agent and provider use the
+shared `ChatMarkerKeys` constants in `Providers.Abstractions` for this switch, reasoning budget, default output
+cap and both usage counts. An explicit sampling `ReasoningBudgetTokens` wins over the effort-derived ladder, so
 benchmark replay stays exact.
 
 ### The reasoning-effort matrix and the thinking budget
@@ -725,10 +725,8 @@ translates its own:
 | `xe.llama.reasoning_budget_tokens` | `DeferredLlamaServerChatClient` | the per-request thinking budget |
 | `xe.external.reasoning_effort` | the external OpenAI-compatible provider | the canonical lowercase effort |
 
-Two of those literals are **duplicated** in the provider that consumes them, because the AI.Agent assembly
-references no provider project: the llama budget key in `DeferredLlamaServerChatClient`, and the external key
-in `ExternalProviderConstants.ReasoningEffortMarkerKey`. A test pins the external pair's two spellings
-together; keep all of them in sync.
+The external effort marker also appears in `ExternalProviderConstants.ReasoningEffortMarkerKey`.
+The external provider reads the shared thinking budget through `ExternalProviderConstants.ReasoningBudgetMarkerKey`.
 
 The `think` value is graded only for a thinking-capable model. `minimal` and `xhigh` are OpenAI Responses
 levels the `think` key does not carry, so they collapse to `true`

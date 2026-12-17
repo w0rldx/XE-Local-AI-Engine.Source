@@ -39,7 +39,7 @@ internal static class SwarmMembership
             }
         }
 
-        await bindings.RevalidateAsync(state, cancellationToken);
+        await bindings.RevalidateAsync(state, task: null, cancellationToken);
         var member = await SwarmAssignments.BindAsync(invite, state.Model, state.Participants, bindings, cancellationToken, request: request);
         state.Participants = [.. state.Participants, member];
         if (request is not null)

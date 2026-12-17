@@ -1,29 +1,20 @@
 namespace XE_Local_AI_Engine.Client.Services.Events.Implementation;
 
-using System.Diagnostics.CodeAnalysis;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
 using XE_Local_AI_Engine.Client.Services.Invocation;
-using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
 ///     Represents worker event dispatcher.
 /// </summary>
-[SuppressMessage("Design",
-    "CA1001:Types that own disposable fields should be disposable",
-    Justification = "Registered for the application lifetime; disposing the service provider owns singleton cleanup.")]
 public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
 {
     private readonly IInvocationHistory _invocationHistory;
 
-    // Exactly one ordinary holder. Wide managed pools also have individually leased, tool-free Swarm sequences.
-    private readonly Dictionary<Guid, LlamaServerSwarmScope> _swarmHolders = new();
-    private readonly SwarmSlotAdmission? _swarmAdmission;
-    private string? _foregroundModel;
-    private readonly SemaphoreSlim _invocationQueue = new(initialCount: 1, maxCount: 1);
+    private readonly InvocationSlotScheduler _slots;
     private readonly IInvocationRunner _invocationRunner;
     private readonly ILogger<WorkerEventDispatcher> _logger;
 
-    private readonly Lock _syncRoot = new();
+    private readonly Lock _syncRoot;
     private readonly TimeProvider _timeProvider;
 
     // Every invocation assigned and not yet terminal, by id, mutated only under _syncRoot. A terminal update publishes, then removes its entry.
@@ -31,12 +22,6 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
 
     // Turns that reported a terminal while their lease is still out, by id, so a just-ended holder stays resolvable. Guarded by _syncRoot.
     private readonly Dictionary<Guid, InvocationState> _ended = new();
-
-    // The invocation whose lease holds the slot, or null while the slot is free. Guarded by _syncRoot.
-    private Guid? _slotHolderId;
-
-    // Completed and replaced on every take or release of the slot (SignalSlotChanged). Guarded by _syncRoot.
-    private TaskCompletionSource _slotChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public WorkerEventDispatcher(IInvocationRunner invocationRunner,
         IInvocationHistory invocationHistory,
@@ -52,7 +37,8 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
         _logger = logger;
         ArgumentNullException.ThrowIfNull(timeProvider);
         _timeProvider = timeProvider;
-        _swarmAdmission = swarmAdmission;
+        _slots = new InvocationSlotScheduler(swarmAdmission, Assign, _live, _ended);
+        _syncRoot = _slots.SyncRoot;
     }
 
     public event EventHandler<InvocationStateChangedEventArgs>? InvocationStateChanged;
@@ -71,9 +57,7 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
     // (see IWorkerEventDispatcher.CurrentInvocation). Internal callers hold _syncRoot; SlotHolder and GetLiveInvocations return locked clones.
     public InvocationState? CurrentInvocation { get; private set; }
 
-    // Prefer interactive work. Dictionary enumeration is stable until the next take or release.
-    private InvocationState? PreferredHolder() =>
-        _slotHolderId is { } holderId ? FindState(holderId) : _swarmHolders.Keys.Select(FindState).FirstOrDefault();
+    private InvocationState? PreferredHolder() => _slots.PreferredHolderId is { } id ? FindState(id) : null;
 
     public InvocationState? SlotHolder
     {
@@ -86,16 +70,7 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
         }
     }
 
-    public Task SlotChanged
-    {
-        get
-        {
-            lock (_syncRoot)
-            {
-                return _slotChanged.Task;
-            }
-        }
-    }
+    public Task SlotChanged => _slots.SlotChanged;
 
     public IReadOnlyList<InvocationState> GetLiveInvocations()
     {

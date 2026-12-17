@@ -73,17 +73,35 @@ internal sealed class VllmServerStubHarness : IAsyncDisposable
         SetMode("serve");
 
         var runtime = Substitute.For<IVllmRuntimeService>();
-        runtime.ResolveInterpreterPath().Returns(InterpreterPath);
+        runtime.ResolveInterpreterPath().Returns(_ =>
+        {
+            ResolvingInterpreter?.Invoke();
+            return InterpreterPath;
+        });
         Layout = new VllmRuntimeLayout(_root.FilePath("cache"), _root.FilePath("scripts"));
         SocketDirectory = new VllmSocketDirectory(_root.Path, NodeDataRoot, VllmServerTestValues.EffectiveUid());
         Receipts = new ProcessSpawnReceiptStore(NodeDataRoot, VllmServerSupervisor.ServerName, NullLogger.Instance);
         Supervisor = new VllmServerSupervisor(runtime, Layout, SocketDirectory, Receipts, TimeProvider.System, NullLogger<VllmServerSupervisor>.Instance)
         {
+            RecordSpawnAsync = async (handle, path, label, ct) =>
+            {
+                var tracked = await Receipts.TrackAsync(handle, path, label, ct);
+                if (ReceiptWritten is { } notify)
+                {
+                    await notify();
+                }
+
+                return tracked;
+            },
             GroupGone = groupGone ?? VllmServerSupervisor.ProbeGroupGone,
             ReadinessBudget = readinessBudget ?? TimeSpan.FromSeconds(60),
             WslLibraryDirectory = _root.FilePath("no-wsl")
         };
     }
+
+    public Action? ResolvingInterpreter { get; init; }
+
+    public Func<Task>? ReceiptWritten { get; init; }
 
     public string NodeDataRoot { get; }
 

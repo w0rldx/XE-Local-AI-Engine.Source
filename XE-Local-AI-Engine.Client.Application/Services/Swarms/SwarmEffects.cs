@@ -99,7 +99,7 @@ public sealed class SwarmEffects
     internal async Task<bool> DecideAsync(SwarmDocument document, SwarmCommand command, long now, CancellationToken cancellationToken)
     {
         var state = document.State;
-        var decision = command.Decision!;
+        var decision = command.Decision ?? throw new SwarmValidationException("Select an action before deciding.");
         var effect = state.Effects.SingleOrDefault(item => item.Id == decision.EffectId && item.Digest == decision.Digest)
             ?? throw new SwarmConflictException("Refresh the action before deciding.");
         var task = state.Tasks.SingleOrDefault(item => item.Id == effect.Request.TaskId && item.EffectId == effect.Id)
@@ -150,10 +150,9 @@ public sealed class SwarmEffects
 
     internal static void Refresh(SwarmState state, long now)
     {
-        foreach (var task in state.Tasks.Where(item => item.EffectId.HasValue && item.Result is null))
+        foreach (var task in state.Tasks.Where(item => item.Result is null))
         {
-            var effect = For(state, task)!;
-            if (effect.Status is not ("Proposed" or "Approved" or "Dispatching"))
+            if (For(state, task) is not { Status: "Proposed" or "Approved" or "Dispatching" } effect)
             {
                 continue;
             }

@@ -53,6 +53,10 @@ public sealed record ConversationMessageDto
     /// </summary>
     [JsonIgnore]
     public ConversationContextKind? Kind { get; init; }
+
+    /// <summary>Original segments for re-framing a shorter synopsis under context pressure.</summary>
+    [JsonIgnore]
+    internal CompactionSegments? Compaction { get; init; }
 }
 
 /// <summary>

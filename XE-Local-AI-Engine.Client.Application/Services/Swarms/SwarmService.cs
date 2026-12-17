@@ -364,6 +364,8 @@ public sealed class SwarmService
             throw new SwarmConflictException("The workspace has reached its storage limit.");
         }
 
+        var attempt = kind is "Started" or "Dispatching" or "Published";
+        var bindingTask = attempt ? task : null;
         var receipt = await _store.CommitAsync(new SwarmChange
         {
             WorkspaceId = document.WorkspaceId,
@@ -373,8 +375,9 @@ public sealed class SwarmService
             RequestHash = requestHash ?? SHA256.HashData(bytes),
             StateJson = bytes,
             IsActive = IsActive(document.State),
-            DefinitionVersions = kind is "Created" or "Resume" or "Started" or "Dispatching" or "Published" or "Invite"
-                ? [.. document.State.Participants.Where(member => !member.Retired).Select(member => KeyValuePair.Create(member.DefinitionId, member.DefinitionVersion)).Distinct()]
+            DefinitionVersions = attempt || kind is "Created" or "Resume" or "Invite"
+                ? [.. SwarmBindings.Participants(document.State, bindingTask)
+                    .Select(member => KeyValuePair.Create(member.DefinitionId, member.DefinitionVersion)).Distinct()]
                 : [],
             Kind = kind,
             ParticipantId = participantId ?? task?.ParticipantId,
@@ -460,7 +463,7 @@ public sealed class SwarmService
             case "ApproveAction" or "DenyAction" or "RevokeAction" or "ReconcileAction" or "UseLocal":
                 return await _effects.DecideAsync(document, command, now, cancellationToken);
             case "Resume" when state.Status is "Paused" or "Interrupted" or "Blocked" or "Expired":
-                await _bindings.RevalidateAsync(state, cancellationToken);
+                await _bindings.RevalidateAsync(state, task: null, cancellationToken);
                 foreach (var task in state.Tasks.Where(task => task.Status == "Interrupted"))
                 {
                     task.Status = "Waiting";

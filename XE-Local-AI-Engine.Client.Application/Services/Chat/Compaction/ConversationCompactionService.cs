@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Client.Services.Chat.Compaction;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Common;
+using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction.State;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
@@ -30,6 +31,8 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
     private readonly IModelCapabilityResolver _modelCapabilityResolver;
     private readonly LocalRuntimeWarmer _localRuntimeWarmer;
     private readonly ILlamaServerProcessSupervisor? _supervisor;
+    private readonly IRuntimeDeviceAudit? _audit;
+    private readonly IHostApplicationLifetime? _lifetime;
     private readonly INodeSettingsStore _nodeSettingsStore;
     private readonly ConversationCompactionOptions _options;
     private readonly INodeRuntimeSettings _runtimeSettings;
@@ -50,8 +53,12 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         ITokenEstimator tokenEstimator,
         TimeProvider timeProvider,
         ILogger<ConversationCompactionService> logger,
-        ILlamaServerProcessSupervisor? supervisor = null)
+        ILlamaServerProcessSupervisor? supervisor = null,
+        IRuntimeDeviceAudit? audit = null,
+        IHostApplicationLifetime? lifetime = null)
     {
+        _audit = audit;
+        _lifetime = lifetime;
         _supervisor = supervisor;
         ArgumentNullException.ThrowIfNull(persistence);
         _persistence = persistence;
@@ -100,58 +107,61 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(nodeSettings.MaxMessageRequestTimeoutSeconds), _timeProvider);
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var started = _timeProvider.GetTimestamp();
-        await using var swap = new CompactionSwap(_supervisor, _logger);
+        var swap = new CompactionSwap(_supervisor, _logger, _timeProvider, _audit, _lifetime?.ApplicationStopping ?? default);
         ConversationCompactionResult result;
         try
         {
-            result = await CompactCoreAsync(conversationId, requestedModel, recentMessagesToKeepVerbatim, distill, residencyIntent, verbatimBudget, nodeSettings, swap, operation.Token);
-        }
-        catch (LlamaCapacityRefusedException)
-        {
-            result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.CapacityUnavailable };
-        }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogInformation("Compaction timed out for conversation {ConversationId}; the previous synopsis is retained.", conversationId);
-            result = new ConversationCompactionResult
+            try
             {
-                Outcome = ConversationCompactionOutcome.TimedOut
-            };
-        }
-
-        if (result.Outcome == ConversationCompactionOutcome.Compacted)
-        {
-            // Commit outside the generation deadline (expiry during the post-write read must not report TimedOut after
-            // the row changed), compare-and-set on the stamp the fold read: a path change in between restamps it.
-            var written = await _persistence.SetCompactionSummaryAsync(new NodeChatSetCompactionSummaryRequest
-                {
-                    ConversationId = conversationId,
-                    Summary = result.Summary,
-                    CoversToSequence = result.CoversToSequence,
-                    UpdatedAtUtc = result.UpdatedAtUtc.GetValueOrDefault(),
-                    GuardUnchanged = true,
-                    ExpectedUpdatedAtUtc = result.ExpectedUpdatedAtUtc
-                },
-                cancellationToken);
-            if (written == NodeChatGuardedWriteOutcome.ConversationNotFound)
+                result = await CompactCoreAsync(conversationId, requestedModel, recentMessagesToKeepVerbatim, distill, residencyIntent, verbatimBudget, nodeSettings, swap, operation.Token);
+            }
+            catch (LlamaCapacityRefusedException)
             {
-                return new ConversationCompactionResult
+                result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.CapacityUnavailable };
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Compaction timed out for conversation {ConversationId}; the previous synopsis is retained.", conversationId);
+                result = new ConversationCompactionResult
                 {
-                    Outcome = ConversationCompactionOutcome.ConversationNotFound
+                    Outcome = ConversationCompactionOutcome.TimedOut
                 };
             }
 
-            if (written == NodeChatGuardedWriteOutcome.Superseded)
+            if (result.Outcome == ConversationCompactionOutcome.Compacted)
             {
-                _logger.LogInformation("Compaction of conversation {ConversationId} was superseded by a path change; the synopsis was discarded.", conversationId);
-                return new ConversationCompactionResult
+                // Commit outside the generation deadline (expiry during the post-write read must not report TimedOut after
+                // the row changed), compare-and-set on the stamp the fold read: a path change in between restamps it.
+                var written = await _persistence.SetCompactionSummaryAsync(new NodeChatSetCompactionSummaryRequest
+                    {
+                        ConversationId = conversationId,
+                        Summary = result.Summary,
+                        CoversToSequence = result.CoversToSequence,
+                        UpdatedAtUtc = result.UpdatedAtUtc.GetValueOrDefault(),
+                        GuardUnchanged = true,
+                        ExpectedUpdatedAtUtc = result.ExpectedUpdatedAtUtc
+                    },
+                    cancellationToken);
+                if (written == NodeChatGuardedWriteOutcome.ConversationNotFound)
                 {
-                    Outcome = ConversationCompactionOutcome.Superseded
-                };
+                    result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.ConversationNotFound };
+                }
+                else if (written == NodeChatGuardedWriteOutcome.Superseded)
+                {
+                    _logger.LogInformation("Compaction of conversation {ConversationId} was superseded by a path change; the synopsis was discarded.", conversationId);
+                    result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.Superseded };
+                }
+                else
+                {
+                    _logger.LogInformation("Compacted conversation {ConversationId}: folded {Folded} message(s) up to sequence {Cutoff} into the synopsis.",
+                        conversationId, result.MessagesFolded, result.CoversToSequence);
+                }
             }
-
-            _logger.LogInformation("Compacted conversation {ConversationId}: folded {Folded} message(s) up to sequence {Cutoff} into the synopsis.",
-                conversationId, result.MessagesFolded, result.CoversToSequence);
+        }
+        finally
+        {
+            // A disconnected request can leave the bounded, host-linked cleanup to finish on its own.
+            await swap.DisposeAsync().AsTask().WaitAsync(cancellationToken);
         }
 
         result.ModelSwapped = swap.Swapped;
@@ -284,7 +294,11 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
         if (selection is not null)
         {
             requestedModel = model;
-            residencyIntent = ModelResidencyIntent.Background;
+            if (!string.Equals(selection, mainModel, StringComparison.OrdinalIgnoreCase))
+            {
+                residencyIntent = ModelResidencyIntent.Background;
+            }
+
             if (conversation.SamplingOptions is { AllowCompactionSwap: true, CompactionModel: { } explicitModel }
                 && string.Equals(explicitModel, model, StringComparison.OrdinalIgnoreCase))
             {

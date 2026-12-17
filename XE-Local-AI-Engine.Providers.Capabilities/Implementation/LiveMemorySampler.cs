@@ -63,44 +63,58 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
     // The shared probe runs uncancelled, bounded by its own deadline, so one caller leaving never fails the others.
     private Task<LiveMemorySample> SharedProbe(bool fresh)
     {
+        TaskCompletionSource<LiveMemorySample> pending;
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
-            if (fresh || _probe is null || (_probe.IsCompleted && now - _probeStartedAtUtc >= CacheWindow))
+            if (!fresh && _probe is { } existing
+                && (!existing.IsCompleted || (existing.IsCompletedSuccessfully && now - _probeStartedAtUtc < CacheWindow)))
             {
-                _probe = ProbeAsync();
-                _probeStartedAtUtc = now;
+                return existing;
             }
 
-            return _probe;
-        }
-    }
-
-    private async Task<LiveMemorySample> ProbeAsync()
-    {
-        var (totalRam, availableRam) = ReadRam();
-        var gpus = await ProbeGpusAsync().ConfigureAwait(false);
-        return new LiveMemorySample
-        {
-            TotalRamBytes = totalRam,
-            AvailableRamBytes = availableRam,
-            Gpus = gpus
-        };
-    }
-
-    private OsMemoryStatus ReadRam()
-    {
-        if (_environment.IsLinux
-            && _environment.ReadProcMemInfo() is { } memInfo
-            && HardwareProfiler.TryParseMemInfoKilobytes(memInfo, "MemTotal", out var totalKb)
-            && HardwareProfiler.TryParseMemInfoKilobytes(memInfo, "MemAvailable", out var availableKb))
-        {
-            return new OsMemoryStatus(totalKb * 1024L, availableKb * 1024L);
+            pending = new TaskCompletionSource<LiveMemorySample>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _probe = pending.Task;
+            _probeStartedAtUtc = now;
         }
 
-        // The GC-based figures are a last resort only: they refresh after a collection, so they cannot drive a live gauge.
-        return _environment.ReadOsMemoryStatus()
-               ?? new OsMemoryStatus(_environment.GetTotalPhysicalMemoryBytes(), _environment.GetAvailableMemoryBytes());
+        _ = ProbeAsync(pending);
+        return pending.Task;
+    }
+
+    private async Task ProbeAsync(TaskCompletionSource<LiveMemorySample> pending)
+    {
+        try
+        {
+            var (totalRam, availableRam) = HardwareProfiler.ProbeRam(_environment);
+            var gpus = await ProbeGpusAsync().ConfigureAwait(false);
+            pending.SetResult(new LiveMemorySample
+            {
+                TotalRamBytes = totalRam,
+                AvailableRamBytes = availableRam,
+                Gpus = gpus
+            });
+        }
+        catch (Exception exception)
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_probe, pending.Task))
+                {
+                    _probe = null;
+                }
+            }
+
+            if (exception is OperationCanceledException cancelled)
+            {
+                pending.SetCanceled(cancelled.CancellationToken);
+            }
+            else
+            {
+                pending.SetException(exception);
+                _ = pending.Task.Exception; // Every waiter may have left before this shared probe failed.
+            }
+        }
     }
 
     private async Task<IReadOnlyList<GpuMemorySample>> ProbeGpusAsync()

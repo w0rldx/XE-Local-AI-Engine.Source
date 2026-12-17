@@ -57,11 +57,11 @@ internal sealed class LlamaServerLayerPlacementSniffer
             {
                 switch (name)
                 {
-                    case "n_seq_max":
-                        _ = int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _sequences);
+                    case "n_seq_max" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var sequences):
+                        _sequences = sequences;
                         break;
-                    case "n_ctx":
-                        _ = int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _pool);
+                    case "n_ctx" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var pool):
+                        _pool = pool;
                         break;
                     case "kv_unified":
                         _unified = value is "true";

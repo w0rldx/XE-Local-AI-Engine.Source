@@ -82,6 +82,38 @@ public sealed class SupervisorStartupCaptureWindowTests
     }
 
     [Test]
+    public async Task EnsureRunning_WhenSafeRetryRunsOutOfMemory_TheSmallerWindowDoesNotDisableKvQuantization()
+    {
+        var launcher = new FakeProcessLauncher { StartupLines = [CudaOutOfMemoryLine] };
+        var fallback = new FakeLaunchFallbackStore();
+        var resolver = new SingleDownTierAllocationResolver(new ProcessContextAllocation
+        {
+            ProcessContextTokens = 16384,
+            ModelTrainContextTokens = 131072,
+            Source = ProcessContextAllocationSource.HardwareTier,
+            Placement = ProcessPlacementMode.GpuResident,
+            Footprint = ResourceFootprint.Zero,
+            ContentIdentity = "model:0",
+            CacheKey = "cache:model"
+        });
+        await using var supervisor = SupervisorFactory.Create(launcher,
+            healthProbe: new ReadyOnAttemptHealthProbe(readyAttempt: 3),
+            variantSelector: new FakeVariantSelector(GpuVariant.Cuda),
+            launchFallbackStore: fallback,
+            allocationResolver: resolver);
+
+        await supervisor.EnsureRunningAsync("model", ModelRole.Chat, CancellationToken.None);
+
+        var launches = launcher.Launches.ToArray();
+        AssertEx.Equal(3, launches.Length);
+        AssertEx.Contains(launches[0].Arguments, "-ctk");
+        AssertEx.False(launches[1].Arguments.Contains("-ctk"));
+        AssertEx.False(launches[2].Arguments.Contains("-ctk"));
+        AssertEx.Equal("8192", launches[2].Arguments.SkipWhile(static a => a != "--kv-unified-per-slot").ElementAt(1));
+        AssertEx.Empty(fallback.Disabled);
+    }
+
+    [Test]
     public async Task EnsureRunning_AdmittedOomDownTier_RemainsLowerAcrossOuterRestart()
     {
         const string modelName = "qwen3-14b";

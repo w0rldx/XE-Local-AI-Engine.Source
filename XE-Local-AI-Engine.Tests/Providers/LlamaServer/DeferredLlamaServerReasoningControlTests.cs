@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -83,7 +84,7 @@ public sealed class DeferredLlamaServerReasoningControlTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = budgetTokens
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = budgetTokens
             }
         };
 

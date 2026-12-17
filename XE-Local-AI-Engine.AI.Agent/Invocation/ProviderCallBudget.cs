@@ -66,6 +66,7 @@ public sealed class ProviderCallBudget
     /// <summary>The last characters of a clamped name. Unmistakably not part of any real tool identifier.</summary>
     internal const string TruncatedToolNameMarker = "…";
 
+    private readonly AsyncLocal<StreamEstablishment?> _establishing = new();
     private readonly int _maxProviderCalls;
 
     // Names only, ordinal-sorted, bounded: the counters beside it say how MUCH a run spent, this says WHICH tools it
@@ -369,6 +370,33 @@ public sealed class ProviderCallBudget
             ToolArgumentRepairs = Volatile.Read(ref _toolArgumentRepairs),
             AgentHandoffs = Volatile.Read(ref _agentHandoffs)
         };
+    }
+
+    internal StreamEstablishment BeginStreamEstablishment() => new(_establishing);
+
+    internal bool ShouldChargeStreamRound() => _establishing.Value?.ShouldChargeRound() ?? true;
+
+    /// <summary>Only the first round of a retry can reuse a charge, and only if a previous attempt actually reached the provider hop.</summary>
+    internal sealed class StreamEstablishment : IDisposable
+    {
+        private const int Charged = 1;
+        private const int Replaying = 2;
+        private readonly AsyncLocal<StreamEstablishment?> _slot;
+        private readonly StreamEstablishment? _prior;
+        private int _state;
+
+        internal StreamEstablishment(AsyncLocal<StreamEstablishment?> slot)
+        {
+            _slot = slot;
+            _prior = slot.Value;
+            slot.Value = this;
+        }
+
+        internal bool ShouldChargeRound() => Interlocked.Exchange(ref _state, Charged) != Replaying;
+
+        internal void Retry() => Interlocked.CompareExchange(ref _state, Replaying, Charged);
+
+        public void Dispose() => _slot.Value = _prior;
     }
 
     /// <summary>Restores the ambient call cap a <see cref="ProviderCallCapScope" /> replaced, on its dispose.</summary>

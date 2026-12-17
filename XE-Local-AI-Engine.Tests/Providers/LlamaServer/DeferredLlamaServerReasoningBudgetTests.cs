@@ -5,7 +5,7 @@ using System.ClientModel.Primitives;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenAI;
-using XE_Local_AI_Engine.AI.Agent.Invocation;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -35,7 +35,7 @@ public sealed class DeferredLlamaServerReasoningBudgetTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = budgetTokens
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = budgetTokens
             }
         };
         var patched = DeferredLlamaServerChatClient.ApplyReasoningBudget(options);
@@ -82,7 +82,7 @@ public sealed class DeferredLlamaServerReasoningBudgetTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 8192
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 8192
             }
         };
 
@@ -114,7 +114,7 @@ public sealed class DeferredLlamaServerReasoningBudgetTests
 
         var properties = new AdditionalPropertiesDictionary
         {
-            [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 24576
+            [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 24576
         };
         if (numCtx is { } window)
         {
@@ -152,8 +152,8 @@ public sealed class DeferredLlamaServerReasoningBudgetTests
             MaxOutputTokens = defaultLimit,
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 24576,
-                [DeferredLlamaServerChatClient.DefaultOutputCapMarkerKey] = true,
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 24576,
+                [ChatMarkerKeys.DefaultOutputCapMarkerKey] = true,
                 ["num_ctx"] = numCtx
             }
         };
@@ -162,7 +162,6 @@ public sealed class DeferredLlamaServerReasoningBudgetTests
 
         using var doc = JsonDocument.Parse(AssertEx.NotNull(handler.CapturedBody));
         AssertEx.Equal(expected, doc.RootElement.GetProperty("reasoning_budget_tokens").GetInt32());
-        AssertEx.Equal(InvocationAgentDefinition.DefaultOutputCapMarkerKey, DeferredLlamaServerChatClient.DefaultOutputCapMarkerKey, "the duplicated marker literal");
     }
 
     private static IChatClient BuildOpenAiChatClient(HttpClient http)

@@ -458,6 +458,43 @@ public sealed class PooledRoleLaunchAdmissionTests
     }
 
     [Test]
+    public async Task AdmitChat_WhenExpertsFitInRam_CachesThemAtTheFullWindowWithoutEviction()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            Skip.Test("Direct expert reads require a Linux or Windows GPU runtime.");
+        }
+
+        var capacity = new LiveBudgetCapacityHarness(new Dictionary<string, GgufModelFootprintFacts>(StringComparer.Ordinal)
+        {
+            [ChatModel] = Qwen36MoeFacts(36 * Gb, 30 * Gb)
+        }, globalFree: 24 * Gb, liveShareHybrid: false);
+        var stable = AssertEx.NotNull(await capacity.Resolver.ResolveAsync(ChatModel, ModelRole.Chat, GpuVariant.Cuda,
+            ResolvedLaunchArguments.Explore(), CancellationToken.None));
+        AssertEx.Equal(ProcessPlacementMode.ExpertOffload, stable.Placement);
+        AssertEx.Null(stable.MoeCacheMiB);
+        await using var provider = new ServiceCollection()
+            .AddSingleton<ICapacityService>(capacity.Service)
+            .AddSingleton(capacity.Audit)
+            .BuildServiceProvider();
+        var admission = new PooledRoleLaunchAdmission(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, NullLogger<PooledRoleLaunchAdmission>.Instance);
+        var evictions = new EvictionRecorder();
+
+        using var reservation = await admission.AdmitChatAsync(ChatModel, mayUnloadIdleModels: true, evictions.EvictAsync, CancellationToken.None);
+
+        AssertEx.Equal(0, evictions.Calls);
+        AssertEx.True(capacity.Admissions.TryBeginLaunch(ChatModel, ModelRole.Chat, out var booking, out var ticket));
+        using (ticket)
+        {
+            var cached = AssertEx.NotNull(booking).Allocation;
+            AssertEx.Equal(stable.ProcessContextTokens, cached.ProcessContextTokens);
+            AssertEx.True(cached.MoeCacheMiB is > 0);
+            AssertEx.False(cached.RequiresMappedExperts);
+            AssertEx.Equal(cached.Footprint, capacity.Ledger.Reserved);
+        }
+    }
+
+    [Test]
     public async Task AdmitChat_ProtectedResidentAndExternalHolder_PlacesOffloadInsteadOfRefusing()
     {
         // 12 GiB free: the keep-warm model is resident and another process holds VRAM, so nothing can be unloaded and the MoE fits resident at no window.
@@ -489,11 +526,12 @@ public sealed class PooledRoleLaunchAdmissionTests
     }
 
     // The real unsloth Qwen3.6-35B-A3B UD-Q4_K_M header: no general.parameter_count (weights = file size), 40 blocks of which every 4th is attention.
-    private static GgufModelFootprintFacts Qwen36MoeFacts() =>
+    private static GgufModelFootprintFacts Qwen36MoeFacts(long fileSize = 22_134_528_992, long? expertBytes = null) =>
         new()
         {
             Quant = "UD-Q4_K_M",
-            FileSizeBytes = 22_134_528_992,
+            FileSizeBytes = fileSize,
+            ExpertWeightBytes = expertBytes,
             ParamCount = null,
             BlockCount = 40,
             AttentionHeadCount = 16,

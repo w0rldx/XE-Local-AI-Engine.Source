@@ -41,20 +41,6 @@ internal static class ReasoningOptionsResolver
     internal const string CodexReasoningEffortKey = "codex_reasoning_effort";
 
     /// <summary>
-    ///     In-process marker carrying the per-request thinking budget in tokens
-    ///     (<see cref="ResolveReasoningBudgetTokens" />) that the llama.cpp chat client patches onto the outbound body
-    ///     as <c>reasoning_budget_tokens</c>.
-    /// </summary>
-    /// <remarks>
-    ///     Present on a thinking-capable model whenever reasoning is on with a graded or UNSPECIFIED effort (the
-    ///     latter gets the rung of <see cref="ReasoningBudgets.UnspecifiedEffort" />); without it llama-server free-runs the reasoning
-    ///     until the context window is exhausted and the turn returns no final answer. The key never reaches any wire, so only <c>DeferredLlamaServerChatClient</c> consumes it — and the
-    ///     literal is duplicated there, because the AI.Agent assembly does not reference the LlamaServer provider.
-    ///     Keep the two in sync.
-    /// </remarks>
-    internal const string LlamaReasoningBudgetMarkerKey = "xe.llama.reasoning_budget_tokens";
-
-    /// <summary>
     ///     In-process marker carrying the turn's SELECTED reasoning effort, in the canonical lowercase vocabulary, for
     ///     an external OpenAI-compatible model.
     /// </summary>
@@ -242,7 +228,7 @@ internal static class ReasoningOptionsResolver
         }
 
         int? window = additionalProperties.TryGetValue(SamplingOptionKeys.NumCtx, out var rawWindow) && rawWindow is int numCtx && numCtx > 0 ? numCtx : null;
-        var reasoning = additionalProperties.TryGetValue(LlamaReasoningBudgetMarkerKey, out var rawBudget) && rawBudget is int budget && budget > 0 ? budget : 0;
+        var reasoning = additionalProperties.TryGetValue(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var rawBudget) && rawBudget is int budget && budget > 0 ? budget : 0;
         if (window is { } room)
         {
             reasoning = Math.Min(reasoning, Math.Max(room / 2, 1));
@@ -251,6 +237,6 @@ internal static class ReasoningOptionsResolver
         // In long: a replayed or pinned budget plus the cap can pass int.MaxValue when no window bounds it.
         var total = (int)Math.Min((long)reasoning + cap, int.MaxValue);
         chatOptions.MaxOutputTokens = window is { } limit ? Math.Min(total, limit) : total;
-        additionalProperties[InvocationAgentDefinition.DefaultOutputCapMarkerKey] = true;
+        additionalProperties[ChatMarkerKeys.DefaultOutputCapMarkerKey] = true;
     }
 }

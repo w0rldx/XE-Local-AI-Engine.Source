@@ -92,6 +92,7 @@ internal sealed class ProviderStreamResilience : IProviderStreamResilience
         var retryEnabled = await _runtimeSettings.GetProviderRetryEnabledAsync(cancellationToken);
         var maxAttempts = retryEnabled ? Math.Max(val1: 0, await _runtimeSettings.GetProviderMaxRetriesAsync(cancellationToken)) + 1 : 1;
         var attempt = 0;
+        using var round = maxAttempts > 1 ? ProviderCallBudget.Current?.BeginStreamEstablishment() : null;
 
         while (true)
         {
@@ -137,6 +138,7 @@ internal sealed class ProviderStreamResilience : IProviderStreamResilience
                     throw;
                 }
 
+                round?.Retry();
                 ProviderCallBudget.Current?.RecordProviderRetry();
                 _logger.LogWarning(exception,
                     "Transient provider send failure for endpoint {Endpoint} (attempt {Attempt} of {MaxAttempts}); retrying after backoff.",

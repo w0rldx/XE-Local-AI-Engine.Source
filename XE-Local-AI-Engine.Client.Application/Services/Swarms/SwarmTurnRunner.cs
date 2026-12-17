@@ -99,7 +99,7 @@ internal sealed class SwarmTurnRunner
             throw new SwarmValidationException("The selected model is no longer available.");
         }
 
-        using var demand = runtime == RuntimeIds.LlamaCpp ? new LlamaServerSwarmScope(modelName!) : null;
+        using var demand = runtime == RuntimeIds.LlamaCpp && modelName is not null ? new LlamaServerSwarmScope(modelName) : null;
         var queued = Stopwatch.GetTimestamp();
         var preRun = Stopwatch.GetElapsedTime(arrival, queued).TotalMilliseconds;
         InvocationEfficiencyTelemetry.SwarmPhase("queue", false, preRun);
@@ -335,7 +335,8 @@ internal sealed class SwarmTurnRunner
                 continue;
             }
 
-            var revision = SwarmTopics.Find(state, delivery.RevisionId!.Value);
+            var revision = SwarmTopics.Find(state, delivery.RevisionId
+                ?? throw new SwarmConflictException("The delivered revision is no longer available."));
             // A post, an explicit input and a subscription can all refer to the same immutable bytes.
             if (!included.Add(revision.Id))
             {
@@ -424,9 +425,9 @@ internal sealed class SwarmTurnRunner
         {
             ArgumentNullException.ThrowIfNull(context);
             var document = await _owner._turns.CurrentAsync(_attempt, "Running", cancellationToken);
-            await _owner._bindings.RevalidateAsync(document.State, cancellationToken);
             var member = SwarmAssignments.Participant(document.State, _attempt.ParticipantId);
             var task = document.State.Tasks.Single(item => item.Id == _attempt.TaskId);
+            await _owner._bindings.RevalidateAsync(document.State, task, cancellationToken);
             var expected = SwarmEffects.For(document.State, task)?.Request.Target ?? SwarmBindings.Model(document.State, member);
             if (context.InvocationId != _attempt.InvocationId || !string.Equals(context.ModelId, expected, StringComparison.Ordinal))
             {

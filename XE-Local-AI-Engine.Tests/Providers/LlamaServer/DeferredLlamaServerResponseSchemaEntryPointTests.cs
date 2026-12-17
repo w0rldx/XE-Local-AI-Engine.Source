@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -77,7 +78,7 @@ public sealed class DeferredLlamaServerResponseSchemaEntryPointTests
             ResponseFormat = ChatResponseFormat.ForJsonSchema(schema.RootElement.Clone(), "teacher_sample"),
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.DisableThinkingMarkerKey] = true
+                [ChatMarkerKeys.DisableThinkingMarkerKey] = true
             }
         };
     }

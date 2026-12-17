@@ -696,7 +696,8 @@ Circular waits are rejected. The run deadline wakes an idle group even when no m
 
 Up to eight groups can be active. A group can use two simultaneous turns when the provider and measured
 capacity allow it. Each participant uses its own history. Ordinary turns have no tools or skills.
-A changed definition or a missing model stops dispatch. See [turn limits and model checks](reference/04-application-services.md#swarm-turns-and-approvals).
+Each turn checks its participant and the authors of its inputs, including private history. A changed definition
+or missing model blocks affected turns. Creation, resume and invitations check the full active roster. See [turn limits and model checks](reference/04-application-services.md#swarm-turns-and-approvals).
 
 Studio reports device-wide utilization, RAM and VRAM, resident models, admitted slots and per-turn timing. Preview fragments are cumulative and keyed to the exact attempt. After reconnect the client compares the live snapshots with the committed task identities and reads the journal from its cursor.
 

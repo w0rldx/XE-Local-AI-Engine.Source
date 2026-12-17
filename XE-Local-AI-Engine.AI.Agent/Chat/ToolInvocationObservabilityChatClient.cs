@@ -90,7 +90,7 @@ internal sealed class ToolInvocationObservabilityChatClient : DelegatingChatClie
         {
             switch (content)
             {
-                case FunctionCallContent functionCall:
+                case FunctionCallContent functionCall when offered is not null:
                     ObserveRequested(functionCall, pending, offered);
                     break;
                 case FunctionResultContent functionResult:
@@ -100,7 +100,7 @@ internal sealed class ToolInvocationObservabilityChatClient : DelegatingChatClie
         }
     }
 
-    private void ObserveRequested(FunctionCallContent functionCall, Dictionary<string, RequestedCall> pending, HashSet<string>? offered)
+    private void ObserveRequested(FunctionCallContent functionCall, Dictionary<string, RequestedCall> pending, HashSet<string> offered)
     {
         // A call's argument fragments stream under one CallId; record + span it exactly once. A repeat CallId is a
         // streamed fragment (or a duplicate in the completed message list), not a new call.
@@ -111,7 +111,7 @@ internal sealed class ToolInvocationObservabilityChatClient : DelegatingChatClie
 
         // The NAME reaches the budget only when it resolves against the tools this request offered, because that set is
         // durable; an unoffered call is still counted (null records the count alone), and span and log below keep it.
-        var resolved = offered is not null && offered.Contains(functionCall.Name);
+        var resolved = offered.Contains(functionCall.Name);
         ProviderCallBudget.Current?.RecordToolCallRequested(resolved ? functionCall.Name : null);
 
         // Names the model's REQUEST to call a tool, not the tool's execution — the delegate has not run yet, so this

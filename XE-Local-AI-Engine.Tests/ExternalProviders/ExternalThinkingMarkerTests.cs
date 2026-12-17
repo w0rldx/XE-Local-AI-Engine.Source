@@ -1,7 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.ExternalProviders;
 
-using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Orchestration;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 
@@ -9,10 +9,6 @@ using XE_Local_AI_Engine.Tests.Testing;
 ///     The two keys the external request options read off a turn — <c>think</c> and the thinking-budget marker — and the
 ///     agent-side spellings they must match.
 /// </summary>
-/// <remarks>
-///     Both literals exist twice because the agent assembly references no provider project. A rename on one side would
-///     fail nothing loudly: a switch model would silently receive thinking off on every turn and never get a budget.
-/// </remarks>
 [Category(TestCategories.Unit)]
 public sealed class ExternalThinkingMarkerTests
 {
@@ -21,7 +17,7 @@ public sealed class ExternalThinkingMarkerTests
     [Test]
     public void TheBudgetMarkerKeyIsSpelledIdenticallyOnBothSides()
     {
-        AssertEx.Equal(ExternalProviderConstants.ReasoningBudgetMarkerKey, ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey);
+        AssertEx.Equal(ExternalProviderConstants.ReasoningBudgetMarkerKey, ChatMarkerKeys.ReasoningBudgetMarkerKey);
     }
 
     [Test]

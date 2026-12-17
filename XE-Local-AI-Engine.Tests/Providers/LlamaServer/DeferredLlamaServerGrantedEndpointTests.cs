@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using NSubstitute;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
 using XE_Local_AI_Engine.Providers.LlamaServer;
@@ -88,6 +89,142 @@ public sealed class DeferredLlamaServerGrantedEndpointTests
         AssertEx.Equal(expected: 4, supervisor.EnsureCalls, "One ensure plus the model proxy's three re-ensures.");
         AssertEx.Null(server.CapturedBody, "No prompt may go out without a lease on a supervised key.");
         AssertEx.Equal(expected: 0, scheduler.Scheduled);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task WhenSchedulingThrows_ReleasesTheLeaseBeforeSending(bool streaming)
+    {
+        using var lease = new RecordingInferenceLease();
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = new Uri("http://127.0.0.1:9/v1"),
+            LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(lease)
+        };
+        var scheduler = Substitute.For<ITokenEstimatorCalibrationScheduler>();
+        scheduler.When(s => s.Schedule("model-a", Arg.Any<Uri>())).Do(_ => throw new InvalidOperationException("schedule"));
+        using var client = new DeferredLlamaServerChatClient(supervisor, "model-a", TimeSpan.FromSeconds(5), scheduler);
+
+        var failure = await AssertEx.ThrowsAsync<InvalidOperationException>(() => SendAsync(client, streaming));
+
+        AssertEx.Equal("schedule", failure.Message);
+        AssertEx.True(lease.Disposed);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ActiveStream_RetiresItsAdapterOnlyAfterTheLastRequestExits(bool rebind)
+    {
+        var old = new Uri("http://127.0.0.1:8081/v1");
+        var supervisor = new FakeProcessSupervisor { EnsureEndpoint = old };
+        var first = Substitute.For<IChatClient>();
+        first.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Updates());
+        var second = Substitute.For<IChatClient>();
+        second.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, "replacement")));
+        using var client = new DeferredLlamaServerChatClient(supervisor, "model-a", TimeSpan.FromSeconds(30),
+            clientFactory: address => address == old ? first : second);
+        ChatMessage[] messages = [new(ChatRole.User, "hi")];
+
+        await using (var stream = client.GetStreamingResponseAsync(messages).GetAsyncEnumerator())
+        {
+            AssertEx.True(await stream.MoveNextAsync());
+            await using (var another = client.GetStreamingResponseAsync(messages).GetAsyncEnumerator())
+            {
+                AssertEx.True(await another.MoveNextAsync());
+                if (rebind)
+                {
+                    supervisor.EnsureEndpoint = new Uri("http://127.0.0.1:8082/v1");
+                    await SendAsync(client, streaming: false);
+                }
+                else
+                {
+                    client.Dispose();
+                }
+
+                first.DidNotReceive().Dispose();
+            }
+
+            first.DidNotReceive().Dispose();
+            AssertEx.True(await stream.MoveNextAsync());
+        }
+
+        first.Received(1).Dispose();
+
+        static async IAsyncEnumerable<ChatResponseUpdate> Updates()
+        {
+            await Task.CompletedTask;
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "first");
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "second");
+        }
+    }
+
+    [Test]
+    public async Task WhenAnOldEndpointFailsLate_KeepsTheNewBindingAndCalibration()
+    {
+        using var server = CapturingServer.Start(CompletionBody, "application/json");
+        var old = new Uri("http://127.0.0.1:9/v1");
+        using var first = new RecordingInferenceLease();
+        var supervisor = new FakeProcessSupervisor { EnsureEndpoint = server.BaseAddress };
+        supervisor.EnsureEndpointSequence.Enqueue(old);
+        supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.Granted(first));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(initialState: false);
+        var scheduler = Substitute.For<ITokenEstimatorCalibrationScheduler>();
+        scheduler.When(s => s.Schedule("model-a", old)).Do(_ =>
+        {
+            entered.SetResult();
+            if (!release.Wait(TestBudgets.Contended))
+            {
+                throw new TimeoutException();
+            }
+
+            throw new HttpRequestException(HttpRequestError.ConnectionError);
+        });
+        using var client = new DeferredLlamaServerChatClient(supervisor, "model-a", TimeSpan.FromSeconds(30), scheduler);
+
+        var late = Task.Run(async () => await SendAsync(client, streaming: false));
+        try
+        {
+            await entered.Task.WaitAsync(TestBudgets.Contended);
+            await SendAsync(client, streaming: false);
+        }
+        finally
+        {
+            release.Set();
+            await late;
+        }
+
+        AssertEx.True(first.Disposed);
+        AssertEx.Equal(3, supervisor.EnsureCalls);
+        scheduler.Received(1).Invalidate("model-a");
+    }
+
+    [Test]
+    public async Task WhenAStreamIsAbandoned_ReleasesTheLeaseAndClearsTheBindingOnDisposal()
+    {
+        using var server = CapturingServer.Start(StreamingBody, "text/event-stream");
+        using var lease = new RecordingInferenceLease();
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = server.BaseAddress,
+            LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(lease)
+        };
+        using var client = new DeferredLlamaServerChatClient(supervisor, "model-a", TimeSpan.FromSeconds(30));
+        await using (var updates = client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]).GetAsyncEnumerator())
+        {
+            AssertEx.True(await updates.MoveNextAsync());
+            AssertEx.False(lease.Disposed);
+            AssertEx.NotNull((client.GetService(typeof(ChatClientMetadata)) as ChatClientMetadata)?.ProviderUri);
+        }
+
+        AssertEx.True(lease.Disposed);
+        client.Dispose();
+        AssertEx.Null((client.GetService(typeof(ChatClientMetadata)) as ChatClientMetadata)?.ProviderUri);
+        await AssertEx.ThrowsAsync<ObjectDisposedException>(() => SendAsync(client, streaming: true));
     }
 
     [Test]

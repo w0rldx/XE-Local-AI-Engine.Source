@@ -1,6 +1,5 @@
 namespace XE_Local_AI_Engine.Tests.Events;
 
-using System.Reflection;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -59,7 +58,7 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         var second = Guid.NewGuid();
 
         var firstLease = await AssignAsync(dispatcher, first);
-        ReleaseSlotAsIfParked(dispatcher);
+        AssertEx.True(dispatcher.ReleaseSlotForPark(first));
         await using var secondLease = await AssignAsync(dispatcher, second);
 
         await dispatcher.ReportInvocationStreamChunkAsync(first, "hello");
@@ -76,7 +75,10 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         // The first lease no longer holds the slot, so disposing it must not free the second turn's slot.
         await firstLease.DisposeAsync();
         AssertEx.Equal(second, AssertEx.NotNull(dispatcher.SlotHolder).InvocationId);
-        AssertEx.Equal(expected: 0, SlotQueue(dispatcher).CurrentCount);
+        var third = AssignAsync(dispatcher, Guid.NewGuid());
+        AssertEx.False(third.IsCompleted);
+        await secondLease.DisposeAsync();
+        await using var thirdLease = await third.WaitAsync(TestBudgets.Contended);
     }
 
     [Test]
@@ -103,7 +105,7 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         var second = Guid.NewGuid();
         await using var firstLease = await AssignAsync(dispatcher, first);
         await RequestApprovalAsync(dispatcher, first, "approval-first");
-        ReleaseSlotAsIfParked(dispatcher);
+        AssertEx.True(dispatcher.ReleaseSlotForPark(first));
         await using var secondLease = await AssignAsync(dispatcher, second);
         await RequestApprovalAsync(dispatcher, second, "approval-second");
 
@@ -130,7 +132,7 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         var second = Guid.NewGuid();
         await using var firstLease = await AssignAsync(dispatcher, first);
         await AskAsync(dispatcher, first, "question-first");
-        ReleaseSlotAsIfParked(dispatcher);
+        AssertEx.True(dispatcher.ReleaseSlotForPark(first));
         await using var secondLease = await AssignAsync(dispatcher, second);
         await AskAsync(dispatcher, second, "question-second");
 
@@ -151,12 +153,35 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         var dispatcher = CreateDispatcher();
         var invocationId = Guid.NewGuid();
         await using var lease = await AssignAsync(dispatcher, invocationId);
-        ReleaseSlotAsIfParked(dispatcher);
+        AssertEx.True(dispatcher.ReleaseSlotForPark(invocationId));
 
         await AssertEx.ThrowsAsync<InvalidOperationException>(() => AssignAsync(dispatcher, invocationId));
 
-        AssertEx.Equal(expected: 1, SlotQueue(dispatcher).CurrentCount, "the refused assignment must hand its permit back");
         AssertEx.Null(dispatcher.SlotHolder);
+        var next = Guid.NewGuid();
+        await using var nextLease = await AssignAsync(dispatcher, next).WaitAsync(TestBudgets.Contended);
+        AssertEx.Equal(next, AssertEx.NotNull(dispatcher.SlotHolder).InvocationId);
+    }
+
+    [Test]
+    public async Task ReacquireSlotAsync_WhenParkedLeaseEndsWhileQueued_ReturnsThePermit()
+    {
+        var dispatcher = CreateDispatcher();
+        using var deadline = new CancellationTokenSource(TestBudgets.Contended);
+        var parked = Guid.NewGuid();
+        await using var waiting = await AssignAsync(dispatcher, parked);
+        AssertEx.True(dispatcher.ReleaseSlotForPark(parked));
+        await using var running = await AssignAsync(dispatcher, Guid.NewGuid());
+        var resume = dispatcher.ReacquireSlotAsync(parked, deadline.Token);
+        AssertEx.False(resume.IsCompleted);
+
+        await waiting.DisposeAsync();
+        await running.DisposeAsync();
+        await resume;
+        AssertEx.Null(dispatcher.SlotHolder);
+        var next = Guid.NewGuid();
+        await using var admitted = await AssignAsync(dispatcher, next).WaitAsync(deadline.Token);
+        AssertEx.Equal(next, AssertEx.NotNull(dispatcher.SlotHolder).InvocationId);
     }
 
     [Test]
@@ -166,7 +191,7 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         var parked = Guid.NewGuid();
         var running = Guid.NewGuid();
         await using var parkedLease = await AssignAsync(dispatcher, parked);
-        ReleaseSlotAsIfParked(dispatcher);
+        AssertEx.True(dispatcher.ReleaseSlotForPark(parked));
 
         var whileOnlyParked = dispatcher.GetLiveSnapshot();
         AssertEx.Null(whileOnlyParked.Current, "a live parked turn appears in Live, not as Current");
@@ -248,20 +273,5 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
             ToolName = "ask_user",
             Questions = []
         });
-    }
-
-    // Frees the slot the way a human park will, so a second turn can be assigned while the first stays live. No public member does
-    // this yet; the holder is cleared and the permit returned exactly as the holding lease's dispose would.
-    private static void ReleaseSlotAsIfParked(WorkerEventDispatcher dispatcher)
-    {
-        var holder = AssertEx.NotNull(typeof(WorkerEventDispatcher).GetField("_slotHolderId", BindingFlags.Instance | BindingFlags.NonPublic));
-        holder.SetValue(dispatcher, null);
-        _ = SlotQueue(dispatcher).Release();
-    }
-
-    private static SemaphoreSlim SlotQueue(WorkerEventDispatcher dispatcher)
-    {
-        var field = AssertEx.NotNull(typeof(WorkerEventDispatcher).GetField("_invocationQueue", BindingFlags.Instance | BindingFlags.NonPublic));
-        return (SemaphoreSlim)AssertEx.NotNull(field.GetValue(dispatcher));
     }
 }

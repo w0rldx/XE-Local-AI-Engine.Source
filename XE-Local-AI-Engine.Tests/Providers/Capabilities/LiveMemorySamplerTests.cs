@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Capabilities;
 
+using XE_Local_AI_Engine.Providers.Abstractions.Capabilities;
 using XE_Local_AI_Engine.Providers.Capabilities.Contracts;
 using XE_Local_AI_Engine.Providers.Capabilities.Implementation;
 using XE_Local_AI_Engine.Providers.Capabilities.Options;
@@ -147,6 +148,38 @@ public sealed class LiveMemorySamplerTests
     }
 
     [Test]
+    public async Task Sample_ReentrantReadDuringStartup_JoinsTheAlreadyPublishedProbe()
+    {
+        var probe = new ScriptedProbe("24564, 4000, 20000");
+        var sampler = CreateSampler(probe);
+        Task<LiveMemorySample>? joined = null;
+        probe.OnStart = () =>
+        {
+            probe.OnStart = null;
+            joined = sampler.SampleAsync(CancellationToken.None);
+        };
+
+        var sample = await sampler.SampleAsync(CancellationToken.None);
+
+        AssertEx.True(ReferenceEquals(sample, await AssertEx.NotNull(joined)));
+        AssertEx.Equal(1, probe.CallCount);
+    }
+
+    [Test]
+    public async Task Sample_FailedProbeIsRetriedInsideTheCacheWindow()
+    {
+        var probe = new ScriptedProbe("24564, 4000, 20000") { OnStart = () => throw new IOException("probe unavailable") };
+        var sampler = CreateSampler(probe);
+        await AssertEx.ThrowsAsync<IOException>(() => sampler.SampleAsync(CancellationToken.None));
+        probe.OnStart = null;
+
+        var sample = await sampler.SampleAsync(CancellationToken.None);
+
+        AssertEx.Equal(2, probe.CallCount);
+        AssertEx.Equal(20000L * Mib, sample.Gpus.Single().AvailableVramBytes);
+    }
+
+    [Test]
     public async Task Sample_ConcurrentCallers_ShareOneInFlightProbe()
     {
         var probe = new ScriptedProbe("24564, 4000, 20000\n")
@@ -228,6 +261,8 @@ public sealed class LiveMemorySamplerTests
 
         public string Output { get; set; } = string.Empty;
 
+        public Action? OnStart { get; set; }
+
         public TaskCompletionSource? Gate { get; init; }
 
         public int CallCount => Volatile.Read(ref _callCount);
@@ -240,6 +275,7 @@ public sealed class LiveMemorySamplerTests
         {
             AssertEx.Equal("nvidia-smi", fileName);
             Interlocked.Increment(ref _callCount);
+            OnStart?.Invoke();
             LastArguments = arguments;
             LastTimeout = timeout;
             if (Gate is not null)

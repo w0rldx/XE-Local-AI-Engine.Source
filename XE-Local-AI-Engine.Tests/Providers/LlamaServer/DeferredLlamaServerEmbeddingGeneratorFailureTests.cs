@@ -4,6 +4,7 @@ using System.Collections;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Microsoft.Extensions.AI;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
@@ -77,6 +78,22 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
         var exception = await AssertEx.ThrowsAsync<HttpRequestException>(() => generator.GenerateAsync(["chunk"]));
 
         AssertEx.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
+    [Test]
+    public void EmbeddingAdapter_InvalidationRetainsActiveBatches()
+    {
+        var generator = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        using var cache = new LlamaServerAdapterCache<IEmbeddingGenerator<string, Embedding<float>>>(_ => generator);
+        using (var batch = cache.Acquire(new Uri("http://localhost/v1"), CancellationToken.None))
+        {
+            using var other = AssertEx.NotNull(cache.AcquireCurrent());
+            cache.Invalidate(batch);
+            AssertEx.Null(cache.AcquireCurrent());
+            generator.DidNotReceive().Dispose();
+        }
+
+        generator.Received(1).Dispose();
     }
 
     [Test]
@@ -413,6 +430,22 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
     }
 
     [Test]
+    [Arguments(ModelResidencyIntent.Background)]
+    [Arguments(ModelResidencyIntent.Transient)]
+    public async Task GenerateAsync_NonInteractiveBatchesKeepTheirIntentOnEveryLease(ModelResidencyIntent intent)
+    {
+        using var server = StubServer.Returning(HttpStatusCode.OK, EmbeddingResponseWith("[0.25,-0.5,0.75]"));
+        var supervisor = MarkedSupervisor(server.BaseAddress, blocked: false);
+        using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, EmbedModel, TimeSpan.FromSeconds(30), intent);
+
+        _ = await generator.GenerateAsync(["first"]);
+        _ = await generator.GenerateAsync(["second"]);
+
+        _ = supervisor.Received(2).TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding, intent);
+        _ = supervisor.DidNotReceive().TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding);
+    }
+
+    [Test]
     [Arguments(ModelResidencyIntent.Background, true, true)]
     [Arguments(ModelResidencyIntent.Background, false, false)]
     [Arguments(ModelResidencyIntent.Interactive, true, false)]
@@ -425,6 +458,8 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
         using var lease = new RecordingInferenceLease();
         var supervisor = MarkedSupervisor(server.BaseAddress, blocked);
         supervisor.TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding)
+                  .Returns(LlamaServerLeaseAcquisition.Granted(lease), LlamaServerLeaseAcquisition.Evicting);
+        supervisor.TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding, intent)
                   .Returns(LlamaServerLeaseAcquisition.Granted(lease), LlamaServerLeaseAcquisition.Evicting);
         using var generator = new DeferredLlamaServerEmbeddingGenerator(supervisor, EmbedModel, TimeSpan.FromSeconds(30), intent);
         _ = await generator.GenerateAsync(["chunk"]);
@@ -488,8 +523,9 @@ public sealed class DeferredLlamaServerEmbeddingGeneratorFailureTests
         };
         supervisor.EnsureRunningAsync(EmbedModel, ModelRole.Embedding, Arg.Any<CancellationToken>()).Returns(resolved);
         supervisor.EnsureRunningAsync(EmbedModel, ModelRole.Embedding, Arg.Any<ModelResidencyIntent>(), Arg.Any<CancellationToken>()).Returns(resolved);
-        supervisor.TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding)
-                  .Returns(LlamaServerLeaseAcquisition.Granted(lease ?? Substitute.For<ILlamaServerInferenceLease>()));
+        var granted = LlamaServerLeaseAcquisition.Granted(lease ?? Substitute.For<ILlamaServerInferenceLease>());
+        supervisor.TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding).Returns(granted);
+        supervisor.TryAcquireInferenceLease(EmbedModel, ModelRole.Embedding, Arg.Any<ModelResidencyIntent>()).Returns(granted);
         supervisor.WaitForProcessExitAsync(EmbedModel, ModelRole.Embedding, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(true);
         supervisor.IsBackgroundLaunchBlocked(EmbedModel, ModelRole.Embedding).Returns(blocked);
         return supervisor;

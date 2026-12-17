@@ -1076,6 +1076,8 @@ public sealed partial class LlamaServerProcessSupervisor
         var downTierPlan = await _launchPolicy.ResolveAsync(key.Role, variant, candidate.Resolved, downTiered, ct).ConfigureAwait(false);
         planSet.Candidates.Add(candidate with
         {
+            // A smaller window succeeding says nothing about the backend's support for quantized KV.
+            AttemptKind = LlamaServerLoadAttemptKind.Primary,
             Plan = candidate.Plan is { UseKvCacheQuantization: false }
                 ? downTierPlan.WithoutKvCacheQuantization()
                 : downTierPlan

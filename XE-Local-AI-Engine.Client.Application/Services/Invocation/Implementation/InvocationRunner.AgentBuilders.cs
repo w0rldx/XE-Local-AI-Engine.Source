@@ -489,11 +489,12 @@ public sealed partial class InvocationRunner
         {
             gate.Logged = true;
             _logger.LogWarning(
-                "Conversation context budgeted for invocation {InvocationId} ({Stage}): dropped {Dropped} message(s), truncated {Truncated} tool result(s) ({Chars} chars), stripped reasoning from {ReasoningStripped} message(s), excerpted {ProtectedResultsExcerpted} protected tool result(s), estimated tokens {Before} -> {After}, capacity {Capacity} reserving {Reserved}, fixed overhead {FixedOverhead} (system prompt + tools), effective history budget {EffectiveBudget} (still over budget: {Overflow}).",
+                "Conversation context budgeted for invocation {InvocationId} ({Stage}): dropped {Dropped} message(s), truncated {Truncated} tool result(s), synopsis shortened {CompactionExcerpted} ({Chars} chars omitted in total), stripped reasoning from {ReasoningStripped} message(s), excerpted {ProtectedResultsExcerpted} protected tool result(s), estimated tokens {Before} -> {After}, capacity {Capacity} reserving {Reserved}, fixed overhead {FixedOverhead} (system prompt + tools), effective history budget {EffectiveBudget} (still over budget: {Overflow}).",
                 package.InvocationId,
                 stage,
                 result.MessagesDropped,
                 result.ToolResultsTruncated,
+                result.CompactionExcerpted,
                 result.CharsTruncated,
                 result.ReasoningStrippedCount,
                 result.ProtectedResultsExcerptedCount,
@@ -545,23 +546,34 @@ public sealed partial class InvocationRunner
     /// </remarks>
     private static string BuildHistoryTruncatedNoticeMessage(ConversationBudgetResult result)
     {
-        var builder = new StringBuilder("Conversation history was trimmed to fit the model's context window (")
-                      .Append(result.MessagesDropped)
-                      .Append(" older message(s) dropped, ")
-                      .Append(result.ToolResultsTruncated)
-                      .Append(" tool result(s) shortened");
+        var changes = new List<string>();
+        if (result.MessagesDropped > 0)
+        {
+            changes.Add($"{result.MessagesDropped} older message(s) dropped");
+        }
+
+        if (result.ToolResultsTruncated > 0)
+        {
+            changes.Add($"{result.ToolResultsTruncated} tool result(s) shortened");
+        }
+
+        if (result.CompactionExcerpted)
+        {
+            changes.Add("conversation summary shortened for this request");
+        }
 
         if (result.ReasoningStrippedCount > 0)
         {
-            _ = builder.Append(", reasoning removed from ").Append(result.ReasoningStrippedCount).Append(" message(s)");
+            changes.Add($"reasoning removed from {result.ReasoningStrippedCount} message(s)");
         }
 
         if (result.ProtectedResultsExcerptedCount > 0)
         {
-            _ = builder.Append(", ").Append(result.ProtectedResultsExcerptedCount).Append(" recent tool result(s) shortened");
+            changes.Add($"{result.ProtectedResultsExcerptedCount} recent tool result(s) shortened");
         }
 
-        _ = builder.Append("). ");
+        var builder = new StringBuilder("Conversation history was trimmed to fit the model's context window (")
+            .AppendJoin(", ", changes).Append("). ");
 
         _ = result.ReasoningStrippedCount > 0 || result.ProtectedResultsExcerptedCount > 0
             ? builder.Append(
@@ -724,6 +736,10 @@ public sealed partial class InvocationRunner
                     {
                         [ContextMessageKinds.Key] = MapContextKind(kind)
                     };
+                    if (kind == ConversationContextKind.Compaction && message.Compaction is { } source)
+                    {
+                        chatMessage.AdditionalProperties[CompactionContextResolver.SegmentsKey] = source;
+                    }
                 }
 
                 messages.Add(chatMessage);

@@ -112,3 +112,11 @@ Once the operator approves it, move the entry to its topic file and delete it he
 ### Shell timing reads Bash's clock, never `date +%N`
 
 **Rule:** Millisecond timing in shell scripts and their tests reads `$EPOCHREALTIME`; never `date +%s%3N` or any `%N` format. **Prevents:** an elapsed-time assertion failing at random where `date` is the Rust coreutils rewrite, whose `%3N` drops the leading zeros of `%N` (0.006 s prints as `632`), so a timer started in the first 100 ms of a second reads up to 0.9 s late. **Authority:** `scripts/tests/dev-aspire-helpers.test.sh` (`now_ms`).
+
+### Release shared runtime access before pooled admission
+
+**Rule:** Release `LlamaServerRuntimeMutationGate` SHARED before any role can await `IPendingFootprintLedger.EnterDecisionAsync`. Recheck reuse and eject marks under SHARED before registering a spawn. **Prevents:** a deadlock when a queued writer blocks the chat eviction callback from re-entering the writer-preferring gate while another reader waits for admission. **Authority:** `LlamaServerProcessSupervisor.TryDecideEnsureUnderGateAsync` and `SupervisorPooledAdmissionTests.PooledAdmission_EmbeddingWaitingOnChatLedger_DoesNotBlockExclusiveThenEviction`.
+
+### Commit the synopsis before restoring the chat model
+
+**Rule:** Await `SetCompactionSummaryAsync` with the caller token before `CompactionSwap.DisposeAsync` starts restoring the model. **Prevents:** cancellation during restore losing a completed synopsis or extending the optimistic write window through a model reload. **Authority:** `ConversationCompactionService.CompactAsync` and `ConversationCompactionServiceTests.CompactAsync_CancellationDuringRestore_LeavesTheSynopsisCommitted`.

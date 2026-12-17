@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Invocation;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Tools;
@@ -12,9 +13,12 @@ using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
+using XE_Local_AI_Engine.Client.Services.Invocation.Resilience;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Tests.Agents;
+using XE_Local_AI_Engine.Tests.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using static InvocationRunnerTestSupport;
@@ -152,6 +156,91 @@ public sealed class InvocationRunnerAnswerTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SwarmCap_AConnectionFailureBeforeOutput_ReusesOneChargeUnlessTheGrantIsSingleUse(bool singleUse)
+    {
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var attempts = 0;
+        var authorizations = 0;
+        var charges = new List<long>();
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
+        var binding = AssertEx.NotNull(await registry.FindBindingAsync(ExternalProviderTestData.ModelId, CancellationToken.None));
+        using var grant = singleUse
+            ? new ExternalProviderCallScope(ExternalProviderTestData.ModelId, "instructions", "prompt", 128, (_, _) =>
+            {
+                authorizations++;
+                return Task.CompletedTask;
+            })
+            : null;
+        using var cap = ProviderCallBudget.BeginCallCapScope(1, 8192);
+        using var model = Substitute.For<IChatClient>();
+        model.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Send());
+        await using var pipeline = BuildPipeline(model, TimeProvider.System);
+        var resilience = new ProviderStreamResilience(Options.Create(new ProviderResilienceOptions { BaseDelayMilliseconds = 0 }),
+            StubNodeRuntimeSettings.Create().WithProviderMaxRetries(2).Build(), TimeProvider.System, NullLogger<ProviderStreamResilience>.Instance);
+        var runner = CreateRunner(RealPipelineFactory(pipeline, []), eventDispatcher: dispatcher, providerStreamResilience: resilience, externalProviderRegistry: registry);
+        var package = singleUse ? RuntimePackageBuilder.Valid().WithModel(ExternalProviderTestData.ModelId).Build() : RuntimePackageBuilder.Valid().Build();
+
+        await RunAsync(runner, package);
+
+        var spent = AssertEx.NotNull(cap.CaptureConsumption());
+        AssertEx.Equal(1, spent.ProviderCalls);
+        AssertEx.True(spent.EstimatedInputTokens > 0);
+        AssertEx.Equal(singleUse ? 1 : 3, attempts);
+        AssertEx.True(charges.All(value => value == spent.EstimatedInputTokens));
+        AssertEx.Equal(singleUse ? 1 : 0, authorizations);
+        if (singleUse)
+        {
+            await dispatcher.Received(1).ReportInvocationFailedAsync(package.InvocationId, Arg.Any<string>(), FailureCategory.ProviderUnreachable);
+        }
+        else
+        {
+            await dispatcher.DidNotReceive().ReportInvocationFailedAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<FailureCategory>());
+            await dispatcher.Received(1).ReportInvocationStreamChunkAsync(package.InvocationId, "answer");
+        }
+
+        async IAsyncEnumerable<ChatResponseUpdate> Send()
+        {
+            attempts++;
+            charges.Add(AssertEx.NotNull(ProviderCallBudget.Current).CumulativeInputTokens);
+            if (grant is not null)
+            {
+                await grant.AuthorizeAsync(binding, CancellationToken.None);
+            }
+
+            if (attempts <= 2)
+            {
+                throw new HttpRequestException("connection failed");
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "answer") { FinishReason = ChatFinishReason.Stop };
+        }
+    }
+
+    [Test]
+    public async Task ReasonedToolCall_WithAnExhaustedRoundBudget_DoesNotReprompt()
+    {
+        using var cap = ProviderCallBudget.BeginCallCapScope(1);
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var calls = 0;
+        var factory = CreateMessageCapturingFactory(_ =>
+        {
+            calls++;
+            AssertEx.NotNull(ProviderCallBudget.Current).RegisterProviderRound(100);
+            return ToolRoundThenReasonedToolCall();
+        }, _ => { });
+        var runner = CreateRunner(factory, eventDispatcher: dispatcher);
+
+        await RunAsync(runner, RuntimePackageBuilder.Valid().WithAllowedTool("test-tool").Build());
+
+        AssertEx.Equal(1, calls);
+        await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer
+            && payload.Message.Contains("inside its reasoning", StringComparison.Ordinal)));
+    }
+
+    [Test]
     public async Task RunAsync_WhenTheRepromptAlsoReasonsAToolCall_StopsAfterOneRetryWithTheToolCallNotice()
     {
         var dispatcher = Substitute.For<IWorkerEventDispatcher>();
@@ -176,6 +265,7 @@ public sealed class InvocationRunnerAnswerTests
     [Arguments("answer")]
     [Arguments("reasoning")]
     [Arguments("unsolicited-call")]
+    [Arguments("empty")]
     public async Task RunAsync_WhenLocalChatOnlyReasonsAfterATool_OneAnswerPassCannotExecuteAnotherTool(string recovery)
     {
         const string tool = "read_value";
@@ -205,6 +295,7 @@ public sealed class InvocationRunnerAnswerTests
                  {
                      1 => new FunctionCallContent("call-1", tool),
                      2 => new TextReasoningContent("private deliberation"),
+                     3 when recovery == "empty" => new TextContent(string.Empty),
                      3 when recovery == "unsolicited-call" => new FunctionCallContent("call-2", tool),
                      3 when recovery == "reasoning" => new TextReasoningContent("still thinking"),
                      _ => new TextContent("answer")
@@ -240,7 +331,8 @@ public sealed class InvocationRunnerAnswerTests
         else
         {
             await dispatcher.DidNotReceive().ReportInvocationStreamChunkAsync(Arg.Any<Guid>(), Arg.Any<string>());
-            await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer));
+            await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer
+                && payload.Message.Contains("stopped while thinking", StringComparison.Ordinal)));
         }
     }
 

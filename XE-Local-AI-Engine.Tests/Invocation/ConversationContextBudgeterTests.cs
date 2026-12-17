@@ -39,6 +39,47 @@ public sealed class ConversationContextBudgeterTests
     }
 
     [Test]
+    public void Budget_WhenTheSummaryHasNoSourceSegments_DropsItWholeWithoutParsingTheRenderedFence()
+    {
+        var memory = User(new string('m', 500));
+        memory.AdditionalProperties = new AdditionalPropertiesDictionary { [ContextMessageKinds.Key] = ContextMessageKinds.Compaction };
+        var current = User("next");
+        current.AdditionalProperties = new AdditionalPropertiesDictionary { ["custom"] = "value" };
+
+        var result = CreateSut(CharCountEstimator()).Budget([memory, current], CapacityFor(100), 0);
+
+        AssertEx.Equal(1, result.MessagesDropped);
+        AssertEx.False(result.CompactionExcerpted);
+        AssertEx.True(ReferenceEquals(current, result.Messages.Single()));
+    }
+
+    [Test]
+    public void Budget_WhenMemoryIsOverOneQuarterButTheHistoryFits_PreservesTheOriginalListAndSummary()
+    {
+        var summary = new string('s', 3000);
+        var package = RuntimePackageBuilder.Valid().Build();
+        package = package with
+        {
+            ConversationContext =
+            [
+                new ConversationMessageDto
+                {
+                    Id = Guid.NewGuid(), Role = MessageRole.User, Content = summary, SortOrder = -1,
+                    Kind = ConversationContextKind.Compaction, Compaction = new CompactionSegments { Summary = summary }
+                },
+                .. package.ConversationContext
+            ]
+        };
+        var messages = InvocationRunner.BuildChatMessages(package);
+
+        var result = CreateSut(CharCountEstimator()).Budget(messages, CapacityFor(4000), 0);
+
+        AssertEx.True(ReferenceEquals(messages, result.Messages));
+        AssertEx.False(result.Trimmed);
+        AssertEx.Equal(summary, messages[0].Text);
+    }
+
+    [Test]
     public void Budget_WhenUnderBudget_ReturnsInputUnchangedByReference()
     {
         var messages = new List<ChatMessage>

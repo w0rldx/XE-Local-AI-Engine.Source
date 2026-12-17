@@ -73,6 +73,8 @@ internal sealed class ConversationMaintenanceHarness : IAsyncDisposable
     /// <summary>Runs inside each compaction before it returns; a test parks, throws or observes the token here.</summary>
     public Func<Guid, CancellationToken, Task>? OnCompact { get; set; }
 
+    public Action? OnDistill { get; set; }
+
     public static ConversationMaintenanceJob Job(Guid conversationId, string? modelName = "local-model", int capacity = 8_192, int reserved = 1_024,
         ConversationMaintenanceKind kind = ConversationMaintenanceKind.Compact) =>
         new()
@@ -200,6 +202,7 @@ internal sealed class ConversationMaintenanceHarness : IAsyncDisposable
             CancellationToken cancellationToken = default)
         {
             _harness.Distillations.Enqueue(conversationId);
+            _harness.OnDistill?.Invoke();
             _harness.Intents.Enqueue(residencyIntent);
             return Task.FromResult(new ConversationStateDistillationOutcome
             {

@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction;
 using XE_Local_AI_Engine.Client.Services.Chat.Compaction.State;
@@ -58,7 +57,7 @@ public sealed class ConversationStateDistillerTests
 
         var properties = client.Options.Single()?.AdditionalProperties;
         AssertEx.True(properties?.ContainsKey("think") != true, "A non-thinking model must never be sent the think field.");
-        AssertEx.True(properties?.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey) != true,
+        AssertEx.True(properties?.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey) != true,
             "A non-thinking model must never be sent the disable-thinking marker.");
     }
 
@@ -71,7 +70,7 @@ public sealed class ConversationStateDistillerTests
 
         var properties = AssertEx.NotNull(client.Options.Single()?.AdditionalProperties);
         AssertEx.True(properties.TryGetValue("think", out var think) && think is false);
-        AssertEx.True(properties.TryGetValue(InvocationAgentFactory.LlamaDisableThinkingMarkerKey, out var marker) && marker is true);
+        AssertEx.True(properties.TryGetValue(ChatMarkerKeys.DisableThinkingMarkerKey, out var marker) && marker is true);
     }
 
     [Test]

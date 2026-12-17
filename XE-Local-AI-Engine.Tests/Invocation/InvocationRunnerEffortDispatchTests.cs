@@ -1,8 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Invocation;
 
 using System.Diagnostics;
+using Microsoft.Agents.AI;
 using NSubstitute;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
+using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
 using XE_Local_AI_Engine.Client.Services.Events;
@@ -478,6 +480,45 @@ public sealed class InvocationRunnerEffortDispatchTests
         AssertEx.Equal(expected: 2, observed.Count, "exactly one re-run");
         AssertEx.Equal(expected: 4096, observed[0].EffectiveContextTokens, "the swapped send is sized against the fast model's window");
         AssertEx.Equal(expected: 32768, observed[1].EffectiveContextTokens, "the re-run is sized against the window of the model it actually runs on");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Dispatch_AnswerRecoveryUsesTheRuntimeThatHandledTheFallback(bool localOriginal)
+    {
+        var calls = 0;
+        var fast = localOriginal ? ExternalProviderTestData.ModelId : LlamaTurnModel;
+        var original = localOriginal ? LlamaTurnModel : ExternalProviderTestData.ModelId;
+        using var stub = new StubReasoningEffortDispatcher(Decision(ReasoningTier.Fast, fast, "low", ReasoningDispatchReasons.ShortTurn));
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
+        var factory = CreateMessageCapturingFactory(_ => (++calls) switch
+        {
+            1 => ThrowingUpdates(),
+            2 => SilentAfterTool(),
+            _ => CreateUpdates("recovered")
+        }, _ => { });
+        var runner = CreateRunner(factory, providerResolver: CreateLlamaCppResolver(4096), externalProviderRegistry: registry,
+            providerStreamResilience: NoRetryResilience(), reasoningEffortDispatcherFactory: _ => stub);
+        var package = RuntimePackageBuilder.Valid().WithModel(original).WithReasoningEffort("auto").AllowingAutoModelSwap()
+            .WithSkills(new ResolvedSkill(SkillId, SkillName, "A skill.", "Skill body.", 1, IsImported: false)).Build();
+
+        await RunAsync(runner, package);
+
+        AssertEx.Equal(localOriginal ? 3 : 2, calls);
+
+        static async IAsyncEnumerable<AgentResponseUpdate> SilentAfterTool()
+        {
+            await foreach (var update in ToolRoundUpdates("ok", finalText: null))
+            {
+                yield return update;
+            }
+
+            await foreach (var update in ThinkingThenFinish("stop"))
+            {
+                yield return update;
+            }
+        }
     }
 
     [Test]

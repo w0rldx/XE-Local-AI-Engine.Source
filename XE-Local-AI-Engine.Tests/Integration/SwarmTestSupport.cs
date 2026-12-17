@@ -58,6 +58,14 @@ internal static class SwarmTestSupport
                 });
                 services.RemoveAll<IHardwareProfiler>();
                 services.AddSingleton(profiler);
+                var memory = Substitute.For<ILiveMemorySampler>();
+                memory.SampleFreshAsync(Arg.Any<CancellationToken>()).Returns(new LiveMemorySample
+                {
+                    TotalRamBytes = 32 * gib, AvailableRamBytes = 16 * gib,
+                    Gpus = [new GpuMemorySample { Index = 0, TotalVramBytes = 16 * gib, AvailableVramBytes = 8 * gib, UsedVramBytes = 8 * gib }]
+                });
+                services.RemoveAll<ILiveMemorySampler>();
+                services.AddSingleton(memory);
             }
 
             if (clock is not null)

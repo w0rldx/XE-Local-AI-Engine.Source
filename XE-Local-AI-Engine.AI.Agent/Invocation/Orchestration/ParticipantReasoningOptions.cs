@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.AI.Agent.Invocation.Orchestration;
 
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 
 /// <summary>
 ///     Builds the per-participant reasoning <see cref="AdditionalPropertiesDictionary" /> an orchestration participant
@@ -17,9 +18,6 @@ internal static class ParticipantReasoningOptions
 {
     /// <summary>Forwards to <see cref="ReasoningOptionsResolver.CodexReasoningEffortKey" />; kept for callers already using this name.</summary>
     internal const string CodexReasoningEffortKey = ReasoningOptionsResolver.CodexReasoningEffortKey;
-
-    /// <summary>Forwards to <see cref="ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey" />.</summary>
-    internal const string LlamaReasoningBudgetMarkerKey = ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey;
 
     /// <summary>Forwards to <see cref="ReasoningOptionsResolver.ExternalReasoningEffortMarkerKey" />.</summary>
     internal const string ExternalReasoningEffortMarkerKey = ReasoningOptionsResolver.ExternalReasoningEffortMarkerKey;
@@ -74,7 +72,7 @@ internal static class ParticipantReasoningOptions
             {
                 if (reasoningBudgetEnforceable)
                 {
-                    properties[LlamaReasoningBudgetMarkerKey] = budgetTokens;
+                    properties[ChatMarkerKeys.ReasoningBudgetMarkerKey] = budgetTokens;
                 }
                 else if (logger is not null)
                 {

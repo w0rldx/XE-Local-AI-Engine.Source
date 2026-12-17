@@ -4,7 +4,6 @@ using System.Net;
 using Microsoft.Extensions.AI;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
-using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -158,7 +157,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 4096
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 4096
             }
         };
 
@@ -181,7 +180,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
         AssertEx.Null(answerUsage.OutputTokens);
         AssertEx.Null(answerUsage.ReasoningTokens);
         AssertEx.Equal(7, AssertEx.NotNull(turn).ReasoningTokens);
-        AssertEx.True(AssertEx.NotNull(usages[1].AdditionalCounts).TryGetValue(DeferredLlamaServerChatClient.AppliedReasoningBudgetUsageKey, out var applied));
+        AssertEx.True(AssertEx.NotNull(usages[1].AdditionalCounts).TryGetValue(ChatMarkerKeys.AppliedReasoningBudgetUsageKey, out var applied));
         AssertEx.Equal(4096L, applied);
         AssertEx.False(IsStampedUncounted(usages[1]), "an answer without reasoning has nothing uncounted");
         await native.Received(1).TokenizeAsync(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -200,7 +199,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 4096
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 4096
             }
         };
 
@@ -213,7 +212,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
         AssertEx.Null(emptyUsage.OutputTokenCount);
         AssertEx.Null(emptyUsage.ReasoningTokenCount);
         AssertEx.False(IsStampedUncounted(emptyUsage), "a round without reasoning has nothing uncounted");
-        AssertEx.True(AssertEx.NotNull(emptyUsage.AdditionalCounts).TryGetValue(DeferredLlamaServerChatClient.AppliedReasoningBudgetUsageKey, out var applied));
+        AssertEx.True(AssertEx.NotNull(emptyUsage.AdditionalCounts).TryGetValue(ChatMarkerKeys.AppliedReasoningBudgetUsageKey, out var applied));
         AssertEx.Equal(4096L, applied);
 
         // Folded as the runner folds: the turn keeps the tool round's 7, the last round is the empty one.
@@ -274,14 +273,14 @@ public sealed class DeferredLlamaServerReasoningCountTests
             MaxOutputTokens = 2048,
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 4096
+                [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 4096
             }
         };
 
         var usage = await RunAsync(client, streaming, options);
 
         // An explicit output limit of 2048 halves to 1024: the clamp's value, not the marker's, is what ran.
-        AssertEx.True(AssertEx.NotNull(usage.AdditionalCounts).TryGetValue(DeferredLlamaServerChatClient.AppliedReasoningBudgetUsageKey, out var applied));
+        AssertEx.True(AssertEx.NotNull(usage.AdditionalCounts).TryGetValue(ChatMarkerKeys.AppliedReasoningBudgetUsageKey, out var applied));
         AssertEx.Equal(1024L, applied);
     }
 
@@ -293,7 +292,7 @@ public sealed class DeferredLlamaServerReasoningCountTests
 
         var usage = await RunAsync(client, streaming: true, new ChatOptions());
 
-        AssertEx.False(usage.AdditionalCounts?.ContainsKey(DeferredLlamaServerChatClient.AppliedReasoningBudgetUsageKey) == true);
+        AssertEx.False(usage.AdditionalCounts?.ContainsKey(ChatMarkerKeys.AppliedReasoningBudgetUsageKey) == true);
     }
 
     [Test]
@@ -306,11 +305,11 @@ public sealed class DeferredLlamaServerReasoningCountTests
     {
         var properties = new AdditionalPropertiesDictionary
         {
-            [DeferredLlamaServerChatClient.ReasoningBudgetMarkerKey] = 4096
+            [ChatMarkerKeys.ReasoningBudgetMarkerKey] = 4096
         };
         if (defaultCap)
         {
-            properties[DeferredLlamaServerChatClient.DefaultOutputCapMarkerKey] = true;
+            properties[ChatMarkerKeys.DefaultOutputCapMarkerKey] = true;
         }
 
         if (window is { } numCtx)
@@ -329,19 +328,17 @@ public sealed class DeferredLlamaServerReasoningCountTests
     }
 
     [Test]
-    public void TheAppliedBudgetUsageKey_MatchesTheOneTheBudgetHopReads()
+    public void ChatMarkerKeys_PreserveTheSharedOptionAndUsageNames()
     {
-        AssertEx.Equal(ProviderCallBudgetChatClient.AppliedReasoningBudgetUsageKey, DeferredLlamaServerChatClient.AppliedReasoningBudgetUsageKey);
-    }
-
-    [Test]
-    public void TheReasoningUncountedUsageKey_MatchesTheOneTheTurnAccumulatorReads()
-    {
-        AssertEx.Equal(InvocationRunner.UsageSnapshot.ReasoningUncountedUsageKey, DeferredLlamaServerChatClient.ReasoningUncountedUsageKey);
+        AssertEx.Equal("xe.llama.disable_thinking", ChatMarkerKeys.DisableThinkingMarkerKey);
+        AssertEx.Equal("xe.llama.reasoning_budget_tokens", ChatMarkerKeys.ReasoningBudgetMarkerKey);
+        AssertEx.Equal("xe.default_output_cap", ChatMarkerKeys.DefaultOutputCapMarkerKey);
+        AssertEx.Equal("xe.llama.reasoning_budget_applied", ChatMarkerKeys.AppliedReasoningBudgetUsageKey);
+        AssertEx.Equal("xe.llama.reasoning_uncounted", ChatMarkerKeys.ReasoningUncountedUsageKey);
     }
 
     private static bool IsStampedUncounted(UsageDetails usage) =>
-        usage.AdditionalCounts?.TryGetValue(DeferredLlamaServerChatClient.ReasoningUncountedUsageKey, out var uncounted) == true && uncounted == 1;
+        usage.AdditionalCounts?.TryGetValue(ChatMarkerKeys.ReasoningUncountedUsageKey, out var uncounted) == true && uncounted == 1;
 
     private static DeferredLlamaServerChatClient Client(CapturingServer server, ILlamaServerNativeClient native) =>
         new(new FakeProcessSupervisor

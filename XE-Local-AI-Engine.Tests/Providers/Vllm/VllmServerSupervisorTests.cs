@@ -127,7 +127,111 @@ public sealed class VllmServerSupervisorTests
     }
 
     [Test]
-    public async Task Start_Cancelled_KillsTheChildAndRethrows()
+    public async Task Start_AlreadyCancelled_NeverSpawns()
+    {
+        var launched = false;
+        await using var harness = new VllmServerStubHarness
+        {
+            ReceiptWritten = () =>
+            {
+                launched = true;
+                return Task.CompletedTask;
+            }
+        };
+
+        _ = await AssertEx.ThrowsAsync<OperationCanceledException>(() =>
+            harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, new CancellationToken(canceled: true)));
+
+        AssertEx.False(launched);
+        AssertEx.Empty(harness.ReceiptFiles);
+        AssertEx.Empty(harness.LiveStubProcesses());
+    }
+
+    [Test]
+    public async Task Dispose_DuringLaunchPreparation_WaitsForStartAndPreventsSpawn()
+    {
+        Task? shutdown = null;
+        var waited = false;
+        VllmServerSupervisor? supervisor = null;
+        await using var harness = new VllmServerStubHarness
+        {
+            ResolvingInterpreter = () =>
+            {
+                shutdown = AssertEx.NotNull(supervisor).DisposeAsync().AsTask();
+                waited = !shutdown.IsCompleted;
+            }
+        };
+        supervisor = harness.Supervisor;
+
+        _ = await AssertEx.ThrowsAsync<ObjectDisposedException>(() =>
+            supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None));
+
+        await AssertEx.NotNull(shutdown).WaitAsync(Bound);
+        AssertEx.True(waited);
+        AssertEx.Empty(harness.ReceiptFiles);
+        AssertEx.Empty(harness.LiveStubProcesses());
+    }
+
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task Stop_BeforeReceiptPublication_DiscardsTheLateReceiptAndDoesNotPublishReadiness(bool stop, bool shutdown)
+    {
+        var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var harness = new VllmServerStubHarness
+        {
+            ReceiptWritten = () =>
+            {
+                recorded.SetResult();
+                return release.Task.WaitAsync(Bound);
+            }
+        };
+
+        var start = harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, CancellationToken.None);
+        Task? disposing = null;
+        try
+        {
+            await recorded.Task.WaitAsync(Bound);
+            AssertEx.Equal(1, harness.ReceiptFiles.Count);
+            if (stop)
+            {
+                AssertEx.True(await harness.Supervisor.StopAsync(1, CancellationToken.None).WaitAsync(Bound));
+            }
+
+            if (shutdown)
+            {
+                disposing = harness.Supervisor.DisposeAsync().AsTask();
+                AssertEx.False(disposing.IsCompleted);
+            }
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        if (disposing is not null)
+        {
+            await disposing.WaitAsync(Bound);
+            await AssertEx.ThrowsAsync<OperationCanceledException>(() => start);
+        }
+        else
+        {
+            var failure = await AssertEx.ThrowsAsync<VllmServerStartException>(() => start.WaitAsync(Bound));
+            AssertEx.True(failure.Verified);
+            AssertEx.Equal(VllmServerStartFailure.Failed, failure.Failure);
+            AssertEx.Null(failure.InnerException);
+        }
+
+        AssertEx.Empty(harness.ReceiptFiles);
+        AssertEx.Empty(harness.LiveStubProcesses());
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Start_Cancelled_KillsTheChildAndRethrows(bool shutdown)
     {
         await using var harness = new VllmServerStubHarness();
         harness.SetMode("hang");
@@ -135,7 +239,14 @@ public sealed class VllmServerSupervisorTests
 
         var start = harness.Supervisor.StartAsync(harness.Request(1), static _ => { }, cts.Token);
         await AssertEx.EventuallyAsync(() => harness.ReadModelFile("pid") is not null, Bound, "the stub reached its hang");
-        await cts.CancelAsync();
+        if (shutdown)
+        {
+            await harness.Supervisor.DisposeAsync().AsTask().WaitAsync(Bound);
+        }
+        else
+        {
+            await cts.CancelAsync();
+        }
 
         _ = await AssertEx.ThrowsAsync<OperationCanceledException>(() => start);
         AssertEx.Empty(harness.LiveStubProcesses());

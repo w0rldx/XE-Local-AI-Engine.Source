@@ -34,7 +34,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
     /// <summary>Sentinel for "this client has not resolved a binding yet", distinct from every real locality value.</summary>
     private const int LocalityUnseen = -1;
 
-    private readonly SemaphoreSlim _initGate = new(initialCount: 1, maxCount: 1);
+    private readonly Lock _initGate = new();
     private readonly Func<HttpMessageHandler>? _transportHandlerFactory;
     private readonly string _modelId;
     private readonly IExternalProviderRegistry _registry;
@@ -43,6 +43,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
     private int _firstSeenLocality = LocalityUnseen;
 
     private ResolvedEndpoint? _resolved;
+    private bool _disposed;
 
     /// <param name="registry">The read-only registry the connection and key are resolved from.</param>
     /// <param name="modelId">The namespaced <c>ext:{connectionId}/{wireId}</c> id this client serves.</param>
@@ -67,8 +68,9 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
             throw new ExternalProviderBindingChangedException();
         }
 
-        var (client, model) = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
-        return await client.GetResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false);
+        using var target = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
+        var (endpoint, model) = target;
+        return await endpoint.Client.GetResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
@@ -85,8 +87,9 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
             yield break;
         }
 
-        var (client, model) = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var update in client.GetStreamingResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false))
+        using var target = await EnsureInnerAsync(cancellationToken).ConfigureAwait(false);
+        var (endpoint, model) = target;
+        await foreach (var update in endpoint.Client.GetStreamingResponseAsync(ToWireMessages(messages, model), ToWireOptions(options, model), cancellationToken).ConfigureAwait(false))
         {
             yield return update;
         }
@@ -96,6 +99,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
     private async IAsyncEnumerable<ChatResponseUpdate> ApprovedAsync(ExternalProviderCallScope grant,
         IEnumerable<ChatMessage> messages, ChatOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
         var input = messages.ToArray();
         if (grant.ModelId != _modelId || options?.ModelId != _modelId || options.Tools is { Count: > 0 }
             || !Matches(input, options, grant))
@@ -115,7 +119,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
             throw new ExternalProviderBindingChangedException();
         }
 
-        using var target = Build(registration, transport.ApiKey, EndpointIdentity.From(registration, transport.ApiKey), grant, binding);
+        using var target = Build(registration, transport.ApiKey, EndpointIdentity.From(registration, transport.ApiKey), new ApprovedSend(grant, binding));
         ChatMessage[] approved = [new(ChatRole.System, grant.Instructions), new(ChatRole.User, grant.Prompt)];
         var approvedOptions = new ChatOptions
         {
@@ -154,7 +158,9 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
                 && TextOnly(system, ChatRole.System, grant.Instructions) && TextOnly(request, ChatRole.User, grant.Prompt));
     }
 
-    private sealed class ApprovedSendHandler : DelegatingHandler
+    private readonly record struct ApprovedSend(ExternalProviderCallScope Grant, ExternalProviderBinding Binding);
+
+    internal sealed class ApprovedSendHandler : DelegatingHandler
     {
         private readonly ExternalProviderCallScope _grant;
         private readonly ExternalProviderBinding _binding;
@@ -172,7 +178,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         {
             var path = _grant.DisplaySummary is null ? "chat/completions" : "responses";
             var endpoint = new Uri(OpenAICompatibleBaseAddress.Normalize(_binding.Registration.Connection.BaseUrl), path);
-            if (request.Method != HttpMethod.Post || request.RequestUri != endpoint)
+            if (request.Method != HttpMethod.Post || !string.Equals(request.RequestUri?.AbsoluteUri, endpoint.AbsoluteUri, StringComparison.Ordinal))
             {
                 throw new ExternalProviderBindingChangedException();
             }
@@ -192,13 +198,23 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         }
 
         // Defer to the inner adapter only once it has been constructed; before first use there is nothing to forward.
-        return Volatile.Read(ref _resolved)?.Client.GetService(serviceType, serviceKey);
+        lock (_initGate)
+        {
+            return _resolved?.Client.GetService(serviceType, serviceKey);
+        }
     }
 
     public void Dispose()
     {
-        Interlocked.Exchange(ref _resolved, value: null)?.Dispose();
-        _initGate.Dispose();
+        ResolvedEndpoint? retired;
+        lock (_initGate)
+        {
+            _disposed = true;
+            retired = _resolved;
+            _resolved = null;
+        }
+
+        retired?.Dispose();
     }
 
     private async Task<InnerTarget> EnsureInnerAsync(CancellationToken ct)
@@ -211,33 +227,18 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
 
         var registration = binding.Registration;
         var identity = EndpointIdentity.From(registration, transportBinding.ApiKey);
-        var current = Volatile.Read(ref _resolved);
-        if (current is not null && current.Identity == identity)
+        lock (_initGate)
         {
-            return new InnerTarget(current.Client, registration.Model);
-        }
-
-        await _initGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            current = Volatile.Read(ref _resolved);
-            if (current is not null && current.Identity == identity)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ct.ThrowIfCancellationRequested();
+            if (_resolved is null || _resolved.Identity != identity)
             {
-                return new InnerTarget(current.Client, registration.Model);
+                var retired = _resolved;
+                _resolved = Build(registration, transportBinding.ApiKey, identity);
+                retired?.Dispose();
             }
 
-            // The built stack is transferred into _resolved, which owns it until it is replaced (the previous one is
-            // disposed just below) or this client is disposed. CA2000 cannot follow that ownership transfer.
-#pragma warning disable CA2000
-            var built = Build(registration, transportBinding.ApiKey, identity);
-#pragma warning restore CA2000
-            Volatile.Write(ref _resolved, built);
-            current?.Dispose();
-            return new InnerTarget(built.Client, registration.Model);
-        }
-        finally
-        {
-            _ = _initGate.Release();
+            return _resolved.Acquire(registration.Model);
         }
     }
 
@@ -298,14 +299,21 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         return OpenAICompatibleResponsesRequest.Stateless(responses, model.SupportsReasoning, effort, parallelToolCalls: null);
     }
 
+    internal static SocketsHttpHandler CreateTransportHandler() => new()
+    {
+        ConnectTimeout = ConnectTimeout,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        // A redirect could move the prompt beyond the operator-approved origin.
+        AllowAutoRedirect = false
+    };
+
     // Assembles the per-connection stack: hardened transport, endpoint guard, echo guard, then the adapter for the
     // model's API surface. Every disposable transfers into the returned ResolvedEndpoint, an ownership CA2000 cannot follow.
 #pragma warning disable CA2000
     private ResolvedEndpoint Build(ExternalProviderModelRegistration registration,
         string? apiKey,
         EndpointIdentity identity,
-        ExternalProviderCallScope? grant = null,
-        ExternalProviderBinding? binding = null)
+        ApprovedSend? approval = null)
     {
         // Refused before anything is built: a surface this client cannot speak is never sent as Chat Completions instead.
         var surface = registration.Model.ApiSurface;
@@ -315,16 +323,9 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         }
 
         var baseAddress = OpenAICompatibleBaseAddress.Normalize(registration.Connection.BaseUrl);
-        var inner = _transportHandlerFactory?.Invoke()
-                    ?? new SocketsHttpHandler
-                    {
-                        ConnectTimeout = ConnectTimeout,
-                        // Never follow a redirect: the operator reviewed ONE base address when they declared this
-                        // connection's locality, and a 3xx to another host would move the prompt somewhere they did not.
-                        AllowAutoRedirect = false
-                    };
-
-        var guarded = new ExternalEndpointGuardHandler(baseAddress, grant is null ? inner : new ApprovedSendHandler(grant, binding!, inner));
+        var inner = _transportHandlerFactory?.Invoke() ?? CreateTransportHandler();
+        var guarded = new ExternalEndpointGuardHandler(baseAddress,
+            approval is { } approved ? new ApprovedSendHandler(approved.Grant, approved.Binding, inner) : inner);
         string[] secrets = apiKey is null ? [] : [apiKey];
         var httpClient = new HttpClient(new SecretEchoGuardHandler(secrets, guarded), disposeHandler: true)
         {
@@ -374,6 +375,8 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
     private sealed class ResolvedEndpoint : IDisposable
     {
         private readonly HttpClient _httpClient;
+        // The cache (or a one-use approval) owns the first reference. Each concurrent send holds its own until it finishes.
+        private int _references = 1;
 
         public ResolvedEndpoint(EndpointIdentity identity, IChatClient client, HttpClient httpClient)
         {
@@ -386,13 +389,31 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
 
         public IChatClient Client { get; }
 
+        public InnerTarget Acquire(ExternalProviderModelDescriptor model)
+        {
+            _ = Interlocked.Increment(ref _references);
+            return new InnerTarget(this, model);
+        }
+
         public void Dispose()
         {
-            Client.Dispose();
-            _httpClient.Dispose();
+            if (Interlocked.Decrement(ref _references) == 0)
+            {
+                try
+                {
+                    Client.Dispose();
+                }
+                finally
+                {
+                    _httpClient.Dispose();
+                }
+            }
         }
     }
 
     /// <summary>The adapter to send through, and the model descriptor its request options are shaped for.</summary>
-    private readonly record struct InnerTarget(IChatClient Client, ExternalProviderModelDescriptor Model);
+    private readonly record struct InnerTarget(ResolvedEndpoint Endpoint, ExternalProviderModelDescriptor Model) : IDisposable
+    {
+        public void Dispose() => Endpoint.Dispose();
+    }
 }

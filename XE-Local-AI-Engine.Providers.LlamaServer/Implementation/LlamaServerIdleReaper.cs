@@ -587,7 +587,7 @@ internal sealed class LlamaServerIdleReaper : IDisposable
         }
     }
 
-    internal async Task RemoveProcessAsync(ProcessKey key, RunningProcess running)
+    internal async Task<bool> RemoveProcessAsync(ProcessKey key, RunningProcess running, LlamaServerUnloadReason? reason = null)
     {
         // Teardown must complete even during shutdown, so it is not bound to a caller cancellation token.
         RunningProcess? detached;
@@ -603,10 +603,18 @@ internal sealed class LlamaServerIdleReaper : IDisposable
 
         // Killed OUTSIDE the gate so a multi-GB tree-kill does not serialize unrelated admissions, but still awaited by this caller: callers, notably the profiling
         // path's ambient-VRAM baseline, rely on the child being gone when this returns.
-        if (detached is not null)
+        if (detached is null)
         {
-            KillDetachedProcess(detached);
+            return false;
         }
+
+        if (reason is { } unload && !detached.Handle.HasExited)
+        {
+            RecordUnload(key, unload);
+        }
+
+        KillDetachedProcess(detached);
+        return true;
     }
 
     /// <summary>

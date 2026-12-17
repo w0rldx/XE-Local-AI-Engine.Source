@@ -300,6 +300,22 @@ public sealed class ProcessContextAllocationResolverTests
     }
 
     [Test]
+    public async Task Swarm_ZeroFreeMemoryAtDiscoveryDoesNotLatchOutLaterLiveHeadroom()
+    {
+        var live = Profile(96 * Gb, 80 * Gb, vramKnown: true);
+        var busy = live with { AvailableVramBytes = 0, AvailableRamBytes = 0 };
+        var resolver = BuildResolver(busy, processBudget: 80 * Gb);
+        using var demand = new LlamaServerSwarmScope(Model);
+
+        var allocation = await ResolveChatAsync(resolver);
+
+        AssertEx.Equal(4, allocation.ChatSlots);
+        var options = new LlamaServerLaunchPolicyOptions();
+        AssertEx.False(CapacityService.HasSwarmHeadroom(busy, default, allocation.Footprint, options));
+        AssertEx.True(CapacityService.HasSwarmHeadroom(live, default, allocation.Footprint, options));
+    }
+
+    [Test]
     public async Task Swarm_DemandAddsOnlyAffordableSlotsWithoutChangingOtherLaunches()
     {
         var resolver = BuildResolver(Profile(96 * Gb, 80 * Gb, vramKnown: true), processBudget: 80 * Gb);

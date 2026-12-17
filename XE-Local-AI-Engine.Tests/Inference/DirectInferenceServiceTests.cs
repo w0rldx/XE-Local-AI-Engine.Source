@@ -8,8 +8,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using OpenAI.Chat;
-using XE_Local_AI_Engine.AI.Agent.Invocation;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Capacity;
@@ -24,6 +22,7 @@ using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using XE_Local_AI_Engine.Client.Services.Vllm;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
@@ -564,7 +563,7 @@ public sealed class DirectInferenceServiceTests
 
         var options = AssertEx.NotNull(harness.SentOptions);
         AssertEx.Null(options.MaxOutputTokens);
-        AssertEx.False(AssertEx.NotNull(options.AdditionalProperties).ContainsKey(InvocationAgentDefinition.DefaultOutputCapMarkerKey), "no default limit, so no default-limit marker");
+        AssertEx.False(AssertEx.NotNull(options.AdditionalProperties).ContainsKey(ChatMarkerKeys.DefaultOutputCapMarkerKey), "no default limit, so no default-limit marker");
     }
 
     [Test]
@@ -827,7 +826,7 @@ public sealed class DirectInferenceServiceTests
         // The capability lookup is stubbed by artifact key only, so the marker proves the key reached it; the send keeps the routing id.
         var options = AssertEx.NotNull(harness.SentOptions);
         AssertEx.Equal(ModelId, options.ModelId);
-        AssertEx.True(AssertEx.NotNull(options.AdditionalProperties).TryGetValue<int>(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(AssertEx.NotNull(options.AdditionalProperties).TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(512, budget);
         AssertEx.Equal(512 + 16_384, options.MaxOutputTokens, "the default cap holds the budget plus the answer");
     }
@@ -841,8 +840,8 @@ public sealed class DirectInferenceServiceTests
         _ = await harness.Service.StreamAsync(BudgetRequest(ModelId, 512, disableThinking: true), CancellationToken.None).ToListAsync();
 
         var properties = AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties);
-        AssertEx.False(properties.ContainsKey(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey));
-        AssertEx.Equal<object?>(true, properties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey]);
+        AssertEx.False(properties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
+        AssertEx.Equal<object?>(true, properties[ChatMarkerKeys.DisableThinkingMarkerKey]);
     }
 
     [Test]
@@ -862,7 +861,7 @@ public sealed class DirectInferenceServiceTests
 
         _ = await harness.Service.StreamAsync(BudgetRequest(modelId, 512), CancellationToken.None).ToListAsync();
 
-        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey));
+        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
         AssertEx.True(harness.Logger.Entries.Any(entry => entry.Message.Contains("cannot enforce a per-request thinking budget", StringComparison.Ordinal)
                                                           && entry.Message.Contains(modelId, StringComparison.Ordinal)));
     }
@@ -894,7 +893,7 @@ public sealed class DirectInferenceServiceTests
             DisableThinking = disableThinking
         }, CancellationToken.None).ToListAsync();
 
-        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
+        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey));
     }
 
     [Test]
@@ -915,7 +914,7 @@ public sealed class DirectInferenceServiceTests
             DisableThinking = true
         }, CancellationToken.None).ToListAsync();
 
-        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
+        AssertEx.False(AssertEx.NotNull(AssertEx.NotNull(harness.SentOptions).AdditionalProperties).ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey));
         AssertEx.Equal(DirectInferenceEventTypes.Done, events[^1].Type, "ignored, not refused");
     }
 

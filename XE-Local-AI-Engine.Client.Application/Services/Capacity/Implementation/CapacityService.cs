@@ -361,11 +361,11 @@ public sealed class CapacityService : ICapacityService
 
         if (FitsResourceBudget(profile, footprint.Resources, hasUnmeasuredGpuLoad))
         {
-            if (request.AllowAdmissionDownTier && footprint.Admission?.Allocation.Placement == ProcessPlacementMode.ExpertOffload
-                                               && ResolveLiveBudget(request, profile, footprint) is { } budget
-                                               && TryPlaceWithinLiveBudget(request, profile, footprint, budget, PlacementStage.BeforeLadder, out var cached)
-                                               && cached.Admission?.Allocation.MoeCacheMiB is > 0
-                                               && cached.Admission.Allocation.ProcessContextTokens == footprint.Admission.Allocation.ProcessContextTokens)
+            if (footprint.Admission?.Allocation.Placement == ProcessPlacementMode.ExpertOffload
+                && ResolveLiveBudget(request, profile, footprint) is { } budget
+                && TryPlaceWithinLiveBudget(request, profile, footprint, budget, PlacementStage.BeforeLadder, out var cached)
+                && cached.Admission?.Allocation.MoeCacheMiB is > 0
+                && cached.Admission.Allocation.ProcessContextTokens == footprint.Admission.Allocation.ProcessContextTokens)
             {
                 footprint = cached;
             }
@@ -589,10 +589,14 @@ public sealed class CapacityService : ICapacityService
 
     /// <summary>Extra slots require both readings and leave the launch reserves available for other users.</summary>
     internal static bool HasSwarmHeadroom(HardwareProfile profile, ResourceFootprint reserved, ResourceFootprint request, LlamaServerLaunchPolicyOptions options) =>
-        profile is { GpuProbeIndeterminate: false, GpuAccelAvailable: true, VramKnown: true, VramBytes: > 0, AvailableVramBytes: > 0,
-            TotalRamBytes: > 0, AvailableRamBytes: > 0 }
-        && FitsWithReserve(profile.AvailableVramBytes.Value, reserved.GpuBytes, options.GpuReserveBytes(profile.VramBytes.Value), request.GpuBytes)
-        && FitsWithReserve(profile.AvailableRamBytes, reserved.RamBytes, options.RamReserveBytes(profile.TotalRamBytes), request.RamBytes);
+        profile is { GpuProbeIndeterminate: false, GpuAccelAvailable: true, VramKnown: true, VramBytes: { } total, AvailableVramBytes: { } free }
+        && HasSwarmHeadroom(new ResourceFootprint(total, profile.TotalRamBytes), new ResourceFootprint(free, profile.AvailableRamBytes), reserved, request, options);
+
+    internal static bool HasSwarmHeadroom(ResourceFootprint total, ResourceFootprint available, ResourceFootprint reserved,
+        ResourceFootprint request, LlamaServerLaunchPolicyOptions options) =>
+        total is { GpuBytes: > 0, RamBytes: > 0 } && available is { GpuBytes: > 0, RamBytes: > 0 }
+        && FitsWithReserve(available.GpuBytes, reserved.GpuBytes, options.GpuReserveBytes(total.GpuBytes), request.GpuBytes)
+        && FitsWithReserve(available.RamBytes, reserved.RamBytes, options.RamReserveBytes(total.RamBytes), request.RamBytes);
 
     private static bool FitsWithReserve(long available, long pending, long reserve, long demand) =>
         pending >= 0 && demand >= 0 && available >= reserve && available - reserve - pending >= demand;

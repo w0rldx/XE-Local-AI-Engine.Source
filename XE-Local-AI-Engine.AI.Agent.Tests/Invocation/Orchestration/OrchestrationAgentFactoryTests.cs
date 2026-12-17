@@ -14,10 +14,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.AI.Agent.Configuration;
-using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Orchestration;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Orchestration.Implementation;
 using XE_Local_AI_Engine.AI.Agent.Tools;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -971,7 +971,7 @@ public sealed class OrchestrationAgentFactoryTests
                 HasNumCtxKey = hasNumCtxKey,
                 NumCtx = numCtx,
                 MaxOutputTokens = options?.MaxOutputTokens,
-                HasDefaultOutputCapMarker = properties?.ContainsKey(InvocationAgentDefinition.DefaultOutputCapMarkerKey) ?? false
+                HasDefaultOutputCapMarker = properties?.ContainsKey(ChatMarkerKeys.DefaultOutputCapMarkerKey) ?? false
             });
         }
     }

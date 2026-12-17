@@ -38,12 +38,21 @@ notes. Each run has a 30-minute deadline. Each local inference turn has five min
 wait, one provider call, an estimated 16,384 input tokens and up to 2,048 output tokens.
 Existing node limits can reduce these allowances.
 
+`WorkerEventDispatcher` delegates local slot ownership to `InvocationSlotScheduler`. They share one lock
+so holder changes and invocation records stay consistent. The scheduler can promote an ordinary holder
+to a leased Swarm slot, freeing the ordinary permit. A parked chat retains its foreground model and can
+rejoin a matching pool after `SwarmSlotAdmission` checks live memory. Cancelling a waiter returns any
+permit it acquired. The dispatcher publishes notifications after releasing the lock.
+
 `SwarmTurnRunner` rebuilds context from the assignment, directed notes, authorized input revisions and up to
 three previous answers by the same participant. It uses the normal dispatcher, capacity checks and agent runtime.
 Ordinary inference offers no tools or skills and writes no adaptive memory. Waiting holds no inference lease.
-Changing a pinned agent definition or losing the selected model blocks further inference. A participant in an
-older workspace inherits the original workspace model. For new selections, the node checks the GGUF content
-fingerprint when available. vLLM requires a verified, offered model. The managed coordinator checks the launch
+Creation, resume and invitations validate the active roster. Attempt admission, dispatch and publication check
+the participant and the authors of its authorized inputs, deliveries, parent tasks and private history. The SQLite
+write checks the same definition versions. A changed binding blocks the affected turns. A participant in an
+older workspace inherits the original workspace model. Swarm reasoning effort accepts none, on, low, medium
+or high. A participant setting overrides a saved agent's effort. GGUF fingerprint checks read a single descriptor
+from the manifest without repairing it. vLLM requires a verified, offered model. The managed coordinator checks the launch
 identity and reserves the fixed footprint. The adapter holds the generation lease through the turn.
 These requests run one at a time.
 

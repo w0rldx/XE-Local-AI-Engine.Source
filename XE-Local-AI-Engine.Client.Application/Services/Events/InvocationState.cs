@@ -19,6 +19,8 @@ public sealed class InvocationState
 
     internal bool ExcludeFromChatStreaming { get; init; }
 
+    internal string? ForegroundModel { get; init; }
+
     public Guid ConversationId { get; init; }
 
     /// <summary>
@@ -273,6 +275,7 @@ public sealed class InvocationState
         {
             InvocationId = InvocationId,
             ExcludeFromChatStreaming = ExcludeFromChatStreaming,
+            ForegroundModel = ForegroundModel,
             ConversationId = ConversationId,
             TraceId = TraceId,
             Status = Status,

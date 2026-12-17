@@ -99,7 +99,7 @@ orchestrates, and each step has one owner:
 
 A turn is **Queued** until `RunInvocationAsync` acquires the shared invocation slot via `InvocationSlotAdmission.AcquireAsync` over `eventDispatcher.ReportInvocationAssignedAsync` (`NodeChatStreamService.cs`); only then does it transition to **Streaming**. This keeps a turn waiting behind another in-flight invocation honestly "queued" rather than prematurely "streaming".
 
-A turn parked on a human (a tool approval, a web consent or review card, an `ask_user` question) gives the slot back through `HumanPark` and `IWorkerEventDispatcher.ReleaseSlotForPark`, so a send in another conversation runs at once. The parked turn's runner flow, `InvocationState`, `InvocationLifecycleTracker` entry and pending card all stay live; the dispatcher and the tracker key that state by invocation id. Once the card is answered, denied, or a web card or question times out, the turn waits for the slot again (`ReacquireSlotAsync`) before the model runs, and gets one `ResumeQueuedBehindTurn` notice when it has to wait. An expired approval and a cancelled turn end without retaking it. The wait for the slot is still bounded by the parked deadline (the pending-card age plus the turn budget, counted from when the card appeared), so an answer that arrives late behind a long-running turn can still end the reply as a timeout. The cap stays one active turn, and a resume has no priority over a new send. `QueuedBehindParkedTurn` is no longer emitted; persisted replies still render it.
+A turn parked on a human (a tool approval, a web consent or review card, an `ask_user` question) gives the slot back through `HumanPark` and `IWorkerEventDispatcher.ReleaseSlotForPark`, so a send in another conversation runs at once. The parked turn's runner flow, `InvocationState`, `InvocationLifecycleTracker` entry and pending card all stay live; the dispatcher and the tracker key that state by invocation id. Once the card is answered, denied, or a web card or question times out, the turn waits for the slot again (`ReacquireSlotAsync`) before the model runs, and gets one `ResumeQueuedBehindTurn` notice when it has to wait. An expired approval and a cancelled turn end without retaking it. The wait for the slot is still bounded by the parked deadline (the pending-card age plus the turn budget, counted from when the card appeared), so an answer that arrives late behind a long-running turn can still end the reply as a timeout. `InvocationSlotScheduler` keeps one ordinary slot. A resume retains its model and has no priority over a new send. `QueuedBehindParkedTurn` is no longer emitted; persisted replies still render it.
 
 A send or a regenerate into a conversation whose own reply is parked, or answered and waiting to resume, is refused before anything is written: `NodeChatTurnParkedException`, answered with 409 `conflictType = ConversationTurnParked` on REST and the same token on the hub, which the SPA shows as "answer the waiting card". The AgentHome workspace stays exclusive per run, so a parked AgentHome turn still makes another AgentHome turn fail as busy. The invocation monitor lists every live turn (`Live`); `Current` is the slot holder, else the last assigned turn when it is no longer live.
 
@@ -483,7 +483,7 @@ window at most `chatOutputCapMaxTokens` (shipped 16384), never more than the win
 turn 2048 + 16384 = 18432, thinking off 16384; "16384" is never the total. `notice` and `off` send no limit. An explicit
 per-request `maxOutputTokens` always wins unchanged (and still halves the thinking budget in `ClampToGenerationRoom`), and
 a turn whose window is unknown (cloud) is not capped. The default limit carries
-`InvocationAgentDefinition.DefaultOutputCapMarkerKey`, so `ClampToGenerationRoom` does not halve the budget against it
+`ChatMarkerKeys.DefaultOutputCapMarkerKey`, so `ClampToGenerationRoom` does not halve the budget against it
 and `ProviderCallBudgetChatClient` keeps reserving only its floor: reserving it would have halved what the history may use.
 When an answer that produced text ends on `finish_reason: length` (the cap or the window), the turn carries an
 `OutputLimitReached` notice, "The answer stopped at the length limit before the model finished.", unless the variant
@@ -584,7 +584,7 @@ synopsis does not already cover, summarizes them, and persists the result on the
 `NodeConversation` — the summary column is encrypted like every other chat payload). **The original messages are
 never deleted; only what is *sent* on later turns changes.** The outcome is typed
 (`Compacted`, `NothingToCompact`, `NoLocalModel`, `SummarizerReturnedNothing`, `DistillerReturnedNothing`,
-`TimedOut`, `ConversationNotFound`).
+`TimedOut`, `ConversationNotFound`, `Superseded`, `CapacityUnavailable`).
 
 After loading node settings, `ConversationCompactionService` applies the existing
 `MaxMessageRequestTimeoutSeconds` as one cancellation deadline across history/model resolution and every
@@ -592,8 +592,8 @@ summarization fold, including automatic work-session compaction. Expiry returns 
 previous synopsis remain unchanged, and the manual control explains how to retry with a faster local model or a
 larger message-request budget. Caller cancellation still propagates as cancellation. The provider's network
 operation timeout is a separate ceiling, not a fresh budget for each compaction fold. Once generation succeeds
-within budget, persistence uses the caller token; a deadline that expires during the committed write cannot
-misreport an unchanged synopsis.
+within budget, `SetCompactionSummaryAsync` commits with the caller token before `CompactionSwap` restores
+the chat model. Cancellation during restore leaves the synopsis intact. Reported duration includes cleanup.
 
 Two rules are load-bearing:
 
@@ -612,23 +612,24 @@ Two deliberate exceptions: regenerate keeps the verbatim pre-cutoff history when
 user turn being re-answered (otherwise the rerun would have no question left), and the memory-extraction pass
 runs with `applyCompaction: false` because it mines *real* user turns and must never mine the synthetic synopsis.
 
-`ConversationCompactionOptions` (`Agent:ConversationCompaction`) carries the knobs:
-`RecentMessagesToKeepVerbatim` (default 8, minimum 2 so the latest user turn and its answer survive),
-`MaxSummaryChars` (default 4000), and `MaxInputCharsPerSummarizationCall` (default 12000 — a fold span larger than
-this is summarized in multiple running-summary passes so no single provider request overruns a small context
-window; the default leaves ≥ 6,500 characters of source room per fold even with the running summary at its cap,
-so a long conversation folds in few passes instead of many lossy ones). The per-call budget must also fit the rendered
-system prompt plus the JSON frame plus one whole synopsis, and that floor is validated at startup: a small budget paired
-with a small cap that used to bind now **refuses to start the host** rather than failing every fold at run time. The
-shipped defaults clear it with room to spare.
+`ConversationCompactionOptions` (`Agent:ConversationCompaction`) keeps the latest messages verbatim
+(`RecentMessagesToKeepVerbatim`, default 8, minimum 2) and limits the synopsis to `MaxSummaryChars` (default 4000).
+Each fold gets `MaxInputCharsPerSummarizationCall` (default 12000). Longer spans use multiple passes, carrying
+the running synopsis forward. Startup validation requires room for the rendered system prompt, the JSON frame
+and one full synopsis. The defaults leave at least 6,500 characters of source per pass.
 
 In developer mode, **Advanced sampling options** selects a local compactor for a saved chat, including state
 extraction. Automatic follows `Agent:ConversationCompaction:DefaultModel` if configured. An explicit installed
-model takes precedence over warm models. Only a full fold with swap enabled can unload the idle chat model
-on capacity refusal. Restoration respects operator ejects and available capacity. Routine distillation waits.
-The budgeter favors state over prose and targets a quarter of available history for both. Local follow-ups
-naming a file or identifier can recover one short, fenced user excerpt from the selected covered history.
-The encrypted state also keeps up to eight file references or identifiers for local replay.
+model takes precedence over warm models. Manual compaction on the chat model stays interactive.
+Only a full fold with swap enabled can unload an idle chat after a capacity refusal. The supervisor never
+drains a leased chat for a swap. Each load waits for freed VRAM after eviction. A cancelled load can finish in
+the background, so cleanup checks for the temporary process before restoring the chat. Restoration respects
+operator ejects, capacity and shutdown. Routine distillation skips on capacity refusal.
+
+The budgeter keeps the full synopsis when history fits. Under pressure it favors state over prose and targets
+a quarter of available history for both, including guidance and fences. Local follow-ups naming a file or
+identifier can recover one short, fenced user excerpt from the selected covered history. The encrypted state
+also keeps up to eight file references or identifiers for local replay.
 
 ### Automatic compaction
 

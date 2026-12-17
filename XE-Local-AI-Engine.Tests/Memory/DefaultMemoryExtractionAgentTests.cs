@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.CloudProviders;
@@ -185,7 +184,7 @@ public sealed class DefaultMemoryExtractionAgentTests
 
         var options = AssertEx.NotNull(nodeLocalClient.LastOptions);
         AssertEx.Equal(expected: 1024, options.MaxOutputTokens);
-        var marker = options.AdditionalProperties?.TryGetValue(InvocationAgentFactory.LlamaDisableThinkingMarkerKey, out var raw) == true && raw is true;
+        var marker = options.AdditionalProperties?.TryGetValue(ChatMarkerKeys.DisableThinkingMarkerKey, out var raw) == true && raw is true;
         AssertEx.Equal(supportsThinking, marker);
     }
 

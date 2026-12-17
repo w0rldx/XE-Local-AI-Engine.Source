@@ -9,8 +9,9 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.AI.Agent.Configuration;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.AI.Contracts.Telemetry;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
 
 /// <summary>
@@ -40,12 +41,6 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
 
     private static readonly Counter<long> ContextWindowRetriedCounter = Meter.CreateCounter<long>("xe.agent.budget.context_window_retried",
         description: "Provider rounds resent once after the provider rejected them for context size before the first update.");
-
-    /// <summary>
-    ///     The <see cref="UsageDetails.AdditionalCounts" /> key under which the llama.cpp chat client reports the thinking
-    ///     budget it put on the wire; duplicated from <c>DeferredLlamaServerChatClient</c>, which this assembly does not reference.
-    /// </summary>
-    internal const string AppliedReasoningBudgetUsageKey = "xe.llama.reasoning_budget_applied";
 
     /// <summary>The correction a context-size rejection without counts multiplies the model's current one by.</summary>
     internal const double UncountedOverflowCorrectionFactor = 1.25;
@@ -118,8 +113,8 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
     {
         // Budget (and enforce the cumulative ceiling) BEFORE the first chunk is pulled, so a ceiling breach fails the
         // round up front rather than after streaming begins.
-        var round = ApplyBudget(messages, options);
         var budget = ProviderCallBudget.Current;
+        var round = ApplyBudget(messages, options, streaming: true);
         var startedTimestamp = Stopwatch.GetTimestamp();
 
         // Terminal usage arrives as a UsageContent on one of the streamed updates (llama.cpp reports it on the final
@@ -214,6 +209,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
                 };
             }
             catch (Exception exception) when (exception is not OperationCanceledException
+                                              && ExternalProviderCallScope.Current is null
                                               && round.ModelName is { } modelName
                                               && _errorBodyReader is not null
                                               && ProviderContextOverflow.From(_errorBodyReader.Read(exception)) is { } overflow)
@@ -230,7 +226,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
 
                 firstOverflow = exception;
                 RaiseCorrectionFor(modelName, round.EstimatedInputTokens, overflow);
-                round = ApplyBudget(messages, options, registerRound: false, windowCap: overflow.ContextTokens);
+                round = ApplyBudget(messages, options, streaming: true, resend: overflow);
                 ProviderCallBudget.Current?.RecordProviderRetry();
                 ContextWindowRetriedCounter.Add(1);
             }
@@ -295,7 +291,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
                 ProviderInputTokens = ToNullableInt(usage.InputTokenCount),
                 ProviderOutputTokens = ToNullableInt(usage.OutputTokenCount),
                 ProviderReasoningTokens = ToNullableInt(usage.ReasoningTokenCount),
-                ReasoningBudgetTokens = usage.AdditionalCounts?.TryGetValue(AppliedReasoningBudgetUsageKey, out var applied) == true ? ToNullableInt(applied) : null
+                ReasoningBudgetTokens = usage.AdditionalCounts?.TryGetValue(ChatMarkerKeys.AppliedReasoningBudgetUsageKey, out var applied) == true ? ToNullableInt(applied) : null
             });
     }
 
@@ -415,7 +411,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
     ///     model name, nothing recorded — when no ambient budget scope is present. Throws
     ///     <see cref="ProviderCallBudgetExceededException" /> when a cumulative ceiling trips.
     /// </remarks>
-    private BudgetedRound ApplyBudget(IEnumerable<ChatMessage> messages, ChatOptions? options, bool registerRound = true, int? windowCap = null)
+    private BudgetedRound ApplyBudget(IEnumerable<ChatMessage> messages, ChatOptions? options, bool streaming = false, ProviderContextOverflow? resend = null)
     {
         var budget = ProviderCallBudget.Current;
         if (budget is null)
@@ -428,9 +424,9 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
 
         var window = ResolveContextWindow(options, budgetOptions);
         // A context-size resend never budgets against more than the provider said it has (a declared window can overstate it).
-        if (windowCap is > 0 && windowCap.Value < window)
+        if (resend?.ContextTokens is { } windowCap && windowCap > 0 && windowCap < window)
         {
-            window = windowCap.Value;
+            window = windowCap;
         }
 
         var reserved = ResolveReservedOutputTokens(options, budgetOptions);
@@ -459,6 +455,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
 
         var result = ProviderCallBudgeter.Budget(materialized, instructionsTokens, effectiveWindow, budgetOptions, charsPerToken);
 
+        var registerRound = resend is null && (!streaming || budget.ShouldChargeStreamRound());
         if (registerRound)
         {
             ProviderRoundsCounter.Add(1);
@@ -495,7 +492,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
             throw new ProviderContextWindowExceededException(result.EstimatedTokensAfter, effectiveWindow);
         }
 
-        // A context-size resend is the same logical round, so it is registered against the ceilings only once.
+        // Context overflow and pre-output transport retries repeat the same logical round.
         if (registerRound)
         {
             try
@@ -516,6 +513,9 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
             }
         }
 
+        var sendOptions = budget.IsThinkingOff
+            ? DisableThinking(options)
+            : NarrowReasoningBudget(options, window, result.EstimatedTokensAfter);
         var roundContext = CaptureRoundContext(result,
             charsPerToken,
             new RoundFixedCosts
@@ -529,14 +529,8 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
                 PreambleTokens = preambleTokens
             },
             toolTokens,
-            ReadReasoningBudgetMarker(options));
+            ReadReasoningBudgetMarker(sendOptions));
         budget.RecordRoundContext(roundContext);
-
-        var sendOptions = NarrowReasoningBudget(options, window, result.EstimatedTokensAfter);
-        if (budget.IsThinkingOff)
-        {
-            sendOptions = DisableThinking(sendOptions);
-        }
 
         return new BudgetedRound(result.Messages,
             sendOptions,
@@ -683,7 +677,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
         var narrowed = options!.Clone();
         narrowed.AdditionalProperties = new AdditionalPropertiesDictionary(options.AdditionalProperties!)
         {
-            [ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = allowed
+            [ChatMarkerKeys.ReasoningBudgetMarkerKey] = allowed
         };
         return narrowed;
     }
@@ -691,7 +685,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
     /// <summary>The positive llama.cpp thinking-budget marker <paramref name="options" /> carries, or <see langword="null" />.</summary>
     private static int? ReadReasoningBudgetMarker(ChatOptions? options) =>
         options?.AdditionalProperties is { } properties
-        && properties.TryGetValue(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey, out var raw)
+        && properties.TryGetValue(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var raw)
         && TryToInt(raw, out var budgetTokens)
         && budgetTokens > 0
             ? budgetTokens
@@ -703,8 +697,11 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
         var off = options?.Clone() ?? new ChatOptions();
         var properties = options?.AdditionalProperties is { } existing ? new AdditionalPropertiesDictionary(existing) : [];
         properties["think"] = false;
-        properties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey] = true;
-        _ = properties.Remove(ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey);
+        properties[ChatMarkerKeys.DisableThinkingMarkerKey] = true;
+        _ = properties.Remove(ChatMarkerKeys.ReasoningBudgetMarkerKey);
+        _ = properties.Remove(ReasoningOptionsResolver.CodexReasoningEffortKey);
+        _ = properties.Remove(ReasoningOptionsResolver.ExternalReasoningEffortMarkerKey);
+        off.Reasoning = null;
         off.AdditionalProperties = properties;
         return off;
     }
@@ -725,7 +722,7 @@ internal sealed class ProviderCallBudgetChatClient : DelegatingChatClient
     private static int ResolveReservedOutputTokens(ChatOptions? options, ProviderCallBudgetOptions budgetOptions)
     {
         // The node's default chat cap only bounds a runaway; reserving it would hold back up to half the window from the input.
-        var defaultCap = options?.AdditionalProperties?.ContainsKey(InvocationAgentDefinition.DefaultOutputCapMarkerKey) == true;
+        var defaultCap = options?.AdditionalProperties?.ContainsKey(ChatMarkerKeys.DefaultOutputCapMarkerKey) == true;
         var requestedOutput = !defaultCap && options?.MaxOutputTokens is { } maxOutput && maxOutput > 0 ? maxOutput : 0;
         return Math.Max(budgetOptions.ReservedOutputTokenFloor, requestedOutput);
     }

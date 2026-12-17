@@ -56,19 +56,19 @@ internal static class SwarmAssignments
         SwarmBindings bindings, CancellationToken cancellationToken, SwarmBindings.ModelBinding? baseline = null, SwarmTask? request = null)
     {
         var label = Text(input.Label, 60);
-        if (members.Any(member => string.Equals(member.Label, label, StringComparison.OrdinalIgnoreCase))
-            || !ReasoningEffortNormalizer.IsValid(input.ReasoningEffort))
+        if (members.Any(member => string.Equals(member.Label, label, StringComparison.OrdinalIgnoreCase)))
         {
-            throw new SwarmValidationException("Use distinct participant labels and a supported reasoning effort.");
+            throw new SwarmValidationException("Use distinct participant labels.");
         }
 
         var selected = input.Model is null ? model : Text(input.Model, 512);
         var identity = selected == model && baseline is { } known ? known : await bindings.ModelAsync(selected, cancellationToken);
         var definition = await bindings.DefinitionAsync(input.DefinitionId, input.DefinitionVersion, selected, cancellationToken);
-        var effort = ReasoningEffortNormalizer.Normalize(input.ReasoningEffort) ?? definition.ReasoningEffort;
-        if (effort is not (null or "none" or "on" or "low" or "medium" or "high"))
+        var requested = string.IsNullOrWhiteSpace(input.ReasoningEffort) ? definition.ReasoningEffort : input.ReasoningEffort;
+        var effort = ReasoningEffortNormalizer.Normalize(requested);
+        if (!string.IsNullOrWhiteSpace(requested) && effort is not ("none" or "on" or "low" or "medium" or "high"))
         {
-            throw new SwarmValidationException("Choose a supported reasoning effort for this participant.");
+            throw new SwarmValidationException("Choose none, on, low, medium or high for Swarm reasoning effort. A participant setting overrides the saved agent.");
         }
 
         return new SwarmParticipant
@@ -229,7 +229,7 @@ internal static class SwarmAssignments
                        .TakeLast(MaxHistory).Select(task => task.Id)];
 
     // Follow both the explicit inputs and the private history used to produce an answer. Either may contain revoked data.
-    public static bool Authorized(SwarmState state, SwarmTask task, HashSet<Guid>? lineage = null)
+    public static bool Authorized(SwarmState state, SwarmTask task, HashSet<Guid>? lineage = null, HashSet<Guid>? participantIds = null)
     {
         var pending = new Stack<SwarmTask>();
         var seen = new HashSet<Guid>();
@@ -247,6 +247,7 @@ internal static class SwarmAssignments
             }
 
             var owner = state.Participants.Single(member => member.Id == current.ParticipantId);
+            _ = participantIds?.Add(owner.Id);
             if (owner.ParentTaskId is { } parentTaskId)
             {
                 var parent = state.Tasks.Single(item => item.Id == parentTaskId);

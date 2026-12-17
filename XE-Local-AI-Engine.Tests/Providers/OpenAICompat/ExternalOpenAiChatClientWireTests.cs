@@ -20,18 +20,57 @@ using XE_Local_AI_Engine.Tests.Testing;
 public sealed class ExternalOpenAiChatClientWireTests
 {
     [Test]
+    public void Transport_RotatesPooledConnectionsWithoutFollowingRedirects()
+    {
+        using var handler = ExternalOpenAiChatClient.CreateTransportHandler();
+
+        AssertEx.Equal(TimeSpan.FromMinutes(2), handler.PooledConnectionLifetime);
+        AssertEx.Equal(ExternalOpenAiChatClient.ConnectTimeout, handler.ConnectTimeout);
+        AssertEx.False(handler.AllowAutoRedirect);
+    }
+
+    [Test]
+    public async Task PrivateApproval_RejectsAnAddedFragmentWithoutConsumingTheGrant()
+    {
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
+        var binding = AssertEx.NotNull(await registry.FindBindingAsync(ExternalProviderTestData.ModelId, CancellationToken.None));
+        var recorder = new OpenAiWireRecorder();
+        var authorizations = 0;
+        using var approval = new ExternalProviderCallScope(ExternalProviderTestData.ModelId, "text only", "approved", 64, (_, _) =>
+        {
+            authorizations++;
+            return Task.CompletedTask;
+        });
+        using var transport = recorder.CreateHandler();
+        using var guard = new ExternalOpenAiChatClient.ApprovedSendHandler(approval, binding, transport);
+        using var client = new HttpClient(guard, disposeHandler: false);
+        var destination = new Uri(binding.Registration.Connection.BaseUrl, "/v1/chat/completions");
+        using var substituted = new HttpRequestMessage(HttpMethod.Post, new Uri(destination, "#changed"));
+
+        _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() => client.SendAsync(substituted, CancellationToken.None));
+        AssertEx.Empty(recorder.Requests);
+        AssertEx.Equal(0, authorizations);
+
+        using var approved = new HttpRequestMessage(HttpMethod.Post, destination);
+        using var response = await client.SendAsync(approved, CancellationToken.None);
+        AssertEx.True(response.IsSuccessStatusCode);
+        AssertEx.Equal(1, authorizations);
+    }
+
+    [Test]
     public async Task PrivateApproval_RejectsSubstitutionAndADuplicateDispatchBeforeSending()
     {
         var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
         var recorder = new OpenAiWireRecorder();
         using var client = new ExternalOpenAiChatClient(registry, ExternalProviderTestData.ModelId, recorder.CreateHandler);
         var executions = 0;
-        using var approval = new ExternalProviderCallScope(ExternalProviderTestData.ModelId, "text only", "approved", 64, (_, _) =>
+        using var approval = new ExternalProviderCallScope($"ext:UNSLOTH-BOX/{ExternalProviderTestData.WireId}", "text only", "approved", 64, (_, _) =>
         {
             executions++;
             throw new InvalidOperationException("The grant is no longer active.");
         });
         var options = new ChatOptions { ModelId = ExternalProviderTestData.ModelId };
+        AssertEx.Equal(ExternalProviderTestData.ModelId, approval.ModelId);
         _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() => SendAsync("substitution"));
         _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() =>
             client.GetResponseAsync([new ChatMessage(ChatRole.User, "approved")], options, CancellationToken.None));
@@ -47,6 +86,44 @@ public sealed class ExternalOpenAiChatClientWireTests
             await using var updates = client.GetStreamingResponseAsync(messages, options, CancellationToken.None).GetAsyncEnumerator();
             _ = await updates.MoveNextAsync();
         }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Stream_RetiringTheTransport_ClosesItOnlyWhenTheLastReaderLeaves(bool disposeClient)
+    {
+        var recorder = new OpenAiWireRecorder
+        {
+            Responder = static index => index < 2 ? OpenAiWireRecorder.Stream("{\"content\":\"hi\"}") : OpenAiWireRecorder.Completion("ok")
+        };
+        var registry = new FakeExternalProviderRegistry().Add(ExternalProviderTestData.Connection(), ExternalProviderTestData.Model());
+        using var client = new ExternalOpenAiChatClient(registry, ExternalProviderTestData.ModelId, recorder.CreateHandler);
+        ChatMessage[] messages = [new(ChatRole.User, "hi")];
+        await using (var first = client.GetStreamingResponseAsync(messages, cancellationToken: CancellationToken.None).GetAsyncEnumerator())
+        {
+            AssertEx.True(await first.MoveNextAsync());
+            await using (var second = client.GetStreamingResponseAsync(messages, cancellationToken: CancellationToken.None).GetAsyncEnumerator())
+            {
+                AssertEx.True(await second.MoveNextAsync());
+                if (disposeClient)
+                {
+                    client.Dispose();
+                }
+                else
+                {
+                    registry.Replace(ExternalProviderTestData.Connection(baseUrl: "http://127.0.0.1:18100"), ExternalProviderTestData.Model());
+                    _ = await client.GetResponseAsync(messages, cancellationToken: CancellationToken.None);
+                    AssertEx.Equal("http://127.0.0.1:18100/v1/chat/completions", recorder.LastRequest.Uri?.AbsoluteUri);
+                }
+
+                AssertEx.Equal(0, recorder.DisposedHandlers);
+            }
+
+            AssertEx.Equal(0, recorder.DisposedHandlers);
+        }
+
+        AssertEx.Equal(1, recorder.DisposedHandlers);
     }
 
     [Test]

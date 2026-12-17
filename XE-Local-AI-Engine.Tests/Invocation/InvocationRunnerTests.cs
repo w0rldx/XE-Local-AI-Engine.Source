@@ -27,6 +27,7 @@ using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
 using static InvocationRunnerTestSupport;
@@ -325,7 +326,7 @@ public sealed class InvocationRunnerTests
             OutputTokenCount = 400,
             AdditionalCounts = new AdditionalPropertiesDictionary<long>
             {
-                [InvocationRunner.UsageSnapshot.ReasoningUncountedUsageKey] = 1
+                [ChatMarkerKeys.ReasoningUncountedUsageKey] = 1
             }
         };
         var runner = CreateRunner(eventDispatcher: dispatcher,

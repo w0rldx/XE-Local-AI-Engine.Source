@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
+using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Providers.Abstractions.Tokenization;
@@ -67,13 +68,13 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
             0);
         var estimatedBefore = _estimator.EstimateTokensWithDivisor(messages, divisor);
 
-        var memoryLimit = effectiveBudget / 4;
-        if (messages.Count == 0 || (estimatedBefore <= effectiveBudget && !messages.Any(IsCompaction)))
+        if (messages.Count == 0 || estimatedBefore <= effectiveBudget)
         {
             return ConversationBudgetResult.Unchanged(messages, estimatedBefore, fixedOverhead, effectiveBudget);
         }
 
         var state = Measure(messages, divisor, estimatedBefore, effectiveBudget, out var maxTurn);
+        var memoryLimit = effectiveBudget / 4;
 
         for (var i = 0; i < state.Working.Length; i++)
         {
@@ -123,11 +124,13 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
             }
         }
 
+        var compactionExcerpted = false;
         var survivors = new List<ChatMessage>(state.Working.Length - state.MessagesDropped);
         for (var i = 0; i < state.Working.Length; i++)
         {
             if (!state.Dropped[i])
             {
+                compactionExcerpted |= !ReferenceEquals(state.Working[i], messages[i]) && IsCompaction(state.Working[i]);
                 survivors.Add(state.Working[i]);
             }
         }
@@ -144,6 +147,7 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
             ToolResultsTruncated = toolResultsTruncated,
             ReasoningStrippedCount = reasoningStripped,
             ProtectedResultsExcerptedCount = protectedResultsExcerpted,
+            CompactionExcerpted = compactionExcerpted,
             CharsTruncated = state.CharsTruncated,
             EstimatedTokensBefore = estimatedBefore,
             EstimatedTokensAfter = estimatedAfter,
@@ -153,18 +157,19 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
         };
     }
 
-    /// <summary>Estimates every message and assigns it a turn: a turn starts at each User message after the first.</summary>
     private void FitMemory(BudgetState state, int index, int limit)
     {
         var original = state.Working[index];
-        if (state.Tokens[index] <= limit || original.Contents is not [TextContent { Text: { } text }])
+        if (limit <= 0 || state.Tokens[index] <= limit || original.Contents is not [TextContent { Text: { } text }]
+            || original.AdditionalProperties?.TryGetValue(CompactionContextResolver.SegmentsKey, out var value) != true
+            || value is not CompactionSegments source)
         {
             return;
         }
 
-        for (var chars = Math.Min(text.Length, limit * state.Divisor); chars >= 128; chars /= 2)
+        for (var chars = (int)Math.Min(text.Length, (long)limit * state.Divisor); chars > 0; chars /= 2)
         {
-            if (CompactionContextResolver.Fit(text, chars) is not { } shorter)
+            if (CompactionContextResolver.Fit(source, chars) is not { } shorter)
             {
                 break;
             }
@@ -179,6 +184,7 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
         }
     }
 
+    /// <summary>Estimates every message and assigns it a turn: a turn starts at each User message after the first.</summary>
     private BudgetState Measure(IReadOnlyList<ChatMessage> messages, int divisor, int estimatedBefore, int effectiveBudget, out int maxTurn)
     {
         var count = messages.Count;
@@ -233,7 +239,8 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
     }
 
     private static bool IsCompaction(ChatMessage message) =>
-        message.Role == ChatRole.User && message.AdditionalProperties?[ContextMessageKinds.Key] as string == ContextMessageKinds.Compaction;
+        message.Role == ChatRole.User && message.AdditionalProperties?.TryGetValue(ContextMessageKinds.Key, out var kind) == true
+        && kind as string == ContextMessageKinds.Compaction;
 
     /// <summary>Evict ordinary history before the compacted representation of earlier turns.</summary>
     private static void DropOldestTurns(BudgetState state, int protectedFrom, bool[]? pinned)

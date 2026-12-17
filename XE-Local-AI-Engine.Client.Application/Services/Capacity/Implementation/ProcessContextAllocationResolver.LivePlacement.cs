@@ -32,7 +32,8 @@ public sealed partial class ProcessContextAllocationResolver
             && MemoryFitEstimator.EstimateKvCacheFootprint(context.Facts.BlockCount ?? 0, context.Facts.AttentionHeadCountKV ?? 0,
                 context.Facts.EmbeddingLength ?? 0, context.Facts.AttentionHeadCount ?? 0, allocation.ProcessContextTokens,
                 KvCacheQuant.F16, MemoryFitEstimator.AttentionShapeOf(context.Facts)).BytesAtContext > 0
-            && context.Profile is { GpuProbeIndeterminate: false, AvailableVramBytes: > 0, AvailableRamBytes: > 0 }
+            && context.Profile is { GpuProbeIndeterminate: false, GpuAccelAvailable: true, VramKnown: true,
+                VramBytes: > 0, TotalRamBytes: > 0, AvailableVramBytes: not null }
             && context.ProcessGpuBudget is > 0 && context.TrainCeiling is > 0)
         {
             for (var slots = LlamaServerChatSlots.Maximum; slots > LlamaServerChatSlots.Count; slots--)

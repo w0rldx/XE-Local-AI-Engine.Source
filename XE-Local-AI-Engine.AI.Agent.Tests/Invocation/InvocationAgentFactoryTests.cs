@@ -14,6 +14,7 @@ using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.AI.Agent.Tools;
 using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -337,7 +338,7 @@ public sealed class InvocationAgentFactoryTests
 
         AssertEx.False(additionalProperties.ContainsKey("think"),
             "a native-reasoning model must keep the omit-think path so its template reasoning runs");
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey),
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey),
             "a native-reasoning model must never be sent enable_thinking=false — the harmony template has no such kwarg");
     }
 
@@ -427,8 +428,8 @@ public sealed class InvocationAgentFactoryTests
 
         AssertEx.True(additionalProperties.TryGetValue<bool>("think", out var thinkValue));
         AssertEx.Equal(expected: true, thinkValue);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey));
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey));
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
         AssertEx.False(additionalProperties.ContainsKey(ReasoningOptionsResolver.CodexReasoningEffortKey));
         AssertEx.False(additionalProperties.ContainsKey(ReasoningOptionsResolver.ExternalReasoningEffortMarkerKey));
     }
@@ -456,7 +457,7 @@ public sealed class InvocationAgentFactoryTests
         var additionalProperties = AssertEx.NotNull(chatOptions.AdditionalProperties);
         AssertEx.True(additionalProperties.TryGetValue<bool>("think", out var thinkValue));
         AssertEx.Equal(expected: false, thinkValue);
-        AssertEx.True(additionalProperties.TryGetValue<bool>(InvocationAgentFactory.LlamaDisableThinkingMarkerKey, out var marker));
+        AssertEx.True(additionalProperties.TryGetValue<bool>(ChatMarkerKeys.DisableThinkingMarkerKey, out var marker));
         AssertEx.Equal(expected: true, marker);
     }
 
@@ -484,7 +485,7 @@ public sealed class InvocationAgentFactoryTests
 
         var chatOptions = ((ChatClientAgentRunOptions)context.RunOptions!).ChatOptions!;
         var additionalProperties = AssertEx.NotNull(chatOptions.AdditionalProperties);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey));
     }
 
     /// <summary>The node's default cap applies only where the request sent no explicit limit.</summary>
@@ -529,7 +530,7 @@ public sealed class InvocationAgentFactoryTests
 
         var options = ResolveChatOptions(context);
         AssertEx.Equal(expectedLimit, options.MaxOutputTokens);
-        AssertEx.Equal(expectMarker, options.AdditionalProperties?.ContainsKey(InvocationAgentDefinition.DefaultOutputCapMarkerKey) == true);
+        AssertEx.Equal(expectMarker, options.AdditionalProperties?.ContainsKey(ChatMarkerKeys.DefaultOutputCapMarkerKey) == true);
     }
 
     [Test]
@@ -559,7 +560,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.True(additionalProperties.TryGetValue<int>(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(additionalProperties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(expectedBudget, budget);
     }
 
@@ -589,7 +590,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.True(additionalProperties.TryGetValue<int>(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(additionalProperties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(expectedBudget, budget);
     }
 
@@ -615,7 +616,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey));
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
     }
 
     /// <summary>
@@ -643,7 +644,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.True(additionalProperties.TryGetValue<int>(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(additionalProperties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(2048, budget);
     }
 
@@ -672,7 +673,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey));
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
     }
 
     [Test]
@@ -697,7 +698,7 @@ public sealed class InvocationAgentFactoryTests
 
         var chatOptions = ((ChatClientAgentRunOptions)context.RunOptions!).ChatOptions!;
         var additionalProperties = AssertEx.NotNull(chatOptions.AdditionalProperties);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaDisableThinkingMarkerKey));
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.DisableThinkingMarkerKey));
     }
 
     [Test]
@@ -749,7 +750,7 @@ public sealed class InvocationAgentFactoryTests
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
         AssertEx.True(additionalProperties.ContainsKey("think"));
         AssertEx.False(additionalProperties.ContainsKey("codex_reasoning_effort"));
-        AssertEx.True(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey));
+        AssertEx.True(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
         AssertEx.Equal(expected: 2, additionalProperties.Count);
     }
 
@@ -1110,7 +1111,7 @@ public sealed class InvocationAgentFactoryTests
         AssertEx.False(additionalProperties.ContainsKey("min_p"));
         AssertEx.False(additionalProperties.ContainsKey("num_ctx"));
         AssertEx.True(additionalProperties.ContainsKey("think"));
-        AssertEx.True(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey));
+        AssertEx.True(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
         // Only the reasoning keys are present (no sampling keys leaked).
         AssertEx.Equal(expected: 2, additionalProperties.Count);
     }
@@ -1661,7 +1662,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey),
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey),
             "an unenforceable budget must be omitted, not sent and silently ignored");
         AssertEx.True(additionalProperties.TryGetValue<string>("think", out var think),
             "enforceability governs the cap, never whether the model reasons");
@@ -1728,7 +1729,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await sut.CreateAsync(definition);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.True(additionalProperties.TryGetValue<int>(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(additionalProperties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(expected: 2048, budget);
         AssertEx.False(logger.Entries.Any(entry => entry.Message.Contains(BudgetSkipMessageFragment, StringComparison.Ordinal)),
             "an enforceable budget is the status quo and must report nothing");
@@ -1744,8 +1745,8 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await CreatePinnedAsync("none", pinnedBudget: 4096);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.False(additionalProperties.ContainsKey(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey));
-        AssertEx.Equal<object?>(true, additionalProperties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey]);
+        AssertEx.False(additionalProperties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
+        AssertEx.Equal<object?>(true, additionalProperties[ChatMarkerKeys.DisableThinkingMarkerKey]);
     }
 
     [Test]
@@ -1758,7 +1759,7 @@ public sealed class InvocationAgentFactoryTests
         await using var context = await CreatePinnedAsync(effort, pinnedBudget);
 
         var additionalProperties = AssertEx.NotNull(ResolveChatOptions(context).AdditionalProperties);
-        AssertEx.True(additionalProperties.TryGetValue<int>(InvocationAgentFactory.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(additionalProperties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(pinnedBudget, budget);
     }
 

@@ -3,7 +3,6 @@ namespace XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
 using System.Net;
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
-using XE_Local_AI_Engine.AI.Agent.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
@@ -72,13 +71,13 @@ public sealed class LlamaCppDirectInference : IRuntimeDirectInference
         var properties = shaped.AdditionalProperties = options.AdditionalProperties?.Clone() ?? [];
         if (shaping.ReasoningBudgetTokens is { } budgetTokens && !shaping.DisableThinking)
         {
-            properties[ReasoningOptionsResolver.LlamaReasoningBudgetMarkerKey] = budgetTokens;
+            properties[ChatMarkerKeys.ReasoningBudgetMarkerKey] = budgetTokens;
         }
 
         ReasoningOptionsResolver.ApplyDefaultOutputCap(shaped, properties, DefaultMaxOutputTokens);
         if (shaping.DisableThinking)
         {
-            properties[InvocationAgentFactory.LlamaDisableThinkingMarkerKey] = true;
+            properties[ChatMarkerKeys.DisableThinkingMarkerKey] = true;
         }
 
         return shaping.TopLogprobs is { } count ? LlamaServerLogprobs.Request(shaped, count) : shaped;

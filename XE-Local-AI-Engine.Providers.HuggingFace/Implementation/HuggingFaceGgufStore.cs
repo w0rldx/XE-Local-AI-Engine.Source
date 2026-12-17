@@ -205,6 +205,19 @@ internal sealed class HuggingFaceGgufStore : IGgufModelStore
         return descriptors;
     }
 
+    /// <inheritdoc />
+    public async Task<LocalModelDescriptor?> ReadInstalledModelAsync(string modelName, CancellationToken ct)
+    {
+        ThrowIfNullOrRoutingId(modelName);
+        var entries = await _registry.ReadManifestAsync(ct).ConfigureAwait(false);
+        if (entries is null || entries.FirstOrDefault(entry => entry.ModelName == modelName) is not { } entry)
+        {
+            return null;
+        }
+
+        return await ToDescriptorAsync(entry, ServedHeaderEntry(entry, entries), ct).ConfigureAwait(false);
+    }
+
     // The child loads an adapter's base as its model and serves the base's chat template, so an adapter's header facts are
     // the base's (as ResolveAdapterLaunchAsync finds it); an adapter without its base installed has none, as its launch fails.
     private static GgufModelRegistryEntry? ServedHeaderEntry(GgufModelRegistryEntry entry, IReadOnlyList<GgufModelRegistryEntry> entries) =>

@@ -89,7 +89,7 @@ internal sealed class LiveBudgetCapacityHarness
             supervisor,
             footprints,
             Ledger,
-            new ProcessLaunchAdmissionRegistry(),
+            Admissions,
             new LlamaServerExternalEndpointOptions(),
             supervisorOptions ?? new LlamaServerSupervisorOptions(),
             NullLogger<CapacityService>.Instance);
@@ -102,6 +102,8 @@ internal sealed class LiveBudgetCapacityHarness
     public ProcessContextAllocationResolver Resolver { get; }
 
     public CapacityService Service { get; }
+
+    public ProcessLaunchAdmissionRegistry Admissions { get; } = new();
 
     public PendingFootprintLedger Ledger { get; } = new();
 

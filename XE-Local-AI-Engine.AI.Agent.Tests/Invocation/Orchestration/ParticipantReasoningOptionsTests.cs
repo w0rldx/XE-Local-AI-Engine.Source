@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.AI.Agent.Tests.Invocation.Orchestration;
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Invocation.Orchestration;
+using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>
@@ -27,7 +28,7 @@ public sealed class ParticipantReasoningOptionsTests
     {
         var properties = ParticipantReasoningOptions.Build(effort, supportsThinking: true);
 
-        AssertEx.True(properties.TryGetValue<int>(ParticipantReasoningOptions.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(properties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(expectedBudget, budget);
     }
 
@@ -44,7 +45,7 @@ public sealed class ParticipantReasoningOptionsTests
                 UnspecifiedEffort = "minimal"
             });
 
-        AssertEx.True(properties.TryGetValue<int>(ParticipantReasoningOptions.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(properties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(expectedBudget, budget);
     }
 
@@ -56,7 +57,7 @@ public sealed class ParticipantReasoningOptionsTests
     {
         var properties = ParticipantReasoningOptions.Build(effort, supportsThinking);
 
-        AssertEx.False(properties.ContainsKey(ParticipantReasoningOptions.LlamaReasoningBudgetMarkerKey));
+        AssertEx.False(properties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey));
     }
 
     /// <summary>
@@ -76,7 +77,7 @@ public sealed class ParticipantReasoningOptionsTests
             logger,
             "participant-options-unenforceable-model-a");
 
-        AssertEx.False(properties.ContainsKey(ParticipantReasoningOptions.LlamaReasoningBudgetMarkerKey),
+        AssertEx.False(properties.ContainsKey(ChatMarkerKeys.ReasoningBudgetMarkerKey),
             "an unenforceable budget must be omitted, not sent and silently ignored");
         AssertEx.True(properties.TryGetValue<string>("think", out var think), "the graded think option is unaffected");
         AssertEx.Equal("high", think);
@@ -121,7 +122,7 @@ public sealed class ParticipantReasoningOptionsTests
             logger,
             "participant-options-enforceable-model");
 
-        AssertEx.True(properties.TryGetValue<int>(ParticipantReasoningOptions.LlamaReasoningBudgetMarkerKey, out var budget));
+        AssertEx.True(properties.TryGetValue<int>(ChatMarkerKeys.ReasoningBudgetMarkerKey, out var budget));
         AssertEx.Equal(expected: 2048, budget);
         AssertEx.False(logger.Entries.Any(entry => entry.Message.Contains(BudgetSkipMessageFragment, StringComparison.Ordinal)),
             "an enforceable budget is the status quo and must report nothing");

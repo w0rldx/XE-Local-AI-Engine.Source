@@ -147,6 +147,9 @@ public sealed class DeferredLlamaServerSlotPinTests
         AssertEx.False(sniffer.MatchesPool(launch, 65536));
         sniffer.Add("llama_context: kv_unified = true");
         AssertEx.True(sniffer.MatchesPool(launch, 65536));
+        sniffer.Add("llama_context: n_seq_max = unknown");
+        sniffer.Add("llama_context: n_ctx = 9999999999999");
+        AssertEx.True(sniffer.MatchesPool(launch, 65536));
         AssertEx.False(sniffer.MatchesPool(launch, 32768));
         AssertEx.False(sniffer.MatchesPool(launch with { Parallel = 4 }, 65536));
         sniffer.Add("llama_context: n_ctx = 73728");
@@ -179,6 +182,17 @@ public sealed class DeferredLlamaServerSlotPinTests
         {
             await AssertEx.ThrowsAsync<LlamaServerModelEjectedException>(() =>
                 client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], ThinkingOffOptions(), CancellationToken.None));
+            AssertEx.True(inner.Disposed);
+            using var streamLease = new RecordingInferenceLease();
+            using var streamClient = new DeferredLlamaServerChatClient(new FakeProcessSupervisor
+            {
+                EnsureEndpoint = server.BaseAddress,
+                LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(streamLease, endpoint with { })
+            }, endpoint.ModelName, TimeSpan.FromSeconds(30));
+            await using var updates = streamClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]).GetAsyncEnumerator();
+            await AssertEx.ThrowsAsync<LlamaServerModelEjectedException>(() => updates.MoveNextAsync().AsTask());
+            AssertEx.True(streamLease.Disposed);
+            AssertEx.False(outer.Disposed);
             AssertEx.Null(server.CapturedBody);
         }
         else
@@ -224,7 +238,7 @@ public sealed class DeferredLlamaServerSlotPinTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DeferredLlamaServerChatClient.DisableThinkingMarkerKey] = true
+                [ChatMarkerKeys.DisableThinkingMarkerKey] = true
             }
         };
 
