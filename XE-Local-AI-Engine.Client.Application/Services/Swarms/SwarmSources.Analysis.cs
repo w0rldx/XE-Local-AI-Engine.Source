@@ -17,22 +17,32 @@ public sealed partial class SwarmSources
         {
             throw new SwarmValidationException("Choose up to eight distinct sources per participant.");
         }
+
         var result = new List<SwarmCoverage>();
         foreach (var id in role.Sources)
         {
             var source = Get(state, id, role.ParticipantId);
             result.Add(new SwarmCoverage
             {
-                SourceId = id, Generation = source.Generation, Mode = source.Mode, Start = source.Start, End = source.End, Total = source.Length,
-                Partial = source.Partial || source.Mode == "Excerpt", Digest = source.Digest, Through = source.Start
+                SourceId = id,
+                Generation = source.Generation,
+                Mode = source.Mode,
+                Start = source.Start,
+                End = source.End,
+                Total = source.Length,
+                Partial = source.Partial || source.Mode == "Excerpt",
+                Digest = source.Digest,
+                Through = source.Start
             });
         }
+
         return result;
     }
 
     internal static bool Valid(SwarmState state, SwarmTask task) =>
         task.Coverage.All(item => state.Session?.Sources.Any(source => !source.Stale && item.SourceId == source.Id
-            && item.Generation == source.Generation && item.Digest == source.Digest && source.Audience.Contains(task.ParticipantId)) == true);
+                                                                                     && item.Generation == source.Generation && item.Digest == source.Digest &&
+                                                                                     source.Audience.Contains(task.ParticipantId)) == true);
 
     internal static long EstimatedChars(SwarmTask task) =>
         task.Coverage.Sum(item => 160L + (item.Mode == "Coverage" ? ReductionChars : item.End - item.Start));
@@ -44,6 +54,7 @@ public sealed partial class SwarmSources
         {
             return null;
         }
+
         var source = Get(document.State, next.SourceId, task.ParticipantId);
         var prior = await PreviousAsync(document, task, next, token);
         var role = SwarmAssignments.Participant(document.State, task.ParticipantId);
@@ -57,15 +68,18 @@ public sealed partial class SwarmSources
         {
             prompt.AppendLine(facts);
         }
+
         if (prior is not null)
         {
             prompt.AppendLine(UntrustedContentFraming.WrapDocument(prior, [new("Source", "Previous notes")]));
         }
+
         var room = Math.Min(PartSize, available * 3 / 4 - instructions.Length - prompt.Length - 512);
         if (room < 128)
         {
             throw new SwarmValidationException("The selected context cannot fit this analysis step.");
         }
+
         var length = Math.Min(next.End - next.Through, room);
         var passage = await ReadRangeAsync(document, source, next.Through, length, token);
         var end = next.Through + passage.Text.Length;
@@ -73,9 +87,17 @@ public sealed partial class SwarmSources
             [new("Source", source.Id.ToString("D")), new("Range", Range(next.Through, end)), new("Locations", passage.Locations)]));
         return new SwarmStep
         {
-            Kind = "Analyze", SourceId = source.Id, Number = next.Calls + 1L, Start = next.Through, End = end, Total = next.Total,
-            MaxChars = ReductionChars, MaxOutputTokens = Math.Min(task.Budget?.MaxOutputTokens ?? 1024, 1024),
-            Input = prompt.ToString(), Instructions = instructions, Access = SwarmAccessRules.Capture(document.State, task),
+            Kind = "Analyze",
+            SourceId = source.Id,
+            Number = next.Calls + 1L,
+            Start = next.Through,
+            End = end,
+            Total = next.Total,
+            MaxChars = ReductionChars,
+            MaxOutputTokens = Math.Min(task.Budget?.MaxOutputTokens ?? 1024, 1024),
+            Input = prompt.ToString(),
+            Instructions = instructions,
+            Access = SwarmAccessRules.Capture(document.State, task),
             PriorDigest = next.ReductionDigest
         };
     }
@@ -86,10 +108,12 @@ public sealed partial class SwarmSources
         {
             return null;
         }
+
         if (EstimatedChars(task) > available)
         {
             throw new SwarmValidationException("The selected documents exceed the available input window. Use analysis in batches or choose excerpts.");
         }
+
         var prompt = new StringBuilder();
         var index = 0;
         foreach (var item in task.Coverage)
@@ -104,6 +128,7 @@ public sealed partial class SwarmSources
                 {
                     throw new SwarmConflictException("The source review has not completed.");
                 }
+
                 passage = new Passage(notes, "Working notes from earlier passages");
             }
             else
@@ -117,8 +142,10 @@ public sealed partial class SwarmSources
 
             prompt.AppendLine(UntrustedContentFraming.WrapDocument(passage.Text, [
                 new("Source", marker), new("Document", source.Id.ToString("D")), new("Range", Range(item.Start, item.End)),
-                new("Scope", item.Partial ? "Partial" : item.Mode), new("Locations", passage.Locations)]));
+                new("Scope", item.Partial ? "Partial" : item.Mode), new("Locations", passage.Locations)
+            ]));
         }
+
         prompt.AppendLine("Address each selected document separately before combining findings. Cite each document using its [S1], [S2] or subsequent source marker.");
         return prompt.ToString();
     }
@@ -139,10 +166,12 @@ public sealed partial class SwarmSources
             {
                 continue;
             }
+
             if (offset < 0 || char.IsLowSurrogate(part.Text[offset]))
             {
                 throw new SwarmValidationException("Select a complete character range.");
             }
+
             var stop = Math.Min(end - part.Start, part.Text.Length);
             var safe = TextTruncation.MoveBeforeSplitSurrogate(part.Text, stop);
             builder.Append(part.Text, offset, safe - offset);
@@ -155,16 +184,19 @@ public sealed partial class SwarmSources
                     labels.Add(label);
                 }
             }
+
             start = part.Start + safe;
             if (safe != stop)
             {
                 break;
             }
         }
+
         if (builder.Length == 0)
         {
             throw new SwarmValidationException("The source range contains no complete characters.");
         }
+
         return new Passage(builder.ToString(), string.Join(", ", labels));
     }
 
@@ -176,12 +208,13 @@ public sealed partial class SwarmSources
         }
 
         var record = await _store.ReadRecordAsync(document.WorkspaceId, document.OwnerId, "Analysis", task.Id, item.Sequence, token)
-            ?? throw new SwarmNotFoundException();
+                     ?? throw new SwarmNotFoundException();
         var notes = JsonSerializer.Deserialize<SwarmReduction>(record.Payload.Span);
         if (notes is null || notes.Generation != item.Generation || notes.End != item.Through || SwarmMemory.Hash(notes.Text) != item.ReductionDigest)
         {
             throw new SwarmNotFoundException();
         }
+
         return notes.Text;
     }
 
@@ -193,6 +226,7 @@ public sealed partial class SwarmSources
         {
             throw new SwarmValidationException("A document or its permissions changed during analysis.");
         }
+
         coverage.Calls++;
         coverage.Through = step.End;
         coverage.Sequence = document.Version + 1;
@@ -201,11 +235,19 @@ public sealed partial class SwarmSources
         coverage.OutputTokens += answer.OutputTokens ?? 0;
         document.Records.Add(new SwarmRecord
         {
-            Id = Guid.NewGuid(), ParentId = task.Id, Kind = "Analysis", Ordinal = coverage.Sequence,
+            Id = Guid.NewGuid(),
+            ParentId = task.Id,
+            Kind = "Analysis",
+            Ordinal = coverage.Sequence,
             Payload = JsonSerializer.SerializeToUtf8Bytes(new SwarmReduction
             {
-                Generation = coverage.Generation, Text = answer.Content, InputDigest = SwarmMemory.Hash(step.Input),
-                Start = step.Start, End = step.End, PriorDigest = step.PriorDigest, Timing = answer.Timing
+                Generation = coverage.Generation,
+                Text = answer.Content,
+                InputDigest = SwarmMemory.Hash(step.Input),
+                Start = step.Start,
+                End = step.End,
+                PriorDigest = step.PriorDigest,
+                Timing = answer.Timing
             })
         });
         SwarmMemory.Yield(document.State, task, answer);
@@ -220,14 +262,23 @@ public sealed partial class SwarmSources
             item.Cited = answer.Contains(Marker(++index), StringComparison.OrdinalIgnoreCase);
             if (!item.Cited && task.Role?.RequireReferences == true)
             {
-                session.Warnings = [.. session.Warnings, new SwarmRunWarning
-                {
-                    Reason = "MissingReference", ParticipantId = task.ParticipantId, RevisionId = task.Result!.Id, Evidence = Marker(index)
-                }];
+                session.Warnings =
+                [
+                    .. session.Warnings, new SwarmRunWarning
+                    {
+                        Reason = "MissingReference",
+                        ParticipantId = task.ParticipantId,
+                        RevisionId = task.Result!.Id,
+                        Evidence = Marker(index)
+                    }
+                ];
             }
         }
     }
 
-    private static string Marker(int index) => string.Create(CultureInfo.InvariantCulture, $"[S{index}]");
-    private static string Range(int start, int end) => string.Create(CultureInfo.InvariantCulture, $"{start}..{end}");
+    private static string Marker(int index) =>
+        string.Create(CultureInfo.InvariantCulture, $"[S{index}]");
+
+    private static string Range(int start, int end) =>
+        string.Create(CultureInfo.InvariantCulture, $"{start}..{end}");
 }

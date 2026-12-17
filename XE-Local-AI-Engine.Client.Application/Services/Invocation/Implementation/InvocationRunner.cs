@@ -825,6 +825,7 @@ public sealed partial class InvocationRunner : IInvocationRunner
             options.RecentMessagesToKeep = int.MaxValue;
             options.OversizedToolResultExcerptChars = int.MaxValue;
         }
+
         return options;
     }
 

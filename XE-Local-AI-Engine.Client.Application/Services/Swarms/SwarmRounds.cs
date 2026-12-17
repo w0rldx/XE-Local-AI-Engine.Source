@@ -15,6 +15,7 @@ internal static class SwarmRounds
         {
             throw new SwarmNotFoundException();
         }
+
         return state;
     }
 
@@ -50,8 +51,11 @@ internal static class SwarmRounds
             {
                 ParticipantId = member.Id,
                 Instruction = task?.Instruction ?? member.Objective,
-                From = [.. state.Tasks.Where(item => prior.Contains(item.ParticipantId) && task?.InputTaskIds.Contains(item.Id) == true)
-                    .Select(item => item.ParticipantId).Distinct()]
+                From =
+                [
+                    .. state.Tasks.Where(item => prior.Contains(item.ParticipantId) && task?.InputTaskIds.Contains(item.Id) == true)
+                            .Select(item => item.ParticipantId).Distinct()
+                ]
             };
             roles.Add(role);
             if (task is not null)
@@ -64,9 +68,15 @@ internal static class SwarmRounds
         {
             throw new SwarmConflictException("A continuing session needs an active participant.");
         }
+
         state.Session = new SwarmSession
         {
-            Plan = new SwarmRoundPlan { Roles = roles }, Tasks = state.Tasks.Count, Attempts = state.Attempts
+            Plan = new SwarmRoundPlan
+            {
+                Roles = roles
+            },
+            Tasks = state.Tasks.Count,
+            Attempts = state.Attempts
         };
         foreach (var task in state.Tasks.Where(item => item.Result is not null).OrderBy(item => item.Result!.Sequence))
         {
@@ -89,10 +99,14 @@ internal static class SwarmRounds
                 task.Status = "Withdrawn";
             }
         }
+
         state.DeadlineUtc = null;
         document.Records.Add(new SwarmRecord
         {
-            Kind = "Session", ParentId = document.WorkspaceId, Ordinal = 1, Id = Guid.NewGuid(),
+            Kind = "Session",
+            ParentId = document.WorkspaceId,
+            Ordinal = 1,
+            Id = Guid.NewGuid(),
             Payload = JsonSerializer.SerializeToUtf8Bytes(state.Session.Plan)
         });
     }
@@ -109,6 +123,7 @@ internal static class SwarmRounds
         {
             task.Status = "Withdrawn";
         }
+
         state.Status = "Completed";
         state.Reason = null;
     }
@@ -130,7 +145,7 @@ internal static class SwarmRounds
             }
         }
         else if (state.Status == "Completed" || state.Tasks.Any(task => task.Attempts > 0 || task.EffectId.HasValue || task.ChildRequest is not null
-                     || task.Route is not null || task.WaitFor is not null) || state.Effects.Count != 0)
+                                                                        || task.Route is not null || task.WaitFor is not null) || state.Effects.Count != 0)
         {
             throw new SwarmConflictException("A started round cannot be replaced. Complete it and edit the next round.");
         }
@@ -158,6 +173,7 @@ internal static class SwarmRounds
                     {
                         throw new SwarmConflictException("The selected previous round result is missing or restricted.");
                     }
+
                     inputs.Add(source.Id);
                 }
             }
@@ -174,6 +190,7 @@ internal static class SwarmRounds
             Archive(document, now, tasks);
             state.RoundBudget = null;
         }
+
         session.Round = ordinal;
         session.Tasks = count;
         session.Plan = plan;
@@ -204,6 +221,7 @@ internal static class SwarmRounds
             {
                 throw new SwarmValidationException("Choose distinct active participants and grant access to at most four earlier or previous results.");
             }
+
             _ = SwarmAssignments.Text(role.Instruction, 1500);
             _ = SwarmFacts.Freeze(state, role);
         }
@@ -217,28 +235,34 @@ internal static class SwarmRounds
         {
             result.Status = "Withdrawn";
         }
+
         document.Records.Add(new SwarmRecord
         {
-            Id = Guid.NewGuid(), ParentId = document.WorkspaceId, Kind = "Round", Ordinal = session.Round,
+            Id = Guid.NewGuid(),
+            ParentId = document.WorkspaceId,
+            Kind = "Round",
+            Ordinal = session.Round,
             Payload = JsonSerializer.SerializeToUtf8Bytes(state)
         });
 
         var livePosts = state.Posts.Where(item => item.ExpiresAtUtc > now || item.CreatedAtUtc > now - 60_000
-            || (item.Key is not null && state.Posts.Last(other => item.Kind == other.Kind && item.Key == other.Key).Id == item.Id)).ToList();
+                                                                          || (item.Key is not null && state.Posts.Last(other => item.Kind == other.Kind && item.Key == other.Key).Id == item.Id))
+                             .ToList();
         var liveIds = livePosts.Select(item => item.Id).ToHashSet();
         var retained = state.Deliveries.Where(item => !item.Revoked && !item.ConsumedBy.HasValue
-            && ((item.Text is not null && item.Sequence > state.Participants.Single(member => member.Id == item.RecipientId).ReadThrough)
-                || (item.PostId is { } post && liveIds.Contains(post) && SwarmMailbox.Matches(state, item, null, now))
-                || (item.SubscriptionId.HasValue && SwarmTopics.MayUse(state, item, item.RecipientId)))).ToList();
+                                                                    && ((item.Text is not null && item.Sequence > state.Participants.Single(member => member.Id == item.RecipientId).ReadThrough)
+                                                                        || (item.PostId is { } post && liveIds.Contains(post) && SwarmMailbox.Matches(state, item, null, now))
+                                                                        || (item.SubscriptionId.HasValue && SwarmTopics.MayUse(state, item, item.RecipientId)))).ToList();
 
         var needed = next.SelectMany(item => item.InputTaskIds).Concat(retained.Select(item => item.SourceTaskId).OfType<Guid>())
-            .Concat(state.Participants.Select(item => item.ParentTaskId).OfType<Guid>()).ToHashSet();
+                         .Concat(state.Participants.Select(item => item.ParentTaskId).OfType<Guid>()).ToHashSet();
         var recent = AllTasks(state).Where(item => item.Result is not null
-            && item.Access is not null && SwarmAssignments.Authorized(state, item)).ToList();
+                                                   && item.Access is not null && SwarmAssignments.Authorized(state, item)).ToList();
         foreach (var group in recent.GroupBy(item => item.ParticipantId))
         {
             needed.UnionWith(group.TakeLast(SwarmAssignments.MaxHistory).Select(item => item.Id));
         }
+
         session.Recent = [.. recent.Where(item => needed.Contains(item.Id))];
         foreach (var item in session.Recent)
         {
@@ -256,8 +280,12 @@ internal static class SwarmRounds
         {
             member.LastRoundTaskId = state.Tasks.LastOrDefault(item => item.ParticipantId == member.Id)?.Id;
         }
-        state.Grants = [.. state.Grants.Where(grant => state.Participants.Any(member => member.Id == grant.SenderId)
-            && state.Participants.Any(member => member.Id == grant.RecipientId))];
+
+        state.Grants =
+        [
+            .. state.Grants.Where(grant => state.Participants.Any(member => member.Id == grant.SenderId)
+                                           && state.Participants.Any(member => member.Id == grant.RecipientId))
+        ];
         state.NextParticipant %= state.Participants.Count;
         state.Deliveries = retained;
         state.Posts = livePosts;

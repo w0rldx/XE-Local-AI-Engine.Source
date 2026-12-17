@@ -45,12 +45,13 @@ public sealed partial class SwarmArtifacts
         if (document.State.Session is not null && !document.State.Files.Any(item => item.Revision.Id == copy.SourceId))
         {
             var task = SwarmRounds.AllTasks(document.State).FirstOrDefault(item => item.Result?.Id == copy.SourceId)
-                ?? await ArchivedTaskAsync(document, copy.SourceId, cancellationToken);
+                       ?? await ArchivedTaskAsync(document, copy.SourceId, cancellationToken);
             if (SwarmAccessRules.Restricted(task))
             {
                 throw new SwarmValidationException("A result using private workspace sources cannot be released.");
             }
         }
+
         var source = await ReadOwnerAsync(document, copy.SourceId, cancellationToken);
         if (!string.Equals(source.ContentHash, copy.ContentHash, StringComparison.OrdinalIgnoreCase))
         {
@@ -120,7 +121,7 @@ public sealed partial class SwarmArtifacts
         {
             // Rollover prunes deleted copies from the board, but a deleted head still anchors the revision chain.
             var head = await _store.ReadHeadAsync(document.WorkspaceId, lineage.ArtifactId, cancellationToken)
-                ?? throw new SwarmConflictException("The selected file history is incomplete.");
+                       ?? throw new SwarmConflictException("The selected file history is incomplete.");
             parent = Describe(head, head.Sequence, head.OperationId);
         }
 

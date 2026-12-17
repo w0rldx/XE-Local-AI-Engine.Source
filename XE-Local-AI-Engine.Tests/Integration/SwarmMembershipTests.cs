@@ -19,7 +19,10 @@ public sealed class SwarmMembershipTests
         var owner = Guid.NewGuid();
         var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner);
         var id = detail.WorkspaceId;
-        _ = await service.CommandAsync(owner, id, Run(detail.Version, new SwarmRunLimits { Mode = "Open" }), Token);
+        _ = await service.CommandAsync(owner, id, Run(detail.Version, new SwarmRunLimits
+        {
+            Mode = "Open"
+        }), Token);
         var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
         var signals = scope.ServiceProvider.GetRequiredService<SwarmSignals>();
         using var pending = new CancellationTokenSource();
@@ -183,7 +186,15 @@ public sealed class SwarmMembershipTests
         var shared = await service.CommandAsync(owner, id, Share(saved.Version, source.Id, [parent.Id]), Token);
         var plan = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = parent.Id, Sources = [source.Id], Instruction = "Read the private source." }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = parent.Id,
+                    Sources = [source.Id],
+                    Instruction = "Read the private source."
+                }
+            ]
         };
         _ = await service.CommandAsync(owner, id, Plan("PlanRound", shared.Sequence, plan), Token);
         var group = new Group(owner, service, turns, await service.GetAsync(owner, id, Token));
@@ -197,7 +208,10 @@ public sealed class SwarmMembershipTests
         AssertEx.Empty(unchanged.State.Grants);
         _ = await group.SendAsync(new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = pending.Version, Action = "WithdrawChild", TaskId = request.Id
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = pending.Version,
+            Action = "WithdrawChild",
+            TaskId = request.Id
         });
         AssertEx.Equal("Withdrawn", (await group.ReadAsync()).State.Tasks.Single().ChildRequest);
     }
@@ -248,8 +262,12 @@ public sealed class SwarmMembershipTests
         version = await group.SendAsync(Command("Grant", completed.Version, parent.Id, sender: child.ParticipantId));
         version = await group.SendAsync(new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Assign", ParticipantId = parent.Id,
-            Text = "Read the child answer", InputTaskIds = [child.TaskId]
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "Assign",
+            ParticipantId = parent.Id,
+            Text = "Read the child answer",
+            InputTaskIds = [child.TaskId]
         });
         clock.Advance(TimeSpan.FromMinutes(29.5));
         _ = await group.SendAsync(Command("Resume", version));
@@ -263,8 +281,12 @@ public sealed class SwarmMembershipTests
         {
             signals.Stream(new SwarmUpdateEventArgs
             {
-                WorkspaceId = group.Id, TaskId = attempt.TaskId, Version = version, AttemptId = attempt.AttemptId,
-                Fragment = 1, Text = "Draft"
+                WorkspaceId = group.Id,
+                TaskId = attempt.TaskId,
+                Version = version,
+                AttemptId = attempt.AttemptId,
+                Fragment = 1,
+                Text = "Draft"
             }, attempt.PrivatePreview);
             AssertEx.Equal("Draft", (await service.LiveAttemptsAsync(owner, group.Id, Token)).Single().Text);
             clock.Advance(TimeSpan.FromSeconds(30));
@@ -294,7 +316,10 @@ public sealed class SwarmMembershipTests
         await using var scope = host.Factory.Services.CreateAsyncScope();
         var group = await CreateAsync(scope.ServiceProvider);
         _ = await group.SendAsync(Command("EnableRounds", group.Version));
-        group = group with { Detail = await group.ReadAsync() };
+        group = group with
+        {
+            Detail = await group.ReadAsync()
+        };
         var parent = group.State.Participants.Single();
         var requested = await RequestAsync(group);
         var deadline = requested.State.Tasks.Single().ChildDeadlineUtc;
@@ -312,8 +337,15 @@ public sealed class SwarmMembershipTests
         version = await group.SendAsync(Plan("NextRound", done.Version, plan));
         version = await group.SendAsync(new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Assign", ParticipantId = child.Id,
-            WaitFor = new SwarmCondition { Kind = "Message" }, Text = "Check on receipt."
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "Assign",
+            ParticipantId = child.Id,
+            WaitFor = new SwarmCondition
+            {
+                Kind = "Message"
+            },
+            Text = "Check on receipt."
         });
         _ = await group.SendAsync(Command("Resume", version));
         var next = AssertEx.NotNull(await group.Turns.ClaimAsync(Token));

@@ -112,6 +112,7 @@ internal sealed class SwarmTurns
                 {
                     continue;
                 }
+
                 SwarmMembership.ExpireChildren(document.State, now);
                 _ = await _service.CommitAsync(document, "Paused", cancellationToken);
             }
@@ -144,9 +145,9 @@ internal sealed class SwarmTurns
 
     private static IEnumerable<long?> Deadlines(SwarmState state) =>
         state.Participants.Where(item => !item.Retired).Select(item => item.ParentDeadlineUtc)
-            .Concat(state.Tasks.Where(item => item.ChildRequest == "Pending").Select(item => item.ChildDeadlineUtc))
-            .Concat(state.Effects.Where(item => item.Status is "Approved" or "Proposed").Select(item => (long?)item.ExpiresAtUtc))
-            .Append(state.DeadlineUtc);
+             .Concat(state.Tasks.Where(item => item.ChildRequest == "Pending").Select(item => item.ChildDeadlineUtc))
+             .Concat(state.Effects.Where(item => item.Status is "Approved" or "Proposed").Select(item => (long?)item.ExpiresAtUtc))
+             .Append(state.DeadlineUtc);
 
     private readonly record struct GroupClaim(SwarmAttempt? Attempt, bool WaitForSlot = false);
 
@@ -197,8 +198,10 @@ internal sealed class SwarmTurns
                     {
                         return default;
                     }
+
                     SwarmRunControl.Hold(document.State, "PlanChanged");
                 }
+
                 _ = await _service.CommitAsync(document, document.State.Status == "Running" ? "Advanced" : "Paused", cancellationToken);
                 return default;
             }
@@ -246,6 +249,7 @@ internal sealed class SwarmTurns
             {
                 SwarmRunControl.Hold(state, "AttemptLimit");
             }
+
             _ = await _service.CommitAsync(document, "Exhausted", cancellationToken, task);
             return default;
         }
@@ -257,6 +261,7 @@ internal sealed class SwarmTurns
                 SwarmRunControl.Hold(state, hold);
                 _ = await _service.CommitAsync(document, "Paused", cancellationToken);
             }
+
             return default;
         }
 
@@ -275,8 +280,10 @@ internal sealed class SwarmTurns
         task.UsesMemory = false;
         task.Step = null;
         var includeHistory = effect is null && task.Role?.Independent != true && task.Maintenance is null;
-        task.ReadThrough = includeHistory ? document.Version : state.Tasks.LastOrDefault(item =>
-            item.ParticipantId == task.ParticipantId && item.Result is not null)?.ReadThrough ?? member.ReadThrough;
+        task.ReadThrough = includeHistory
+            ? document.Version
+            : state.Tasks.LastOrDefault(item =>
+                item.ParticipantId == task.ParticipantId && item.Result is not null)?.ReadThrough ?? member.ReadThrough;
         task.HistoryTaskIds = includeHistory ? SwarmAssignments.History(state, task.ParticipantId) : [];
         task.DeliveryIds = includeHistory ? SwarmTopics.Unread(state, task.ParticipantId, task.ReadThrough, now.ToUnixTimeMilliseconds(), task.WaitFor) : [];
         SwarmStep? step = null;
@@ -291,6 +298,7 @@ internal sealed class SwarmTurns
                 {
                     throw new SwarmConflictException("Review the document permissions.");
                 }
+
                 if (task.Role is { Facts.Count: > 0 } role)
                 {
                     var pins = SwarmFacts.Freeze(state, role);
@@ -298,26 +306,32 @@ internal sealed class SwarmTurns
                     {
                         task.Coverage = SwarmSources.Freeze(state, role);
                     }
+
                     task.PinnedFacts = pins;
                 }
+
                 step = await _memory.PrepareAsync(document, task, member, cancellationToken);
                 if (task.Maintenance == "RebuildMemory" && step is null && task.OmittedTurns > 0)
                 {
                     _ = await _service.CommitAsync(document, "HistorySkipped", cancellationToken, task);
                     return default;
                 }
+
                 if (task.Maintenance is not null && step is null)
                 {
                     throw new SwarmConflictException("There is no eligible history to compact.");
                 }
+
                 if (task.UsesMemory)
                 {
                     summary = (await _memory.ReadAsync(document, member.Id, member.Memory!, cancellationToken)).Text;
                 }
+
                 if (step is null && task.PinnedFacts.Count > 0)
                 {
                     facts = await _facts.PromptAsync(document, task, cancellationToken);
                 }
+
                 if (step is null && task.Coverage.Count > 0)
                 {
                     var available = _memory.Available(state, task, member);
@@ -327,6 +341,7 @@ internal sealed class SwarmTurns
                         material = await _sources.MaterialAsync(document, task, available - (facts?.Length ?? 0), cancellationToken);
                     }
                 }
+
                 task.Access = step?.Access ?? SwarmAccessRules.Capture(state, task);
                 task.Step = step?.Kind;
             }
@@ -338,6 +353,7 @@ internal sealed class SwarmTurns
                     SwarmRunControl.Hold(current.State, exception is SwarmValidationException ? "ContextTooSmall" : "InputRestricted");
                     _ = await _service.CommitAsync(current, "Paused", cancellationToken);
                 }
+
                 return default;
             }
         }
@@ -352,6 +368,7 @@ internal sealed class SwarmTurns
                 SwarmAssignments.Participant(state, root).FamilyAttempts++;
             }
         }
+
         state.Attempts++;
         task.Attempts++;
         task.Status = "Queued";
@@ -361,24 +378,29 @@ internal sealed class SwarmTurns
         task.QueuedAtUtc = now.ToUnixTimeMilliseconds();
         task.StartedAtUtc = null;
         var accessDeadline = state.Participants
-            .Where(item => item.Id == member.Id || task.Access?.Authors.Contains(item.Id) == true)
-            .Min(item => item.ParentDeadlineUtc) ?? long.MaxValue;
+                                  .Where(item => item.Id == member.Id || task.Access?.Authors.Contains(item.Id) == true)
+                                  .Min(item => item.ParentDeadlineUtc) ?? long.MaxValue;
         var seconds = effect is null ? task.Budget?.TimeoutSeconds ?? TurnSeconds : 90;
         if (task.Budget is not null)
         {
             seconds = Math.Min(seconds, (await _settings.LoadAsync(cancellationToken)).MaxMessageRequestTimeoutSeconds);
         }
+
         task.ExpiresAtUtc = Math.Min(Math.Min(deadline, accessDeadline), now.AddSeconds(seconds).ToUnixTimeMilliseconds());
         if ((await _service.CommitAsync(document, "Queued", cancellationToken, task)).Kind != "Queued")
         {
             return default;
         }
+
         return new GroupClaim(new SwarmAttempt
         {
-            Step = step, Summary = summary, Material = material, Facts = facts,
+            Step = step,
+            Summary = summary,
+            Material = material,
+            Facts = facts,
             PrivatePreview = state.Session is not null,
             InputTokenLimit = task.Budget?.ContextTokens
-                ?? (state.Session is not null && effect is null ? SwarmBudgets.MaximumTokens : SwarmMemory.DefaultWindow),
+                              ?? (state.Session is not null && effect is null ? SwarmBudgets.MaximumTokens : SwarmMemory.DefaultWindow),
             ToolName = tool?.Request.Target,
             DisplaySummary = effect?.Request.DisplaySummary == true,
             WorkspaceId = document.WorkspaceId,
@@ -489,11 +511,13 @@ internal sealed class SwarmTurns
                 {
                     SwarmMemory.Publish(document, task, step, answer);
                 }
+
                 return _service.CommitAsync(document, step.Kind == "Analyze" ? "Analyzed" : "Compacted", cancellationToken, task,
                     operationId: attempt.AttemptId, requestHash: hash, stepAccess: step.Access);
             }, cancellationToken);
             return;
         }
+
         var revision = await _artifacts.StageAsync(original, assigned, answer.Content, cancellationToken);
         _ = await CommitAttemptAsync(attempt, "Running", (document, task) =>
         {
@@ -522,14 +546,21 @@ internal sealed class SwarmTurns
                 SwarmSources.Published(session, task, answer.Content);
                 SwarmFacts.CheckReferences(session, task, answer.Content);
                 var normalized = string.Join(' ', answer.Content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
-                var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(normalized)));
+                var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
                 if (member.Head is { } previous && member.AnswerDigest == digest && !previous.Deleted)
                 {
-                    session.Warnings = [.. session.Warnings, new SwarmRunWarning
-                    {
-                        Reason = "RepeatedAnswer", ParticipantId = member.Id, RevisionId = task.Result.Id, PreviousRevisionId = previous.Id
-                    }];
+                    session.Warnings =
+                    [
+                        .. session.Warnings, new SwarmRunWarning
+                        {
+                            Reason = "RepeatedAnswer",
+                            ParticipantId = member.Id,
+                            RevisionId = task.Result.Id,
+                            PreviousRevisionId = previous.Id
+                        }
+                    ];
                 }
+
                 SwarmMemory.RecordWindow(member, task, answer);
                 member.AnswerDigest = digest;
                 member.Head = task.Result;
@@ -543,6 +574,7 @@ internal sealed class SwarmTurns
                     }
                 }
             }
+
             SwarmTopics.Published(state, task, document.Version + 1);
             task.Status = "Completed";
             task.CompletedAtUtc = now;
@@ -652,11 +684,13 @@ internal sealed class SwarmTurns
             {
                 return "TaskLimit";
             }
+
             if (state.Tasks.Count + reserved >= SwarmAssignments.MaxTasks)
             {
                 return "WorkspaceFull";
             }
         }
+
         return SwarmTopics.HasCapacity(state, task) ? null : "MailboxFull";
     }
 

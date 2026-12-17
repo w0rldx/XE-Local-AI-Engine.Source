@@ -22,13 +22,18 @@ public sealed class SwarmMailboxTests
         var id = detail.WorkspaceId;
         var version = detail.Version;
         var plan = AssertEx.NotNull(detail.State.Session).Plan;
-        var message = new SwarmRoute { Kind = "Message", Recipients = [member] };
+        var message = new SwarmRoute
+        {
+            Kind = "Message",
+            Recipients = [member]
+        };
         for (var batch = 0; batch < 4; batch++)
         {
             for (var index = 0; index < 8; index++)
             {
                 version = (await service.CommandAsync(owner, id, Send(version, Keyed(batch * 8 + index), "value"), Token)).Sequence;
             }
+
             _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Send(version, message, "rate limited"), Token));
             clock.Advance(TimeSpan.FromMinutes(2));
             var ended = await service.CommandAsync(owner, id, Command("EndRound", version), Token);
@@ -47,11 +52,15 @@ public sealed class SwarmMailboxTests
         AssertEx.Equal("hello", updated.State.Posts[^1].Text);
         AssertEx.Equal(2, updated.State.Deliveries.Count);
 
-        SwarmRoute Keyed(int index, long expected = 0) => new()
-        {
-            Kind = index % 2 == 0 ? "Environment" : "Blackboard", Key = $"item{index}", ExpectedVersion = expected,
-            Recipients = [member], LifetimeMinutes = 1
-        };
+        SwarmRoute Keyed(int index, long expected = 0) =>
+            new()
+            {
+                Kind = index % 2 == 0 ? "Environment" : "Blackboard",
+                Key = $"item{index}",
+                ExpectedVersion = expected,
+                Recipients = [member],
+                LifetimeMinutes = 1
+            };
     }
 
     [Test]
@@ -128,10 +137,18 @@ public sealed class SwarmMailboxTests
         var id = detail.WorkspaceId;
         var sender = detail.State.Participants[0].Id;
         var reader = detail.State.Participants[1].Id;
-        var route = new SwarmRoute { Kind = "Delegate", Recipients = [reader] };
+        var route = new SwarmRoute
+        {
+            Kind = "Delegate",
+            Recipients = [reader]
+        };
         var enabled = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
         var assigned = await service.CommandAsync(owner, id, Assign(enabled.Sequence, sender, route: route), Token);
-        _ = await service.CommandAsync(owner, id, Run(assigned.Sequence, new SwarmRunLimits { Mode = "Manual", Tasks = "4" }), Token);
+        _ = await service.CommandAsync(owner, id, Run(assigned.Sequence, new SwarmRunLimits
+        {
+            Mode = "Manual",
+            Tasks = "4"
+        }), Token);
         AssertEx.Null(await turns.ClaimAsync(Token));
         var held = await service.GetAsync(owner, id, Token);
         AssertEx.Equal("Paused", held.State.Status);
@@ -140,7 +157,11 @@ public sealed class SwarmMailboxTests
         AssertEx.Null(held.State.Tasks[^1].AttemptId);
         AssertEx.Empty(held.State.Posts);
 
-        _ = await service.CommandAsync(owner, id, Run(held.Version, new SwarmRunLimits { Mode = "Manual", Tasks = "5" }), Token);
+        _ = await service.CommandAsync(owner, id, Run(held.Version, new SwarmRunLimits
+        {
+            Mode = "Manual",
+            Tasks = "5"
+        }), Token);
         var first = AssertEx.NotNull(await turns.ClaimAsync(Token));
         _ = await turns.StartAsync(first, Token);
         await turns.PublishAsync(first, Answer("handoff"), Token);

@@ -16,8 +16,9 @@ internal static class SwarmBudgets
         }
 
         if (value.ContextTokens is < 512 or > MaximumTokens || value.MaxOutputTokens is < 1 or > MaximumTokens
-            || value.TimeoutSeconds is < StoredNodeSettings.MinMaxMessageRequestTimeoutSeconds or > StoredNodeSettings.MaxMaxMessageRequestTimeoutSeconds
-            || value.MaxOutputTokens >= value.ContextTokens)
+                                                            || value.TimeoutSeconds is < StoredNodeSettings.MinMaxMessageRequestTimeoutSeconds
+                                                                or > StoredNodeSettings.MaxMaxMessageRequestTimeoutSeconds
+                                                            || value.MaxOutputTokens >= value.ContextTokens)
         {
             throw new SwarmValidationException("Choose a context of 512 to 131072 tokens, a smaller positive reply limit and a timeout of 5 to 3600 seconds.");
         }
@@ -55,8 +56,8 @@ internal static class SwarmBudgets
         {
             _ = Validate(value.Defaults);
             if (value.Participants is null || value.Participants.Count > SwarmAssignments.MaxParticipants
-                || value.Participants.Any(entry => entry is null || entry.Budget is null)
-                || value.Participants.DistinctBy(entry => entry.ParticipantId).Count() != value.Participants.Count)
+                                           || value.Participants.Any(entry => entry is null || entry.Budget is null)
+                                           || value.Participants.DistinctBy(entry => entry.ParticipantId).Count() != value.Participants.Count)
             {
                 throw new SwarmValidationException("Choose one budget per active participant.");
             }

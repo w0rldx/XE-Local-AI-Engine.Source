@@ -156,8 +156,8 @@ internal sealed class SwarmTurnRunner
             cancellationToken.ThrowIfCancellationRequested();
             var terminal = completion.Value;
             if (terminal is not { Status: InvocationStatus.Completed } || terminal.FinishReason is "length" or "content_filter"
-                || ((remote is not null || attempt.Step is not null) && terminal.FinishReason != ChatFinishReason.Stop.Value)
-                || HasReasoningTag(terminal.StreamedContent))
+                                                                       || ((remote is not null || attempt.Step is not null) && terminal.FinishReason != ChatFinishReason.Stop.Value)
+                                                                       || HasReasoningTag(terminal.StreamedContent))
             {
                 throw new SwarmConflictException("The invocation did not produce a complete answer.");
             }
@@ -332,6 +332,7 @@ internal sealed class SwarmTurnRunner
             context.Add(Message(MessageRole.User, UntrustedContentFraming.WrapDocument(synopsis,
                 [new("Source", "Private summary of earlier answers. Prefer the current objective and confirmed facts.")]), context.Count));
         }
+
         foreach (var id in task.HistoryTaskIds)
         {
             var prior = SwarmRounds.AllTasks(state).Single(item => item.Id == id && item.ParticipantId == member.Id);
@@ -347,10 +348,12 @@ internal sealed class SwarmTurnRunner
         {
             prompt.AppendLine(facts);
         }
+
         if (attempt.Material is { } material)
         {
             prompt.AppendLine(material);
         }
+
         var included = new HashSet<Guid>();
         foreach (var id in task.InputTaskIds)
         {
@@ -392,7 +395,8 @@ internal sealed class SwarmTurnRunner
 
             var file = await _artifacts.ReadOwnerAsync(document, revision.Id, cancellationToken);
             var excerpt = file.IsBase64 || (!delivery.SourceTaskId.HasValue && revision.SizeBytes > SwarmArtifacts.MaxBytes)
-                ? "File available for operator inspection." : file.Content;
+                ? "File available for operator inspection."
+                : file.Content;
             prompt.AppendLine(UntrustedContentFraming.WrapDocument(excerpt, [new("Revision", revision.Id.ToString("D"))]));
         }
 

@@ -36,7 +36,8 @@ public sealed partial class SwarmSources
         _gate = gate;
     }
 
-    internal IDisposable? AdmitExtraction() => _gate.TryAcquire(out var lease) ? lease : null;
+    internal IDisposable? AdmitExtraction() =>
+        _gate.TryAcquire(out var lease) ? lease : null;
 
     internal static void Check(SwarmState state)
     {
@@ -44,6 +45,7 @@ public sealed partial class SwarmSources
         {
             throw new SwarmConflictException("Pause a continuing session to add source material.");
         }
+
         if (state.Session.Sources.Count >= 16)
         {
             throw new SwarmConflictException("Remove a source before adding another. This workspace has 16 active sources.");
@@ -66,32 +68,39 @@ public sealed partial class SwarmSources
                 Store(document, Name(request.Name), request.Kind, request.Text, [], now);
                 return;
             case "WorkSession" when request.RevisionId is { } id && request.Text is null:
-            {
-                var file = state.Files.SingleOrDefault(item => item.Revision.Id == id && !item.Revision.Deleted) ?? throw new SwarmNotFoundException();
-                using var lease = AdmitExtraction() ?? throw new SwarmConflictException("Document extraction is busy. Try again later.");
-                var stored = await _artifacts.ReadOwnerAsync(document, id, token);
-                if (stored.IsBase64)
                 {
-                    await ExtractAsync(document, file.Name, Convert.FromBase64String(stored.Content), now, token, id);
+                    var file = state.Files.SingleOrDefault(item => item.Revision.Id == id && !item.Revision.Deleted) ?? throw new SwarmNotFoundException();
+                    using var lease = AdmitExtraction() ?? throw new SwarmConflictException("Document extraction is busy. Try again later.");
+                    var stored = await _artifacts.ReadOwnerAsync(document, id, token);
+                    if (stored.IsBase64)
+                    {
+                        await ExtractAsync(document, file.Name, Convert.FromBase64String(stored.Content), now, token, id);
+                    }
+                    else
+                    {
+                        Store(document, Name(file.Name), request.Kind, stored.Content, [], now, file: id);
+                    }
+
+                    return;
                 }
-                else
-                {
-                    Store(document, Name(file.Name), request.Kind, stored.Content, [], now, file: id);
-                }
-                return;
-            }
             case "Knowledge" when request.RevisionId is null && !string.IsNullOrWhiteSpace(request.CollectionId)
-                && KnowledgeCollectionScope.TryNormalize(request.CollectionId, out var collection):
+                                                             && KnowledgeCollectionScope.TryNormalize(request.CollectionId, out var collection):
                 var results = await _knowledge.SearchAsync(new KnowledgeSearchRequest
                 {
-                    Query = SwarmAssignments.Text(request.Text, 512), Limit = 5, AllCollections = false, ExpandNeighbors = false,
-                    CollectionId = collection, DocumentId = request.DocumentId, LexicalOnly = true
+                    Query = SwarmAssignments.Text(request.Text, 512),
+                    Limit = 5,
+                    AllCollections = false,
+                    ExpandNeighbors = false,
+                    CollectionId = collection,
+                    DocumentId = request.DocumentId,
+                    LexicalOnly = true
                 }, token);
                 var pins = await _store.KnowledgePinsAsync(results.Results.Select(item => item.ChunkId).ToArray(), token);
                 if (results.Results.Count == 0 || pins.Count != results.Results.Count)
                 {
                     throw new SwarmConflictException("No current indexed passages were found in this scope.");
                 }
+
                 var text = new StringBuilder();
                 var locations = new List<SwarmSourceLocation>();
                 foreach (var hit in results.Results)
@@ -99,17 +108,25 @@ public sealed partial class SwarmSources
                     if (hit.CollectionId != collection || hit.ServingLastKnownGood || hit.DocumentStatus != KnowledgeDocumentStatus.Indexed
                         || (request.DocumentId.HasValue && hit.DocumentId != request.DocumentId)
                         || !pins.Any(pin => pin.ChunkId == hit.ChunkId && pin.DocumentId == hit.DocumentId && pin.CollectionId == collection
-                            && pin.Index == hit.ChunkIndex && pin.Digest == SwarmMemory.Hash(hit.Content)))
+                                            && pin.Index == hit.ChunkIndex && pin.Digest == SwarmMemory.Hash(hit.Content)))
                     {
                         throw new SwarmConflictException("The selected Knowledge projection changed during search.");
                     }
+
                     if (text.Length != 0)
                     {
                         text.Append("\n\n");
                     }
-                    locations.Add(new SwarmSourceLocation { Start = text.Length, ChunkId = hit.ChunkId, Section = hit.ChunkIndex });
+
+                    locations.Add(new SwarmSourceLocation
+                    {
+                        Start = text.Length,
+                        ChunkId = hit.ChunkId,
+                        Section = hit.ChunkIndex
+                    });
                     text.Append(hit.Content);
                 }
+
                 Store(document, Name(request.Name), request.Kind, text.ToString(), locations, now, pins: pins);
                 return;
             default:
@@ -156,20 +173,30 @@ public sealed partial class SwarmSources
             {
                 continue;
             }
+
             if (text.Length > 0)
             {
                 text.Append("\n\n");
             }
+
             if (block is IngestionDocumentHeader)
             {
                 section++;
             }
+
             if (locations.Count == 0 || locations[^1].Page != block.PageNumber || locations[^1].Section != section)
             {
-                locations.Add(new SwarmSourceLocation { Start = text.Length, Page = block.PageNumber, Section = section });
+                locations.Add(new SwarmSourceLocation
+                {
+                    Start = text.Length,
+                    Page = block.PageNumber,
+                    Section = section
+                });
             }
+
             text.Append(block.Text);
         }
+
         token.ThrowIfCancellationRequested();
         var missingPages = extracted.PageCount is { } pages && locations.Select(item => item.Page).OfType<int>().Distinct().Count() < pages;
         var body = text.ToString();
@@ -178,6 +205,7 @@ public sealed partial class SwarmSources
             body = Encoding.UTF8.GetString(bytes).TrimStart('\ufeff');
             locations.Clear();
         }
+
         Store(document, label, file.HasValue ? "WorkSession" : "Upload", body, locations, now, file, partial: missingPages);
     }
 
@@ -185,7 +213,8 @@ public sealed partial class SwarmSources
     {
         var label = SwarmAssignments.Text(value, 120);
         return label.IndexOfAny(['/', '\\', ':']) >= 0 || label.Any(char.IsControl) || label is "." or ".."
-            ? throw new SwarmValidationException("Use a short document label without a path.") : label;
+            ? throw new SwarmValidationException("Use a short document label without a path.")
+            : label;
     }
 
     private static void Store(SwarmDocument document, string name, string origin, string text, List<SwarmSourceLocation> locations,
@@ -195,6 +224,7 @@ public sealed partial class SwarmSources
         {
             throw new SwarmValidationException("The document has no readable text. Scanned pages require text extraction before upload.");
         }
+
         if (text.Length > MaxParts * (PartSize - 1) || locations.Count > MaxLocations)
         {
             throw new SwarmValidationException("The extracted text or section count exceeds the workspace document limit.");
@@ -213,6 +243,7 @@ public sealed partial class SwarmSources
             {
                 markers.Add(locations[location - 1]);
             }
+
             while (location < locations.Count && locations[location].Start < end)
             {
                 markers.Add(locations[location++]);
@@ -220,23 +251,46 @@ public sealed partial class SwarmSources
 
             var part = new SwarmSourcePart
             {
-                SourceId = id, Index = ++index, Start = start, Text = content, Digest = SwarmMemory.Hash(content), Locations = markers
+                SourceId = id,
+                Index = ++index,
+                Start = start,
+                Text = content,
+                Digest = SwarmMemory.Hash(content),
+                Locations = markers
             };
             var payload = JsonSerializer.SerializeToUtf8Bytes(part);
             if (payload.Length > SwarmArtifacts.MaxFileBytes)
             {
                 throw new SwarmValidationException("This page contains too many section boundaries.");
             }
-            document.Records.Add(new SwarmRecord { Id = Guid.NewGuid(), ParentId = id, Ordinal = part.Index, Kind = "Source", Payload = payload });
+
+            document.Records.Add(new SwarmRecord
+            {
+                Id = Guid.NewGuid(),
+                ParentId = id,
+                Ordinal = part.Index,
+                Kind = "Source",
+                Payload = payload
+            });
             start = end;
         }
 
         var source = new SwarmSource
         {
-            Id = id, Name = name, Origin = origin, FileRevisionId = file, AddedAtUtc = now,
-            Digest = SwarmMemory.Hash(text), Bytes = Encoding.UTF8.GetByteCount(text), Length = text.Length,
-            Parts = index, Pins = pins ?? [], Partial = partial || pins is not null,
-            Mode = pins is null ? "Full" : "Search", End = text.Length, Generation = Guid.NewGuid()
+            Id = id,
+            Name = name,
+            Origin = origin,
+            FileRevisionId = file,
+            AddedAtUtc = now,
+            Digest = SwarmMemory.Hash(text),
+            Bytes = Encoding.UTF8.GetByteCount(text),
+            Length = text.Length,
+            Parts = index,
+            Pins = pins ?? [],
+            Partial = partial || pins is not null,
+            Mode = pins is null ? "Full" : "Search",
+            End = text.Length,
+            Generation = Guid.NewGuid()
         };
         session.Sources = [.. session.Sources, source];
     }
@@ -252,7 +306,7 @@ public sealed partial class SwarmSources
         foreach (var source in session.Sources)
         {
             source.Stale |= source.Pins.Any(item => invalid.Contains(item.ChunkId))
-                || (source.FileRevisionId is { } file && !state.Files.Any(item => item.Revision.Id == file && !item.Revision.Deleted));
+                            || (source.FileRevisionId is { } file && !state.Files.Any(item => item.Revision.Id == file && !item.Revision.Deleted));
         }
     }
 
@@ -265,6 +319,7 @@ public sealed partial class SwarmSources
         {
             throw new SwarmValidationException("Only a source reference and its permissions are expected.");
         }
+
         if (remove)
         {
             session.Sources = [.. session.Sources.Where(item => item.Id != source.Id)];
@@ -300,7 +355,8 @@ public sealed partial class SwarmSources
     {
         var source = state.Session?.Sources.SingleOrDefault(item => item.Id == id && !item.Stale);
         return source is not null && (!member.HasValue || source.Audience.Contains(member.Value))
-            ? source : throw new SwarmNotFoundException();
+            ? source
+            : throw new SwarmNotFoundException();
     }
 
     internal async Task<SwarmSourcePart> PartAsync(SwarmDocument document, SwarmSource source, int index, CancellationToken token)
@@ -309,8 +365,9 @@ public sealed partial class SwarmSources
         {
             throw new SwarmNotFoundException();
         }
+
         var record = await _store.ReadRecordAsync(document.WorkspaceId, document.OwnerId, "Source", source.Id, index, token)
-            ?? throw new SwarmNotFoundException();
+                     ?? throw new SwarmNotFoundException();
         var part = JsonSerializer.Deserialize<SwarmSourcePart>(record.Payload.Span);
         if (part is null || part.SourceId != source.Id || part.Index != index || part.Text.Length == 0
             || part.Start + part.Text.Length > source.Length || SwarmMemory.Hash(part.Text) != part.Digest)

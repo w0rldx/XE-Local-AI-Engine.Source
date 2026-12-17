@@ -19,7 +19,18 @@ internal sealed class SwarmArchiveEntryConfiguration : IEntityTypeConfiguration<
         builder.Property(row => row.Sequence).HasColumnName("sequence");
         builder.Property(row => row.Payload).HasColumnName("payload");
         builder.HasOne<SwarmWorkspace>().WithMany().HasForeignKey(row => row.WorkspaceId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasIndex(row => new { row.WorkspaceId, row.Kind, row.ParentId, row.Ordinal }).IsUnique().HasDatabaseName("ux_swarm_archive_ordinal");
-        builder.HasIndex(row => new { row.WorkspaceId, row.Kind, row.Sequence }).HasDatabaseName("ix_swarm_archive_sequence");
+        builder.HasIndex(row => new
+        {
+            row.WorkspaceId,
+            row.Kind,
+            row.ParentId,
+            row.Ordinal
+        }).IsUnique().HasDatabaseName("ux_swarm_archive_ordinal");
+        builder.HasIndex(row => new
+        {
+            row.WorkspaceId,
+            row.Kind,
+            row.Sequence
+        }).HasDatabaseName("ix_swarm_archive_sequence");
     }
 }

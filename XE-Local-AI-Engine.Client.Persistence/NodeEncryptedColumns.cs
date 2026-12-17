@@ -287,7 +287,8 @@ internal static class NodeEncryptedColumns
             .Optional(entity => entity.QualityDecisionJson, "training_artifact_quality_decision_json"),
 
         Entity<SwarmArchiveEntry>(entity => entity.WorkspaceId, entity => entity.Id)
-            .Required(entity => entity.Payload, entity => string.Create(CultureInfo.InvariantCulture, $"swarm_record_{entity.OwnerId}_{entity.Kind}_{entity.ParentId}_{entity.Ordinal}_{entity.Sequence}")),
+            .Required(entity => entity.Payload,
+                entity => string.Create(CultureInfo.InvariantCulture, $"swarm_record_{entity.OwnerId}_{entity.Kind}_{entity.ParentId}_{entity.Ordinal}_{entity.Sequence}")),
 
         Entity<SwarmTemplate>(entity => entity.OwnerId, entity => entity.Id)
             .Required(entity => entity.SetupJson, entity => string.Create(CultureInfo.InvariantCulture, $"swarm_template_{entity.Version}_{entity.UpdatedAtUtc}")),

@@ -27,6 +27,9 @@ public sealed class ListSwarmTemplatesEndpoint : Endpoint<ListSwarmsRequest, Lis
     {
         ArgumentNullException.ThrowIfNull(req);
         var ownerId = SwarmMapper.OwnerId(User);
-        await Send.OkAsync(new ListSwarmTemplatesResponse { Templates = await _service.ListAsync(ownerId, req.Offset, ct) }, ct);
+        await Send.OkAsync(new ListSwarmTemplatesResponse
+        {
+            Templates = await _service.ListAsync(ownerId, req.Offset, ct)
+        }, ct);
     }
 }

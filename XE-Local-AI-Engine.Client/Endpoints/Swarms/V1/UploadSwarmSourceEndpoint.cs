@@ -30,11 +30,11 @@ public sealed class UploadSwarmSourceEndpoint : Endpoint<SwarmUploadRequest, Swa
         Policies(NodeAuthorizationPolicies.Operator);
         AllowFileUploads(dontAutoBindFormData: true);
         Options(builder => builder.WithMetadata(new RequestSizeLimitAttribute(_limit + MultipartUploadLimits.EnvelopeBytes))
-            .RequireRateLimiting(NodeAuthRateLimits.SwarmUploads));
+                                  .RequireRateLimiting(NodeAuthRateLimits.SwarmUploads));
         Description(builder => builder.Accepts<SwarmUploadRequest>("multipart/form-data")
-            .ProducesProblemDetails(StatusCodes.Status400BadRequest).Produces(StatusCodes.Status404NotFound)
-            .ProducesConflictProblemDetails()
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge).Produces(StatusCodes.Status429TooManyRequests));
+                                      .ProducesProblemDetails(StatusCodes.Status400BadRequest).Produces(StatusCodes.Status404NotFound)
+                                      .ProducesConflictProblemDetails()
+                                      .ProducesProblem(StatusCodes.Status413PayloadTooLarge).Produces(StatusCodes.Status429TooManyRequests));
     }
 
     public override async Task HandleAsync(SwarmUploadRequest req, CancellationToken ct)
@@ -56,6 +56,7 @@ public sealed class UploadSwarmSourceEndpoint : Endpoint<SwarmUploadRequest, Swa
             await Send.ResultAsync(MultipartUploadLimits.TooLarge(_limit));
             return;
         }
+
         if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var type)
             || !string.Equals(type.MediaType.Value, "multipart/form-data", StringComparison.OrdinalIgnoreCase)
             || HeaderUtilities.RemoveQuotes(type.Boundary).Value is not { Length: > 0 and <= 128 } boundary)
@@ -73,6 +74,7 @@ public sealed class UploadSwarmSourceEndpoint : Endpoint<SwarmUploadRequest, Swa
             {
                 throw new SwarmValidationException("Choose one file.");
             }
+
             name = file.FileName;
             bytes = await MultipartUploadLimits.ReadCappedAsync(part.Body, _limit, ct);
             if (bytes is null)
@@ -80,6 +82,7 @@ public sealed class UploadSwarmSourceEndpoint : Endpoint<SwarmUploadRequest, Swa
                 await Send.ResultAsync(MultipartUploadLimits.TooLarge(_limit));
                 return;
             }
+
             if (await reader.ReadNextSectionAsync(ct) is not null)
             {
                 throw new SwarmValidationException("Only a single file is accepted.");

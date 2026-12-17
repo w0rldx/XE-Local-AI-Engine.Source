@@ -80,7 +80,11 @@ public sealed class SwarmStoreTests
 
         var record = new SwarmRecord
         {
-            Id = Guid.NewGuid(), Kind = "Round", ParentId = id, Ordinal = 1, Payload = "sealed draft"u8.ToArray()
+            Id = Guid.NewGuid(),
+            Kind = "Round",
+            ParentId = id,
+            Ordinal = 1,
+            Payload = "sealed draft"u8.ToArray()
         };
         var change = Change(id, 1, records: [record]);
         _ = await store.CommitAsync(change, Token);
@@ -106,9 +110,16 @@ public sealed class SwarmStoreTests
         _ = await store.CommitAsync(initial, Token);
         var head = new WorkspaceArtifactRevision
         {
-            Id = Guid.NewGuid(), WorkspaceId = id, ArtifactId = Guid.NewGuid(), Number = int.MaxValue,
-            AuthorId = Guid.NewGuid(), TaskId = Guid.NewGuid(), OperationId = initial.OperationId,
-            Sequence = 1, SizeBytes = 5, ContentHash = SHA256.HashData("draft"u8)
+            Id = Guid.NewGuid(),
+            WorkspaceId = id,
+            ArtifactId = Guid.NewGuid(),
+            Number = int.MaxValue,
+            AuthorId = Guid.NewGuid(),
+            TaskId = Guid.NewGuid(),
+            OperationId = initial.OperationId,
+            Sequence = 1,
+            SizeBytes = 5,
+            ContentHash = SHA256.HashData("draft"u8)
         };
         _ = db.WorkspaceArtifactRevisions.Add(head);
         _ = await db.SaveChangesAsync(Token);
@@ -136,7 +147,11 @@ public sealed class SwarmStoreTests
         var id = Guid.NewGuid();
         var record = new SwarmRecord
         {
-            Id = Guid.NewGuid(), Kind = kind, ParentId = Guid.NewGuid(), Ordinal = 1, Payload = "private inputs"u8.ToArray()
+            Id = Guid.NewGuid(),
+            Kind = kind,
+            ParentId = Guid.NewGuid(),
+            Ordinal = 1,
+            Payload = "private inputs"u8.ToArray()
         };
         _ = await store.CommitAsync(Change(id, 0, records: [record]), Token);
         AssertEx.Null(await store.ReadRecordAsync(id, Guid.NewGuid(), kind, record.ParentId, 1, Token));
@@ -189,7 +204,11 @@ public sealed class SwarmStoreTests
         _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.ChangeTemplateAsync(owner, saved.Id, 3, null, [], Token));
         var fact = new SwarmRecord
         {
-            Id = Guid.NewGuid(), Kind = "Fact", ParentId = Guid.NewGuid(), Ordinal = 1, Payload = "sealed value"u8.ToArray()
+            Id = Guid.NewGuid(),
+            Kind = "Fact",
+            ParentId = Guid.NewGuid(),
+            Ordinal = 1,
+            Payload = "sealed value"u8.ToArray()
         };
         _ = await store.CommitAsync(Change(owner, 0, records: [fact]), Token);
         await fixture.RawExecuteAsync("UPDATE swarm_archive SET ordinal = 2 WHERE kind = 'Fact'");
@@ -345,37 +364,39 @@ public sealed class SwarmStoreTests
         }
     }
 
-    private static SwarmChange Change(Guid workspaceId, long expected, SwarmPublication? revision = null, bool active = true, IReadOnlyList<SwarmRecord>? records = null, Guid? deleted = null) => new()
-    {
-        WorkspaceId = workspaceId,
-        OwnerId = workspaceId,
-        ExpectedVersion = expected,
-        OperationId = Guid.NewGuid(),
-        RequestHash = RandomNumberGenerator.GetBytes(32),
-        StateJson = Encoding.UTF8.GetBytes("private mailbox " + workspaceId.ToString("N")),
-        Kind = (deleted, revision) switch
+    private static SwarmChange Change(Guid workspaceId, long expected, SwarmPublication? revision = null, bool active = true, IReadOnlyList<SwarmRecord>? records = null, Guid? deleted = null) =>
+        new()
         {
-            (not null, _) => "DeleteRevision",
-            (_, not null) => "ArtifactPublished",
-            _ => "Transition"
-        },
-        RevisionId = deleted,
-        ParticipantId = revision?.AuthorId,
-        TaskId = revision?.TaskId,
-        IsActive = active,
-        Publication = revision,
-        Records = records ?? []
-    };
+            WorkspaceId = workspaceId,
+            OwnerId = workspaceId,
+            ExpectedVersion = expected,
+            OperationId = Guid.NewGuid(),
+            RequestHash = RandomNumberGenerator.GetBytes(32),
+            StateJson = Encoding.UTF8.GetBytes("private mailbox " + workspaceId.ToString("N")),
+            Kind = (deleted, revision) switch
+            {
+                (not null, _) => "DeleteRevision",
+                (_, not null) => "ArtifactPublished",
+                _ => "Transition"
+            },
+            RevisionId = deleted,
+            ParticipantId = revision?.AuthorId,
+            TaskId = revision?.TaskId,
+            IsActive = active,
+            Publication = revision,
+            Records = records ?? []
+        };
 
-    private static SwarmPublication Revision(Guid? artifactId = null, Guid? taskId = null, Guid? parentId = null, long? number = null) => new()
-    {
-        RevisionId = Guid.NewGuid(),
-        ArtifactId = artifactId ?? Guid.NewGuid(),
-        ParentId = parentId,
-        Number = number ?? (parentId.HasValue ? 2 : 1),
-        AuthorId = Guid.NewGuid(),
-        TaskId = taskId ?? Guid.NewGuid(),
-        ContentHash = Convert.ToHexString(SHA256.HashData("draft"u8)),
-        SizeBytes = 5
-    };
+    private static SwarmPublication Revision(Guid? artifactId = null, Guid? taskId = null, Guid? parentId = null, long? number = null) =>
+        new()
+        {
+            RevisionId = Guid.NewGuid(),
+            ArtifactId = artifactId ?? Guid.NewGuid(),
+            ParentId = parentId,
+            Number = number ?? (parentId.HasValue ? 2 : 1),
+            AuthorId = Guid.NewGuid(),
+            TaskId = taskId ?? Guid.NewGuid(),
+            ContentHash = Convert.ToHexString(SHA256.HashData("draft"u8)),
+            SizeBytes = 5
+        };
 }

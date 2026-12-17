@@ -207,15 +207,24 @@ internal static class SwarmTestSupport
         };
 
     internal static SwarmCommand Invite(SwarmParticipant parent, long version, string label, Guid? task = null, int? definitionVersion = null,
-        string objective = "Check spelling", SwarmBudget? budget = null) => new()
-    {
-        OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Invite", TaskId = task,
-        Invite = new SwarmRosterEntry
+        string objective = "Check spelling", SwarmBudget? budget = null) =>
+        new()
         {
-            DefinitionId = parent.DefinitionId, DefinitionVersion = definitionVersion ?? parent.DefinitionVersion, Label = label,
-            Budget = budget, Objective = objective, Model = parent.Model, ReasoningEffort = parent.ReasoningEffort
-        }
-    };
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "Invite",
+            TaskId = task,
+            Invite = new SwarmRosterEntry
+            {
+                DefinitionId = parent.DefinitionId,
+                DefinitionVersion = definitionVersion ?? parent.DefinitionVersion,
+                Label = label,
+                Budget = budget,
+                Objective = objective,
+                Model = parent.Model,
+                ReasoningEffort = parent.ReasoningEffort
+            }
+        };
 
     internal static SwarmCommand Command(string action, long version, Guid? recipient = null, string? text = null, Guid? sender = null) =>
         new()
@@ -289,10 +298,22 @@ internal static class SwarmTestSupport
     }
 
     internal static SwarmCommand Run(long version, SwarmRunLimits limits) =>
-        new() { OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "RunRounds", Limits = limits };
+        new()
+        {
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "RunRounds",
+            Limits = limits
+        };
 
     internal static SwarmCommand Plan(string action, long version, SwarmRoundPlan plan) =>
-        new() { OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = action, Plan = plan };
+        new()
+        {
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = action,
+            Plan = plan
+        };
 
     internal static void TwoSwarmSlots(IServiceCollection services)
     {
@@ -316,26 +337,60 @@ internal static class SwarmTestSupport
         var definition = await AddAgentAsync(services);
         var setup = new SwarmSetup
         {
-            OperationId = Guid.NewGuid(), Title = "Session", Model = Model, ContinueRounds = true, Budget = budget,
-            Assignment = "Check changes.", Participants = [Setup(definition.Id).Participants[0]]
+            OperationId = Guid.NewGuid(),
+            Title = "Session",
+            Model = Model,
+            ContinueRounds = true,
+            Budget = budget,
+            Assignment = "Check changes.",
+            Participants = [Setup(definition.Id).Participants[0]]
         };
         var id = (await service.CreateAsync(owner, setup, Token)).WorkspaceId;
         return new CompletedGroup(service, services.GetRequiredService<SwarmTurns>(), await service.GetAsync(owner, id, Token));
     }
 
-    internal static SwarmAnswer Fold(string content, string? finish = "stop") => new()
-    {
-        Content = content, FinishReason = finish, InputTokens = 52, OutputTokens = 9, FirstFragmentMs = 3
-    };
+    internal static SwarmAnswer Fold(string content, string? finish = "stop") =>
+        new()
+        {
+            Content = content,
+            FinishReason = finish,
+            InputTokens = 52,
+            OutputTokens = 9,
+            FirstFragmentMs = 3
+        };
 
-    internal static SwarmSourceRequest Paste(string text) => new() { Kind = "Paste", Name = "Input", Text = text };
+    internal static SwarmSourceRequest Paste(string text) =>
+        new()
+        {
+            Kind = "Paste",
+            Name = "Input",
+            Text = text
+        };
 
     internal static SwarmCommand Source(long version, SwarmSourceRequest source, string action = "AddSource") =>
-        new() { Action = action, ExpectedVersion = version, OperationId = Guid.NewGuid(), Source = source };
+        new()
+        {
+            Action = action,
+            ExpectedVersion = version,
+            OperationId = Guid.NewGuid(),
+            Source = source
+        };
 
     internal static SwarmCommand Share(long version, Guid id, Guid[] members, string mode = "Full", int? start = null, int? end = null) =>
-        Source(version, new SwarmSourceRequest { Kind = "Access", SourceId = id, Mode = mode, Audience = members, Start = start, End = end }, "ShareSource");
+        Source(version, new SwarmSourceRequest
+        {
+            Kind = "Access",
+            SourceId = id,
+            Mode = mode,
+            Audience = members,
+            Start = start,
+            End = end
+        }, "ShareSource");
 
     internal static SwarmCommand Remove(long version, Guid id) =>
-        Source(version, new SwarmSourceRequest { Kind = "Access", SourceId = id }, "RemoveSource");
+        Source(version, new SwarmSourceRequest
+        {
+            Kind = "Access",
+            SourceId = id
+        }, "RemoveSource");
 }

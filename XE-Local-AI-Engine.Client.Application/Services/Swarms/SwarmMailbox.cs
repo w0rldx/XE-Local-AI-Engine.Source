@@ -160,7 +160,8 @@ internal static class SwarmMailbox
         return post.SenderId is not { } sender
             ? post.Text is not null && delivery.RevisionId is null && post.SourceTaskId is null
             : SwarmAssignments.Granted(state, sender, delivery.RecipientId) && SwarmRounds.AllTasks(state).Any(source =>
-                SwarmAccessRules.MayShare(state, source.Access, delivery.RecipientId) && source.Id == post.SourceTaskId && source.ParticipantId == sender && source.Result is { Deleted: false } revision
+                SwarmAccessRules.MayShare(state, source.Access, delivery.RecipientId) && source.Id == post.SourceTaskId && source.ParticipantId == sender &&
+                source.Result is { Deleted: false } revision
                 && revision.Id == delivery.RevisionId);
     }
 
@@ -218,7 +219,11 @@ internal static class SwarmMailbox
         {
             var named = state.Posts.Where(item => item.Key is not null).ToArray();
             if (route is { Key: not null, ExpectedVersion: 0 }
-                && named.DistinctBy(item => new { item.Kind, item.Key }).Count() >= SwarmAssignments.MaxMessages)
+                && named.DistinctBy(item => new
+                {
+                    item.Kind,
+                    item.Key
+                }).Count() >= SwarmAssignments.MaxMessages)
             {
                 throw new SwarmConflictException("The shared key limit has been reached. Update an existing key.");
             }
@@ -227,6 +232,7 @@ internal static class SwarmMailbox
             var deliveries = state.Deliveries.Select(item => item.PostId).ToHashSet();
             count -= named.Count(item => item.ExpiresAtUtc <= now && !deliveries.Contains(item.Id));
         }
+
         if (count >= SwarmAssignments.MaxMessages || state.Posts.Count(item => item.SenderId == sender && item.CreatedAtUtc > now - 60_000) >= 8)
         {
             throw new SwarmConflictException("The mailbox has reached its message or rate limit.");

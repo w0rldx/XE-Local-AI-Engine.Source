@@ -60,7 +60,10 @@ public sealed class InvocationRunnerContextBudgetTests
                     });
         using var client = new ProviderCallBudgetChatClient(provider, NullLogger<ProviderCallBudgetChatClient>.Instance, errorBodyReader: reader);
         var runner = CreateRunner(eventDispatcher: dispatcher, agentUpdates: Updates());
-        var package = RuntimePackageBuilder.Valid().Build() with { RequireCompleteContext = requireComplete };
+        var package = RuntimePackageBuilder.Valid().Build() with
+        {
+            RequireCompleteContext = requireComplete
+        };
         await RunAsync(runner, package);
 
         AssertEx.Equal(8, requests[0]);
@@ -78,17 +81,25 @@ public sealed class InvocationRunnerContextBudgetTests
 
         async IAsyncEnumerable<AgentResponseUpdate> Updates()
         {
-            var messages = new List<ChatMessage> { new(ChatRole.User, new string('s', 5200)) };
+            var messages = new List<ChatMessage>
+            {
+                new(ChatRole.User, new string('s', 5200))
+            };
             for (var index = 0; index < 3; index++)
             {
                 messages.Add(new ChatMessage(ChatRole.User, "prior assignment"));
                 messages.Add(new ChatMessage(ChatRole.Assistant, "prior answer"));
             }
+
             messages.Add(new ChatMessage(ChatRole.User, "current assignment"));
-            await foreach (var update in client.GetStreamingResponseAsync(messages, new ChatOptions { ModelId = "local" }))
+            await foreach (var update in client.GetStreamingResponseAsync(messages, new ChatOptions
+                           {
+                               ModelId = "local"
+                           }))
             {
                 yield return new AgentResponseUpdate(ChatRole.Assistant, update.Text);
             }
+
             yield return new AgentResponseUpdate(ChatRole.Assistant, "Done");
         }
     }

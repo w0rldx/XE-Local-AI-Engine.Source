@@ -150,6 +150,7 @@ public sealed partial class SwarmArtifacts
         {
             throw new SwarmNotFoundException();
         }
+
         result.Deleted |= await _store.IsDeletedAsync(document.WorkspaceId, id, cancellationToken);
         source.Archived = true;
         return source;

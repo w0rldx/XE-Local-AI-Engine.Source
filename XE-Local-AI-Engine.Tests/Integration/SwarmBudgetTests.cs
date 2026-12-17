@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.AI.Agent.DependencyInjection;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmBudgetTests
@@ -24,27 +24,60 @@ public sealed class SwarmBudgetTests
         var owner = Guid.NewGuid();
         var setup = new SwarmSetup
         {
-            OperationId = Guid.NewGuid(), Assignment = "Read the passage.", Title = "Notes", Model = Model,
-            Budget = new SwarmBudget { TimeoutSeconds = 175 },
+            OperationId = Guid.NewGuid(),
+            Assignment = "Read the passage.",
+            Title = "Notes",
+            Model = Model,
+            Budget = new SwarmBudget
+            {
+                TimeoutSeconds = 175
+            },
             Participants =
             [
                 new SwarmRosterEntry
                 {
-                    DefinitionId = definition.Id, Label = "Analyst", Objective = "Find details.",
-                    Budget = new SwarmBudget { ContextTokens = 32768, MaxOutputTokens = 4000, TimeoutSeconds = 240 }
+                    DefinitionId = definition.Id,
+                    Label = "Analyst",
+                    Objective = "Find details.",
+                    Budget = new SwarmBudget
+                    {
+                        ContextTokens = 32768,
+                        MaxOutputTokens = 4000,
+                        TimeoutSeconds = 240
+                    }
                 },
-                new SwarmRosterEntry { DefinitionId = definition.Id, Label = "Reviewer", Objective = "Be concise." }
+                new SwarmRosterEntry
+                {
+                    DefinitionId = definition.Id,
+                    Label = "Reviewer",
+                    Objective = "Be concise."
+                }
             ]
         };
         var id = (await service.CreateAsync(owner, setup, Token)).WorkspaceId;
         var analyst = (await service.GetAsync(owner, id, Token)).State.Participants[0].Id;
         var budget = new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = 1, Action = "Budget",
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = 1,
+            Action = "Budget",
             RoundBudget = new SwarmRoundBudget
             {
-                Defaults = new SwarmBudget { MaxOutputTokens = 128 },
-                Participants = [new SwarmParticipantBudget { ParticipantId = analyst, Budget = new SwarmBudget { MaxOutputTokens = 8192 } }]
+                Defaults = new SwarmBudget
+                {
+                    MaxOutputTokens = 128
+                },
+                Participants =
+                [
+                    new SwarmParticipantBudget
+                    {
+                        ParticipantId = analyst,
+                        Budget = new SwarmBudget
+                        {
+                            MaxOutputTokens = 8192
+                        }
+                    }
+                ]
             }
         };
         var updated = await service.CommandAsync(owner, id, budget, Token);
@@ -97,7 +130,12 @@ public sealed class SwarmBudgetTests
         await using var scope = host.Factory.Services.CreateAsyncScope();
         var owner = Guid.NewGuid();
         var largeAnswer = input != "Document";
-        var budget = largeAnswer ? new SwarmBudget { MaxOutputTokens = 20_000 } : null;
+        var budget = largeAnswer
+            ? new SwarmBudget
+            {
+                MaxOutputTokens = 20_000
+            }
+            : null;
         var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner, budget);
         var member = detail.State.Participants.Single().Id;
         var id = detail.WorkspaceId;
@@ -107,8 +145,14 @@ public sealed class SwarmBudgetTests
         _ = await turns.StartAsync(first, Token);
         await turns.PublishAsync(first, new SwarmAnswer
         {
-            Content = largeAnswer ? text : "Short", InputTokens = 32, OutputTokens = largeAnswer ? 18_000 : 2,
-            FirstFragmentMs = 5, Timing = new SwarmTiming { ContextTokens = 32_768 }
+            Content = largeAnswer ? text : "Short",
+            InputTokens = 32,
+            OutputTokens = largeAnswer ? 18_000 : 2,
+            FirstFragmentMs = 5,
+            Timing = new SwarmTiming
+            {
+                ContextTokens = 32_768
+            }
         }, Token);
         var done = await service.GetAsync(owner, id, Token);
         if (input == "Compact")
@@ -119,7 +163,15 @@ public sealed class SwarmBudgetTests
         {
             var plan = new SwarmRoundPlan
             {
-                Roles = [new SwarmRole { ParticipantId = member, Compaction = "Off", Instruction = "Review." }]
+                Roles =
+                [
+                    new SwarmRole
+                    {
+                        ParticipantId = member,
+                        Compaction = "Off",
+                        Instruction = "Review."
+                    }
+                ]
             };
             var next = await service.CommandAsync(owner, id, Plan("NextRound", done.Version, plan), Token);
             var limited = await service.CommandAsync(owner, id, Window(next.Sequence, null), Token);
@@ -133,7 +185,16 @@ public sealed class SwarmBudgetTests
             var shared = await service.CommandAsync(owner, id, Share(saved.Version, document, [member]), Token);
             var plan = new SwarmRoundPlan
             {
-                Roles = [new SwarmRole { ParticipantId = member, Independent = true, Instruction = "Read.", Sources = [document] }]
+                Roles =
+                [
+                    new SwarmRole
+                    {
+                        ParticipantId = member,
+                        Independent = true,
+                        Instruction = "Read.",
+                        Sources = [document]
+                    }
+                ]
             };
             var next = await service.CommandAsync(owner, id, Plan("NextRound", shared.Sequence, plan), Token);
             var limited = await service.CommandAsync(owner, id, Window(next.Sequence, 8192), Token);
@@ -151,11 +212,21 @@ public sealed class SwarmBudgetTests
         AssertEx.Equal(32_768, answer.Timing?.ContextTokens);
         AssertEx.Contains(host.ChatRequests().Single().Body, text);
 
-        static SwarmCommand Window(long version, int? size) => new()
-        {
-            OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Budget",
-            RoundBudget = new SwarmRoundBudget { Defaults = new SwarmBudget { ContextTokens = size, MaxOutputTokens = 2048 } }
-        };
+        static SwarmCommand Window(long version, int? size) =>
+            new()
+            {
+                OperationId = Guid.NewGuid(),
+                ExpectedVersion = version,
+                Action = "Budget",
+                RoundBudget = new SwarmRoundBudget
+                {
+                    Defaults = new SwarmBudget
+                    {
+                        ContextTokens = size,
+                        MaxOutputTokens = 2048
+                    }
+                }
+            };
     }
 
     [Test]
@@ -169,15 +240,31 @@ public sealed class SwarmBudgetTests
         var id = detail.WorkspaceId;
         var budget = await service.CommandAsync(owner, id, new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = detail.Version, Action = "Budget",
-            RoundBudget = new SwarmRoundBudget { Defaults = new SwarmBudget { ContextTokens = 2048, MaxOutputTokens = 128 } }
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = detail.Version,
+            Action = "Budget",
+            RoundBudget = new SwarmRoundBudget
+            {
+                Defaults = new SwarmBudget
+                {
+                    ContextTokens = 2048,
+                    MaxOutputTokens = 128
+                }
+            }
         }, Token);
         _ = await service.CommandAsync(owner, id, Command("Resume", budget.Sequence), Token);
         var shortTurn = AssertEx.NotNull(await turns.ClaimAsync(Token));
         _ = await turns.StartAsync(shortTurn, Token);
         await turns.PublishAsync(shortTurn, new SwarmAnswer
         {
-            Content = "Short", InputTokens = 32, OutputTokens = 2, FirstFragmentMs = 5, Timing = new SwarmTiming { ContextTokens = 2048 }
+            Content = "Short",
+            InputTokens = 32,
+            OutputTokens = 2,
+            FirstFragmentMs = 5,
+            Timing = new SwarmTiming
+            {
+                ContextTokens = 2048
+            }
         }, Token);
         var done = await service.GetAsync(owner, id, Token);
         _ = await service.CommandAsync(owner, id, Source(done.Version, Paste("Meeting on Monday")), Token);
@@ -186,7 +273,16 @@ public sealed class SwarmBudgetTests
         var shared = await service.CommandAsync(owner, id, Share(saved.Version, document, [member]), Token);
         var plan = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = member, Independent = true, Instruction = "Find dates.", Sources = [document] }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = member,
+                    Independent = true,
+                    Instruction = "Find dates.",
+                    Sources = [document]
+                }
+            ]
         };
         var next = await service.CommandAsync(owner, id, Plan("NextRound", shared.Sequence, plan), Token);
         _ = await service.CommandAsync(owner, id, Command("Resume", next.Sequence), Token);
@@ -203,21 +299,48 @@ public sealed class SwarmBudgetTests
         await using var host = await StartAsync(manual: true);
         await using var scope = host.Factory.Services.CreateAsyncScope();
         var owner = Guid.NewGuid();
-        var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner, new SwarmBudget { ContextTokens = 4096 });
+        var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner, new SwarmBudget
+        {
+            ContextTokens = 4096
+        });
         var id = detail.WorkspaceId;
         var parent = detail.State.Participants.Single();
         var changed = await service.CommandAsync(owner, id, new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = detail.Version, Action = "Budget",
-            RoundBudget = new SwarmRoundBudget { Defaults = new SwarmBudget { ContextTokens = 8192 } }
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = detail.Version,
+            Action = "Budget",
+            RoundBudget = new SwarmRoundBudget
+            {
+                Defaults = new SwarmBudget
+                {
+                    ContextTokens = 8192
+                }
+            }
         }, Token);
-        var invalid = Invite(parent, changed.Sequence, "Guest", budget: new SwarmBudget { MaxOutputTokens = 4096 });
+        var invalid = Invite(parent, changed.Sequence, "Guest", budget: new SwarmBudget
+        {
+            MaxOutputTokens = 4096
+        });
         _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CommandAsync(owner, id, invalid, Token));
-        var valid = Invite(parent, changed.Sequence, "Guest", budget: new SwarmBudget { MaxOutputTokens = 1024 });
+        var valid = Invite(parent, changed.Sequence, "Guest", budget: new SwarmBudget
+        {
+            MaxOutputTokens = 1024
+        });
         var invited = await service.CommandAsync(owner, id, valid, Token);
         var guest = (await service.GetAsync(owner, id, Token)).State.Participants[^1];
         var ended = await service.CommandAsync(owner, id, Command("EndRound", invited.Sequence), Token);
-        var plan = new SwarmRoundPlan { Roles = [new SwarmRole { ParticipantId = guest.Id, Instruction = "Read." }] };
+        var plan = new SwarmRoundPlan
+        {
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = guest.Id,
+                    Instruction = "Read."
+                }
+            ]
+        };
         var next = await service.CommandAsync(owner, id, Plan("NextRound", ended.Sequence, plan), Token);
         _ = await service.CommandAsync(owner, id, Command("Resume", next.Sequence), Token);
         var turn = AssertEx.NotNull(await turns.ClaimAsync(Token));
@@ -237,15 +360,34 @@ public sealed class SwarmBudgetTests
         var parent = detail.State.Participants.Single();
         var invite = await service.CommandAsync(owner, id, Invite(parent, detail.Version, "Guest"), Token);
         var guest = (await service.GetAsync(owner, id, Token)).State.Participants[^1];
-        var budget = new SwarmBudget { MaxOutputTokens = 1024 };
+        var budget = new SwarmBudget
+        {
+            MaxOutputTokens = 1024
+        };
         var changed = await service.CommandAsync(owner, id, new SwarmCommand
         {
-            OperationId = Guid.NewGuid(), ExpectedVersion = invite.Sequence, Action = "Budget",
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = invite.Sequence,
+            Action = "Budget",
             RoundBudget = new SwarmRoundBudget
             {
-                Defaults = new SwarmBudget { ContextTokens = 8192 },
-                Participants = [new SwarmParticipantBudget { ParticipantId = parent.Id, Budget = budget },
-                    new SwarmParticipantBudget { ParticipantId = guest.Id, Budget = budget }]
+                Defaults = new SwarmBudget
+                {
+                    ContextTokens = 8192
+                },
+                Participants =
+                [
+                    new SwarmParticipantBudget
+                    {
+                        ParticipantId = parent.Id,
+                        Budget = budget
+                    },
+                    new SwarmParticipantBudget
+                    {
+                        ParticipantId = guest.Id,
+                        Budget = budget
+                    }
+                ]
             }
         }, Token);
         var retired = await service.CommandAsync(owner, id, Command("Retire", changed.Sequence, guest.Id), Token);
@@ -265,10 +407,26 @@ public sealed class SwarmBudgetTests
         var owner = Guid.NewGuid();
         var id = (await service.CreateAsync(owner, Setup(definition.Id), Token)).WorkspaceId;
         foreach (var invalid in new[]
-        {
-            new SwarmBudget { TimeoutSeconds = 0 }, new SwarmBudget { MaxOutputTokens = -1 },
-            new SwarmBudget { ContextTokens = 512, MaxOutputTokens = 50 }, new SwarmBudget { ContextTokens = 4096, MaxOutputTokens = 4096 }
-        })
+                 {
+                     new SwarmBudget
+                     {
+                         TimeoutSeconds = 0
+                     },
+                     new SwarmBudget
+                     {
+                         MaxOutputTokens = -1
+                     },
+                     new SwarmBudget
+                     {
+                         ContextTokens = 512,
+                         MaxOutputTokens = 50
+                     },
+                     new SwarmBudget
+                     {
+                         ContextTokens = 4096,
+                         MaxOutputTokens = 4096
+                     }
+                 })
         {
             _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CommandAsync(owner, id, Change(invalid, 1), Token));
         }
@@ -276,9 +434,16 @@ public sealed class SwarmBudgetTests
         _ = await service.CommandAsync(owner, id, Command("Resume", 1), Token);
         _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CommandAsync(owner, id, Change(new SwarmBudget(), 2), Token));
 
-        static SwarmCommand Change(SwarmBudget value, long version) => new()
-        {
-            OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Budget", RoundBudget = new SwarmRoundBudget { Defaults = value }
-        };
+        static SwarmCommand Change(SwarmBudget value, long version) =>
+            new()
+            {
+                OperationId = Guid.NewGuid(),
+                ExpectedVersion = version,
+                Action = "Budget",
+                RoundBudget = new SwarmRoundBudget
+                {
+                    Defaults = value
+                }
+            };
     }
 }

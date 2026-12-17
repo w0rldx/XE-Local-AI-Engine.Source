@@ -216,11 +216,16 @@ public sealed class SwarmSignals
         }
 
         // A queued notification may outlive access. Only the authenticated read path can return a session preview.
-        Updated?.Invoke(this, privatePreview ? new SwarmUpdateEventArgs
-        {
-            WorkspaceId = update.WorkspaceId, Version = update.Version, AttemptId = update.AttemptId,
-            TaskId = update.TaskId, Fragment = update.Fragment
-        } : update);
+        Updated?.Invoke(this, privatePreview
+            ? new SwarmUpdateEventArgs
+            {
+                WorkspaceId = update.WorkspaceId,
+                Version = update.Version,
+                AttemptId = update.AttemptId,
+                TaskId = update.TaskId,
+                Fragment = update.Fragment
+            }
+            : update);
     }
 
     internal void Committed(Guid workspaceId, long sequence, bool ready)

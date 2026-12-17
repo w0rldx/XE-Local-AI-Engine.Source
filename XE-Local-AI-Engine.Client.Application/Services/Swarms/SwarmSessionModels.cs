@@ -37,30 +37,37 @@ public sealed class SwarmSession
 {
     public IReadOnlyList<SwarmFact> Facts { get; set; } = [];
     public IReadOnlyList<SwarmSource> Sources { get; set; } = [];
+
     [JsonIgnore]
     public long Round { get; set; } = 1;
+
     [JsonPropertyName("round")]
     public string RoundText
     {
         get => Round.ToString(CultureInfo.InvariantCulture);
         init => Round = long.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
     }
+
     [JsonIgnore]
     public long Tasks { get; set; }
+
     [JsonPropertyName("tasks")]
     public string TasksText
     {
         get => Tasks.ToString(CultureInfo.InvariantCulture);
         init => Tasks = long.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
     }
+
     [JsonIgnore]
     public long Attempts { get; set; }
+
     [JsonPropertyName("attempts")]
     public string AttemptsText
     {
         get => Attempts.ToString(CultureInfo.InvariantCulture);
         init => Attempts = long.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
     }
+
     public long? StartedAtUtc { get; set; }
     public required SwarmRoundPlan Plan { get; set; }
     public SwarmRunLimits? Limits { get; set; }

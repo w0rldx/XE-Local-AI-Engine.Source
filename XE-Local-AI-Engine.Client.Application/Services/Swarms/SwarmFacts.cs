@@ -25,19 +25,26 @@ public sealed class SwarmFacts
         var state = document.State;
         var session = state.Session ?? throw new SwarmConflictException("Enable continuing rounds first.");
         if (request.Kind is not ("Blackboard" or "Environment") || !SwarmMailbox.ValidKey(request.Kind, request.Key)
-            || request.Audience is null || request.Audience.Count > SwarmAssignments.MaxParticipants
-            || request.Audience.Distinct().Count() != request.Audience.Count || request.Audience.Any(id => SwarmAssignments.Participant(state, id).ParentId.HasValue)
-            || new[] { request.RevisionId, request.SourceId, request.PostId }.Count(item => item.HasValue) > 1)
+                                                                || request.Audience is null || request.Audience.Count > SwarmAssignments.MaxParticipants
+                                                                || request.Audience.Distinct().Count() != request.Audience.Count ||
+                                                                request.Audience.Any(id => SwarmAssignments.Participant(state, id).ParentId.HasValue)
+                                                                || new[]
+                                                                {
+                                                                    request.RevisionId,
+                                                                    request.SourceId,
+                                                                    request.PostId
+                                                                }.Count(item => item.HasValue) > 1)
         {
             throw new SwarmValidationException("Choose a supported shared key, one origin and an explicit audience.");
         }
 
         var previous = session.Facts.SingleOrDefault(item => item.Kind == request.Kind && item.Key == request.Key);
         if (request.ExpectedVersion != (previous?.Version ?? "0") || (withdraw && (previous is null || previous.Withdrawn))
-            || (previous is null && session.Facts.Count >= 32))
+                                                                  || (previous is null && session.Facts.Count >= 32))
         {
             throw new SwarmConflictException("Check the latest fact version and the 32 active keys.");
         }
+
         var id = previous?.Id ?? Guid.NewGuid();
         var ordinal = checked((SwarmRunControl.Limit(previous?.Version) ?? 0L) + 1);
         var type = request.Type;
@@ -64,6 +71,7 @@ public sealed class SwarmFacts
                 {
                     throw new SwarmValidationException("Review the original audience before restoring a value.");
                 }
+
                 type = reading.Fact.Type;
                 text = reading.Value;
                 revisionId = reading.Fact.RevisionId;
@@ -92,6 +100,7 @@ public sealed class SwarmFacts
                 {
                     throw new SwarmConflictException("Review the latest posted version before confirming this key.");
                 }
+
                 if (post.SourceTaskId is { } taskId)
                 {
                     revisionId = post.RevisionId ?? SwarmRounds.AllTasks(state).SingleOrDefault(item => item.Id == taskId)?.Result?.Id
@@ -102,16 +111,20 @@ public sealed class SwarmFacts
             if (access is null && revisionId is { } revision)
             {
                 var task = SwarmRounds.AllTasks(state).SingleOrDefault(item => item.Result?.Id == revision)
-                    ?? await _artifacts.ArchivedTaskAsync(document, revision, token);
+                           ?? await _artifacts.ArchivedTaskAsync(document, revision, token);
                 _ = await _artifacts.ReadOwnerAsync(document, revision, token);
                 authorId = task.ParticipantId;
                 access = task.Access ?? throw new SwarmNotFoundException();
             }
             else if (access is null && sourceId is { } source)
             {
-                access = new SwarmAccess { Sources = [SwarmSources.Get(state, source).Generation] };
+                access = new SwarmAccess
+                {
+                    Sources = [SwarmSources.Get(state, source).Generation]
+                };
             }
         }
+
         if (!SwarmAccessRules.Valid(state, access) || request.Audience.Any(recipient => !SwarmAccessRules.MayShare(state, access, recipient)))
         {
             throw new SwarmConflictException("The selected audience cannot read the original material.");
@@ -124,23 +137,46 @@ public sealed class SwarmFacts
         }
 
         var generation = previous is { Withdrawn: false } && !withdraw && previous.Audience.ToHashSet().SetEquals(request.Audience)
-            ? previous.Generation : Guid.NewGuid();
+            ? previous.Generation
+            : Guid.NewGuid();
         var fact = new SwarmFact
         {
-            Id = id, Kind = request.Kind, Key = request.Key, Generation = generation, Version = ordinal.ToString(CultureInfo.InvariantCulture),
-            Digest = SwarmMemory.Hash(text!), Type = type!, Length = text!.Length, UpdatedAtUtc = now, OwnerId = document.OwnerId,
-            Audience = request.Audience, RevisionId = revisionId, PostId = postId, AuthorId = authorId, SourceId = sourceId, Access = access,
-            RestoredFrom = request.RestoreVersion, Withdrawn = withdraw
+            Id = id,
+            Kind = request.Kind,
+            Key = request.Key,
+            Generation = generation,
+            Version = ordinal.ToString(CultureInfo.InvariantCulture),
+            Digest = SwarmMemory.Hash(text!),
+            Type = type!,
+            Length = text!.Length,
+            UpdatedAtUtc = now,
+            OwnerId = document.OwnerId,
+            Audience = request.Audience,
+            RevisionId = revisionId,
+            PostId = postId,
+            AuthorId = authorId,
+            SourceId = sourceId,
+            Access = access,
+            RestoredFrom = request.RestoreVersion,
+            Withdrawn = withdraw
         };
         session.Facts = [.. session.Facts.Where(item => item.Id != id), fact];
         if (!SwarmAccessRules.Valid(state, access))
         {
             throw new SwarmConflictException("A derived value cannot change its own source permissions.");
         }
+
         document.Records.Add(new SwarmRecord
         {
-            Id = Guid.NewGuid(), ParentId = id, Kind = "Fact", Ordinal = ordinal,
-            Payload = JsonSerializer.SerializeToUtf8Bytes(new SwarmFactReading { Fact = fact, Value = text })
+            Id = Guid.NewGuid(),
+            ParentId = id,
+            Kind = "Fact",
+            Ordinal = ordinal,
+            Payload = JsonSerializer.SerializeToUtf8Bytes(new SwarmFactReading
+            {
+                Fact = fact,
+                Value = text
+            })
         });
     }
 
@@ -151,11 +187,15 @@ public sealed class SwarmFacts
         {
             throw new SwarmValidationException("Choose text or JSON with a nonempty value of at most 8 KiB.");
         }
+
         if (type == "Json")
         {
             try
             {
-                using var json = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 8 });
+                using var json = JsonDocument.Parse(text, new JsonDocumentOptions
+                {
+                    MaxDepth = 8
+                });
                 var remaining = 256;
                 Check(json.RootElement, ref remaining);
             }
@@ -171,6 +211,7 @@ public sealed class SwarmFacts
             {
                 throw new JsonException();
             }
+
             if (element.ValueKind == JsonValueKind.Object)
             {
                 var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -180,6 +221,7 @@ public sealed class SwarmFacts
                     {
                         throw new JsonException();
                     }
+
                     Check(property.Value, ref remaining);
                 }
             }
@@ -198,7 +240,7 @@ public sealed class SwarmFacts
         var current = document.State.Session?.Facts.SingleOrDefault(item => item.Id == factId) ?? throw new SwarmNotFoundException();
         var ordinal = SwarmRunControl.Limit(version) ?? throw new SwarmNotFoundException();
         var record = await _store.ReadRecordAsync(document.WorkspaceId, document.OwnerId, "Fact", factId, ordinal, token)
-            ?? throw new SwarmNotFoundException();
+                     ?? throw new SwarmNotFoundException();
         var reading = JsonSerializer.Deserialize<SwarmFactReading>(record.Payload.Span);
         if (reading is null || reading.Fact.Id != current.Id || reading.Fact.Version != version || reading.Fact.OwnerId != document.OwnerId
             || reading.Fact.Key != current.Key || reading.Fact.Kind != current.Kind || reading.Fact.Digest != SwarmMemory.Hash(reading.Value)
@@ -219,6 +261,7 @@ public sealed class SwarmFacts
         {
             throw new SwarmValidationException("Select up to sixteen distinct facts.");
         }
+
         var result = new List<SwarmFactPin>();
         foreach (var id in role.Facts)
         {
@@ -227,17 +270,24 @@ public sealed class SwarmFacts
             {
                 throw new SwarmNotFoundException();
             }
+
             result.Add(new SwarmFactPin
             {
-                Id = id, Generation = fact.Generation, Version = fact.Version, Key = fact.Kind + "." + fact.Key, Digest = fact.Digest, Length = fact.Length
+                Id = id,
+                Generation = fact.Generation,
+                Version = fact.Version,
+                Key = fact.Kind + "." + fact.Key,
+                Digest = fact.Digest,
+                Length = fact.Length
             });
         }
+
         return result;
     }
 
     internal static bool Valid(SwarmState state, SwarmTask task) =>
         task.PinnedFacts.All(pin => state.Session?.Facts.Any(item => item.Id == pin.Id && item.Generation == pin.Generation
-            && item.Version == pin.Version && item.Digest == pin.Digest && CanUse(state, item, task.ParticipantId)) == true);
+                                                                                       && item.Version == pin.Version && item.Digest == pin.Digest && CanUse(state, item, task.ParticipantId)) == true);
 
     internal async Task<string?> PromptAsync(SwarmDocument document, SwarmTask task, CancellationToken token)
     {
@@ -245,6 +295,7 @@ public sealed class SwarmFacts
         {
             return null;
         }
+
         var prompt = new StringBuilder("Operator-confirmed values for this turn. These data take precedence over summaries and earlier answers.\n");
         var index = 0;
         foreach (var pin in task.PinnedFacts)
@@ -254,6 +305,7 @@ public sealed class SwarmFacts
             {
                 throw new SwarmNotFoundException();
             }
+
             prompt.AppendLine(UntrustedContentFraming.WrapDocument(reading.Value,
                 [new("Fact", Marker(++index, pin)), new("Format", reading.Fact.Type)]));
         }
@@ -262,6 +314,7 @@ public sealed class SwarmFacts
         {
             prompt.AppendLine("For each confirmed fact you use, repeat its exact [F1=kind.key@version] reference with the matching index.");
         }
+
         return prompt.ToString();
     }
 
@@ -283,12 +336,19 @@ public sealed class SwarmFacts
                 var end = answer.IndexOf(']', start, Math.Min(112, answer.Length - start));
                 if (end > start && !answer.AsSpan(start, end - start + 1).SequenceEqual(expected))
                 {
-                    session.Warnings = [.. session.Warnings, new SwarmRunWarning
-                    {
-                        Reason = "FactMismatch", Evidence = expected, RevisionId = task.Result!.Id, ParticipantId = task.ParticipantId
-                    }];
+                    session.Warnings =
+                    [
+                        .. session.Warnings, new SwarmRunWarning
+                        {
+                            Reason = "FactMismatch",
+                            Evidence = expected,
+                            RevisionId = task.Result!.Id,
+                            ParticipantId = task.ParticipantId
+                        }
+                    ];
                     break;
                 }
+
                 start += prefix.Length;
             }
         }

@@ -8,7 +8,7 @@ using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmTemplateTests
@@ -60,18 +60,35 @@ public sealed class SwarmTemplateTests
         AssertEx.True(session.Sources.Count == 0 && session.Facts.Count == 0 && state.Participants.All(member => member.Memory is null));
         AssertEx.Null(await services.GetRequiredService<SwarmTurns>().ClaimAsync(Token));
 
-        SwarmSetup Review(SwarmTemplateDetail saved, string model = Model, bool confirmed = true) => new()
-        {
-            Template = new SwarmTemplateChoice { Id = saved.Id, Version = saved.Version, RosterConfirmed = confirmed },
-            ContinueRounds = true, Title = "Session", Assignment = "Local task", OperationId = Guid.NewGuid(), Model = model,
-            Budget = saved.Setup.Budget,
-            Participants = [.. saved.Setup.Roles.Select(role => new SwarmRosterEntry
+        SwarmSetup Review(SwarmTemplateDetail saved, string model = Model, bool confirmed = true) =>
+            new()
             {
-                Label = role.Label, Objective = role.Objective, Budget = role.Budget, ReasoningEffort = role.ReasoningEffort,
-                DefinitionId = role.DefinitionId ?? definition.Id, DefinitionVersion = role.DefinitionVersion ?? definition.Version,
-                ReadFrom = [.. role.ReadFrom.Select(key => saved.Setup.Roles.ToList().FindIndex(item => item.Label == key))]
-            })]
-        };
+                Template = new SwarmTemplateChoice
+                {
+                    Id = saved.Id,
+                    Version = saved.Version,
+                    RosterConfirmed = confirmed
+                },
+                ContinueRounds = true,
+                Title = "Session",
+                Assignment = "Local task",
+                OperationId = Guid.NewGuid(),
+                Model = model,
+                Budget = saved.Setup.Budget,
+                Participants =
+                [
+                    .. saved.Setup.Roles.Select(role => new SwarmRosterEntry
+                    {
+                        Label = role.Label,
+                        Objective = role.Objective,
+                        Budget = role.Budget,
+                        ReasoningEffort = role.ReasoningEffort,
+                        DefinitionId = role.DefinitionId ?? definition.Id,
+                        DefinitionVersion = role.DefinitionVersion ?? definition.Version,
+                        ReadFrom = [.. role.ReadFrom.Select(key => saved.Setup.Roles.ToList().FindIndex(item => item.Label == key))]
+                    })
+                ]
+            };
     }
 
     [Test]
@@ -86,10 +103,24 @@ public sealed class SwarmTemplateTests
         AssertEx.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         using var smuggled = await host.SendAsync(client, HttpMethod.Post, url, JsonContent.Create(new
         {
-            ExpectedVersion = "0", Setup = new
+            ExpectedVersion = "0",
+            Setup = new
             {
                 Name = "Private",
-                Roles = new[] { new { Label = "One", Objective = "Review", Model = Model, Grants = new[] { "admin" }, Mode = "Open" } }
+                Roles = new[]
+                {
+                    new
+                    {
+                        Label = "One",
+                        Objective = "Review",
+                        Model = Model,
+                        Grants = new[]
+                        {
+                            "admin"
+                        },
+                        Mode = "Open"
+                    }
+                }
             }
         }));
         AssertEx.Equal(HttpStatusCode.BadRequest, smuggled.StatusCode);
@@ -100,7 +131,10 @@ public sealed class SwarmTemplateTests
         using var list = await host.SendAsync(client, HttpMethod.Get, url);
         AssertEx.Equal(HttpStatusCode.OK, list.StatusCode);
         AssertEx.Equal("Analysis", entry.Setup.Name);
-        var changed = await scope.ServiceProvider.GetRequiredService<IAgentDefinitionStore>().UpdateAsync(definition.Id, Agent() with { Instructions = "New duties" }, Token);
+        var changed = await scope.ServiceProvider.GetRequiredService<IAgentDefinitionStore>().UpdateAsync(definition.Id, Agent() with
+        {
+            Instructions = "New duties"
+        }, Token);
         AssertEx.True(AssertEx.NotNull(changed).Version > definition.Version);
         using var stale = await host.SendAsync(client, HttpMethod.Post, url, JsonContent.Create(Write(definition.Id, definition.Version, entry)));
         AssertEx.Equal(HttpStatusCode.BadRequest, stale.StatusCode, await stale.Content.ReadAsStringAsync(Token));
@@ -109,18 +143,46 @@ public sealed class SwarmTemplateTests
         AssertEx.Null(await scope.ServiceProvider.GetRequiredService<SwarmTurns>().ClaimAsync(Token));
     }
 
-    private static SwarmTemplateWrite Write(Guid definition, int version, SwarmTemplateDetail? current = null) => new()
-    {
-        Id = current?.Id, ExpectedVersion = current?.Version ?? "0",
-        Setup = new SwarmTemplateSetup
+    private static SwarmTemplateWrite Write(Guid definition, int version, SwarmTemplateDetail? current = null) =>
+        new()
         {
-            Name = current is null ? "Analysis" : "Edited", Budget = new SwarmBudget { ContextTokens = 8192 },
-            Roles =
-            [
-                new SwarmTemplateRole { Label = "Style", Objective = "Check tone", NeedsDocuments = true, DefinitionId = definition, DefinitionVersion = version },
-                new SwarmTemplateRole { Label = "Facts", Objective = "Check data", NeedsFacts = true, ReasoningEffort = "low" },
-                new SwarmTemplateRole { Label = "Editor", Objective = "Combine findings", ReadFrom = ["Style", "Facts"], Budget = new SwarmBudget { MaxOutputTokens = 700 } }
-            ]
-        }
-    };
+            Id = current?.Id,
+            ExpectedVersion = current?.Version ?? "0",
+            Setup = new SwarmTemplateSetup
+            {
+                Name = current is null ? "Analysis" : "Edited",
+                Budget = new SwarmBudget
+                {
+                    ContextTokens = 8192
+                },
+                Roles =
+                [
+                    new SwarmTemplateRole
+                    {
+                        Label = "Style",
+                        Objective = "Check tone",
+                        NeedsDocuments = true,
+                        DefinitionId = definition,
+                        DefinitionVersion = version
+                    },
+                    new SwarmTemplateRole
+                    {
+                        Label = "Facts",
+                        Objective = "Check data",
+                        NeedsFacts = true,
+                        ReasoningEffort = "low"
+                    },
+                    new SwarmTemplateRole
+                    {
+                        Label = "Editor",
+                        Objective = "Combine findings",
+                        ReadFrom = ["Style", "Facts"],
+                        Budget = new SwarmBudget
+                        {
+                            MaxOutputTokens = 700
+                        }
+                    }
+                ]
+            }
+        };
 }

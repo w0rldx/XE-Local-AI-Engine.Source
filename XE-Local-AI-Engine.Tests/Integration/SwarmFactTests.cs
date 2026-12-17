@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmFactTests
@@ -42,8 +42,15 @@ public sealed class SwarmFactTests
             service.CommandAsync(OperatorId, id, Confirm(cancelled.Sequence, "1", [member], "43"), Token));
         var withdrawn = await service.CommandAsync(OperatorId, id, new SwarmCommand
         {
-            Action = "WithdrawFact", OperationId = Guid.NewGuid(), ExpectedVersion = cancelled.Sequence,
-            Fact = new SwarmFactRequest { Kind = "Environment", Key = "party", ExpectedVersion = "1" }
+            Action = "WithdrawFact",
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = cancelled.Sequence,
+            Fact = new SwarmFactRequest
+            {
+                Kind = "Environment",
+                Key = "party",
+                ExpectedVersion = "1"
+            }
         }, Token);
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() =>
             service.CommandAsync(OperatorId, id, Confirm(withdrawn.Sequence, "2", [member], restore: "1"), Token));
@@ -78,10 +85,23 @@ public sealed class SwarmFactTests
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Confirm(added.Sequence, "0", [member], "5"), Token));
         var plan = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = member, Instruction = "Check state", Facts = [fact.Id], CheckFacts = true }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = member,
+                    Instruction = "Check state",
+                    Facts = [fact.Id],
+                    CheckFacts = true
+                }
+            ]
         };
         var staged = await service.CommandAsync(owner, id, Plan("PlanRound", added.Sequence, plan), Token);
-        _ = await service.CommandAsync(owner, id, Run(staged.Sequence, new SwarmRunLimits { Mode = "Open", PauseOnWarning = true }), Token);
+        _ = await service.CommandAsync(owner, id, Run(staged.Sequence, new SwarmRunLimits
+        {
+            Mode = "Open",
+            PauseOnWarning = true
+        }), Token);
         var stale = AssertEx.NotNull(await turns.ClaimAsync(Token));
         AssertEx.True(AssertEx.NotNull(stale.Facts).Contains(original, StringComparison.Ordinal));
         _ = await turns.StartAsync(stale, Token);
@@ -127,12 +147,26 @@ public sealed class SwarmFactTests
         {
             Roles =
             [
-                new SwarmRole { ParticipantId = author.Id, Instruction = "Verify", Facts = [fact], CheckFacts = true },
-                new SwarmRole { ParticipantId = current.State.Participants[^1].Id, Instruction = "Read" }
+                new SwarmRole
+                {
+                    ParticipantId = author.Id,
+                    Instruction = "Verify",
+                    Facts = [fact],
+                    CheckFacts = true
+                },
+                new SwarmRole
+                {
+                    ParticipantId = current.State.Participants[^1].Id,
+                    Instruction = "Read"
+                }
             ]
         };
         var staged = await service.CommandAsync(owner, id, Plan("PlanRound", added.Sequence, plan), Token);
-        _ = await service.CommandAsync(owner, id, Run(staged.Sequence, new SwarmRunLimits { Mode = "Open", PauseOnWarning = true }), Token);
+        _ = await service.CommandAsync(owner, id, Run(staged.Sequence, new SwarmRunLimits
+        {
+            Mode = "Open",
+            PauseOnWarning = true
+        }), Token);
         var first = AssertEx.NotNull(await turns.ClaimAsync(Token));
         _ = await turns.StartAsync(first, Token);
         var peer = AssertEx.NotNull(await turns.ClaimAsync(Token));
@@ -143,6 +177,7 @@ public sealed class SwarmFactTests
         {
             _ = await turns.StartAsync(peer, Token);
         }
+
         if (failed)
         {
             await turns.FailAsync(first, "TurnFailed", Token);
@@ -151,6 +186,7 @@ public sealed class SwarmFactTests
         {
             await turns.PublishAsync(first, Answer("Using [F1=Environment.party@2]"), Token);
         }
+
         if (peerStarted)
         {
             AssertEx.Equal("Pausing", (await service.GetAsync(owner, id, Token)).State.Status);
@@ -160,6 +196,7 @@ public sealed class SwarmFactTests
         {
             _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => turns.StartAsync(peer, Token));
         }
+
         AssertEx.Equal(!peerStarted, waiting.IsCancellationRequested);
         signals.Release(peer.AttemptId);
         var paused = await service.GetAsync(owner, id, Token);
@@ -201,7 +238,15 @@ public sealed class SwarmFactTests
         AssertEx.Empty(choices[reviewer]);
         var forbidden = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = reviewer, Instruction = "Read", Facts = [fact.Id] }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = reviewer,
+                    Instruction = "Read",
+                    Facts = [fact.Id]
+                }
+            ]
         };
         _ = await AssertEx.ThrowsAsync<SwarmNotFoundException>(() =>
             service.CommandAsync(owner, id, Plan("NextRound", accepted.Sequence, forbidden), Token));
@@ -228,11 +273,18 @@ public sealed class SwarmFactTests
         var reviewer = detail.State.Participants[1].Id;
         var revision = AssertEx.NotNull(detail.State.Tasks[0].Result);
         var enabled = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
-        foreach (var value in new[] { """{"x":1,"x":2}""", "[[[[[[[[[null]]]]]]]]]", "00", new string('4', 8193) })
+        foreach (var value in new[]
+                 {
+                     """{"x":1,"x":2}""",
+                     "[[[[[[[[[null]]]]]]]]]",
+                     "00",
+                     new string('4', 8193)
+                 })
         {
             _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() =>
                 service.CommandAsync(owner, id, Confirm(enabled.Sequence, "0", [reviewer], value), Token));
         }
+
         var approved = await service.CommandAsync(owner, id, Confirm(enabled.Sequence, "0", [reviewer], "42", revision: revision.Id), Token);
         var fact = AssertEx.NotNull((await service.GetAsync(owner, id, Token)).State.Session).Facts.Single();
         AssertEx.Equal(author, fact.AuthorId);
@@ -257,13 +309,23 @@ public sealed class SwarmFactTests
     }
 
     private static SwarmCommand Confirm(long version, string expected, Guid[] audience, string? value = null,
-        Guid? source = null, Guid? revision = null, string? restore = null) => new()
-    {
-        Action = "ConfirmFact", OperationId = Guid.NewGuid(), ExpectedVersion = version,
-        Fact = new SwarmFactRequest
+        Guid? source = null, Guid? revision = null, string? restore = null) =>
+        new()
         {
-            Kind = "Environment", Key = "party", ExpectedVersion = expected, Audience = audience,
-            Type = value is null ? null : "Json", Value = value, RestoreVersion = restore, SourceId = source, RevisionId = revision
-        }
-    };
+            Action = "ConfirmFact",
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Fact = new SwarmFactRequest
+            {
+                Kind = "Environment",
+                Key = "party",
+                ExpectedVersion = expected,
+                Audience = audience,
+                Type = value is null ? null : "Json",
+                Value = value,
+                RestoreVersion = restore,
+                SourceId = source,
+                RevisionId = revision
+            }
+        };
 }

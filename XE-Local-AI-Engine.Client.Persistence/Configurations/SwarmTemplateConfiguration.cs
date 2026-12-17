@@ -15,6 +15,11 @@ internal sealed class SwarmTemplateConfiguration : IEntityTypeConfiguration<Swar
         builder.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
         builder.Property(row => row.UpdatedAtUtc).HasColumnName("updated_at_utc");
         builder.Property(row => row.SetupJson).HasColumnName("setup_json");
-        builder.HasIndex(row => new { row.OwnerId, row.UpdatedAtUtc, row.Id }).HasDatabaseName("ix_swarm_templates_owner");
+        builder.HasIndex(row => new
+        {
+            row.OwnerId,
+            row.UpdatedAtUtc,
+            row.Id
+        }).HasDatabaseName("ix_swarm_templates_owner");
     }
 }

@@ -116,6 +116,7 @@ public sealed class SwarmKnowledge
         {
             throw new SwarmValidationException("A result using private workspace sources cannot be released to Knowledge.");
         }
+
         await RequireReleaseAsync(request, cancellationToken);
         if (state.Promotions.Any(item => item.Release.RevisionId == request.RevisionId && item.Release.CollectionId == request.CollectionId
                                                                                        && item.Status == "Indeterminate"))

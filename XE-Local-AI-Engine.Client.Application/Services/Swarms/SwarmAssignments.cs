@@ -247,7 +247,7 @@ internal static class SwarmAssignments
     public static IReadOnlyList<Guid> History(SwarmState state, Guid participantId) =>
     [
         .. SwarmRounds.AllTasks(state).Where(task => task.ParticipantId == participantId && task.Result is not null && Authorized(state, task))
-                .TakeLast(MaxHistory).Select(task => task.Id)
+                      .TakeLast(MaxHistory).Select(task => task.Id)
     ];
 
     // Follow both the explicit inputs and the private history used to produce an answer. Either may contain revoked data.
@@ -274,10 +274,12 @@ internal static class SwarmAssignments
                 {
                     return false;
                 }
+
                 if (current.Result is { } archived)
                 {
                     _ = lineage?.Add(archived.Id);
                 }
+
                 continue;
             }
 
@@ -319,6 +321,7 @@ internal static class SwarmAssignments
                     {
                         return false;
                     }
+
                     pending.Push(sender);
                 }
             }

@@ -33,7 +33,8 @@ public sealed class SwarmMemory
         _floor = options.Value.ReservedOutputTokenFloor;
     }
 
-    internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    internal static string Hash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal static void Change(SwarmState state, SwarmCommand command, long now)
     {
@@ -50,6 +51,7 @@ public sealed class SwarmMemory
             {
                 state.Tasks = [.. state.Tasks.Where(task => task.Id != pending.Id)];
             }
+
             member.Memory = null;
             member.SkipThrough = member.Head?.Number ?? 0;
             return;
@@ -63,10 +65,12 @@ public sealed class SwarmMemory
             {
                 task.Role!.Compaction = "Off";
             }
+
             if (pending?.ParticipantId == member.Id)
             {
                 state.Tasks = [.. state.Tasks.Where(task => task.Id != pending.Id)];
             }
+
             return;
         }
 
@@ -76,12 +80,20 @@ public sealed class SwarmMemory
             throw new SwarmConflictException("Check the session limits and choose a participant with original answers to summarize.");
         }
 
-        state.Tasks = [.. state.Tasks, new SwarmTask
-        {
-            Id = Guid.NewGuid(), ParticipantId = member.Id, InputTaskIds = [], Round = session.Round,
-            Instruction = member.Objective, Status = "Ready", Maintenance = command.Action,
-            Progress = command.Action == "Compact" ? member.Memory : null
-        }];
+        state.Tasks =
+        [
+            .. state.Tasks, new SwarmTask
+            {
+                Id = Guid.NewGuid(),
+                ParticipantId = member.Id,
+                InputTaskIds = [],
+                Round = session.Round,
+                Instruction = member.Objective,
+                Status = "Ready",
+                Maintenance = command.Action,
+                Progress = command.Action == "Compact" ? member.Memory : null
+            }
+        ];
         session.StartedAtUtc ??= now;
         state.Status = "Running";
         state.Reason = null;
@@ -93,8 +105,9 @@ public sealed class SwarmMemory
         {
             throw new SwarmNotFoundException();
         }
+
         var record = await _store.ReadRecordAsync(document.WorkspaceId, document.OwnerId, "Memory", participantId, cursor.Sequence, token)
-            ?? throw new SwarmNotFoundException();
+                     ?? throw new SwarmNotFoundException();
         var reading = JsonSerializer.Deserialize<SwarmMemoryReading>(record.Payload.Span);
         if (reading is null || reading.Cursor.Sequence != cursor.Sequence || reading.Cursor.Digest != cursor.Digest || Hash(reading.Text) != cursor.Digest)
         {
@@ -128,6 +141,7 @@ public sealed class SwarmMemory
         {
             return null;
         }
+
         var state = document.State;
         var mode = task.Role?.Compaction;
         var manual = task.Maintenance is not null;
@@ -144,18 +158,19 @@ public sealed class SwarmMemory
         var history = SwarmRounds.AllTasks(state).Where(item => task.HistoryTaskIds.Contains(item.Id) && item.Result!.Number > through).ToList();
         var available = Available(state, task, member);
         var required = SwarmSources.EstimatedChars(task) + task.PinnedFacts.Sum(pin => 160L + pin.Length)
-            + state.Assignment.Length + task.Instruction.Length + member.Objective.Length + 256L + (cursor?.Length ?? 0)
-            + SwarmRounds.AllTasks(state).Where(item => task.InputTaskIds.Contains(item.Id)).Sum(item => item.Result?.SizeBytes ?? 0);
+                                                         + state.Assignment.Length + task.Instruction.Length + member.Objective.Length + 256L + (cursor?.Length ?? 0)
+                                                         + SwarmRounds.AllTasks(state).Where(item => task.InputTaskIds.Contains(item.Id)).Sum(item => item.Result?.SizeBytes ?? 0);
         var used = required + history.Sum(Size);
         task.PressurePercent = (int)Math.Min(int.MaxValue, used * 100 / Math.Max(1, available));
         if (head <= through || (!manual && (mode != "Auto" || (cursor?.Offset is not > 0 && head - through < SwarmAssignments.MaxHistory
-            && task.PressurePercent < 75))))
+                                                                                         && task.PressurePercent < 75))))
         {
             while (history.Count > 0 && used > available)
             {
                 used -= Size(history[0]);
                 history.RemoveAt(0);
             }
+
             task.HistoryTaskIds = [.. history.Select(item => item.Id)];
             task.OmittedTurns = Math.Max(0, head - through - history.Count);
             task.UsesMemory = cursor is not null;
@@ -175,8 +190,8 @@ public sealed class SwarmMemory
             {
                 task.RebuildThrough = checked(++through);
                 task.OmittedTurns++;
-            }
-            while (through < head && through % 16 != 0 && await SourceAsync(document, member, through + 1, token) is null);
+            } while (through < head && through % 16 != 0 && await SourceAsync(document, member, through + 1, token) is null);
+
             if (through == head)
             {
                 member.Memory = cursor;
@@ -184,15 +199,22 @@ public sealed class SwarmMemory
                 FinishMaintenance(state, task);
                 state.Reason = "HistoryOmitted";
             }
+
             return null;
         }
+
         var artifact = await _artifacts.ReadAsync(document, source, member.Id, token);
-        var full = JsonSerializer.Serialize(new { source.Instruction, Answer = artifact.Content });
+        var full = JsonSerializer.Serialize(new
+        {
+            source.Instruction,
+            Answer = artifact.Content
+        });
         var start = cursor?.Offset ?? 0;
         if ((start > 0 && cursor?.SourceId != artifact.RevisionId) || start >= full.Length)
         {
             throw new SwarmConflictException("The previous batch no longer matches the original answer.");
         }
+
         var prior = cursor is null ? null : (await ReadAsync(document, member.Id, cursor, token)).Text;
         var system = ConversationSummarizer.RenderSystemPrompt(SummaryLimit);
         var maximum = Math.Min(1024, task.Budget?.MaxOutputTokens ?? 1024);
@@ -201,6 +223,7 @@ public sealed class SwarmMemory
         {
             throw new SwarmValidationException("The context is too small to prepare a complete private summary.");
         }
+
         var length = ConversationSummarizer.FindLargestFittingPrefix("assistant", full[start..], prior, null, budget - system.Length);
         if (length <= 0)
         {
@@ -208,19 +231,34 @@ public sealed class SwarmMemory
         }
 
         var input = ConversationSummarizer.SerializeBatch(prior, null,
-            [new ConversationSummarizerMessage { Role = "assistant", Content = full.Substring(start, length) }]);
+        [
+            new ConversationSummarizerMessage
+            {
+                Role = "assistant",
+                Content = full.Substring(start, length)
+            }
+        ]);
         task.HistoryTaskIds = [];
         task.DeliveryIds = [];
         var access = SwarmAccessRules.Capture(state, task, source, cursor?.Access);
         return new SwarmStep
         {
-            Instructions = system, Input = input, Start = start, End = start + length, Total = full.Length,
-            Number = through + 1, SourceId = artifact.RevisionId, Access = access, PriorDigest = cursor?.Digest,
-            MaxOutputTokens = maximum, MaxChars = SummaryLimit,
+            Instructions = system,
+            Input = input,
+            Start = start,
+            End = start + length,
+            Total = full.Length,
+            Number = through + 1,
+            SourceId = artifact.RevisionId,
+            Access = access,
+            PriorDigest = cursor?.Digest,
+            MaxOutputTokens = maximum,
+            MaxChars = SummaryLimit,
             Omitted = rebuilding ? task.OmittedTurns : (cursor?.Omitted ?? 0) + through - (cursor?.Through ?? 0)
         };
 
-        static long Size(SwarmTask item) => item.Instruction.Length + item.Result!.SizeBytes + 32;
+        static long Size(SwarmTask item) =>
+            item.Instruction.Length + item.Result!.SizeBytes + 32;
     }
 
     private async Task<SwarmTask?> SourceAsync(SwarmDocument document, SwarmParticipant member, long number, CancellationToken token)
@@ -231,10 +269,12 @@ public sealed class SwarmMemory
             var id = await _store.RevisionIdAsync(document.WorkspaceId, member.ArtifactId, number, token) ?? throw new SwarmNotFoundException();
             task = await _artifacts.ArchivedMetadataAsync(document, id, token);
         }
+
         if (task.ParticipantId != member.Id || task.Result?.Number != number)
         {
             throw new SwarmNotFoundException();
         }
+
         return task.Status == "Completed" && task.Access is not null && SwarmAssignments.Authorized(document.State, task) ? task : null;
     }
 
@@ -260,20 +300,37 @@ public sealed class SwarmMemory
 
         var cursor = new SwarmMemoryCursor
         {
-            Through = step.End == step.Total ? step.Number : step.Number - 1, Offset = step.End == step.Total ? 0 : step.End,
-            SourceId = step.SourceId, Digest = Hash(answer.Content), Length = answer.Content.Length, FinishReason = answer.FinishReason!,
-            Access = step.Access, Model = SwarmBindings.Model(state, member), Sequence = document.Version + 1,
-            InputTokens = answer.InputTokens, OutputTokens = answer.OutputTokens, Timing = answer.Timing, Omitted = step.Omitted
+            Through = step.End == step.Total ? step.Number : step.Number - 1,
+            Offset = step.End == step.Total ? 0 : step.End,
+            SourceId = step.SourceId,
+            Digest = Hash(answer.Content),
+            Length = answer.Content.Length,
+            FinishReason = answer.FinishReason!,
+            Access = step.Access,
+            Model = SwarmBindings.Model(state, member),
+            Sequence = document.Version + 1,
+            InputTokens = answer.InputTokens,
+            OutputTokens = answer.OutputTokens,
+            Timing = answer.Timing,
+            Omitted = step.Omitted
         };
         var reading = new SwarmMemoryReading
         {
-            Text = answer.Content, Cursor = cursor, InputDigest = Hash(step.Input), PriorDigest = step.PriorDigest,
-            Start = step.Start, End = step.End, Total = step.Total
+            Text = answer.Content,
+            Cursor = cursor,
+            InputDigest = Hash(step.Input),
+            PriorDigest = step.PriorDigest,
+            Start = step.Start,
+            End = step.End,
+            Total = step.Total
         };
 
         document.Records.Add(new SwarmRecord
         {
-            Id = Guid.NewGuid(), ParentId = member.Id, Ordinal = cursor.Sequence, Kind = "Memory",
+            Id = Guid.NewGuid(),
+            ParentId = member.Id,
+            Ordinal = cursor.Sequence,
+            Kind = "Memory",
             Payload = JsonSerializer.SerializeToUtf8Bytes(reading)
         });
         if (task.Maintenance is null)
@@ -290,6 +347,7 @@ public sealed class SwarmMemory
         {
             task.Progress = cursor;
         }
+
         Yield(state, task, answer);
     }
 

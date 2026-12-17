@@ -27,6 +27,7 @@ public sealed class SwarmRosterEntry
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmBudget? Budget { get; init; }
+
     public required Guid DefinitionId { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -45,10 +46,13 @@ public sealed class SwarmSetup
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmTemplateChoice? Template { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ContinueRounds { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmBudget? Budget { get; init; }
+
     public required Guid OperationId { get; init; }
     public required string Title { get; init; }
     public required string Model { get; init; }
@@ -60,14 +64,19 @@ public sealed class SwarmCommand
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmFactRequest? Fact { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmSourceRequest? Source { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmRoundPlan? Plan { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmRunLimits? Limits { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmRoundBudget? RoundBudget { get; init; }
+
     public required Guid OperationId { get; init; }
     public required long ExpectedVersion { get; init; }
     public required string Action { get; init; }

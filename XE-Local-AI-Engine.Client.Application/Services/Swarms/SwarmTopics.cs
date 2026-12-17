@@ -74,12 +74,14 @@ internal static class SwarmTopics
         {
             return true;
         }
+
         // Reserve fan-out for calls already admitted, including a second simultaneous publisher.
         var reserved = state.Subscriptions.Count(item => item.Enabled && item.Topic == "Published"
-            && state.Tasks.Any(task => task.ParticipantId == item.SenderId && task.Maintenance is null
-                && (task == candidate || SwarmService.IsInFlight(task))));
+                                                                      && state.Tasks.Any(task => task.ParticipantId == item.SenderId && task.Maintenance is null
+                                                                          && (task == candidate || SwarmService.IsInFlight(task))));
         return (candidate is not null && reserved == 0) || state.Deliveries.Count(item => item.SubscriptionId.HasValue && !item.ConsumedBy.HasValue
-            && MayUse(state, item, item.RecipientId)) <= SwarmAssignments.MaxMessages - reserved;
+                                                                                                                       && MayUse(state, item, item.RecipientId)) <=
+            SwarmAssignments.MaxMessages - reserved;
     }
 
     internal static void Published(SwarmState state, SwarmTask task, long sequence)
@@ -133,7 +135,8 @@ internal static class SwarmTopics
 
         return message.SourceTaskId is { } sourceId
             ? SwarmRounds.AllTasks(state).Any(source => source.Id == sourceId && source.Result is { Deleted: false } result && result.Id == id
-                && source.ParticipantId == message.SenderId && SwarmAssignments.Granted(state, source.ParticipantId, recipientId) && SwarmAccessRules.MayShare(state, source.Access, recipientId))
+                                                        && source.ParticipantId == message.SenderId && SwarmAssignments.Granted(state, source.ParticipantId, recipientId) &&
+                                                        SwarmAccessRules.MayShare(state, source.Access, recipientId))
             : state.Files.Any(file => file.Revision.Id == id && !file.Revision.Deleted);
     }
 

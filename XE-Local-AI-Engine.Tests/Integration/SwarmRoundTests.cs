@@ -8,9 +8,8 @@ using XE_Local_AI_Engine.Client.Endpoints.Swarms.V1;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Swarms;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmRoundTests
@@ -37,7 +36,10 @@ public sealed class SwarmRoundTests
 
         async Task CheckAsync(SwarmCommand command, HttpStatusCode expected)
         {
-            using var result = await host.SendAsync(client, HttpMethod.Post, $"{url}/commands", JsonContent.Create(new SwarmCommandRequest { Command = command }));
+            using var result = await host.SendAsync(client, HttpMethod.Post, $"{url}/commands", JsonContent.Create(new SwarmCommandRequest
+            {
+                Command = command
+            }));
             AssertEx.Equal(expected, result.StatusCode, await result.Content.ReadAsStringAsync(Token));
         }
     }
@@ -55,10 +57,21 @@ public sealed class SwarmRoundTests
         var role = detail.State.Participants.Single();
         var plan = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = role.Id, Instruction = role.Objective, Compaction = "Off" }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = role.Id,
+                    Instruction = role.Objective,
+                    Compaction = "Off"
+                }
+            ]
         };
         var planned = await service.CommandAsync(owner, id, Plan("PlanRound", detail.Version, plan), Token);
-        var start = Run(planned.Sequence, new SwarmRunLimits { Mode = "Open" });
+        var start = Run(planned.Sequence, new SwarmRunLimits
+        {
+            Mode = "Open"
+        });
         _ = await service.CommandAsync(owner, id, start, Token);
         var early = 0;
         Guid? head = null;
@@ -68,6 +81,7 @@ public sealed class SwarmRoundTests
             {
                 AssertEx.Null(await turns.ClaimAsync(Token));
             }
+
             var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
             _ = await turns.StartAsync(attempt, Token);
             var answer = Answer(round.ToString(CultureInfo.InvariantCulture));
@@ -92,8 +106,10 @@ public sealed class SwarmRoundTests
                 {
                     early = size;
                 }
+
                 AssertEx.True(size < early + 4096);
             }
+
             clock.Advance(TimeSpan.FromMinutes(1));
         }
 
@@ -106,7 +122,11 @@ public sealed class SwarmRoundTests
         var recovered = await service.GetAsync(owner, id, Token);
         AssertEx.Null(recovered.State.Session?.Consent);
         AssertEx.Null(await turns.ClaimAsync(Token));
-        var next = Run(recovered.Version, new SwarmRunLimits { Mode = "Limited", Rounds = "1001" });
+        var next = Run(recovered.Version, new SwarmRunLimits
+        {
+            Mode = "Limited",
+            Rounds = "1001"
+        });
         _ = await service.CommandAsync(owner, id, next, Token);
         var last = AssertEx.NotNull(await turns.ClaimAsync(Token));
         _ = await turns.StartAsync(last, Token);
@@ -127,7 +147,10 @@ public sealed class SwarmRoundTests
         var owner = Guid.NewGuid();
         var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner);
         var id = detail.WorkspaceId;
-        _ = await service.CommandAsync(owner, id, Run(detail.Version, new SwarmRunLimits { Mode = "Open" }), Token);
+        _ = await service.CommandAsync(owner, id, Run(detail.Version, new SwarmRunLimits
+        {
+            Mode = "Open"
+        }), Token);
         var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
         var running = await turns.StartAsync(attempt, Token);
         if (!pauseFirst)
@@ -135,12 +158,14 @@ public sealed class SwarmRoundTests
             await turns.PublishAsync(attempt, Answer("first"), Token);
             running = (await service.GetAsync(owner, id, Token)).Version;
         }
+
         var pause = Command("Pause", running);
         _ = await service.CommandAsync(owner, id, pause, Token);
         if (pauseFirst)
         {
             await turns.PublishAsync(attempt, Answer("first"), Token);
         }
+
         AssertEx.True((await service.CommandAsync(owner, id, pause, Token)).Replayed);
         var final = await service.GetAsync(owner, id, Token);
         AssertEx.Equal("Paused", final.State.Status);
@@ -158,11 +183,32 @@ public sealed class SwarmRoundTests
         var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner);
         var id = detail.WorkspaceId;
         foreach (var limits in new[]
-        {
-            new SwarmRunLimits { Mode = "Limited" }, new SwarmRunLimits { Mode = "Limited", Rounds = "0" },
-            new SwarmRunLimits { Mode = "Open", Tasks = "3" }, new SwarmRunLimits { Mode = "Limited", Seconds = "-1" },
-            new SwarmRunLimits { Mode = "Limited", Attempts = "9223372036854775808" }
-        })
+                 {
+                     new SwarmRunLimits
+                     {
+                         Mode = "Limited"
+                     },
+                     new SwarmRunLimits
+                     {
+                         Mode = "Limited",
+                         Rounds = "0"
+                     },
+                     new SwarmRunLimits
+                     {
+                         Mode = "Open",
+                         Tasks = "3"
+                     },
+                     new SwarmRunLimits
+                     {
+                         Mode = "Limited",
+                         Seconds = "-1"
+                     },
+                     new SwarmRunLimits
+                     {
+                         Mode = "Limited",
+                         Attempts = "9223372036854775808"
+                     }
+                 })
         {
             _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CommandAsync(owner, id, Run(1, limits), Token));
         }
@@ -174,7 +220,12 @@ public sealed class SwarmRoundTests
         AssertEx.Null(await turns.ClaimAsync(Token));
         var finished = await service.GetAsync(owner, id, Token);
         AssertEx.Equal("Completed", finished.State.Status);
-        var run = Run(finished.Version, new SwarmRunLimits { Mode = "Limited", Attempts = "2", Rounds = "9007199254740993" });
+        var run = Run(finished.Version, new SwarmRunLimits
+        {
+            Mode = "Limited",
+            Attempts = "2",
+            Rounds = "9007199254740993"
+        });
         _ = await service.CommandAsync(owner, id, run, Token);
         var last = AssertEx.NotNull(await turns.ClaimAsync(Token));
         _ = await turns.StartAsync(last, Token);
@@ -201,8 +252,19 @@ public sealed class SwarmRoundTests
         {
             Roles =
             [
-                new SwarmRole { ParticipantId = writer, Instruction = "Revise", Independent = true },
-                new SwarmRole { ParticipantId = reader, Instruction = "Read the previous draft", Previous = [writer], Independent = true }
+                new SwarmRole
+                {
+                    ParticipantId = writer,
+                    Instruction = "Revise",
+                    Independent = true
+                },
+                new SwarmRole
+                {
+                    ParticipantId = reader,
+                    Instruction = "Read the previous draft",
+                    Previous = [writer],
+                    Independent = true
+                }
             ]
         };
         var next = await service.CommandAsync(owner, id, Plan("NextRound", adopted.Sequence, plan), Token);
@@ -215,6 +277,7 @@ public sealed class SwarmRoundTests
             _ = await turns.StartAsync(attempt, Token);
             await turns.PublishAsync(attempt, Answer("Second"), Token);
         }
+
         var done = await service.GetAsync(owner, id, Token);
         var independent = AssertEx.NotNull(done.State.Tasks[0].Result);
         var derived = AssertEx.NotNull(done.State.Tasks[1].Result);
@@ -222,7 +285,10 @@ public sealed class SwarmRoundTests
         AssertEx.Equal("Second", (await service.ReadArtifactAsync(owner, id, derived.Id, Token)).Content);
         var removal = new SwarmCommand
         {
-            Action = "DeleteRevision", OperationId = Guid.NewGuid(), ExpectedVersion = archive.Sequence, RevisionId = first.Id
+            Action = "DeleteRevision",
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = archive.Sequence,
+            RevisionId = first.Id
         };
         _ = await service.CommandAsync(owner, id, removal, Token);
         _ = await AssertEx.ThrowsAsync<SwarmNotFoundException>(() => service.ReadArtifactAsync(owner, id, first.Id, Token));
@@ -240,8 +306,14 @@ public sealed class SwarmRoundTests
         var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner);
         var id = detail.WorkspaceId;
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id,
-            Run(detail.Version, new SwarmRunLimits { Mode = "Open" }), Token));
-        _ = await service.CommandAsync(owner, id, Run(detail.Version, new SwarmRunLimits { Mode = "Manual" }), Token);
+            Run(detail.Version, new SwarmRunLimits
+            {
+                Mode = "Open"
+            }), Token));
+        _ = await service.CommandAsync(owner, id, Run(detail.Version, new SwarmRunLimits
+        {
+            Mode = "Manual"
+        }), Token);
         var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
         _ = await turns.StartAsync(attempt, Token);
         await turns.PublishAsync(attempt, Answer("Single turn"), Token);
@@ -263,11 +335,16 @@ public sealed class SwarmRoundTests
         AssertEx.Equal(2, document.State.Tasks.Count(task => task.Status == "Ready"));
         // Seed an existing large snapshot within the hard limit, beyond the reserve for terminal commands.
         var session = AssertEx.NotNull(document.State.Session);
-        session.Warnings = [new SwarmRunWarning
-        {
-            ParticipantId = document.State.Participants[0].Id, RevisionId = Guid.NewGuid(),
-            Reason = "RepeatedAnswer", Evidence = new string('a', 898 * 1024)
-        }];
+        session.Warnings =
+        [
+            new SwarmRunWarning
+            {
+                ParticipantId = document.State.Participants[0].Id,
+                RevisionId = Guid.NewGuid(),
+                Reason = "RepeatedAnswer",
+                Evidence = new string('a', 898 * 1024)
+            }
+        ];
         document.State.Status = "Running";
         _ = await service.CommitAsync(document, "Resume", Token);
         var peer = (await SingleAsync(scope.ServiceProvider, owner)).Detail;
@@ -297,10 +374,21 @@ public sealed class SwarmRoundTests
         var sub = await service.CommandAsync(owner, id, Command("Subscribe", enabled.Sequence, reader, sender: author), Token);
         var plan = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = author, Instruction = "Write", Independent = true }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = author,
+                    Instruction = "Write",
+                    Independent = true
+                }
+            ]
         };
         var next = await service.CommandAsync(owner, id, Plan("NextRound", sub.Sequence, plan), Token);
-        _ = await service.CommandAsync(owner, id, Run(next.Sequence, new SwarmRunLimits { Mode = "Open" }), Token);
+        _ = await service.CommandAsync(owner, id, Run(next.Sequence, new SwarmRunLimits
+        {
+            Mode = "Open"
+        }), Token);
         for (var index = 0; index < SwarmAssignments.MaxMessages; index++)
         {
             var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
@@ -308,6 +396,7 @@ public sealed class SwarmRoundTests
             await turns.PublishAsync(attempt, Answer(index.ToString(CultureInfo.InvariantCulture)), Token);
             AssertEx.Null(await turns.ClaimAsync(Token));
         }
+
         AssertEx.Null(await turns.ClaimAsync(Token));
         var held = await service.GetAsync(owner, id, Token);
         AssertEx.Equal("MailboxFull", held.State.Reason);
@@ -334,7 +423,16 @@ public sealed class SwarmRoundTests
         var adopted = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
         var plan = new SwarmRoundPlan
         {
-            Roles = [new SwarmRole { ParticipantId = editor, Instruction = "Read", Previous = [writer], Independent = true }]
+            Roles =
+            [
+                new SwarmRole
+                {
+                    ParticipantId = editor,
+                    Instruction = "Read",
+                    Previous = [writer],
+                    Independent = true
+                }
+            ]
         };
         var next = await service.CommandAsync(owner, id, Plan("NextRound", adopted.Sequence, plan), Token);
         _ = await service.CommandAsync(owner, id, Command("Resume", next.Sequence), Token);
@@ -342,14 +440,22 @@ public sealed class SwarmRoundTests
         var version = await turns.StartAsync(attempt, Token);
         var signals = scope.ServiceProvider.GetRequiredService<SwarmSignals>();
         var frames = new List<SwarmUpdateEventArgs>();
-        void Record(object? sender, SwarmUpdateEventArgs frame) => frames.Add(frame);
+
+        void Record(object? sender, SwarmUpdateEventArgs frame) =>
+            frames.Add(frame);
+
         signals.Register(attempt.AttemptId, () => Task.CompletedTask);
         signals.Updated += Record;
         try
         {
             var preview = new SwarmUpdateEventArgs
             {
-                WorkspaceId = id, TaskId = attempt.TaskId, Version = version, AttemptId = attempt.AttemptId, Fragment = 1, Text = "Private answer"
+                WorkspaceId = id,
+                TaskId = attempt.TaskId,
+                Version = version,
+                AttemptId = attempt.AttemptId,
+                Fragment = 1,
+                Text = "Private answer"
             };
             signals.Stream(preview, attempt.PrivatePreview);
             AssertEx.Null(frames.Single().Text);
@@ -426,8 +532,20 @@ public sealed class SwarmRoundTests
         {
             Roles =
             [
-                new SwarmRole { ParticipantId = reviewer, Instruction = "Review", Independent = true, Previous = [author] },
-                new SwarmRole { ParticipantId = editor, Instruction = "Summarize", Independent = true, From = [reviewer] }
+                new SwarmRole
+                {
+                    ParticipantId = reviewer,
+                    Instruction = "Review",
+                    Independent = true,
+                    Previous = [author]
+                },
+                new SwarmRole
+                {
+                    ParticipantId = editor,
+                    Instruction = "Summarize",
+                    Independent = true,
+                    From = [reviewer]
+                }
             ]
         };
         var next = await service.CommandAsync(owner, id, Plan("NextRound", revoked.Sequence, plan), Token);

@@ -9,15 +9,19 @@ public sealed partial class SwarmStore
     public async Task<IReadOnlyList<SwarmTemplateSnapshot>> TemplatesAsync(Guid ownerId, int offset, CancellationToken cancellationToken)
     {
         var page = _db.SwarmTemplates.Where(row => row.OwnerId == ownerId)
-            .OrderByDescending(row => row.UpdatedAtUtc).ThenBy(row => row.Id).Skip(offset).Take(20);
+                      .OrderByDescending(row => row.UpdatedAtUtc).ThenBy(row => row.Id).Skip(offset).Take(20);
         var rows = await _db.ListSkippingUnreadableAsync(page, cancellationToken);
         return rows.ConvertAll(TemplateSnapshot);
     }
 
-    private static SwarmTemplateSnapshot TemplateSnapshot(SwarmTemplate row) => new()
-    {
-        Id = row.Id, Version = row.Version, UpdatedAtUtc = row.UpdatedAtUtc, SetupJson = row.SetupJson
-    };
+    private static SwarmTemplateSnapshot TemplateSnapshot(SwarmTemplate row) =>
+        new()
+        {
+            Id = row.Id,
+            Version = row.Version,
+            UpdatedAtUtc = row.UpdatedAtUtc,
+            SetupJson = row.SetupJson
+        };
 
     private async Task<SwarmTemplate> CurrentTemplateAsync(Guid ownerId, Guid id, long expected, CancellationToken cancellationToken)
     {
@@ -26,6 +30,7 @@ public sealed partial class SwarmStore
         {
             throw new SwarmConflictException("The selected template has changed or is unavailable. Refresh before continuing.");
         }
+
         return row;
     }
 
@@ -34,14 +39,20 @@ public sealed partial class SwarmStore
     {
         ArgumentNullException.ThrowIfNull(definitions);
         if (ownerId == Guid.Empty || (id.HasValue ? expected < 1 : expected != 0 || setup is null)
-            || setup is { Length: 0 or > 131072 })
+                                  || setup is { Length: 0 or > 131072 })
         {
             throw new SwarmConflictException("Choose a supported template and version.");
         }
+
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
         await CheckDefinitionsAsync(definitions, cancellationToken);
-        var row = id is { } templateId ? await CurrentTemplateAsync(ownerId, templateId, expected, cancellationToken)
-            : new SwarmTemplate { OwnerId = ownerId, Id = Guid.NewGuid() };
+        var row = id is { } templateId
+            ? await CurrentTemplateAsync(ownerId, templateId, expected, cancellationToken)
+            : new SwarmTemplate
+            {
+                OwnerId = ownerId,
+                Id = Guid.NewGuid()
+            };
         if (setup is null)
         {
             _db.SwarmTemplates.Remove(row);
@@ -52,6 +63,7 @@ public sealed partial class SwarmStore
             {
                 _db.SwarmTemplates.Attach(row).Property(item => item.SetupJson).IsModified = true;
             }
+
             row.Version = checked(expected + 1);
             row.UpdatedAtUtc = _clock.GetUtcNow().ToUnixTimeMilliseconds();
             row.SetupJson = setup;

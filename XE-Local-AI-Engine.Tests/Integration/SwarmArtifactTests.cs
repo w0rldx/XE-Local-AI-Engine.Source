@@ -27,14 +27,20 @@ public sealed class SwarmArtifactTests
         var revision = AssertEx.NotNull(detail.State.Tasks[1].Result);
         var input = new SwarmCopy
         {
-            SessionId = session.Id, SessionVersion = session.Version, SourceId = revision.Id,
-            ContentHash = AssertEx.NotNull(revision.ContentHash), Audience = "NodeOperators"
+            SessionId = session.Id,
+            SessionVersion = session.Version,
+            SourceId = revision.Id,
+            ContentHash = AssertEx.NotNull(revision.ContentHash),
+            Audience = "NodeOperators"
         };
         var adopted = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
         var plan = AssertEx.NotNull((await service.GetAsync(owner, id, Token)).State.Session).Plan;
         var retired = await service.CommandAsync(owner, id, Command("Retire", adopted.Sequence, detail.State.Participants[2].Id), Token);
         var next = await service.CommandAsync(owner, id, Plan("NextRound", retired.Sequence,
-            new SwarmRoundPlan { Roles = [plan.Roles[0]] }), Token);
+            new SwarmRoundPlan
+            {
+                Roles = [plan.Roles[0]]
+            }), Token);
         _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() =>
             service.CommandAsync(owner, id, Copy("Release", next.Sequence, input, "NodeOperators", revision.Id, "draft"), Token));
         var removed = await service.CommandAsync(owner, id, Command("Retire", next.Sequence, detail.State.Participants[1].Id), Token);
@@ -63,7 +69,11 @@ public sealed class SwarmArtifactTests
         var session = await WorkSessionTestSupport.SeedSessionAsync(services, Guid.NewGuid());
         var input = await SaveAsync(services, session, "review text"u8.ToArray(), "application/octet-stream", "review.txt");
         var copy = await service.CommandAsync(owner, id, Copy("Import", detail.Version, input, "PrivateWorkspace"), Token);
-        var request = Source(copy.Sequence, new SwarmSourceRequest { Kind = "WorkSession", RevisionId = copy.RevisionId });
+        var request = Source(copy.Sequence, new SwarmSourceRequest
+        {
+            Kind = "WorkSession",
+            RevisionId = copy.RevisionId
+        });
         using (AssertEx.NotNull(await service.AdmitUploadAsync(owner, id, Token)))
         {
             _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, request, Token));

@@ -100,22 +100,24 @@ public sealed partial class SwarmStore
 
     private Task<WorkspaceArtifactRevision?> LatestAsync(Guid workspaceId, Guid artifactId, CancellationToken cancellationToken) =>
         _db.WorkspaceArtifactRevisions.AsNoTracking().Where(row => row.WorkspaceId == workspaceId && row.ArtifactId == artifactId)
-            .OrderByDescending(row => row.Number).FirstOrDefaultAsync(cancellationToken);
+           .OrderByDescending(row => row.Number).FirstOrDefaultAsync(cancellationToken);
 
     private static SwarmPublication? Publication(WorkspaceArtifactRevision? row) =>
-        row is null ? null : new SwarmPublication
-        {
-            RevisionId = row.Id,
-            ArtifactId = row.ArtifactId,
-            Number = row.Number,
-            ParentId = row.ParentId,
-            AuthorId = row.AuthorId,
-            TaskId = row.TaskId,
-            SizeBytes = row.SizeBytes,
-            ContentHash = Convert.ToHexString(row.ContentHash),
-            OperationId = row.OperationId,
-            Sequence = row.Sequence
-        };
+        row is null
+            ? null
+            : new SwarmPublication
+            {
+                RevisionId = row.Id,
+                ArtifactId = row.ArtifactId,
+                Number = row.Number,
+                ParentId = row.ParentId,
+                AuthorId = row.AuthorId,
+                TaskId = row.TaskId,
+                SizeBytes = row.SizeBytes,
+                ContentHash = Convert.ToHexString(row.ContentHash),
+                OperationId = row.OperationId,
+                Sequence = row.Sequence
+            };
 
     private async Task CheckDefinitionsAsync(IReadOnlyCollection<KeyValuePair<Guid, int>> definitions, CancellationToken cancellationToken)
     {
@@ -123,7 +125,11 @@ public sealed partial class SwarmStore
         {
             var ids = definitions.Select(pair => pair.Key).ToArray();
             var current = await _db.AgentDefinitions.AsNoTracking().Where(row => ids.Contains(row.Id))
-                                   .Select(row => new { row.Id, row.Version }).ToDictionaryAsync(row => row.Id, row => row.Version, cancellationToken);
+                                   .Select(row => new
+                                   {
+                                       row.Id,
+                                       row.Version
+                                   }).ToDictionaryAsync(row => row.Id, row => row.Version, cancellationToken);
             if (definitions.Any(pair => !current.TryGetValue(pair.Key, out var version) || version != pair.Value))
             {
                 throw new SwarmConflictException("A saved participant changed during this operation.");
@@ -149,7 +155,7 @@ public sealed partial class SwarmStore
         }
 
         if (change.IsActive && workspace?.IsActive != true
-            && await Active.CountAsync(cancellationToken) >= MaxActiveWorkspaces)
+                            && await Active.CountAsync(cancellationToken) >= MaxActiveWorkspaces)
         {
             throw new SwarmConflictException("The node has reached its limit of active workspaces. Pause a group or try again later.");
         }
@@ -246,6 +252,7 @@ public sealed partial class SwarmStore
             {
                 _db.Entry(record).State = EntityState.Detached;
             }
+
             if (revision is not null)
             {
                 _db.Entry(revision).State = EntityState.Detached;
@@ -288,9 +295,9 @@ public sealed partial class SwarmStore
     {
         var head = await LatestAsync(change.WorkspaceId, revision.ArtifactId, cancellationToken);
         if (revision.ParentId != head?.Id || revision.Number != checked((head?.Number ?? 0) + 1)
-            || revision.AuthorId != (change.Transfer?.Source is null ? change.ParticipantId : change.OwnerId)
-            || revision.TaskId != (change.Transfer?.Source is null ? change.TaskId : change.OperationId)
-            || await _db.WorkspaceArtifactRevisions.AnyAsync(row => row.WorkspaceId == change.WorkspaceId && row.TaskId == revision.TaskId, cancellationToken))
+                                          || revision.AuthorId != (change.Transfer?.Source is null ? change.ParticipantId : change.OwnerId)
+                                          || revision.TaskId != (change.Transfer?.Source is null ? change.TaskId : change.OperationId)
+                                          || await _db.WorkspaceArtifactRevisions.AnyAsync(row => row.WorkspaceId == change.WorkspaceId && row.TaskId == revision.TaskId, cancellationToken))
         {
             throw new SwarmConflictException("The task or artifact head no longer matches this publication.");
         }

@@ -33,6 +33,7 @@ public sealed class GetSwarmRoundEndpoint : Endpoint<SwarmRoundRequest, SwarmRou
         {
             throw new SwarmValidationException("Choose a valid round number.");
         }
+
         await Send.OkAsync(await _service.RoundAsync(ownerId, req.WorkspaceId, ordinal, ct), ct);
     }
 }

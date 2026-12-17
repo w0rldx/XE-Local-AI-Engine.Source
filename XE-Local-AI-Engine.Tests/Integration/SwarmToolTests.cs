@@ -29,10 +29,17 @@ public sealed class SwarmToolTests
         var enabled = await group.SendAsync(Command("EnableRounds", detail.Version));
         var proposed = await group.SendAsync(Propose(detail.State.Tasks[0].Id, enabled, Calculate, Arguments));
         var effect = (await group.ReadAsync()).State.Effects.Single();
-        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Run(proposed, new SwarmRunLimits { Mode = "Open" })));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Run(proposed, new SwarmRunLimits
+        {
+            Mode = "Open"
+        })));
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Command("EndRound", proposed)));
         var approved = await group.SendAsync(Decision(effect, proposed));
-        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Run(approved, new SwarmRunLimits { Mode = "Limited", Attempts = "1" })));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Run(approved, new SwarmRunLimits
+        {
+            Mode = "Limited",
+            Attempts = "1"
+        })));
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Command("EndRound", approved)));
         AssertEx.Null(await group.Turns.ClaimAsync(Token));
         AssertEx.Equal("Approved", (await group.ReadAsync()).State.Effects.Single().Status);

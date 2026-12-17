@@ -206,10 +206,11 @@ public sealed class SwarmEffects
         var lineage = new HashSet<Guid>();
         // Claim pins every other author's grant in a continuing session. Apply that restriction before approval too.
         if (SwarmAccessRules.Restricted(task) || SwarmRounds.AllTasks(state).Any(item => task.InputTaskIds.Contains(item.Id)
-            && (SwarmAccessRules.Restricted(item) || (state.Session is not null && item.ParticipantId != member.Id))))
+                                                                                         && (SwarmAccessRules.Restricted(item) || (state.Session is not null && item.ParticipantId != member.Id))))
         {
             throw new SwarmValidationException("A private workspace input cannot authorize a provider or tool action.");
         }
+
         if (member.ParentId.HasValue || !SwarmAssignments.Authorized(state, task, lineage) || task.HistoryTaskIds.Count != 0 || task.DeliveryIds.Count != 0)
         {
             throw new SwarmValidationException("This request requires accessible inputs without inherited context.");
