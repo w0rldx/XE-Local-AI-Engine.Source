@@ -70,7 +70,7 @@ public sealed class SwarmSignals
             return true;
         }
 
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(remaining), clock);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(remaining, 24 * 60 * 60 * 1000)), clock);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
         try
         {
@@ -203,7 +203,7 @@ public sealed class SwarmSignals
         }
     }
 
-    internal void Stream(SwarmUpdateEventArgs update)
+    internal void Stream(SwarmUpdateEventArgs update, bool privatePreview = false)
     {
         lock (_gate)
         {
@@ -215,7 +215,12 @@ public sealed class SwarmSignals
             _latest[id] = update;
         }
 
-        Updated?.Invoke(this, update);
+        // A queued notification may outlive access. Only the authenticated read path can return a session preview.
+        Updated?.Invoke(this, privatePreview ? new SwarmUpdateEventArgs
+        {
+            WorkspaceId = update.WorkspaceId, Version = update.Version, AttemptId = update.AttemptId,
+            TaskId = update.TaskId, Fragment = update.Fragment
+        } : update);
     }
 
     internal void Committed(Guid workspaceId, long sequence, bool ready)

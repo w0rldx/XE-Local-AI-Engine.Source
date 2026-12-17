@@ -2,14 +2,12 @@ namespace XE_Local_AI_Engine.Tests.Integration;
 
 using System.Net;
 using System.Net.Http.Json;
-using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Client.Endpoints.Common;
 using XE_Local_AI_Engine.Client.Endpoints.Swarms.V1;
-using XE_Local_AI_Engine.Client.Endpoints.Swarms.V1.Mappers;
 using XE_Local_AI_Engine.Client.Hubs;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
@@ -25,8 +23,6 @@ using static SwarmTestSupport;
 public sealed class SwarmProviderTests
 {
     private const string Target = "ext:review/assistant";
-
-    private static Guid OperatorId => SwarmMapper.OwnerId(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "node-admin-test")])));
 
     [Test]
     public async Task OneApprovedCall_UsesTheExactTaskAndInputWithoutPrivateHistoryOrTools()
@@ -71,6 +67,7 @@ public sealed class SwarmProviderTests
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Decision(effect, approved.Sequence), Token));
         _ = await service.CommandAsync(owner, id, Command("Resume", approved.Sequence), Token);
         var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        AssertEx.Equal(SwarmMemory.DefaultWindow, attempt.InputTokenLimit);
         var answer = await RunAsync(services, attempt);
         var logs = services.GetRequiredService<RecordingLogger<InvocationRunner>>().AllText;
         AssertEx.False(logs.Contains("Approved input", StringComparison.Ordinal));

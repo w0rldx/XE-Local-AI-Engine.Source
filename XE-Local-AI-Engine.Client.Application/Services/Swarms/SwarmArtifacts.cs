@@ -13,7 +13,7 @@ using XE_Local_AI_Engine.Providers.Abstractions;
 public sealed partial class SwarmArtifacts
 {
     internal const int MaxBytes = 16 * 1024;
-    private const int MaxFileBytes = 1024 * 1024;
+    internal const int MaxFileBytes = 1024 * 1024;
     private const string PlainText = "text/plain; charset=utf-8";
     private const string Download = "application/octet-stream";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -59,13 +59,13 @@ public sealed partial class SwarmArtifacts
 
     internal Task<SwarmPublication> StageAsync(SwarmDocument document, SwarmTask task, string content, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(content) || Encoding.UTF8.GetByteCount(content) > MaxBytes)
+        if (string.IsNullOrWhiteSpace(content) || Encoding.UTF8.GetByteCount(content) > (task.Budget is null || task.EffectId.HasValue ? MaxBytes : MaxFileBytes))
         {
             throw new SwarmValidationException("The response was empty or exceeded the text artifact limit.");
         }
 
         var member = SwarmAssignments.Participant(document.State, task.ParticipantId);
-        var parent = document.State.Tasks.LastOrDefault(previous => previous.ParticipantId == member.Id && previous.Result is not null)?.Result;
+        var parent = member.Head ?? document.State.Tasks.LastOrDefault(previous => previous.ParticipantId == member.Id && previous.Result is not null)?.Result;
         return StageRevisionAsync(document, member.ArtifactId, parent, member.Id, task.Id, Encoding.UTF8.GetBytes(content), cancellationToken);
     }
 
@@ -78,7 +78,7 @@ public sealed partial class SwarmArtifacts
         {
             RevisionId = id,
             ArtifactId = artifactId,
-            Number = (parent?.Number ?? 0) + 1,
+            Number = checked((parent?.Number ?? 0) + 1),
             ParentId = parent?.Id,
             AuthorId = authorId,
             TaskId = taskId,
@@ -109,7 +109,7 @@ public sealed partial class SwarmArtifacts
         }
 
         var author = document.State.Participants.Single(member => member.Id == source.ParticipantId);
-        return ReadVerifiedAsync(document.WorkspaceId, result, author.ArtifactId, author.Id, source.Id, PlainText, cancellationToken);
+        return ReadVerifiedAsync(document.WorkspaceId, result, author.ArtifactId, author.Id, source.Id, PlainText, source.Access, cancellationToken);
     }
 
     internal Task<SwarmArtifact> ReadOwnerAsync(SwarmDocument document, Guid id, CancellationToken cancellationToken)
@@ -118,15 +118,45 @@ public sealed partial class SwarmArtifacts
         if (file is not null)
         {
             return ReadVerifiedAsync(document.WorkspaceId, file.Revision, file.ArtifactId, document.OwnerId,
-                file.Revision.OperationId ?? throw new SwarmNotFoundException(), file.MediaType, cancellationToken);
+                file.Revision.OperationId ?? throw new SwarmNotFoundException(), file.MediaType, null, cancellationToken);
         }
 
-        var source = document.State.Tasks.SingleOrDefault(task => task.Result?.Id == id) ?? throw new SwarmNotFoundException();
-        return ReadAsync(document, source, null, cancellationToken);
+        var source = document.State.Tasks.SingleOrDefault(task => task.Result?.Id == id);
+        return source is null && document.State.Session is not null
+            ? ReadArchivedAsync(document, id, cancellationToken)
+            : ReadAsync(document, source ?? throw new SwarmNotFoundException(), null, cancellationToken);
+    }
+
+    private async Task<SwarmArtifact> ReadArchivedAsync(SwarmDocument document, Guid id, CancellationToken cancellationToken)
+    {
+        var source = await ArchivedTaskAsync(document, id, cancellationToken);
+        var author = SwarmAssignments.Participant(document.State, source.ParticipantId);
+        return await ReadVerifiedAsync(document.WorkspaceId, source.Result!, author.ArtifactId, author.Id, source.Id, PlainText, source.Access, cancellationToken);
+    }
+
+    internal async Task<SwarmTask> ArchivedTaskAsync(SwarmDocument document, Guid id, CancellationToken cancellationToken)
+    {
+        var task = await ArchivedMetadataAsync(document, id, cancellationToken);
+        return SwarmRounds.CanReadArchive(document.State, task) ? task : throw new SwarmNotFoundException();
+    }
+
+    internal async Task<SwarmTask> ArchivedMetadataAsync(SwarmDocument document, Guid id, CancellationToken cancellationToken)
+    {
+        var revision = await _store.ReadRevisionAsync(document.WorkspaceId, id, cancellationToken) ?? throw new SwarmNotFoundException();
+        var record = await _store.RoundContainingAsync(document.WorkspaceId, document.OwnerId, revision.Sequence, cancellationToken);
+        var source = SwarmRounds.Read(record).Tasks.SingleOrDefault(task => task.Result?.Id == id);
+        if (source?.Result is not { } result || result.Sequence != revision.Sequence || source.Id != revision.TaskId
+            || result.Number != revision.Number || source.ParticipantId != revision.AuthorId)
+        {
+            throw new SwarmNotFoundException();
+        }
+        result.Deleted |= await _store.IsDeletedAsync(document.WorkspaceId, id, cancellationToken);
+        source.Archived = true;
+        return source;
     }
 
     private async Task<SwarmArtifact> ReadVerifiedAsync(Guid workspaceId, SwarmRevision result, Guid artifactId,
-        Guid authorId, Guid taskId, string mediaType, CancellationToken cancellationToken)
+        Guid authorId, Guid taskId, string mediaType, SwarmAccess? access, CancellationToken cancellationToken)
     {
         var revision = await _store.ReadRevisionAsync(workspaceId, result.Id, cancellationToken);
         if (revision is null || revision.AuthorId != authorId || revision.TaskId != taskId || revision.ArtifactId != artifactId
@@ -147,6 +177,7 @@ public sealed partial class SwarmArtifacts
         var binary = mediaType != PlainText;
         return new SwarmArtifact
         {
+            Access = access,
             RevisionId = revision.RevisionId,
             ContentHash = revision.ContentHash,
             Content = binary ? Convert.ToBase64String(read.Content.Span) : StrictUtf8.GetString(read.Content.Span),

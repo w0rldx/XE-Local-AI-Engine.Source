@@ -7,7 +7,7 @@ internal static class SwarmTopics
     internal static SwarmRevision Find(SwarmState state, Guid id)
     {
         var result = state.Files.SingleOrDefault(file => file.Revision.Id == id)?.Revision
-                     ?? state.Tasks.SingleOrDefault(task => task.Result?.Id == id)?.Result;
+                     ?? SwarmRounds.AllTasks(state).SingleOrDefault(task => task.Result?.Id == id)?.Result;
         return result is { Deleted: false } ? result : throw new SwarmNotFoundException();
     }
 
@@ -48,7 +48,7 @@ internal static class SwarmTopics
         if (command.RevisionId is { } revisionId)
         {
             var revision = Find(state, revisionId);
-            var source = state.Tasks.SingleOrDefault(task => task.Result?.Id == revisionId);
+            var source = SwarmRounds.AllTasks(state).SingleOrDefault(task => task.Result?.Id == revisionId);
             if (source is not null && !SwarmAssignments.CanShare(state, source, recipient.Id))
             {
                 throw new SwarmNotFoundException();
@@ -62,6 +62,24 @@ internal static class SwarmTopics
         }
 
         state.Subscriptions = [.. state.Subscriptions, subscription];
+        if (!HasCapacity(state, null))
+        {
+            throw new SwarmConflictException("Read pending publications or remove a subscription before subscribing again.");
+        }
+    }
+
+    internal static bool HasCapacity(SwarmState state, SwarmTask? candidate)
+    {
+        if (state.Session is null)
+        {
+            return true;
+        }
+        // Reserve fan-out for calls already admitted, including a second simultaneous publisher.
+        var reserved = state.Subscriptions.Count(item => item.Enabled && item.Topic == "Published"
+            && state.Tasks.Any(task => task.ParticipantId == item.SenderId && task.Maintenance is null
+                && (task == candidate || SwarmService.IsInFlight(task))));
+        return (candidate is not null && reserved == 0) || state.Deliveries.Count(item => item.SubscriptionId.HasValue && !item.ConsumedBy.HasValue
+            && MayUse(state, item, item.RecipientId)) <= SwarmAssignments.MaxMessages - reserved;
     }
 
     internal static void Published(SwarmState state, SwarmTask task, long sequence)
@@ -89,7 +107,7 @@ internal static class SwarmTopics
                                                                                   && (message.PostId.HasValue || (message.SubscriptionId.HasValue && state.Subscriptions.Any(item =>
                                                                                       item.Id == message.SubscriptionId && item.AcknowledgedThrough < message.Sequence)))
                                                                                   && SwarmMailbox.Matches(state, message, condition, now) && MayUse(state, message, participantId)
-                                                                                  && (message.SourceTaskId is null || state.Tasks.Any(task =>
+                                                                                  && (message.SourceTaskId is null || SwarmRounds.AllTasks(state).Any(task =>
                                                                                       task.Id == message.SourceTaskId && SwarmAssignments.Authorized(state, task))))
                 .Take(SwarmAssignments.MaxInputs).Select(message => message.Id)
     ];
@@ -114,8 +132,8 @@ internal static class SwarmTopics
         }
 
         return message.SourceTaskId is { } sourceId
-            ? state.Tasks.Any(source => source.Id == sourceId && source.Result is { Deleted: false } result && result.Id == id
-                                        && source.ParticipantId == message.SenderId && SwarmAssignments.Granted(state, source.ParticipantId, recipientId))
+            ? SwarmRounds.AllTasks(state).Any(source => source.Id == sourceId && source.Result is { Deleted: false } result && result.Id == id
+                && source.ParticipantId == message.SenderId && SwarmAssignments.Granted(state, source.ParticipantId, recipientId) && SwarmAccessRules.MayShare(state, source.Access, recipientId))
             : state.Files.Any(file => file.Revision.Id == id && !file.Revision.Deleted);
     }
 

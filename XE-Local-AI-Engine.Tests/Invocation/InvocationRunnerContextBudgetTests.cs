@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Tests.Invocation;
 
 using System.Collections.Frozen;
 using System.Net;
+using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -35,6 +36,63 @@ using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 [Category(TestCategories.Unit)]
 public sealed class InvocationRunnerContextBudgetTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ProviderRetry_OnlyTrimsHistoryWhenTheTurnAllowsIt(bool requireComplete)
+    {
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        var requests = new List<int>();
+        var reader = Substitute.For<IProviderErrorBodyReader>();
+        reader.Read(Arg.Any<InvalidOperationException>()).Returns(new ProviderErrorBody
+        {
+            Status = 400,
+            Body = """{"error":{"code":400,"type":"exceed_context_size_error","n_prompt_tokens":1600,"n_ctx":2048}}"""u8.ToArray()
+        });
+        using var provider = Substitute.For<IChatClient>();
+        _ = provider.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions>(), Arg.Any<CancellationToken>())
+                    .Returns(call =>
+                    {
+                        requests.Add(call.ArgAt<IEnumerable<ChatMessage>>(0).Count());
+                        return requests.Count == 1
+                            ? throw new InvalidOperationException("Provider window changed.")
+                            : AsyncEnumerable.Empty<ChatResponseUpdate>();
+                    });
+        using var client = new ProviderCallBudgetChatClient(provider, NullLogger<ProviderCallBudgetChatClient>.Instance, errorBodyReader: reader);
+        var runner = CreateRunner(eventDispatcher: dispatcher, agentUpdates: Updates());
+        var package = RuntimePackageBuilder.Valid().Build() with { RequireCompleteContext = requireComplete };
+        await RunAsync(runner, package);
+
+        AssertEx.Equal(8, requests[0]);
+        if (requireComplete)
+        {
+            AssertEx.Equal(1, requests.Count);
+            await dispatcher.Received(1).ReportInvocationFailedAsync(package.InvocationId, ProviderContextWindowExceededException.RoundExceedsWindowMessage,
+                FailureCategory.ContextWindowExceeded);
+        }
+        else
+        {
+            AssertEx.Equal(2, requests.Count);
+            AssertEx.True(requests[1] < requests[0]);
+        }
+
+        async IAsyncEnumerable<AgentResponseUpdate> Updates()
+        {
+            var messages = new List<ChatMessage> { new(ChatRole.User, new string('s', 5200)) };
+            for (var index = 0; index < 3; index++)
+            {
+                messages.Add(new ChatMessage(ChatRole.User, "prior assignment"));
+                messages.Add(new ChatMessage(ChatRole.Assistant, "prior answer"));
+            }
+            messages.Add(new ChatMessage(ChatRole.User, "current assignment"));
+            await foreach (var update in client.GetStreamingResponseAsync(messages, new ChatOptions { ModelId = "local" }))
+            {
+                yield return new AgentResponseUpdate(ChatRole.Assistant, update.Text);
+            }
+            yield return new AgentResponseUpdate(ChatRole.Assistant, "Done");
+        }
+    }
+
     [Test]
     public async Task RunAsync_WhenHistoryStillExceedsBudgetAfterTruncation_FailsCleanlyBeforeAnyProviderCall()
     {

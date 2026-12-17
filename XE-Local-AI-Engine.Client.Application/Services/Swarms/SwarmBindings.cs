@@ -97,7 +97,7 @@ public sealed class SwarmBindings
         }
     }
 
-    internal async Task<AgentDefinitionRecord> DefinitionAsync(Guid definitionId, int? version, string model, CancellationToken cancellationToken)
+    internal async Task<AgentDefinitionRecord> DefinitionAsync(Guid definitionId, int? version, string? model, CancellationToken cancellationToken)
     {
         var definition = await _agents.GetByIdAsync(definitionId, cancellationToken);
         if (definition is null || definition.Kind != AgentDefinitionKind.Single || (version.HasValue && definition.Version != version.Value))
@@ -105,7 +105,7 @@ public sealed class SwarmBindings
             throw new SwarmValidationException("A saved participant is missing, changed or is an orchestrator. Select a current single agent.");
         }
 
-        if (!string.IsNullOrWhiteSpace(definition.ModelProfile) && !string.Equals(definition.ModelProfile, model, StringComparison.Ordinal))
+        if (model is not null && !string.IsNullOrWhiteSpace(definition.ModelProfile) && !string.Equals(definition.ModelProfile, model, StringComparison.Ordinal))
         {
             throw new SwarmValidationException("A participant is pinned to a different model.");
         }
@@ -114,14 +114,15 @@ public sealed class SwarmBindings
     }
 
     // Admission and the write transaction must pin exactly the same participants, including indirect inputs and history.
-    internal static IEnumerable<SwarmParticipant> Participants(SwarmState state, SwarmTask? task)
+    internal static IEnumerable<SwarmParticipant> Participants(SwarmState state, SwarmTask? task, SwarmAccess? stepAccess = null)
     {
         if (task is null)
         {
             return state.Participants.Where(member => !member.Retired);
         }
 
-        var participants = new HashSet<Guid>();
+        // Archived inputs retain their authors in Access. Yield clears the task before the step is committed.
+        var participants = new HashSet<Guid>(task.Access?.Authors ?? stepAccess?.Authors ?? []);
         if (!SwarmAssignments.Authorized(state, task, participantIds: participants))
         {
             throw new SwarmConflictException("The assignment is no longer authorized for this attempt.");

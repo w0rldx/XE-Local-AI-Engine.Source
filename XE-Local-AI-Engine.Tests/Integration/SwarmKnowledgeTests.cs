@@ -16,6 +16,24 @@ public sealed class SwarmKnowledgeTests
     private const string Audience = "NodeKnowledge";
 
     [Test]
+    public async Task AContinuingSession_CannotPromoteAnotherParticipantsPrivateInput()
+    {
+        await using var host = await StartAsync(manual: true, enableReleases: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var owner = Guid.NewGuid();
+        var (service, _, detail) = await CompletedAsync(services, owner);
+        var id = detail.WorkspaceId;
+        var revision = AssertEx.NotNull(detail.State.Tasks[1].Result);
+        await SeedAsync(services.GetRequiredService<IKnowledgeDocumentBlobStore>());
+        var adopted = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
+        var note = await service.CommandAsync(owner, id, CommandFor(revision, adopted.Sequence, "Remember"), Token);
+        _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() =>
+            service.CommandAsync(owner, id, CommandFor(revision, note.Sequence, "Promote", Collection, Audience, true), Token));
+        AssertEx.Empty((await service.GetAsync(owner, id, Token)).State.Promotions);
+    }
+
+    [Test]
     public async Task PrivateNotes_AreReferencesUntilAnOwnerReleasesOneExactRevision()
     {
         await using var host = await StartAsync(manual: true, enableReleases: true);

@@ -66,7 +66,7 @@ public sealed class UploadImageEndpoint : Endpoint<UploadImageRequest, UploadedI
                     return;
                 }
 
-                bytes = await ReadCappedAsync(section.FileStream ?? section.Section.Body, _maxUploadBytes, ct);
+                bytes = await MultipartUploadLimits.ReadCappedAsync(section.FileStream ?? section.Section.Body, _maxUploadBytes, ct);
                 if (bytes is null)
                 {
                     await Send.ResultAsync(MultipartUploadLimits.TooLarge(_maxUploadBytes));
@@ -99,25 +99,6 @@ public sealed class UploadImageEndpoint : Endpoint<UploadImageRequest, UploadedI
         }
 
         await Send.OkAsync(info.ToUploadedResponse(), ct);
-    }
-
-    /// <summary>Copies the stream into memory, or returns <see langword="null" /> as soon as it passes <paramref name="cap" />.</summary>
-    private static async Task<byte[]?> ReadCappedAsync(Stream source, long cap, CancellationToken ct)
-    {
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        int read;
-        while ((read = await source.ReadAsync(chunk, ct)) > 0)
-        {
-            if (buffer.Length + read > cap)
-            {
-                return null;
-            }
-
-            await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
-        }
-
-        return buffer.ToArray();
     }
 
     private async Task SendErrorAsync(string message, CancellationToken ct)

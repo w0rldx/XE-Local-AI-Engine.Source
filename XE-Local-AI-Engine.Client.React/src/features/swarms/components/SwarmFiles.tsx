@@ -11,7 +11,7 @@ import {
 } from "@/core/api/useWorkSessionFiles";
 import { formatBytes } from "@/core/formatting/BytesFormatting";
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
-import { RevisionContent } from "@/features/swarms/components/SwarmBoard";
+import { DeleteRevision, RevisionContent } from "@/features/swarms/components/SwarmBoard";
 import { SwarmKnowledge } from "@/features/swarms/components/SwarmKnowledge";
 import { canReceive, labelOf, type SendCommand, type SwarmTask } from "@/features/swarms/models/SwarmModels";
 import { useSwarmArtifact } from "@/features/swarms/queries/useSwarms";
@@ -56,6 +56,7 @@ export function SwarmFiles({ detail, busy, send }: FileProps) {
 	const subscribed = state.subscriptions?.find(
 		(item) => item.enabled && item.revisionId === selected && item.recipientId === member,
 	);
+	const shares = state.subscriptions?.filter((item) => item.enabled && item.revisionId) ?? [];
 	const closed = state.status === "Cancelled";
 	const copy = async (release: boolean) => {
 		const hash = release ? content.data?.contentHash : source?.contentSha256;
@@ -96,19 +97,6 @@ export function SwarmFiles({ detail, busy, send }: FileProps) {
 					setArtifactId(null);
 				},
 			);
-		}
-	};
-	const remove = async () => {
-		if (
-			current &&
-			(await confirm({
-				title: t("pages.swarms.files.remove"),
-				description: t("pages.swarms.files.removeHint", { id: current.revision.id }),
-				confirmationText: t("pages.swarms.files.remove"),
-				cancellationText: t("pages.swarms.keep"),
-			}))
-		) {
-			send({ action: "DeleteRevision", revisionId: current.revision.id }, () => setSelected(null));
 		}
 	};
 	return (
@@ -171,10 +159,36 @@ export function SwarmFiles({ detail, busy, send }: FileProps) {
 									{t(subscribed ? "pages.swarms.files.revoke" : "pages.swarms.files.share")}
 								</Button>
 							)}
-							<Button variant="subtle" color="red" disabled={busy} onClick={remove}>
-								{t("pages.swarms.files.remove")}
-							</Button>
+							<DeleteRevision revisionId={current.revision.id} busy={busy} send={send} onDeleted={() => setSelected(null)} />
 						</Group>
+					)}
+					{shares.length > 0 && (
+						<Stack gap="xs">
+							<Title order={4} size="h5">
+								{t("pages.swarms.files.shares")}
+							</Title>
+							{shares.map((share) => {
+								const recipient = labelOf(state, share.recipientId) ?? share.recipientId;
+								return (
+									<Group key={share.id} justify="space-between">
+										<Text size="sm" style={{ overflowWrap: "anywhere" }}>
+											{recipient} · {share.revisionId}
+										</Text>
+										<Button
+											variant="light"
+											size="xs"
+											disabled={busy}
+											aria-label={t("pages.swarms.files.revokeShare", { recipient, id: share.revisionId })}
+											onClick={() =>
+												send({ action: "Unsubscribe", participantId: share.recipientId, revisionId: share.revisionId })
+											}
+										>
+											{t("pages.swarms.files.revoke")}
+										</Button>
+									</Group>
+								);
+							})}
+						</Stack>
 					)}
 				</Stack>
 			</Card>

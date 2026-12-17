@@ -27,7 +27,7 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
 {
     // Window share one request's text (everything RequestFitsBudget charges) may take. The other 40% covers the chat
     // template, the synopsis written back, and the prose-calibrated divisor's error on code or non-Latin text.
-    private const double InputShare = 0.6;
+    internal const double InputShare = 0.6;
 
     private readonly ITokenEstimatorCalibrationStore _calibrationStore;
     private readonly ConversationCompactionOptions _options;
@@ -144,7 +144,7 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
                     Role = message.Role,
                     Content = remainingContent
                 };
-                if (RequestFitsBudget(running, alreadyCaptured, [.. batch, wholeRemainder], budget))
+                if (RequestFitsBudget(running, alreadyCaptured, [.. batch, wholeRemainder], budget - _systemPrompt.Length))
                 {
                     batch.Add(wholeRemainder);
                     break;
@@ -162,7 +162,7 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
                     continue;
                 }
 
-                var prefixLength = FindLargestFittingPrefix(message.Role, remainingContent, running, alreadyCaptured, budget);
+                var prefixLength = FindLargestFittingPrefix(message.Role, remainingContent, running, alreadyCaptured, budget - _systemPrompt.Length);
                 if (prefixLength == 0)
                 {
                     _logger.LogWarning("Conversation summarization request overhead exceeded the configured {Budget}-character total request budget; aborting without advancing coverage.", budget);
@@ -208,7 +208,7 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
         List<ChatMessage> messages =
         [
             new(ChatRole.System, _systemPrompt),
-            new(ChatRole.User, JsonSerializer.Serialize(ToPromptModel(priorSummary, alreadyCaptured, batch), SerializerOptions))
+            new(ChatRole.User, SerializeBatch(priorSummary, alreadyCaptured, batch))
         ];
 
         var chatOptions = new ChatOptions
@@ -314,7 +314,7 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
         return text.Length == 0 ? null : text;
     }
 
-    private int FindLargestFittingPrefix(string role, string content, string? priorSummary, string? alreadyCaptured, int budget)
+    internal static int FindLargestFittingPrefix(string role, string content, string? priorSummary, string? alreadyCaptured, int budget)
     {
         var low = 1;
         var high = content.Length;
@@ -381,11 +381,11 @@ internal sealed class ConversationSummarizer : IConversationSummarizer
         }
     }
 
-    private bool RequestFitsBudget(string? priorSummary, string? alreadyCaptured, IReadOnlyList<ConversationSummarizerMessage> batch, int budget)
-    {
-        var serializedPrompt = JsonSerializer.Serialize(ToPromptModel(priorSummary, alreadyCaptured, batch), SerializerOptions);
-        return _systemPrompt.Length + serializedPrompt.Length <= budget;
-    }
+    private static bool RequestFitsBudget(string? priorSummary, string? alreadyCaptured, IReadOnlyList<ConversationSummarizerMessage> batch, int budget) =>
+        SerializeBatch(priorSummary, alreadyCaptured, batch).Length <= budget;
+
+    internal static string SerializeBatch(string? priorSummary, string? alreadyCaptured, IReadOnlyList<ConversationSummarizerMessage> batch) =>
+        JsonSerializer.Serialize(ToPromptModel(priorSummary, alreadyCaptured, batch), SerializerOptions);
 
     private static object ToPromptModel(string? priorSummary, string? alreadyCaptured, IReadOnlyList<ConversationSummarizerMessage> messages)
     {

@@ -667,96 +667,10 @@ a recipient to send a note or change access. A note goes into that participant's
 committed answer consumes it. Published text can reflect private instructions. To repeat a step, assign a new
 task to a participant with no unfinished task and choose exact input versions. Resume when ready.
 
-### Membership
-
-Pause the workspace to **Invite participant**. Select the definition, model, reasoning effort and
-objective. A new participant starts with no grants to other participants' results. Grant access explicitly.
-
-You can let one ready participant request a child. Review the proposed objective and the parent's binding
-before accepting. The child can read the request and exchange results with its parent under the selected
-grants. It cannot request another child, use a tool or contact an external provider. It shares the family's
-remaining turn budget and the original deadline. Retiring a parent also retires its children. The node
-withdraws dependent work and access, preserves the journal and keeps the used roster and turn counts.
-
-### Messages and shared state
-
-The owner can send one message to up to four recipients or select a route on an assignment.
-A route can deliver a result as a message, delegate to one available participant or update a named
-blackboard or environment value. Participants need a grant from the sender. The node records the
-author from the committed attempt and treats the content as untrusted data. A message cannot change
-its route. Shared values use schema version 1. Each update checks the previous version of that key.
-
-A listening assignment wakes for a matching sender, publication or key. Waiting uses no inference slot.
-Routed messages expire after 1 to 30 minutes if left unread. Commit records which attempt consumed each delivery.
-Revocation invalidates the affected live references, including dependent answers. Each workspace admits
-32 posts, up to eight per sender per minute. A thread allows four hops and four replies per parent.
-Circular waits are rejected. The run deadline wakes an idle group even when no messages arrive.
-
-### Execution and recovery
-
-Up to eight groups can be active. A group can use two simultaneous turns when the provider and measured
-capacity allow it. Each participant uses its own history. Ordinary turns have no tools or skills.
-Each turn checks its participant and the authors of its inputs, including private history. A changed definition
-or missing model blocks affected turns. Creation, resume and invitations check the full active roster. See [turn limits and model checks](reference/04-application-services.md#swarm-turns-and-approvals).
-
-Studio reports device-wide utilization, RAM and VRAM, resident models, admitted slots and per-turn timing. Preview fragments are cumulative and keyed to the exact attempt. After reconnect the client compares the live snapshots with the committed task identities and reads the journal from its cursor.
-
-**Pause** interrupts queued work and lets running turns finish. **Cancel work** closes the workspace and keeps
-published results. Revoking a grant interrupts active work and invalidates affected inputs and derived history.
-After a node restart, inspect interrupted work and resume explicitly. Each retry gets a new attempt ID.
-
-### Publication and access
-
-`SwarmArtifacts` stages up to 16 KiB of plain text in a verified encrypted blob. `SwarmStore.CommitAsync`
-checks the workspace version, owner, pinned definition versions and revision parent inside a SQLite transaction.
-It commits the task, revision, deliveries and event together. Startup removes old unreferenced blobs before dispatch.
-In **Files**, the workspace owner can copy a valid Work Session artifact into a private workspace. Check the
-session, audience and digest before confirming. The service rechecks the live Work Sessions setting and the
-source version. A copy can contain up to 1 MiB, subject to the session limit. It survives later replacement
-or deletion of the source. Ordinary Work Session saves still replace the previous same-name artifact.
-Studio previews supported UTF-8 text. Other content downloads as an opaque file under a generated name.
-
-**Share this revision** gives one participant access to one revision. A publication subscription delivers
-future results from an authorized sender. `SwarmTopics` records a delivery for each subscription and moves
-its cursor when the recipient commits a result. Only the owning operator can read or control the workspace.
-`SwarmAssignments` checks the current grants through inputs, deliveries and private history. Revoking a
-reference or deleting a revision blocks future use of dependent results. Deletion keeps a journal entry
-and removes the encrypted bytes. Copies already released elsewhere follow the destination's retention rules.
-
-**Release to session** sends a retained copy to node operators. It targets one draft or paused Work
-Session and rejects a conflicting name. `SwarmStore` commits both records together and announces the change
-after commit. The workspace journal retains transitions. Live answer fragments bypass chat resume.
-
-**Keep private reference** records a finding, hypothesis or decision about an exact task revision. To share
-a copy, select a named, existing collection and **Publish to node knowledge**. Check the revision digest
-and confirm node-wide access and retention. The default collection is unavailable here. Indexing uses
-the node's existing ingestion queue. Studio shows duplicates, indexing failures and deleted documents.
-Withdrawing a reference blocks further promotion. Removing an already published copy requires deletion
-at the destination.
-
-### Approvals and uncertain results
-
-On a paused board, select a ready assignment without a route, wait or child request. In **Approvals**,
-prepare one request. Review the exact arguments or input revisions, target, audience and digest. Select
-**Approve once** and resume. Waiting for approval uses no inference slot. Approval expires after five
-minutes. A change to the source, binding or permissions can invalidate the request before dispatch.
-
-An external provider receives only the task and selected input documents. Tool arguments must match an
-offered tool and its schema. Check the [provider and tool limits](reference/04-application-services.md#swarm-turns-and-approvals)
-before approving an operation.
-
-After a disconnect or restart, check the journal before taking another action. An uncertain operation
-might have reached its destination. Check there first, then select **Record as reviewed**. The node never
-resends an uncertain operation automatically. **Return to local model** requires an explicit decision.
-
-### Live display summaries
-
-The node setting `Swarms:AllowReasoningSummaries` defaults to false. When enabled at startup, a registered
-Responses model with declared reasoning support can offer a display summary. Approve the request and
-select **Show live summary** during the attempt. Only the owner can watch. One reader can receive new
-summary fragments at a time. Disconnecting, revoking or finishing discards the live view. A new connection
-requires a new subscription. The node does not save these fragments or expose raw model reasoning.
-See [security and privacy](12-security-and-privacy.md#private-swarm-actions) for the enforcement points.
+For more than one round, choose **Keep this team for more rounds**. Start in **Manual** to review each
+round before continuing. Compaction helps a participant carry context forward. Only the owner can start
+automatic rounds. Use [the Swarm Studio guide](reference/04-swarm-studio.md) to set separate reply limits,
+run a tabletop session, ask specialists to review a document or check a proposed action.
 
 ---
 
@@ -828,3 +742,4 @@ See [security and privacy](12-security-and-privacy.md#private-swarm-actions) for
 - [Application services](reference/04-application-services.md) — §2 lookup material: service areas, agent resolution, the AgentHome contract, capacity and spawn, turn budget, coder and memory worker.
 - [Agent Skills](reference/04-agent-skills.md) — §4 lookup material: data model, resolution, runtime tools, import pipeline and approval scoping.
 - [Work Sessions](reference/04-work-sessions.md) — §5 lookup material: step mechanics, state tools, checkpoints, settings and the consumption record.
+- [Swarm Studio](reference/04-swarm-studio.md) covers rounds, private summaries, sources, confirmed state, permissions and recovery.

@@ -44,6 +44,7 @@ public sealed class SwarmTopicSubscription
 
 public sealed class SwarmPrivileges
 {
+    internal bool Automatic { get; init; }
     public bool Enabled { get; internal init; }
     internal bool ComputeEnabled { get; init; }
     internal bool AllowSummaries { get; init; }

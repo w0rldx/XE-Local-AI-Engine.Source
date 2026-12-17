@@ -50,6 +50,9 @@ public sealed class SwarmHub : Hub
         }
     }
 
+    public Task<IReadOnlyList<SwarmUpdateEventArgs>> ReadPreviews(Guid workspaceId) =>
+        _service.LiveAttemptsAsync(SwarmMapper.OwnerId(Context.User), workspaceId, Context.ConnectionAborted);
+
     public async IAsyncEnumerable<string> WatchSummary(Guid workspaceId, Guid attemptId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, Context.ConnectionAborted);

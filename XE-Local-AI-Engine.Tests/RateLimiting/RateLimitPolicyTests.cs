@@ -185,6 +185,7 @@ public sealed class RateLimitPolicyTests
                 NodeAuthRateLimits.RefreshPolicy,
                 NodeAuthRateLimits.McpPolicy,
                 NodeAuthRateLimits.LocalModelProxyPolicy,
+                NodeAuthRateLimits.SwarmUploads,
                 NodeAuthRateLimits.IntegrationApiPolicy
             }), $"Endpoints reference rate-limiting policies [{string.Join(", ", referenced)}], which is not the registered set.");
     }

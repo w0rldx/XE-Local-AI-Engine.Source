@@ -10,22 +10,26 @@ import { formatDurationSeconds, formatTimestamp } from "@/core/formatting/TimeFo
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
+import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { SwarmStatus } from "@/features/swarms/components/SwarmStatus";
-import { labelOf, type SwarmState, type SwarmTask } from "@/features/swarms/models/SwarmModels";
+import { allTasks, labelOf, type SendCommand, type SwarmState, type SwarmTask } from "@/features/swarms/models/SwarmModels";
 import { useSwarmArtifact } from "@/features/swarms/queries/useSwarms";
 
 interface BoardProps {
 	workspaceId: string;
 	state: SwarmState;
+	current?: boolean;
+	archive?: { send: SendCommand; busy: boolean };
 	restricted?: string[];
+	labels?: Record<string, string>;
 	answers?: { taskId: string; text: string; slot?: number | null }[];
 }
 
-export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: BoardProps) {
+export function SwarmBoard({ workspaceId, state, answers, labels, current = true, archive, restricted = [] }: BoardProps) {
 	const { t } = useTranslation();
 	const [selected, setSelected] = useState<string>();
 	const inspected = state.tasks.find(
-		(task) => task.id === selected && task.result && !task.result.deleted && !restricted.includes(task.result.id),
+		(task) => current && task.id === selected && task.result && !task.result.deleted && !restricted.includes(task.result.id),
 	);
 	return (
 		<SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
@@ -33,11 +37,11 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 				const answer = answers?.find((item) => item.taskId === task.id);
 				const member = state.participants.find((item) => item.id === task.participantId);
 				const inputs = task.inputTaskIds.map((id) => {
-					const source = state.tasks.find((item) => item.id === id);
+					const source = allTasks(state).find((item) => item.id === id);
 					if (!source) {
 						return null;
 					}
-					const author = labelOf(state, source.participantId);
+					const author = labelOf(state, source.participantId) ?? labels?.[source.participantId];
 					return source.result ? t("pages.swarms.version", { author, number: source.result.number }) : author;
 				});
 				const effort = member?.reasoningEffort;
@@ -51,7 +55,7 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 								<SwarmStatus status={task.status} />
 							</Group>
 							<Title order={3} size="h4">
-								{member?.label}
+								{member?.label ?? labels?.[task.participantId]}
 							</Title>
 							<Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
 								{task.instruction}
@@ -74,6 +78,26 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 									{t("pages.swarms.dependencies", { sources: inputs.join(", ") })}
 								</Text>
 							)}
+							{task.step && (
+								<Text size="sm" c="blue">
+									{t(`pages.swarms.documents.step.${task.step}`)}
+								</Text>
+							)}
+							{task.coverage?.map((item, sourceIndex) => (
+								<Text key={item.sourceId} size="sm" c={item.partial ? "orange" : "dimmed"}>
+									{t("pages.swarms.documents.progress", {
+										marker: sourceIndex + 1,
+										name: state.session?.sources?.find((source) => source.id === item.sourceId)?.name ?? item.sourceId,
+										start: item.start,
+										through: item.through ?? item.start,
+										total: item.total,
+										calls: item.calls ?? 0,
+										mode: t(`pages.swarms.documents.modeName.${item.mode}`),
+									})}
+									{item.partial && t("pages.swarms.documents.limited")}
+									{task.result && item.cited && t("pages.swarms.documents.cited")}
+								</Text>
+							))}
 							{task.status === "Queued" && <Text size="sm">{t("pages.swarms.waitPermit")}</Text>}
 							{task.status === "Blocked" && <Text size="sm">{t("pages.swarms.reason.NoReadyTask")}</Text>}
 							{answer?.slot != null && <Text size="xs">{t("pages.swarms.slot", { number: answer.slot })}</Text>}
@@ -95,6 +119,26 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 									{t("pages.swarms.latency", {
 										queue: formatDurationSeconds(task.timing?.permitWaitMs ?? task.startedAtUtc - task.queuedAtUtc),
 										first: formatDurationSeconds(task.firstFragmentMs ?? null),
+									})}
+								</Text>
+							)}
+							{task.budget && (
+								<Text size="xs">
+									{t("pages.swarms.budget.requested", {
+										window: task.budget.contextTokens ?? t("pages.swarms.budget.model"),
+										limit: task.budget.maxOutputTokens,
+										seconds: task.budget.timeoutSeconds,
+									})}
+								</Text>
+							)}
+							{task.timing?.contextTokens != null && (
+								<Text size="xs" c="dimmed">
+									{t("pages.swarms.budget.actual", {
+										window: task.timing.contextTokens,
+										reserved: task.timing.reservedTokens,
+										output: task.outputTokens ?? "—",
+										limit: task.budget?.maxOutputTokens ?? 2048,
+										seconds: task.timing.timeoutSeconds,
 									})}
 								</Text>
 							)}
@@ -125,15 +169,17 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 									</Text>
 									<Button
 										mt="auto"
+										disabled={!current}
 										variant="light"
 										leftSection={<IconFileText size={16} />}
 										onClick={() => setSelected(task.id)}
-										aria-label={`${t("pages.swarms.read", { number: task.result.number })} · ${member?.label}`}
+										aria-label={`${t("pages.swarms.read", { number: task.result.number })} · ${member?.label ?? labels?.[task.participantId]}`}
 									>
 										{t("pages.swarms.read", { number: task.result.number })}
 									</Button>
 								</>
 							)}
+							{archive && task.result && !task.result.deleted && <DeleteRevision {...archive} revisionId={task.result.id} />}
 						</Stack>
 					</Card>
 				);
@@ -144,7 +190,10 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 				size="lg"
 				title={
 					inspected?.result
-						? t("pages.swarms.version", { author: labelOf(state, inspected.participantId), number: inspected.result.number })
+						? t("pages.swarms.version", {
+								author: labelOf(state, inspected.participantId) ?? labels?.[inspected.participantId],
+								number: inspected.result.number,
+							})
 						: ""
 				}
 			>
@@ -153,6 +202,38 @@ export function SwarmBoard({ workspaceId, state, answers, restricted = [] }: Boa
 				)}
 			</DialogShell>
 		</SimpleGrid>
+	);
+}
+
+export function DeleteRevision({
+	revisionId,
+	busy,
+	send,
+	onDeleted,
+}: {
+	revisionId: string;
+	busy: boolean;
+	send: SendCommand;
+	onDeleted?: () => void;
+}) {
+	const { t } = useTranslation();
+	const { confirm } = useConfirm();
+	const remove = async () => {
+		if (
+			await confirm({
+				title: t("pages.swarms.files.remove"),
+				description: t("pages.swarms.files.removeHint", { id: revisionId }),
+				confirmationText: t("pages.swarms.files.remove"),
+				cancellationText: t("pages.swarms.keep"),
+			})
+		) {
+			send({ action: "DeleteRevision", revisionId }, onDeleted);
+		}
+	};
+	return (
+		<Button variant="subtle" color="red" disabled={busy} onClick={remove}>
+			{t("pages.swarms.files.remove")}
+		</Button>
 	);
 }
 

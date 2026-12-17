@@ -21,20 +21,27 @@ interface Props {
 
 const kinds = ["Message", "Blackboard", "Environment"];
 
-export function SwarmExchange({ state, busy, send, recipient }: Props & { busy: boolean; send: SendCommand }) {
+export function SwarmExchange({
+	state,
+	busy,
+	stale,
+	send,
+	recipient,
+}: Props & { busy: boolean; stale?: boolean; send: SendCommand }) {
 	const { t } = useTranslation();
 	const [text, setText] = useState("");
 	const [route, setRoute] = useState<SwarmRoute>({ kind: "Message", recipients: [recipient] });
-	const blocked = busy || !text.trim() || !routeValid(state, route);
+	const blocked = busy || stale || !text.trim() || !routeValid(state, route);
 	return (
 		<Card withBorder={true}>
 			<Stack>
 				<Title order={3} size="h4">
 					{t("pages.swarms.exchange.compose")}
 				</Title>
-				<RouteFields state={state} route={route} change={(next) => next && setRoute(next)} />
+				{!stale && <RouteFields state={state} route={route} change={(next) => next && setRoute(next)} />}
 				<Textarea
 					label={t("pages.swarms.exchange.content")}
+					disabled={busy}
 					maxLength={1000}
 					value={text}
 					minRows={2}

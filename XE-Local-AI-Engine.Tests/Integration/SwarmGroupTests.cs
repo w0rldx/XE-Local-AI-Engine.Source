@@ -5,6 +5,7 @@ using NSubstitute;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Swarms;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Tests.Testing;
 using static SwarmTestSupport;
 
@@ -57,6 +58,29 @@ public sealed class SwarmGroupTests
         }
 
         AssertEx.Null(await scope.ServiceProvider.GetRequiredService<SwarmTurns>().ClaimAsync(Token));
+    }
+
+    [Test]
+    public async Task Rotation_KeepsTheNextModelInFrontOfWorkThatCouldShareTheCurrentModel()
+    {
+        const string other = "review:Q4_K_M";
+        await using var host = await StartAsync(manual: true, peerKey: other, configure: TwoSwarmSlots);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var owner = Guid.NewGuid();
+        var active = await OccupySlotAsync(services, owner);
+        var (service, turns, peer) = await SingleAsync(services, owner);
+        var definition = await AddAgentAsync(services);
+        var setup = Setup(definition.Id, RuntimeModelId.Format(RuntimeIds.LlamaCpp, other));
+        var waiting = (await service.CreateAsync(owner, setup, Token)).WorkspaceId;
+        _ = await service.CommandAsync(owner, waiting, Command("Resume", 1), Token);
+        _ = await service.CommandAsync(owner, peer.WorkspaceId, Command("Resume", peer.Version), Token);
+        _ = services.GetRequiredService<SwarmSignals>().Order([active.WorkspaceId, waiting, peer.WorkspaceId]);
+        AssertEx.Null(await turns.ClaimAsync(Token));
+        await turns.PublishAsync(active, Answer("Complete"), Token);
+        var next = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        AssertEx.Equal(waiting, next.WorkspaceId);
+        AssertEx.Equal(SwarmMemory.DefaultWindow, next.InputTokenLimit);
     }
 
     [Test]

@@ -5,6 +5,9 @@ namespace XE_Local_AI_Engine.Client.Services.Knowledge;
 /// </summary>
 public sealed class KnowledgeSearchRequest
 {
+    // Workspace sources must never send a query to an embedding or reranking provider.
+    internal bool LexicalOnly { get; init; }
+
     /// <summary>The untrusted user query. Escaped before it reaches FTS and embedded for the vector arm.</summary>
     public required string Query { get; init; }
 

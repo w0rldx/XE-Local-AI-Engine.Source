@@ -119,6 +119,8 @@ internal sealed class SwarmSupervisor : BackgroundService
             {
                 _ when timeout.IsCancellationRequested => "DeadlineExceeded",
                 OperationCanceledException => "Cancelled",
+                _ when attempt.Step?.Kind == "Analyze" => "AnalysisFailed",
+                _ when attempt.Step is not null => "CompactionFailed",
                 SwarmValidationException => "InvalidBindingOrInput",
                 SwarmConflictException => "TurnRejected",
                 _ => "TurnFailed"

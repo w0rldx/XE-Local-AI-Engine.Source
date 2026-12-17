@@ -50,6 +50,17 @@ in the encrypted workspace. For tools, `ToolApprovalCoordinator.RecordPrivateDec
 the decision metadata to the existing approval audit. Private content stays out of that audit, chat replay
 and the invocation monitor. The monitor can show operational IDs, counts and timing.
 
+Automatic continuation requires a separate owner decision. It runs only the saved local assignments.
+Private compaction uses the same local admission checks and cannot authorize new rounds or tools.
+`SwarmAccessRules` records the permissions used by a result, summary or confirmed value. Changing
+document access, withdrawing a grant or retiring a participant can make dependent material unavailable.
+A new grant does not restore an older permission. Revocation cannot retract text already read.
+
+`SwarmSources` stores extracted text and verifies membership and chunk identity for Knowledge selections.
+`SwarmFacts` requires an expected version for edits and restores. `SwarmTemplates` accepts a separate
+set of fields without live documents, history, run consent or grants. Treat role text as sensitive when
+saving a template. Restricted inputs cannot authorize a provider request, tool action or independent release.
+
 `SwarmEffects` binds a one-use approval to the owner, workspace, participant, task, immutable inputs,
 payload, destination, policy and node process. `SwarmTurns.ClaimActionAsync` checks the current binding
 and authority before and after the durable claim. `ExternalOpenAiChatClient` verifies the final destination

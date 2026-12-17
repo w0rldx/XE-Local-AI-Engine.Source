@@ -12,6 +12,8 @@ using Microsoft.Extensions.DataIngestion;
 /// </remarks>
 public sealed class DocumentStructuredExtractionResult
 {
+    public int? PageCount { get; init; }
+
     /// <summary>How the extraction resolved.</summary>
     public required DocumentExtractionStatus Status { get; init; }
 

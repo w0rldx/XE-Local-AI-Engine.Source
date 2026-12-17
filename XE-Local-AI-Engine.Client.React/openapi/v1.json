@@ -22105,6 +22105,202 @@
         ]
       }
     },
+    "/api/local/v1/swarms/templates": {
+      "get": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "listSwarmTemplates",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsSwarmsV1ListSwarmTemplatesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "saveSwarmTemplate",
+        "requestBody": {
+          "x-name": "SwarmTemplateWrite",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateWrite"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicrosoftAspNetCoreMvcProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/swarms/templates/{templateId}/versions/{version}": {
+      "delete": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "deleteSwarmTemplate",
+        "parameters": [
+          {
+            "name": "templateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/local/v1/swarms/{workspaceId}": {
       "get": {
         "tags": [
@@ -22310,6 +22506,158 @@
         ]
       }
     },
+    "/api/local/v1/swarms/{workspaceId}/facts/{factId}/versions/{version}": {
+      "get": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "getSwarmFact",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "factId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmFactReading"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/swarms/{workspaceId}/memory/{participantId}": {
+      "get": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "getSwarmMemory",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "participantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmMemoryReading"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/local/v1/swarms/{workspaceId}/revisions/{revisionId}": {
       "get": {
         "tags": [
@@ -22343,6 +22691,259 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmArtifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/swarms/{workspaceId}/rounds/{ordinal}": {
+      "get": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "getSwarmRound",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "ordinal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/swarms/{workspaceId}/sources/{operationId}/{expectedVersion}": {
+      "post": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "uploadSwarmSource",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "expectedVersion",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "SwarmUploadRequest",
+          "description": "",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmUploadRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmEventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicrosoftAspNetCoreMvcProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests"
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/swarms/{workspaceId}/sources/{sourceId}/parts/{index}": {
+      "get": {
+        "tags": [
+          "Swarms"
+        ],
+        "operationId": "getSwarmPart",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmSourcePart"
                 }
               }
             }
@@ -50813,6 +51414,25 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1DeleteSwarmTemplateRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1ListSwarmTemplatesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "templates"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateDetail"
+            }
+          }
+        }
+      },
       "XE_Local_AI_EngineClientEndpointsSwarmsV1ListSwarmsRequest": {
         "type": "object",
         "additionalProperties": false
@@ -50927,9 +51547,39 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmFactVersionRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmMemoryRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmPartRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmRequest": {
         "type": "object",
         "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmRoundRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "XE_Local_AI_EngineClientEndpointsSwarmsV1SwarmUploadRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "minLength": 1
+          }
+        }
       },
       "XE_Local_AI_EngineClientEndpointsTrainingBaseArtifactsV1BaseArtifactBlockedResponse": {
         "type": "object",
@@ -55280,6 +55930,50 @@
           "Archived"
         ]
       },
+      "XE_Local_AI_EngineClientPersistenceStoresSwarmKnowledgePin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chunkId",
+          "documentId",
+          "collectionId",
+          "updatedAtUtc",
+          "documentDigest",
+          "digest",
+          "index"
+        ],
+        "properties": {
+          "chunkId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "documentId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "collectionId": {
+            "type": "string"
+          },
+          "updatedAtUtc": {
+            "type": "integer"
+          },
+          "documentDigest": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        }
+      },
       "XE_Local_AI_EngineClientPersistenceStoresTrainingSampleReviewVerb": {
         "type": "string",
         "description": "",
@@ -57274,6 +57968,69 @@
           "Failed"
         ]
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "historyGenerations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmArtifact": {
         "type": "object",
         "additionalProperties": false,
@@ -57302,6 +58059,27 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contextTokens": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "maxOutputTokens": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmCommand": {
         "type": "object",
         "additionalProperties": false,
@@ -57311,6 +58089,46 @@
           "action"
         ],
         "properties": {
+          "fact": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmFactRequest"
+              }
+            ]
+          },
+          "source": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmSourceRequest"
+              }
+            ]
+          },
+          "plan": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundPlan"
+              }
+            ]
+          },
+          "limits": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRunLimits"
+              }
+            ]
+          },
+          "roundBudget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundBudget"
+              }
+            ]
+          },
           "operationId": {
             "type": "string",
             "format": "guid"
@@ -57470,6 +58288,75 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmCoverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceId",
+          "generation",
+          "mode",
+          "start",
+          "end",
+          "total",
+          "partial",
+          "digest"
+        ],
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "generation": {
+            "type": "string",
+            "format": "guid"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "end": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "through": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "calls": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "reductionDigest": {
+            "type": "string",
+            "nullable": true
+          },
+          "cited": {
+            "type": "boolean"
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmDecision": {
         "type": "object",
         "additionalProperties": false,
@@ -57611,6 +58498,17 @@
               "type": "string",
               "format": "guid"
             }
+          },
+          "factIdsByParticipant": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "guid"
+              }
+            }
           }
         }
       },
@@ -57680,6 +58578,206 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmFact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "generation",
+          "kind",
+          "key",
+          "version",
+          "type",
+          "digest",
+          "length",
+          "updatedAtUtc",
+          "ownerId",
+          "audience"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "guid"
+          },
+          "generation": {
+            "type": "string",
+            "format": "guid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "length": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "updatedAtUtc": {
+            "type": "integer"
+          },
+          "ownerId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "revisionId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "authorId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "postId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "restoredFrom": {
+            "type": "string",
+            "nullable": true
+          },
+          "access": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmAccess"
+              }
+            ]
+          },
+          "withdrawn": {
+            "type": "boolean"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmFactPin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "generation",
+          "key",
+          "version",
+          "digest",
+          "length"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "guid"
+          },
+          "generation": {
+            "type": "string",
+            "format": "guid"
+          },
+          "key": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "length": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmFactReading": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fact",
+          "value"
+        ],
+        "properties": {
+          "fact": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmFact"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmFactRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "key",
+          "expectedVersion"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "value": {
+            "type": "string",
+            "nullable": true
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "revisionId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "postId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "restoreVersion": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmFile": {
         "type": "object",
         "additionalProperties": false,
@@ -57727,6 +58825,10 @@
           "recipientId"
         ],
         "properties": {
+          "generation": {
+            "type": "string",
+            "format": "guid"
+          },
           "senderId": {
             "type": "string",
             "format": "guid"
@@ -57772,6 +58874,116 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmMemoryCursor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sequence",
+          "through",
+          "offset",
+          "length",
+          "digest",
+          "sourceId",
+          "access",
+          "model",
+          "inputTokens",
+          "outputTokens",
+          "timing",
+          "finishReason"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "through": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "length": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "access": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmAccess"
+          },
+          "model": {
+            "type": "string"
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "timing": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTiming"
+              }
+            ]
+          },
+          "finishReason": {
+            "type": "string"
+          },
+          "omitted": {
+            "type": "integer"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmMemoryReading": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cursor",
+          "text",
+          "inputDigest",
+          "start",
+          "end",
+          "total"
+        ],
+        "properties": {
+          "cursor": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmMemoryCursor"
+          },
+          "text": {
+            "type": "string"
+          },
+          "inputDigest": {
+            "type": "string"
+          },
+          "priorDigest": {
+            "type": "string",
+            "nullable": true
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "end": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmNote": {
         "type": "object",
         "additionalProperties": false,
@@ -57813,6 +59025,58 @@
           "reasoningEffort"
         ],
         "properties": {
+          "head": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRevision"
+              }
+            ]
+          },
+          "readThrough": {
+            "type": "integer"
+          },
+          "familyAttempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastRoundTaskId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "historyGeneration": {
+            "type": "string",
+            "format": "guid"
+          },
+          "answerDigest": {
+            "type": "string",
+            "nullable": true
+          },
+          "memory": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmMemoryCursor"
+              }
+            ]
+          },
+          "skipThrough": {
+            "type": "integer"
+          },
+          "lastWindow": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "guid"
@@ -57866,6 +59130,23 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmParticipantBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participantId",
+          "budget"
+        ],
+        "properties": {
+          "participantId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmPost": {
         "type": "object",
         "additionalProperties": false,
@@ -57914,7 +59195,6 @@
           },
           "version": {
             "type": "integer",
-            "format": "int32",
             "nullable": true
           },
           "senderId": {
@@ -57923,6 +59203,11 @@
             "nullable": true
           },
           "sourceTaskId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "revisionId": {
             "type": "string",
             "format": "guid",
             "nullable": true
@@ -58048,8 +59333,7 @@
             "format": "guid"
           },
           "number": {
-            "type": "integer",
-            "format": "int32"
+            "type": "integer"
           },
           "parentId": {
             "type": "string",
@@ -58076,6 +59360,63 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmRole": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participantId",
+          "instruction"
+        ],
+        "properties": {
+          "checkFacts": {
+            "type": "boolean"
+          },
+          "requireReferences": {
+            "type": "boolean"
+          },
+          "participantId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "independent": {
+            "type": "boolean"
+          },
+          "compaction": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmRosterEntry": {
         "type": "object",
         "additionalProperties": false,
@@ -58085,6 +59426,14 @@
           "objective"
         ],
         "properties": {
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
           "definitionId": {
             "type": "string",
             "format": "guid"
@@ -58117,6 +59466,94 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmRoundBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmParticipantBudget"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmRoundDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "labels",
+          "round",
+          "plan",
+          "tasks",
+          "restrictedRevisions",
+          "warnings"
+        ],
+        "properties": {
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "round": {
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundPlan"
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundBudget"
+              }
+            ]
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTask"
+            }
+          },
+          "restrictedRevisions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRunWarning"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmRoundPlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "roles"
+        ],
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRole"
+            }
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmRoute": {
         "type": "object",
         "additionalProperties": false,
@@ -58145,7 +59582,6 @@
           },
           "expectedVersion": {
             "type": "integer",
-            "format": "int32",
             "nullable": true
           },
           "replyTo": {
@@ -58156,6 +59592,133 @@
           "lifetimeMinutes": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmRunLimits": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "rounds": {
+            "type": "string",
+            "nullable": true
+          },
+          "tasks": {
+            "type": "string",
+            "nullable": true
+          },
+          "attempts": {
+            "type": "string",
+            "nullable": true
+          },
+          "seconds": {
+            "type": "string",
+            "nullable": true
+          },
+          "reviewEvery": {
+            "type": "string",
+            "nullable": true
+          },
+          "pauseOnWarning": {
+            "type": "boolean"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmRunWarning": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participantId",
+          "reason",
+          "revisionId"
+        ],
+        "properties": {
+          "evidence": {
+            "type": "string",
+            "nullable": true
+          },
+          "participantId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revisionId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "previousRevisionId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmFact"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmSource"
+            }
+          },
+          "round": {
+            "type": "string"
+          },
+          "tasks": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "string"
+          },
+          "startedAtUtc": {
+            "type": "integer",
+            "nullable": true
+          },
+          "plan": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundPlan"
+          },
+          "limits": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRunLimits"
+              }
+            ]
+          },
+          "consent": {
+            "type": "string",
+            "nullable": true
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTask"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRunWarning"
+            }
           }
         }
       },
@@ -58170,6 +59733,26 @@
           "participants"
         ],
         "properties": {
+          "template": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateChoice"
+              }
+            ]
+          },
+          "continueRounds": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
           "operationId": {
             "type": "string",
             "format": "guid"
@@ -58191,6 +59774,216 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "origin",
+          "digest",
+          "length",
+          "bytes",
+          "parts",
+          "partial",
+          "addedAtUtc"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "guid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "length": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "parts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "addedAtUtc": {
+            "type": "integer"
+          },
+          "fileRevisionId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientPersistenceStoresSwarmKnowledgePin"
+            }
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "generation": {
+            "type": "string",
+            "format": "guid"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "end": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmSourceLocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "section": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "chunkId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmSourcePart": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceId",
+          "index",
+          "start",
+          "digest",
+          "text",
+          "locations"
+        ],
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmSourceLocation"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmSourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          },
+          "revisionId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "collectionId": {
+            "type": "string",
+            "nullable": true
+          },
+          "documentId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "mode": {
+            "type": "string",
+            "nullable": true
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "end": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "guid"
+            }
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmState": {
         "type": "object",
         "additionalProperties": false,
@@ -58203,6 +59996,30 @@
           "tasks"
         ],
         "properties": {
+          "session": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmSession"
+              }
+            ]
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
+          "roundBudget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRoundBudget"
+              }
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -58334,6 +60151,78 @@
           "inputTaskIds"
         ],
         "properties": {
+          "pinnedFacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmFactPin"
+            }
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmCoverage"
+            }
+          },
+          "round": {
+            "type": "integer"
+          },
+          "access": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmAccess"
+              }
+            ]
+          },
+          "role": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmRole"
+              }
+            ]
+          },
+          "maintenance": {
+            "type": "string",
+            "nullable": true
+          },
+          "progress": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmMemoryCursor"
+              }
+            ]
+          },
+          "step": {
+            "type": "string",
+            "nullable": true
+          },
+          "usesMemory": {
+            "type": "boolean"
+          },
+          "rebuildThrough": {
+            "type": "integer"
+          },
+          "omittedTurns": {
+            "type": "integer"
+          },
+          "pressurePercent": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "guid"
@@ -58463,10 +60352,173 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateChoice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "rosterConfirmed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "guid"
+          },
+          "version": {
+            "type": "string"
+          },
+          "rosterConfirmed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "updatedAtUtc",
+          "setup"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "guid"
+          },
+          "version": {
+            "type": "string"
+          },
+          "updatedAtUtc": {
+            "type": "integer"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateSetup"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateRole": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "objective"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          },
+          "definitionId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "reasoningEffort": {
+            "type": "string",
+            "nullable": true
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
+          "readFrom": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "needsDocuments": {
+            "type": "boolean"
+          },
+          "needsFacts": {
+            "type": "boolean"
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateSetup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "roles"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "budget": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmBudget"
+              }
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateRole"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "setup"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "expectedVersion": {
+            "type": "string"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/XE_Local_AI_EngineClientServicesSwarmsSwarmTemplateSetup"
+          }
+        }
+      },
       "XE_Local_AI_EngineClientServicesSwarmsSwarmTiming": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "finishReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "contextTokens": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "reservedTokens": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
           "permitWaitMs": {
             "type": "integer"
           },

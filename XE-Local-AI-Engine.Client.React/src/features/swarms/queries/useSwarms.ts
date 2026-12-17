@@ -1,20 +1,40 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { listSwarmEvents } from "@/core/api/generated";
+import { getSwarmFact, getSwarmMemory, getSwarmPart, getSwarmRound, listSwarmEvents } from "@/core/api/generated";
 import {
 	createSwarmMutation,
+	deleteSwarmTemplateMutation,
 	getSwarmArtifactOptions,
+	getSwarmFactQueryKey,
+	getSwarmMemoryQueryKey,
 	getSwarmOptions,
+	getSwarmPartQueryKey,
+	getSwarmRoundQueryKey,
+	listKnowledgeCollectionsOptions,
+	listKnowledgeDocumentsOptions,
 	listSwarmEventsQueryKey,
 	listSwarmsOptions,
+	listSwarmTemplatesOptions,
+	saveSwarmTemplateMutation,
 	sendSwarmCommandMutation,
+	uploadSwarmSourceMutation,
 } from "@/core/api/generated/@tanstack/react-query.gen";
 import { operationInvalidationKey } from "@/core/api/QueryKeys";
+import type { SwarmState } from "@/features/swarms/models/SwarmModels";
 
 export function useSwarmList(offset: number) {
 	// This page has no workspace subscription. Refresh it for changes from other operator tabs.
 	return useQuery({ ...listSwarmsOptions({ query: { offset } }), gcTime: 0, refetchInterval: 30_000 });
+}
+
+export function useSwarmTemplates(offset: number) {
+	const client = useQueryClient();
+	const invalidate = () => client.invalidateQueries({ queryKey: operationInvalidationKey("listSwarmTemplates") });
+	const list = useQuery({ ...listSwarmTemplatesOptions({ query: { offset } }), gcTime: 0 });
+	const save = useMutation({ ...saveSwarmTemplateMutation(), gcTime: 0, onSettled: invalidate });
+	const remove = useMutation({ ...deleteSwarmTemplateMutation(), gcTime: 0, onSettled: invalidate });
+	return { list, save, remove };
 }
 
 export function useCreateSwarm() {
@@ -78,27 +98,109 @@ export function useSwarmApprovalInputs(workspaceId: string, revisions: string[])
 }
 
 export function useSwarmEvents(workspaceId: string, version: number) {
-	// Sequences are contiguous and immutable. Only the unfinished page needs another GET on a new commit.
-	const pageSize = 64;
-	const pages = useQueries({
-		queries: Array.from({ length: Math.ceil(version / pageSize) }, (_, index) => {
-			const after = index * pageSize;
-			const through = Math.min(version, after + pageSize);
-			const options = { path: { workspaceId }, query: { after } };
-			return {
-				queryKey: [...listSwarmEventsQueryKey(options), through],
-				queryFn: async ({ signal }: { signal: AbortSignal }) => {
-					const result = await listSwarmEvents({ ...options, signal, throwOnError: true });
-					return result.data.events.filter((entry) => entry.sequence <= through);
-				},
-				staleTime: Number.POSITIVE_INFINITY,
-				gcTime: 0,
-			};
-		}),
+	const [cursor, setCursor] = useState<number>();
+	const through = Math.min(version, cursor ?? version);
+	const after = Math.max(0, through - 64);
+	const options = { path: { workspaceId }, query: { after } };
+	const page = useQuery({
+		queryKey: [...listSwarmEventsQueryKey(options), through],
+		queryFn: async ({ signal }) => {
+			const result = await listSwarmEvents({ ...options, signal, throwOnError: true });
+			return result.data.events.filter((entry) => entry.sequence <= through).reverse();
+		},
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: 0,
 	});
 	return {
-		events: pages.flatMap((page) => page.data ?? []).reverse(),
-		error: pages.find((page) => page.isError)?.error,
-		isPending: pages.some((page) => page.isPending),
+		events: page.data ?? [],
+		error: page.error,
+		isPending: page.isPending,
+		older: after > 0 ? () => setCursor(after) : undefined,
+		newer: through < version ? () => setCursor(through + 64 >= version ? undefined : through + 64) : undefined,
 	};
+}
+
+export function useSwarmCollections(enabled: boolean, collectionId: string | null, offset: number) {
+	const collections = useQuery({ ...listKnowledgeCollectionsOptions(), enabled, gcTime: 0 });
+	const documents = useQuery({
+		...listKnowledgeDocumentsOptions({ query: { collectionId, offset, limit: 25 } }),
+		enabled: enabled && Boolean(collectionId),
+		gcTime: 0,
+	});
+	return { collections, documents };
+}
+
+export function useUploadSwarmSource(workspaceId: string) {
+	const client = useQueryClient();
+	const [file, setFile] = useState<File | null>(null);
+	const mutation = useMutation({
+		...uploadSwarmSourceMutation(),
+		gcTime: 0,
+		retry: false,
+		onSettled: () => client.invalidateQueries({ queryKey: getSwarmOptions({ path: { workspaceId } }).queryKey }),
+	});
+	return { file, setFile, mutation };
+}
+
+// Knowledge pins and child lifetimes can expire on a read without a new workspace version.
+function readAccess(state: SwarmState) {
+	return {
+		stale: state.session?.sources?.filter((item) => item.stale).map((item) => item.generation),
+		retired: state.participants.filter((item) => item.retired).map((item) => item.id),
+	};
+}
+
+export function useSwarmFact(
+	workspaceId: string,
+	state: SwarmState,
+	factId: string | undefined,
+	version: string,
+	sequence: number,
+) {
+	const options = { path: { workspaceId, factId: factId ?? "", version } };
+	return useQuery({
+		queryKey: [...getSwarmFactQueryKey(options), sequence, readAccess(state)],
+		queryFn: async ({ signal }) => (await getSwarmFact({ ...options, signal, throwOnError: true })).data,
+		enabled: Boolean(factId),
+		gcTime: 0,
+		retry: false,
+	});
+}
+
+export function useSwarmPart(workspaceId: string, sourceId: string, index: number, version: number, enabled: boolean) {
+	const options = { path: { workspaceId, sourceId, index } };
+	return useQuery({
+		queryKey: [...getSwarmPartQueryKey(options), version, enabled],
+		queryFn: async ({ signal }) => (await getSwarmPart({ ...options, signal, throwOnError: true })).data,
+		enabled,
+		gcTime: 0,
+		retry: false,
+	});
+}
+
+export function useSwarmMemory(
+	workspaceId: string,
+	state: SwarmState,
+	participantId: string | undefined,
+	version: number,
+	enabled: boolean,
+) {
+	const options = { path: { workspaceId, participantId: participantId ?? "" } };
+	return useQuery({
+		queryKey: [...getSwarmMemoryQueryKey(options), version, readAccess(state)],
+		queryFn: async ({ signal }) => (await getSwarmMemory({ ...options, signal, throwOnError: true })).data,
+		enabled: enabled && Boolean(participantId),
+		gcTime: 0,
+		retry: false,
+	});
+}
+
+export function useSwarmRound(workspaceId: string, state: SwarmState, ordinal: bigint, version: number) {
+	const options = { path: { workspaceId, ordinal: ordinal.toString() } };
+	return useQuery({
+		queryKey: [...getSwarmRoundQueryKey(options), version, readAccess(state)],
+		queryFn: async ({ signal }) => (await getSwarmRound({ ...options, signal, throwOnError: true })).data,
+		enabled: ordinal > 0n,
+		gcTime: 0,
+	});
 }

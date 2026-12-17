@@ -47,6 +47,7 @@ internal static class SwarmAssignments
 
         return new SwarmState
         {
+            Budget = SwarmBudgets.Validate(setup.Budget),
             Title = title,
             Assignment = assignment,
             Model = model,
@@ -82,6 +83,7 @@ internal static class SwarmAssignments
             DefinitionVersion = definition.Version,
             Model = selected,
             ModelFingerprint = identity.Fingerprint,
+            Budget = SwarmBudgets.Validate(input.Budget),
             ParentId = request?.ParticipantId,
             ParentTaskId = request?.Id,
             ParentDeadlineUtc = request?.ChildDeadlineUtc,
@@ -170,7 +172,8 @@ internal static class SwarmAssignments
                 .. state.Grants, new SwarmGrant
                 {
                     SenderId = sender.Id,
-                    RecipientId = recipient.Id
+                    RecipientId = recipient.Id,
+                    Generation = Guid.NewGuid()
                 }
             ];
         }
@@ -182,6 +185,7 @@ internal static class SwarmAssignments
             }
 
             grant.Enabled = enabled;
+            grant.Generation = Guid.NewGuid();
         }
 
         if (!enabled)
@@ -242,7 +246,7 @@ internal static class SwarmAssignments
 
     public static IReadOnlyList<Guid> History(SwarmState state, Guid participantId) =>
     [
-        .. state.Tasks.Where(task => task.ParticipantId == participantId && task.Result is not null && Authorized(state, task))
+        .. SwarmRounds.AllTasks(state).Where(task => task.ParticipantId == participantId && task.Result is not null && Authorized(state, task))
                 .TakeLast(MaxHistory).Select(task => task.Id)
     ];
 
@@ -259,17 +263,30 @@ internal static class SwarmAssignments
                 continue;
             }
 
-            if (current.Status is "Retired" or "Withdrawn" || current.Result is { Deleted: true })
+            if (current.Status is "Retired" or "Withdrawn" || current.Result is { Deleted: true } || !SwarmAccessRules.Valid(state, current.Access))
             {
                 return false;
+            }
+
+            if (current.Archived)
+            {
+                if (current.Access is null)
+                {
+                    return false;
+                }
+                if (current.Result is { } archived)
+                {
+                    _ = lineage?.Add(archived.Id);
+                }
+                continue;
             }
 
             var owner = state.Participants.Single(member => member.Id == current.ParticipantId);
             _ = participantIds?.Add(owner.Id);
             if (owner.ParentTaskId is { } parentTaskId)
             {
-                var parent = state.Tasks.Single(item => item.Id == parentTaskId);
-                if (parent.ParticipantId != owner.ParentId || !Granted(state, parent.ParticipantId, owner.Id))
+                var parent = SwarmRounds.AllTasks(state).SingleOrDefault(item => item.Id == parentTaskId);
+                if (parent is null || parent.ParticipantId != owner.ParentId || !Granted(state, parent.ParticipantId, owner.Id))
                 {
                     return false;
                 }
@@ -297,14 +314,19 @@ internal static class SwarmAssignments
 
                 if (delivery.SourceTaskId is { } sourceId)
                 {
-                    pending.Push(state.Tasks.Single(source => source.Id == sourceId));
+                    var sender = SwarmRounds.AllTasks(state).SingleOrDefault(source => source.Id == sourceId);
+                    if (sender is null)
+                    {
+                        return false;
+                    }
+                    pending.Push(sender);
                 }
             }
 
             foreach (var input in current.InputTaskIds)
             {
-                var source = state.Tasks.Single(source => source.Id == input);
-                if (!Granted(state, source.ParticipantId, current.ParticipantId))
+                var source = SwarmRounds.AllTasks(state).SingleOrDefault(source => source.Id == input);
+                if (source is null || !Granted(state, source.ParticipantId, current.ParticipantId))
                 {
                     return false;
                 }
@@ -314,8 +336,8 @@ internal static class SwarmAssignments
 
             foreach (var prior in current.HistoryTaskIds)
             {
-                var source = state.Tasks.Single(source => source.Id == prior);
-                if (source.ParticipantId != current.ParticipantId)
+                var source = SwarmRounds.AllTasks(state).SingleOrDefault(source => source.Id == prior);
+                if (source?.ParticipantId != current.ParticipantId)
                 {
                     return false;
                 }
@@ -337,8 +359,8 @@ internal static class SwarmAssignments
         var ready = true;
         foreach (var input in task.InputTaskIds)
         {
-            var source = state.Tasks.Single(candidate => candidate.Id == input);
-            if (!CanShare(state, source, task.ParticipantId))
+            var source = SwarmRounds.AllTasks(state).SingleOrDefault(candidate => candidate.Id == input);
+            if (source is null || !CanShare(state, source, task.ParticipantId))
             {
                 return "Blocked";
             }
@@ -368,7 +390,7 @@ internal static class SwarmAssignments
     }
 
     internal static bool CanShare(SwarmState state, SwarmTask source, Guid recipientId) =>
-        Granted(state, source.ParticipantId, recipientId) && Authorized(state, source);
+        Granted(state, source.ParticipantId, recipientId) && Authorized(state, source) && SwarmAccessRules.MayShare(state, source.Access, recipientId);
 
     internal static bool Granted(SwarmState state, Guid senderId, Guid recipientId) =>
         state.Grants.Any(grant => grant.SenderId == senderId && grant.RecipientId == recipientId && grant.Enabled);

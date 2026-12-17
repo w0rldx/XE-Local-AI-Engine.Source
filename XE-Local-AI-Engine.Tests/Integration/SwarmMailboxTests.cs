@@ -11,6 +11,50 @@ using static SwarmTestSupport;
 public sealed class SwarmMailboxTests
 {
     [Test]
+    public async Task ExpiredSharedKeys_PreserveVersionsButReleaseMailboxSlotsAcrossRounds()
+    {
+        var clock = new ManualTimeProvider(TimeProvider.System.GetUtcNow());
+        await using var host = await StartAsync(manual: true, clock: clock);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var owner = Guid.NewGuid();
+        var (service, _, detail) = await SingleAsync(scope.ServiceProvider, owner);
+        var member = detail.State.Participants.Single().Id;
+        var id = detail.WorkspaceId;
+        var version = detail.Version;
+        var plan = AssertEx.NotNull(detail.State.Session).Plan;
+        var message = new SwarmRoute { Kind = "Message", Recipients = [member] };
+        for (var batch = 0; batch < 4; batch++)
+        {
+            for (var index = 0; index < 8; index++)
+            {
+                version = (await service.CommandAsync(owner, id, Send(version, Keyed(batch * 8 + index), "value"), Token)).Sequence;
+            }
+            _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Send(version, message, "rate limited"), Token));
+            clock.Advance(TimeSpan.FromMinutes(2));
+            var ended = await service.CommandAsync(owner, id, Command("EndRound", version), Token);
+            version = (await service.CommandAsync(owner, id, Plan("NextRound", ended.Sequence, plan), Token)).Sequence;
+        }
+
+        var saved = await service.GetAsync(owner, id, Token);
+        AssertEx.Equal(32, saved.State.Posts.Count);
+        AssertEx.Empty(saved.State.Deliveries);
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Send(version, Keyed(0), "stale"), Token));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Send(version, Keyed(32), "new key"), Token));
+        var replaced = await service.CommandAsync(owner, id, Send(version, Keyed(0, 1), "changed"), Token);
+        _ = await service.CommandAsync(owner, id, Send(replaced.Sequence, message, "hello"), Token);
+        var updated = await service.GetAsync(owner, id, Token);
+        AssertEx.Equal(2L, updated.State.Posts[^2].Version);
+        AssertEx.Equal("hello", updated.State.Posts[^1].Text);
+        AssertEx.Equal(2, updated.State.Deliveries.Count);
+
+        SwarmRoute Keyed(int index, long expected = 0) => new()
+        {
+            Kind = index % 2 == 0 ? "Environment" : "Blackboard", Key = $"item{index}", ExpectedVersion = expected,
+            Recipients = [member], LifetimeMinutes = 1
+        };
+    }
+
+    [Test]
     public async Task Listening_WakesOnlyForTheRightTopicAndRecipient_AndCommitsOnlyOnce()
     {
         await using var host = await StartAsync(manual: true);
@@ -72,6 +116,43 @@ public sealed class SwarmMailboxTests
         AssertEx.Equal(attempt.AttemptId, settled.Deliveries.Single(item => item.ConsumedBy.HasValue).ConsumedBy);
         AssertEx.Equal(4, settled.Attempts);
         AssertEx.Equal("Completed", settled.Status);
+    }
+
+    [Test]
+    public async Task Delegate_HoldsBeforeChargingWhenTheFollowUpWouldExceedTheSessionLimit()
+    {
+        await using var host = await StartAsync(manual: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var owner = Guid.NewGuid();
+        var (service, turns, detail) = await CompletedAsync(scope.ServiceProvider, owner);
+        var id = detail.WorkspaceId;
+        var sender = detail.State.Participants[0].Id;
+        var reader = detail.State.Participants[1].Id;
+        var route = new SwarmRoute { Kind = "Delegate", Recipients = [reader] };
+        var enabled = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
+        var assigned = await service.CommandAsync(owner, id, Assign(enabled.Sequence, sender, route: route), Token);
+        _ = await service.CommandAsync(owner, id, Run(assigned.Sequence, new SwarmRunLimits { Mode = "Manual", Tasks = "4" }), Token);
+        AssertEx.Null(await turns.ClaimAsync(Token));
+        var held = await service.GetAsync(owner, id, Token);
+        AssertEx.Equal("Paused", held.State.Status);
+        AssertEx.Equal("TaskLimit", held.State.Reason);
+        AssertEx.Equal(3L, AssertEx.NotNull(held.State.Session).Attempts);
+        AssertEx.Null(held.State.Tasks[^1].AttemptId);
+        AssertEx.Empty(held.State.Posts);
+
+        _ = await service.CommandAsync(owner, id, Run(held.Version, new SwarmRunLimits { Mode = "Manual", Tasks = "5" }), Token);
+        var first = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        _ = await turns.StartAsync(first, Token);
+        await turns.PublishAsync(first, Answer("handoff"), Token);
+        var delegated = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        AssertEx.Equal(reader, delegated.ParticipantId);
+        _ = await turns.StartAsync(delegated, Token);
+        await turns.PublishAsync(delegated, Answer("reviewed"), Token);
+        var completed = (await service.GetAsync(owner, id, Token)).State;
+        AssertEx.Equal("Completed", completed.Status);
+        AssertEx.Equal(5L, AssertEx.NotNull(completed.Session).Tasks);
+        AssertEx.Equal(5L, AssertEx.NotNull(completed.Session).Attempts);
+        AssertEx.Equal(1, completed.Posts.Count);
     }
 
     [Test]

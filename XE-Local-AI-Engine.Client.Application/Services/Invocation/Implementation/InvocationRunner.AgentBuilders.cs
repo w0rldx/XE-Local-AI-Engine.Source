@@ -485,6 +485,11 @@ public sealed partial class InvocationRunner
             return result.Messages;
         }
 
+        if (package.RequireCompleteContext)
+        {
+            throw new ContextBudgetExceededException("The selected context cannot fit all required inputs and the reserved reply.");
+        }
+
         if (!gate.Logged)
         {
             gate.Logged = true;

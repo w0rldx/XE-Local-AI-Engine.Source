@@ -5,7 +5,7 @@ internal sealed class WorkspaceArtifactRevision
     public Guid Id { get; set; }
     public Guid WorkspaceId { get; set; }
     public Guid ArtifactId { get; set; }
-    public int Number { get; set; }
+    public long Number { get; set; }
     public Guid? ParentId { get; set; }
     public Guid AuthorId { get; set; }
     public Guid TaskId { get; set; }

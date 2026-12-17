@@ -1,4 +1,4 @@
-import { Group, Loader, Paper, Stack, Text } from "@mantine/core";
+import { Button, Group, Loader, Paper, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
@@ -9,7 +9,7 @@ import { useSwarmEvents } from "@/features/swarms/queries/useSwarms";
 
 export function SwarmEvents({ state, workspaceId, version }: { state: SwarmState; workspaceId: string; version: number }) {
 	const { t } = useTranslation();
-	const { events, isPending, error } = useSwarmEvents(workspaceId, version);
+	const { events, isPending, error, older, newer } = useSwarmEvents(workspaceId, version);
 	if (error) {
 		return <InlineErrorAlert message={apiErrorMessage(error, t("pages.swarms.loadFailed"))} />;
 	}
@@ -33,6 +33,14 @@ export function SwarmEvents({ state, workspaceId, version }: { state: SwarmState
 						</Text>
 					</Group>
 				))}
+				<Group justify="space-between">
+					<Button variant="default" disabled={!older} onClick={older}>
+						{t("pages.swarms.rounds.older")}
+					</Button>
+					<Button variant="default" disabled={!newer} onClick={newer}>
+						{t("pages.swarms.rounds.newer")}
+					</Button>
+				</Group>
 			</Stack>
 		</Paper>
 	);

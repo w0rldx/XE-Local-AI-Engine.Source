@@ -8,6 +8,7 @@ import { FieldWithInfo } from "@/core/ui/components/FieldInfo/FieldInfo";
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { RouteFields, SwarmExchange, WaitFields } from "@/features/swarms/components/SwarmExchange";
 import {
+	allTasks,
 	canReceive,
 	deliveryAllowed,
 	keyed,
@@ -23,6 +24,7 @@ import {
 interface MailboxProps {
 	state: SwarmState;
 	restricted?: string[];
+	stale?: boolean;
 	active: boolean;
 	busy: boolean;
 	send: SendCommand;
@@ -35,8 +37,9 @@ export function SwarmMailbox(props: MailboxProps) {
 	const members = state.participants.filter((member) => !member.retired);
 	const current = members.find((member) => member.id === selected) ?? members[0];
 	const recipient = current?.id ?? "";
-	const messages = (state.deliveries ?? []).filter((item) => item.recipientId === recipient);
-	const consumed = state.tasks.findLast((task) => task.participantId === recipient && task.result)?.readThrough ?? 0;
+	const messages = props.stale ? [] : (state.deliveries ?? []).filter((item) => item.recipientId === recipient);
+	const consumed =
+		state.tasks.findLast((task) => task.participantId === recipient && task.result)?.readThrough ?? current?.readThrough ?? 0;
 	return (
 		<Stack>
 			<Select
@@ -61,13 +64,13 @@ export function SwarmMailbox(props: MailboxProps) {
 					<Title order={3} size="h4">
 						{t("pages.swarms.deliveries")}
 					</Title>
-					{messages.length === 0 && (
+					{!props.stale && messages.length === 0 && (
 						<Text size="sm" c="dimmed">
 							{t("pages.swarms.emptyMail")}
 						</Text>
 					)}
 					{messages.map((message) => {
-						const source = state.tasks.find((task) => task.id === message.sourceTaskId);
+						const source = allTasks(state).find((task) => task.id === message.sourceTaskId);
 						const post = state.posts?.find((item) => item.id === message.postId);
 						const file = state.files?.find((item) => item.revision.id === message.revisionId);
 						const allowed = deliveryAllowed(state, message, props.restricted ?? []);
@@ -109,7 +112,7 @@ export function SwarmMailbox(props: MailboxProps) {
 	);
 }
 
-function Compose({ state, active, busy, send, recipient, restricted = [] }: MailboxProps & { recipient: string }) {
+function Compose({ state, active, busy, stale, send, recipient, restricted = [] }: MailboxProps & { recipient: string }) {
 	const { t } = useTranslation();
 	const { confirm } = useConfirm();
 	const [text, setText] = useState("");
@@ -135,6 +138,7 @@ function Compose({ state, active, busy, send, recipient, restricted = [] }: Mail
 		}));
 	const blocked =
 		busy ||
+		stale ||
 		(assigning &&
 			(!canAssign ||
 				(route && !routeValid(state, route, recipient)) ||
@@ -223,7 +227,7 @@ function Compose({ state, active, busy, send, recipient, restricted = [] }: Mail
 							error={invalid ? t("pages.swarms.invalidText") : undefined}
 							onChange={(event) => setText(event.currentTarget.value)}
 						/>
-						{assigning && (
+						{assigning && !stale && (
 							<FieldWithInfo label={t("pages.swarms.inputs")} text={t("pages.swarms.inputsHelp")}>
 								<MultiSelect
 									label={t("pages.swarms.inputs")}
@@ -234,7 +238,7 @@ function Compose({ state, active, busy, send, recipient, restricted = [] }: Mail
 								/>
 							</FieldWithInfo>
 						)}
-						{assigning && (
+						{assigning && !stale && (
 							<>
 								<WaitFields state={state} recipient={recipient} condition={waitFor} change={setWait} />
 								<RouteFields state={state} sender={recipient} route={route} change={setRoute} />
@@ -246,7 +250,7 @@ function Compose({ state, active, busy, send, recipient, restricted = [] }: Mail
 					</Stack>
 				</form>
 			</Card>
-			{state.participants.length > 1 && (
+			{!stale && state.participants.length > 1 && (
 				<Card withBorder={true}>
 					<Stack gap="sm">
 						<Title order={3} size="h4">

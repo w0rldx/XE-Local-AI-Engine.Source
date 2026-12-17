@@ -84,10 +84,11 @@ internal static class SwarmMailbox
             ExpiresAtUtc = now + route.LifetimeMinutes * 60_000L,
             Kind = route.Kind,
             Key = route.Key,
-            Version = route.ExpectedVersion + 1,
+            Version = checked(route.ExpectedVersion + 1),
             SchemaVersion = route.SchemaVersion,
             SenderId = source?.ParticipantId,
             SourceTaskId = source?.Id,
+            RevisionId = source?.Result?.Id,
             Text = source is null ? SwarmAssignments.Text(text, 1000) : null,
             ParentId = parent?.Id,
             Hops = (parent?.Hops ?? 0) + 1
@@ -117,6 +118,7 @@ internal static class SwarmMailbox
             [
                 .. state.Tasks, new SwarmTask
                 {
+                    Round = state.Session?.Round ?? 1,
                     Id = Guid.NewGuid(),
                     ParticipantId = route.Recipients[0],
                     InputTaskIds = [],
@@ -157,8 +159,8 @@ internal static class SwarmMailbox
 
         return post.SenderId is not { } sender
             ? post.Text is not null && delivery.RevisionId is null && post.SourceTaskId is null
-            : SwarmAssignments.Granted(state, sender, delivery.RecipientId) && state.Tasks.Any(source =>
-                source.Id == post.SourceTaskId && source.ParticipantId == sender && source.Result is { Deleted: false } revision
+            : SwarmAssignments.Granted(state, sender, delivery.RecipientId) && SwarmRounds.AllTasks(state).Any(source =>
+                SwarmAccessRules.MayShare(state, source.Access, delivery.RecipientId) && source.Id == post.SourceTaskId && source.ParticipantId == sender && source.Result is { Deleted: false } revision
                 && revision.Id == delivery.RevisionId);
     }
 
@@ -211,13 +213,27 @@ internal static class SwarmMailbox
             throw new SwarmConflictException("The selected shared value has changed.");
         }
 
-        if (state.Posts.Count >= SwarmAssignments.MaxMessages || state.Posts.Count(item => item.SenderId == sender && item.CreatedAtUtc > now - 60_000) >= 8)
+        var count = state.Posts.Count;
+        if (state.Session is not null && count >= SwarmAssignments.MaxMessages)
+        {
+            var named = state.Posts.Where(item => item.Key is not null).ToArray();
+            if (route is { Key: not null, ExpectedVersion: 0 }
+                && named.DistinctBy(item => new { item.Kind, item.Key }).Count() >= SwarmAssignments.MaxMessages)
+            {
+                throw new SwarmConflictException("The shared key limit has been reached. Update an existing key.");
+            }
+
+            // Expired key versions retained across rounds have no deliveries and use no active mailbox slot.
+            var deliveries = state.Deliveries.Select(item => item.PostId).ToHashSet();
+            count -= named.Count(item => item.ExpiresAtUtc <= now && !deliveries.Contains(item.Id));
+        }
+        if (count >= SwarmAssignments.MaxMessages || state.Posts.Count(item => item.SenderId == sender && item.CreatedAtUtc > now - 60_000) >= 8)
         {
             throw new SwarmConflictException("The mailbox has reached its message or rate limit.");
         }
     }
 
-    private static bool ValidKey(string kind, string? key) =>
+    internal static bool ValidKey(string kind, string? key) =>
         kind is "Blackboard" or "Environment"
             ? key is { Length: > 0 and <= 48 } && key.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-')
             : key is null;

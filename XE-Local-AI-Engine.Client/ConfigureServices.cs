@@ -439,6 +439,15 @@ public static class ConfigureServices
 
         builder.Services.AddRateLimiter(options =>
         {
+            options.AddPolicy(NodeAuthRateLimits.SwarmUploads, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(GetRateLimitPartitionKey(httpContext),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 12,
+                        QueueLimit = 0,
+                        Window = TimeSpan.FromMinutes(1)
+                    }));
+
             options.AddPolicy(NodeAuthRateLimits.AuthPolicy, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(GetRateLimitPartitionKey(httpContext),
                     _ => new FixedWindowRateLimiterOptions

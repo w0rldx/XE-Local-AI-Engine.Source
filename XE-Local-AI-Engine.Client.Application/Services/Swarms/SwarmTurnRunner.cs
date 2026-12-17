@@ -25,8 +25,6 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 internal sealed class SwarmTurnRunner
 {
-    private const int MaxInputTokens = 16384;
-    private const int MaxOutputTokens = 2048;
     private readonly SwarmTurns _turns;
     private readonly SwarmSignals _signals;
     private readonly SwarmBindings _bindings;
@@ -98,7 +96,7 @@ internal sealed class SwarmTurnRunner
         Action<string>? display = attempt.DisplaySummary ? text => _signals.Summary(attempt.AttemptId, text) : null;
         using var remote = ExternalModelId.HasExternalScheme(model)
             ? new ExternalProviderCallScope(model, package.ResolvedSystemPrompt, package.ConversationContext.Single().Content,
-                MaxOutputTokens, (binding, ct) => _turns.ClaimProviderAsync(attempt, binding, ct), display)
+                SwarmBudgets.DefaultOutput, (binding, ct) => _turns.ClaimProviderAsync(attempt, binding, ct), display)
             : null;
         var managed = RuntimeModelId.TryParse(model, out var runtime, out var modelName);
         if (remote is null && (!managed || runtime is not (RuntimeIds.LlamaCpp or RuntimeIds.Vllm)))
@@ -153,17 +151,21 @@ internal sealed class SwarmTurnRunner
             }
 
             var context = InvocationExecutionContext.CreatePlain(package, Guid.Empty, arrival, preRun, wait, admission);
-            using var cap = ProviderCallBudget.BeginCallCapScope(1, MaxInputTokens);
+            using var cap = ProviderCallBudget.BeginCallCapScope(1, attempt.InputTokenLimit);
             await _runner.RunAsync(context, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var terminal = completion.Value;
             if (terminal is not { Status: InvocationStatus.Completed } || terminal.FinishReason is "length" or "content_filter"
-                                                                       || (remote is not null && terminal.FinishReason != ChatFinishReason.Stop.Value)
-                                                                       || HasReasoningTag(terminal.StreamedContent))
+                || ((remote is not null || attempt.Step is not null) && terminal.FinishReason != ChatFinishReason.Stop.Value)
+                || HasReasoningTag(terminal.StreamedContent))
             {
                 throw new SwarmConflictException("The invocation did not produce a complete answer.");
             }
 
+            timing.FinishReason = terminal.FinishReason;
+            timing.ContextTokens = terminal.ContextCapacityTokens;
+            timing.ReservedTokens = terminal.ReservedOutputTokens;
+            timing.TimeoutSeconds = package.Timeouts.InvocationTimeoutSeconds;
             timing.Slot = demand?.Slot;
             timing.TokensPerSecond = terminal.Throughput?.GenerationTokensPerSecond;
             timing.Admission = (remote, demand?.Endpoint) switch
@@ -176,6 +178,7 @@ internal sealed class SwarmTurnRunner
             return new SwarmAnswer
             {
                 Timing = timing,
+                FinishReason = terminal.FinishReason,
                 Content = terminal.StreamedContent,
                 InputTokens = terminal.TurnInputTokens ?? terminal.InputTokens,
                 OutputTokens = terminal.TurnOutputTokens ?? terminal.OutputTokens,
@@ -224,7 +227,7 @@ internal sealed class SwarmTurnRunner
                 Phase("reasoning");
             }
 
-            if (state.ContentAccumulator.Length is 0 or > SwarmArtifacts.MaxBytes ||
+            if (attempt.Step is not null || state.ContentAccumulator.Length is 0 or > SwarmArtifacts.MaxBytes ||
                 (lastFragment is { } last && _clock.GetElapsedTime(last) < TimeSpan.FromMilliseconds(75)))
             {
                 return;
@@ -255,7 +258,7 @@ internal sealed class SwarmTurnRunner
                 TotalSwarmSlots = demand?.Endpoint?.ParallelSlots - LlamaServerChatSlots.Count,
                 Fragment = state.StreamedChunkCount,
                 Text = content
-            });
+            }, attempt.PrivatePreview);
         }
     }
 
@@ -318,10 +321,20 @@ internal sealed class SwarmTurnRunner
         var model = SwarmBindings.Model(state, member);
         var definition = await _bindings.DefinitionAsync(member.DefinitionId, member.DefinitionVersion, model, cancellationToken);
         var (capabilities, _) = await _bindings.ModelAsync(model, cancellationToken);
+        if (attempt.Step is { } step)
+        {
+            return Package(model, step.Instructions, [Message(MessageRole.User, step.Input, 0)], capabilities.SupportsThinking, capabilities.ReasoningBudgetEnforceable);
+        }
+
         var context = new List<ConversationMessageDto>();
+        if (attempt.Summary is { } synopsis && task.UsesMemory)
+        {
+            context.Add(Message(MessageRole.User, UntrustedContentFraming.WrapDocument(synopsis,
+                [new("Source", "Private summary of earlier answers. Prefer the current objective and confirmed facts.")]), context.Count));
+        }
         foreach (var id in task.HistoryTaskIds)
         {
-            var prior = state.Tasks.Single(item => item.Id == id && item.ParticipantId == member.Id);
+            var prior = SwarmRounds.AllTasks(state).Single(item => item.Id == id && item.ParticipantId == member.Id);
             var answer = await _artifacts.ReadAsync(document, prior, member.Id, cancellationToken);
             context.Add(Message(MessageRole.User, prior.Instruction, context.Count));
             context.Add(prior.EffectId.HasValue
@@ -330,10 +343,18 @@ internal sealed class SwarmTurnRunner
         }
 
         var prompt = new StringBuilder(state.Assignment).AppendLine();
+        if (attempt.Facts is { } facts)
+        {
+            prompt.AppendLine(facts);
+        }
+        if (attempt.Material is { } material)
+        {
+            prompt.AppendLine(material);
+        }
         var included = new HashSet<Guid>();
         foreach (var id in task.InputTaskIds)
         {
-            var source = state.Tasks.Single(item => item.Id == id);
+            var source = SwarmRounds.AllTasks(state).Single(item => item.Id == id);
             var artifact = await _artifacts.ReadAsync(document, source, member.Id, cancellationToken);
             _ = included.Add(artifact.RevisionId);
             var author = SwarmAssignments.Participant(state, source.ParticipantId);
@@ -370,12 +391,13 @@ internal sealed class SwarmTurnRunner
             }
 
             var file = await _artifacts.ReadOwnerAsync(document, revision.Id, cancellationToken);
-            var excerpt = file.IsBase64 || revision.SizeBytes > SwarmArtifacts.MaxBytes ? "File available for operator inspection." : file.Content;
+            var excerpt = file.IsBase64 || (!delivery.SourceTaskId.HasValue && revision.SizeBytes > SwarmArtifacts.MaxBytes)
+                ? "File available for operator inspection." : file.Content;
             prompt.AppendLine(UntrustedContentFraming.WrapDocument(excerpt, [new("Revision", revision.Id.ToString("D"))]));
         }
 
         prompt.AppendLine(task.Instruction);
-        var consumed = state.Tasks.LastOrDefault(previous => previous.ParticipantId == member.Id && previous.Result is not null)?.ReadThrough ?? 0;
+        var consumed = state.Tasks.LastOrDefault(previous => previous.ParticipantId == member.Id && previous.Result is not null)?.ReadThrough ?? member.ReadThrough;
         foreach (var message in state.Deliveries.Where(message => message.RecipientId == member.Id && message.Text is not null && message.SenderId is null && message.SubscriptionId is null
                                                                   && message.Sequence > consumed && message.Sequence <= task.ReadThrough))
         {
@@ -390,7 +412,8 @@ internal sealed class SwarmTurnRunner
             system = string.Join('\n', system, SwarmMembership.Instructions);
         }
 
-        if (Encoding.UTF8.GetByteCount(system) + context.Sum(message => Encoding.UTF8.GetByteCount(message.Content)) > 64 * 1024)
+        var byteLimit = state.Session is null && task.Budget?.ContextTokens is null ? 64 * 1024 : SwarmArtifacts.MaxFileBytes;
+        if (Encoding.UTF8.GetByteCount(system) + context.Sum(message => Encoding.UTF8.GetByteCount(message.Content)) > byteLimit)
         {
             throw new SwarmValidationException("The inputs are too large for one turn.");
         }
@@ -412,18 +435,20 @@ internal sealed class SwarmTurnRunner
                     RequireNodeManagedLlama = RuntimeModelId.TryParse(target, out var runtime, out _) && runtime == RuntimeIds.LlamaCpp,
                     SupportsThinking = thinking,
                     ReasoningBudgetEnforceable = enforceable,
-                    ReasoningEffort = member.ReasoningEffort,
+                    ReasoningEffort = attempt.Step is null ? member.ReasoningEffort : "none",
                     SamplingOptions = new SamplingOptions
                     {
-                        MaxOutputTokens = MaxOutputTokens
+                        NumCtx = task.Budget?.ContextTokens,
+                        MaxOutputTokens = attempt.Step?.MaxOutputTokens ?? task.Budget?.MaxOutputTokens ?? SwarmBudgets.DefaultOutput
                     },
                     Timeouts = new TimeoutSettings
                     {
-                        InvocationTimeoutSeconds = Math.Min(settings.MaxMessageRequestTimeoutSeconds, SwarmTurns.TurnSeconds)
+                        InvocationTimeoutSeconds = Math.Min(settings.MaxMessageRequestTimeoutSeconds, task.Budget?.TimeoutSeconds ?? SwarmTurns.TurnSeconds)
                     }
                 }) with
                 {
-                    ExcludeFromChatStreaming = true
+                    ExcludeFromChatStreaming = true,
+                    RequireCompleteContext = task.Budget is not null || state.Session is not null || task.DeliveryIds.Count > 0 || task.InputTaskIds.Count > 0
                 };
     }
 

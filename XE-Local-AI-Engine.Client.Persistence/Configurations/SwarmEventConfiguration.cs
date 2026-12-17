@@ -24,6 +24,11 @@ internal sealed class SwarmEventConfiguration : IEntityTypeConfiguration<SwarmEv
         builder.HasOne<SwarmWorkspace>().WithMany().HasForeignKey(entity => entity.WorkspaceId).OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(entity => new
         {
+            entity.Kind,
+            entity.RevisionId
+        }).HasDatabaseName("ix_swarm_events_revision");
+        builder.HasIndex(entity => new
+        {
             entity.WorkspaceId,
             entity.Sequence
         }).IsUnique().HasDatabaseName("ux_swarm_events_sequence");

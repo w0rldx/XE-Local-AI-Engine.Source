@@ -5,6 +5,8 @@ namespace XE_Local_AI_Engine.Client.Services.Auth;
 /// </summary>
 public static class NodeAuthRateLimits
 {
+    public const string SwarmUploads = "SwarmUploadRateLimit";
+
     public const string AuthPolicy = "AuthRateLimit";
 
     /// <summary>Bounds <c>auth/refresh</c>, apart from <see cref="AuthPolicy" />.</summary>

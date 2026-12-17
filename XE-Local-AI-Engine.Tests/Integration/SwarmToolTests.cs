@@ -20,6 +20,25 @@ public sealed class SwarmToolTests
     private const string Arguments = """{"expression":"6*7"}""";
 
     [Test]
+    public async Task AutomaticRounds_RequireLocalAssignmentsEvenAfterOneUseApproval()
+    {
+        await using var host = await StartAsync(manual: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var group = await CreateAsync(scope.ServiceProvider);
+        var detail = await group.ReadAsync();
+        var enabled = await group.SendAsync(Command("EnableRounds", detail.Version));
+        var proposed = await group.SendAsync(Propose(detail.State.Tasks[0].Id, enabled, Calculate, Arguments));
+        var effect = (await group.ReadAsync()).State.Effects.Single();
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Run(proposed, new SwarmRunLimits { Mode = "Open" })));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Command("EndRound", proposed)));
+        var approved = await group.SendAsync(Decision(effect, proposed));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Run(approved, new SwarmRunLimits { Mode = "Limited", Attempts = "1" })));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => group.SendAsync(Command("EndRound", approved)));
+        AssertEx.Null(await group.Turns.ClaimAsync(Token));
+        AssertEx.Equal("Approved", (await group.ReadAsync()).State.Effects.Single().Status);
+    }
+
+    [Test]
     public async Task PrivateApproval_ExecutesOneOfferedBuiltinWithoutAnInferenceOrPublicApproval()
     {
         await using var host = await StartAsync(manual: true, enableReleases: true);
@@ -111,6 +130,29 @@ public sealed class SwarmToolTests
 
         AssertEx.Empty((await group.ReadAsync()).State.Effects);
         AssertEx.Empty(host.ChatRequests());
+    }
+
+    [Test]
+    public async Task RoundInputFromAnotherParticipant_IsRejectedBeforeOfferingApproval()
+    {
+        await using var host = await StartAsync(manual: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var group = await CreateAsync(scope.ServiceProvider);
+        var enabled = await group.SendAsync(Command("EnableRounds", 1));
+        _ = await group.SendAsync(Command("Resume", enabled));
+        var author = AssertEx.NotNull(await group.Turns.ClaimAsync(Token));
+        _ = await group.Turns.StartAsync(author, Token);
+        await group.Turns.PublishAsync(author, Answer(Arguments), Token);
+        var detail = await group.ReadAsync();
+        var paused = await group.SendAsync(Command("Pause", detail.Version));
+        var reader = detail.State.Tasks[1];
+        AssertEx.Equal("Ready", reader.Status);
+        AssertEx.Equal(author.TaskId, reader.InputTaskIds.Single());
+        _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => group.SendAsync(Propose(reader.Id, paused, Calculate, null)));
+        var unchanged = await group.ReadAsync();
+        AssertEx.Empty(unchanged.State.Effects);
+        AssertEx.Equal(paused, unchanged.Version);
+        AssertEx.Equal(1L, unchanged.State.Session?.Attempts);
     }
 
     [Test]

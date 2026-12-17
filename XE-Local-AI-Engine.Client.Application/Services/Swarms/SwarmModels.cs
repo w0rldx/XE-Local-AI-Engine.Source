@@ -1,9 +1,32 @@
 namespace XE_Local_AI_Engine.Client.Services.Swarms;
 
 using System.Text.Json.Serialization;
+using XE_Local_AI_Engine.Client.Persistence.Stores;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class SwarmBudget
+{
+    public int? ContextTokens { get; init; }
+    public int? MaxOutputTokens { get; init; }
+    public int? TimeoutSeconds { get; init; }
+}
+
+public sealed class SwarmParticipantBudget
+{
+    public required Guid ParticipantId { get; init; }
+    public required SwarmBudget Budget { get; init; }
+}
+
+public sealed class SwarmRoundBudget
+{
+    public SwarmBudget? Defaults { get; init; }
+    public IReadOnlyList<SwarmParticipantBudget> Participants { get; init; } = [];
+}
 
 public sealed class SwarmRosterEntry
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmBudget? Budget { get; init; }
     public required Guid DefinitionId { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -20,6 +43,12 @@ public sealed class SwarmRosterEntry
 
 public sealed class SwarmSetup
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmTemplateChoice? Template { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ContinueRounds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmBudget? Budget { get; init; }
     public required Guid OperationId { get; init; }
     public required string Title { get; init; }
     public required string Model { get; init; }
@@ -29,6 +58,16 @@ public sealed class SwarmSetup
 
 public sealed class SwarmCommand
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmFactRequest? Fact { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmSourceRequest? Source { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmRoundPlan? Plan { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmRunLimits? Limits { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmRoundBudget? RoundBudget { get; init; }
     public required Guid OperationId { get; init; }
     public required long ExpectedVersion { get; init; }
     public required string Action { get; init; }
@@ -91,10 +130,14 @@ public sealed class SwarmDetail
     public IReadOnlyList<string> SummaryTargets { get; init; } = [];
     public IReadOnlyList<string> ProviderTargets { get; init; } = [];
     public IReadOnlyList<Guid> RestrictedRevisions { get; init; } = [];
+    public IReadOnlyDictionary<Guid, Guid[]>? FactIdsByParticipant { get; init; }
 }
 
 public sealed class SwarmState
 {
+    public SwarmSession? Session { get; set; }
+    public SwarmBudget? Budget { get; init; }
+    public SwarmRoundBudget? RoundBudget { get; set; }
     public required string Title { get; init; }
     public required string Model { get; init; }
     public required string Assignment { get; init; }
@@ -118,6 +161,16 @@ public sealed class SwarmState
 
 public sealed class SwarmParticipant
 {
+    public SwarmRevision? Head { get; set; }
+    public long ReadThrough { get; set; }
+    public int FamilyAttempts { get; set; }
+    public Guid? LastRoundTaskId { get; set; }
+    public Guid HistoryGeneration { get; set; }
+    public string? AnswerDigest { get; set; }
+    public SwarmMemoryCursor? Memory { get; set; }
+    public long SkipThrough { get; set; }
+    public int? LastWindow { get; set; }
+    public SwarmBudget? Budget { get; init; }
     public required Guid Id { get; init; }
     public required Guid DefinitionId { get; init; }
     public required int DefinitionVersion { get; init; }
@@ -135,6 +188,7 @@ public sealed class SwarmParticipant
 
 public sealed class SwarmGrant
 {
+    public Guid Generation { get; set; }
     public required Guid SenderId { get; init; }
     public required Guid RecipientId { get; init; }
     public bool Enabled { get; set; } = true;
@@ -157,6 +211,20 @@ public sealed class SwarmDelivery
 
 public sealed class SwarmTask
 {
+    public IReadOnlyList<SwarmFactPin> PinnedFacts { get; set; } = [];
+    public IReadOnlyList<SwarmCoverage> Coverage { get; set; } = [];
+    public long Round { get; set; } = 1;
+    public SwarmAccess? Access { get; set; }
+    public SwarmRole? Role { get; set; }
+    public string? Maintenance { get; init; }
+    public SwarmMemoryCursor? Progress { get; set; }
+    public string? Step { get; set; }
+    public bool UsesMemory { get; set; }
+    public long RebuildThrough { get; set; }
+    public long OmittedTurns { get; set; }
+    public int? PressurePercent { get; set; }
+    public bool Archived { get; set; }
+    public SwarmBudget? Budget { get; set; }
     public required Guid Id { get; init; }
     internal bool Unfinished => Result is null && Status is not ("Withdrawn" or "Retired" or "Cancelled");
     public required Guid ParticipantId { get; init; }
@@ -188,7 +256,7 @@ public sealed class SwarmTask
 public sealed class SwarmRevision
 {
     public required Guid Id { get; init; }
-    public required int Number { get; init; }
+    public required long Number { get; init; }
     public required Guid? ParentId { get; init; }
     public required long Sequence { get; init; }
     public required long SizeBytes { get; init; }
@@ -199,6 +267,7 @@ public sealed class SwarmRevision
 
 public sealed class SwarmArtifact
 {
+    internal SwarmAccess? Access { get; init; }
     public required Guid RevisionId { get; init; }
     public required string MediaType { get; init; }
     public required string ContentHash { get; init; }
@@ -208,6 +277,7 @@ public sealed class SwarmArtifact
 
 internal sealed class SwarmDocument
 {
+    public List<SwarmRecord> Records { get; } = [];
     public required Guid OwnerId { get; init; }
     public required Guid WorkspaceId { get; init; }
     public required long Version { get; init; }
@@ -216,6 +286,12 @@ internal sealed class SwarmDocument
 
 internal sealed class SwarmAttempt
 {
+    public string? Facts { get; init; }
+    public string? Material { get; init; }
+    public SwarmStep? Step { get; init; }
+    public string? Summary { get; init; }
+    public bool PrivatePreview { get; init; }
+    public int InputTokenLimit { get; init; } = SwarmMemory.DefaultWindow;
     public string? ToolName { get; init; }
     public bool DisplaySummary { get; init; }
     public required Guid WorkspaceId { get; init; }
@@ -228,6 +304,7 @@ internal sealed class SwarmAttempt
 
 internal sealed class SwarmAnswer
 {
+    public string? FinishReason { get; init; }
     public required string Content { get; init; }
     public required int? InputTokens { get; init; }
     public required int? OutputTokens { get; init; }
@@ -238,6 +315,10 @@ internal sealed class SwarmAnswer
 /// <summary>Non-content measurements of the completed generation. First event times are relative to the permit grant.</summary>
 public sealed class SwarmTiming
 {
+    public string? FinishReason { get; set; }
+    public int? ContextTokens { get; set; }
+    public int? ReservedTokens { get; set; }
+    public int? TimeoutSeconds { get; set; }
     public long PermitWaitMs { get; init; }
     public long? ModelReadyMs { get; set; }
     public long? FirstReasoningMs { get; set; }

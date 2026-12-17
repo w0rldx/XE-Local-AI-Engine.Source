@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Persistence.Tests.Testing;
@@ -58,6 +59,141 @@ public sealed class SwarmStoreTests
         AssertEx.Equal(original.WorkspaceId, restored.WorkspaceId);
         AssertEx.True(original.StateJson.Span.SequenceEqual(restored.StateJson.Span));
         AssertEx.Equal(2, (await store.EventsAsync(other, 0, Token)).Count);
+    }
+
+    [Test]
+    public async Task Continuity_UpgradesOldState_AndAuthenticatesArchivedRounds()
+    {
+        const string previous = "20261216010037_AllowConcurrentSwarmWorkspaces";
+        using var fixture = new WorkSessionTestFixture();
+        await MigratedDatabaseTemplate.CopyChatHeadAsync(fixture.DatabasePath);
+        await using var db = fixture.CreateContext();
+        var migrator = db.Database.GetService<IMigrator>();
+        await migrator.MigrateAsync(previous, Token);
+        var store = new SwarmStore(db, TimeProvider.System);
+        var id = Guid.NewGuid();
+        var old = Change(id, 0);
+        _ = await store.CommitAsync(old, Token);
+        await migrator.MigrateAsync("20261216163939_AddSwarmContinuity", Token);
+        var restored = AssertEx.NotNull(await store.ReadAsync(id, id, Token));
+        AssertEx.True(old.StateJson.Span.SequenceEqual(restored.StateJson.Span));
+
+        var record = new SwarmRecord
+        {
+            Id = Guid.NewGuid(), Kind = "Round", ParentId = id, Ordinal = 1, Payload = "sealed draft"u8.ToArray()
+        };
+        var change = Change(id, 1, records: [record]);
+        _ = await store.CommitAsync(change, Token);
+        AssertEx.True((await store.CommitAsync(change, Token)).Replayed);
+        var current = AssertEx.NotNull(await store.RoundContainingAsync(id, id, 1, Token));
+        AssertEx.True(current.Payload.Span.SequenceEqual(record.Payload.Span));
+        AssertEx.Null(await store.ReadRecordAsync(id, Guid.NewGuid(), "Round", id, 1, Token));
+        AssertEx.Null(await store.RoundContainingAsync(Guid.NewGuid(), id, 1, Token));
+        _ = await AssertEx.ThrowsAsync<SqliteException>(() => migrator.MigrateAsync(previous, Token));
+        await fixture.RawExecuteAsync("UPDATE swarm_archive SET ordinal = 2");
+        _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.ReadRecordAsync(id, id, "Round", id, 2, Token));
+    }
+
+    [Test]
+    public async Task Publication_CrossesTheLegacyNumberBoundary_AndCannotBeDowngraded()
+    {
+        using var fixture = new WorkSessionTestFixture();
+        await MigratedDatabaseTemplate.CopyChatHeadAsync(fixture.DatabasePath);
+        var id = Guid.NewGuid();
+        await using var db = fixture.CreateContext();
+        var store = new SwarmStore(db, TimeProvider.System);
+        var initial = Change(id, 0);
+        _ = await store.CommitAsync(initial, Token);
+        var head = new WorkspaceArtifactRevision
+        {
+            Id = Guid.NewGuid(), WorkspaceId = id, ArtifactId = Guid.NewGuid(), Number = int.MaxValue,
+            AuthorId = Guid.NewGuid(), TaskId = Guid.NewGuid(), OperationId = initial.OperationId,
+            Sequence = 1, SizeBytes = 5, ContentHash = SHA256.HashData("draft"u8)
+        };
+        _ = db.WorkspaceArtifactRevisions.Add(head);
+        _ = await db.SaveChangesAsync(Token);
+
+        const long next = (long)int.MaxValue + 1;
+        var revision = Revision(head.ArtifactId, parentId: head.Id, number: next);
+        _ = await store.CommitAsync(Change(id, 1, revision), Token);
+        AssertEx.Equal(next, AssertEx.NotNull(await store.ReadRevisionAsync(id, revision.RevisionId, Token)).Number);
+        AssertEx.Equal(revision.RevisionId, await store.RevisionIdAsync(id, head.ArtifactId, next, Token));
+        var migrator = db.Database.GetService<IMigrator>();
+        _ = await AssertEx.ThrowsAsync<SqliteException>(() => migrator.MigrateAsync("20261216010037_AllowConcurrentSwarmWorkspaces", Token));
+        AssertEx.Equal(head.Id, AssertEx.NotNull(await store.ReadRevisionAsync(id, revision.RevisionId, Token)).ParentId);
+    }
+
+    [Test]
+    [Arguments("Source")]
+    [Arguments("Memory")]
+    [Arguments("Analysis")]
+    public async Task PrivateRecords_AuthenticateTheirPurposeAndCheckpoint(string kind)
+    {
+        using var fixture = new WorkSessionTestFixture();
+        await MigratedDatabaseTemplate.CopyChatHeadAsync(fixture.DatabasePath);
+        await using var db = fixture.CreateContext();
+        var store = new SwarmStore(db, TimeProvider.System);
+        var id = Guid.NewGuid();
+        var record = new SwarmRecord
+        {
+            Id = Guid.NewGuid(), Kind = kind, ParentId = Guid.NewGuid(), Ordinal = 1, Payload = "private inputs"u8.ToArray()
+        };
+        _ = await store.CommitAsync(Change(id, 0, records: [record]), Token);
+        AssertEx.Null(await store.ReadRecordAsync(id, Guid.NewGuid(), kind, record.ParentId, 1, Token));
+        var saved = AssertEx.NotNull(await store.ReadRecordAsync(id, id, kind, record.ParentId, 1, Token));
+        AssertEx.True(saved.Payload.Span.SequenceEqual(record.Payload.Span));
+        await fixture.RawExecuteAsync("UPDATE swarm_archive SET sequence = sequence + 1");
+        _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.ReadRecordAsync(id, id, kind, record.ParentId, 1, Token));
+        await fixture.RawExecuteAsync("UPDATE swarm_archive SET sequence = sequence - 1, kind = 'Round'");
+        _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.ReadRecordAsync(id, id, "Round", record.ParentId, 1, Token));
+    }
+
+    [Test]
+    public async Task Recovery_RequiresAnAuthenticatedTombstoneToDiscardCommittedBytes()
+    {
+        using var fixture = new WorkSessionTestFixture();
+        await MigratedDatabaseTemplate.CopyChatHeadAsync(fixture.DatabasePath);
+        await using var db = fixture.CreateContext();
+        var store = new SwarmStore(db, TimeProvider.System);
+        var id = Guid.NewGuid();
+        var revision = Revision();
+        _ = await store.CommitAsync(Change(id, 0), Token);
+        _ = await store.CommitAsync(Change(id, 1, revision), Token);
+        _ = await store.CommitAsync(Change(id, 2, deleted: revision.RevisionId), Token);
+        AssertEx.True(await store.IsDeletedAsync(id, revision.RevisionId, Token));
+        AssertEx.Equal(revision.RevisionId, (await store.UnreferencedAsync([revision.RevisionId], Token)).Single());
+        await fixture.RawExecuteAsync("UPDATE swarm_events SET occurred_at_utc = 0 WHERE kind = 'DeleteRevision'");
+        _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.IsDeletedAsync(id, revision.RevisionId, Token));
+        var orphan = Guid.NewGuid();
+        AssertEx.Equal(orphan, (await store.UnreferencedAsync([revision.RevisionId, orphan], Token)).Single());
+    }
+
+    [Test]
+    public async Task TemplatesAndFacts_AuthenticateOwnersVersionsAndIdenticalResaves()
+    {
+        using var fixture = new WorkSessionTestFixture();
+        await MigratedDatabaseTemplate.CopyChatHeadAsync(fixture.DatabasePath);
+        var owner = Guid.NewGuid();
+        var original = "personal role"u8.ToArray();
+        await using var db = fixture.CreateContext();
+        var store = new SwarmStore(db, TimeProvider.System);
+        var saved = AssertEx.NotNull(await store.ChangeTemplateAsync(owner, null, 0, original, [], Token));
+        var stored = AssertEx.NotNull(await fixture.RawScalarAsync("SELECT setup_json FROM swarm_templates") as byte[]);
+        AssertEx.True(stored.AsSpan().IndexOf(original) < 0);
+        var resaved = AssertEx.NotNull(await store.ChangeTemplateAsync(owner, saved.Id, saved.Version, original, [], Token));
+        AssertEx.Equal(2L, resaved.Version);
+        AssertEx.True((await store.TemplatesAsync(owner, 0, Token)).Single().SetupJson.Span.SequenceEqual(original));
+        _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => store.ChangeTemplateAsync(owner, saved.Id, 1, null, [], Token));
+        await fixture.RawExecuteAsync("UPDATE swarm_templates SET version = 3");
+        AssertEx.Equal(0, (await store.TemplatesAsync(owner, 0, Token)).Count);
+        _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.ChangeTemplateAsync(owner, saved.Id, 3, null, [], Token));
+        var fact = new SwarmRecord
+        {
+            Id = Guid.NewGuid(), Kind = "Fact", ParentId = Guid.NewGuid(), Ordinal = 1, Payload = "sealed value"u8.ToArray()
+        };
+        _ = await store.CommitAsync(Change(owner, 0, records: [fact]), Token);
+        await fixture.RawExecuteAsync("UPDATE swarm_archive SET ordinal = 2 WHERE kind = 'Fact'");
+        _ = await AssertEx.ThrowsAsync<CryptographicException>(() => store.ReadRecordAsync(owner, owner, "Fact", fact.ParentId, 2, Token));
     }
 
     [Test]
@@ -209,32 +345,37 @@ public sealed class SwarmStoreTests
         }
     }
 
-    private static SwarmChange Change(Guid workspaceId, long expected, SwarmPublication? revision = null, bool active = true) =>
-        new()
+    private static SwarmChange Change(Guid workspaceId, long expected, SwarmPublication? revision = null, bool active = true, IReadOnlyList<SwarmRecord>? records = null, Guid? deleted = null) => new()
+    {
+        WorkspaceId = workspaceId,
+        OwnerId = workspaceId,
+        ExpectedVersion = expected,
+        OperationId = Guid.NewGuid(),
+        RequestHash = RandomNumberGenerator.GetBytes(32),
+        StateJson = Encoding.UTF8.GetBytes("private mailbox " + workspaceId.ToString("N")),
+        Kind = (deleted, revision) switch
         {
-            WorkspaceId = workspaceId,
-            OwnerId = workspaceId,
-            ExpectedVersion = expected,
-            OperationId = Guid.NewGuid(),
-            RequestHash = RandomNumberGenerator.GetBytes(32),
-            StateJson = Encoding.UTF8.GetBytes("private mailbox " + workspaceId.ToString("N")),
-            Kind = revision is null ? "Transition" : "ArtifactPublished",
-            ParticipantId = revision?.AuthorId,
-            TaskId = revision?.TaskId,
-            IsActive = active,
-            Publication = revision
-        };
+            (not null, _) => "DeleteRevision",
+            (_, not null) => "ArtifactPublished",
+            _ => "Transition"
+        },
+        RevisionId = deleted,
+        ParticipantId = revision?.AuthorId,
+        TaskId = revision?.TaskId,
+        IsActive = active,
+        Publication = revision,
+        Records = records ?? []
+    };
 
-    private static SwarmPublication Revision(Guid? artifactId = null, Guid? taskId = null, Guid? parentId = null) =>
-        new()
-        {
-            RevisionId = Guid.NewGuid(),
-            ArtifactId = artifactId ?? Guid.NewGuid(),
-            ParentId = parentId,
-            Number = parentId.HasValue ? 2 : 1,
-            AuthorId = Guid.NewGuid(),
-            TaskId = taskId ?? Guid.NewGuid(),
-            ContentHash = Convert.ToHexString(SHA256.HashData("draft"u8)),
-            SizeBytes = 5
-        };
+    private static SwarmPublication Revision(Guid? artifactId = null, Guid? taskId = null, Guid? parentId = null, long? number = null) => new()
+    {
+        RevisionId = Guid.NewGuid(),
+        ArtifactId = artifactId ?? Guid.NewGuid(),
+        ParentId = parentId,
+        Number = number ?? (parentId.HasValue ? 2 : 1),
+        AuthorId = Guid.NewGuid(),
+        TaskId = taskId ?? Guid.NewGuid(),
+        ContentHash = Convert.ToHexString(SHA256.HashData("draft"u8)),
+        SizeBytes = 5
+    };
 }

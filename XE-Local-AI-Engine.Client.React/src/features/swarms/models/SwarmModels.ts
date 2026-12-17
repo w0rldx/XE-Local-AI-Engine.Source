@@ -21,6 +21,14 @@ export function labelOf(state: SwarmState, id: string | null) {
 	return state.participants.find((participant) => participant.id === id)?.label;
 }
 
+export function audienceOptions(state: SwarmState) {
+	const entries = state.participants
+		.filter((member) => !member.retired && !member.parentId)
+		.map((member) => ({ value: member.id, label: member.label }));
+	const eligible = (ids: string[]) => ids.filter((id) => entries.some((entry) => entry.value === id));
+	return { entries, eligible };
+}
+
 export function unfinished(task: SwarmTask) {
 	return !task.result && task.status !== "Retired" && task.status !== "Withdrawn" && task.status !== "Cancelled";
 }
@@ -32,10 +40,14 @@ export function canReceive(state: SwarmState, senderId: string, recipientId: str
 export type SwarmRoute = NonNullable<SwarmAction["route"]>;
 export type SwarmCondition = NonNullable<SwarmAction["waitFor"]>;
 
+export function allTasks(state: SwarmState) {
+	return state.session?.recent?.length ? [...state.session.recent, ...state.tasks] : state.tasks;
+}
+
 export function deliveryAllowed(state: SwarmState, item: NonNullable<SwarmState["deliveries"]>[number], restricted: string[]) {
 	const id = item.revisionId;
 	const revision = id
-		? (state.tasks.find((task) => task.result?.id === id)?.result ??
+		? (allTasks(state).find((task) => task.result?.id === id)?.result ??
 			state.files?.find((file) => file.revision.id === id)?.revision)
 		: undefined;
 	return (

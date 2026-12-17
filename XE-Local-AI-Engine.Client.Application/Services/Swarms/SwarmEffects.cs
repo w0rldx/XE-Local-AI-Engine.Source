@@ -139,7 +139,7 @@ public sealed class SwarmEffects
         state.Reason = "ActionBlocked";
         if (interrupt)
         {
-            state.Status = state.Tasks.Any(SwarmService.IsInFlight) ? "Pausing" : "Paused";
+            SwarmRunControl.Hold(state, state.Reason);
         }
 
         return interrupt;
@@ -204,6 +204,12 @@ public sealed class SwarmEffects
         var state = document.State;
         var member = SwarmAssignments.Participant(state, task.ParticipantId);
         var lineage = new HashSet<Guid>();
+        // Claim pins every other author's grant in a continuing session. Apply that restriction before approval too.
+        if (SwarmAccessRules.Restricted(task) || SwarmRounds.AllTasks(state).Any(item => task.InputTaskIds.Contains(item.Id)
+            && (SwarmAccessRules.Restricted(item) || (state.Session is not null && item.ParticipantId != member.Id))))
+        {
+            throw new SwarmValidationException("A private workspace input cannot authorize a provider or tool action.");
+        }
         if (member.ParentId.HasValue || !SwarmAssignments.Authorized(state, task, lineage) || task.HistoryTaskIds.Count != 0 || task.DeliveryIds.Count != 0)
         {
             throw new SwarmValidationException("This request requires accessible inputs without inherited context.");
@@ -219,7 +225,7 @@ public sealed class SwarmEffects
             var arguments = proposal.ArgumentsJson;
             if (arguments is null)
             {
-                var source = state.Tasks.Single(item => item.Id == task.InputTaskIds[0]);
+                var source = SwarmRounds.AllTasks(state).Single(item => item.Id == task.InputTaskIds[0]);
                 arguments = (await _artifacts.ReadAsync(document, source, member.Id, cancellationToken)).Content;
             }
 
@@ -241,7 +247,7 @@ public sealed class SwarmEffects
         var prompt = new StringBuilder();
         foreach (var input in task.InputTaskIds)
         {
-            var source = state.Tasks.Single(item => item.Id == input);
+            var source = SwarmRounds.AllTasks(state).Single(item => item.Id == input);
             var artifact = await _artifacts.ReadAsync(document, source, member.Id, cancellationToken);
             prompt.AppendLine(UntrustedContentFraming.WrapDocument(artifact.Content, [new("Source", "Approved document")], nonce.ToString("N")));
         }

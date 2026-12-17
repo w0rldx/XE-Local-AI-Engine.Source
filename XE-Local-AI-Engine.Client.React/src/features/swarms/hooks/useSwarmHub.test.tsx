@@ -78,6 +78,31 @@ describe("Swarm answer stream", () => {
 		).toBeUndefined();
 	});
 
+	it("hides an in-flight answer after the source it used expires", () => {
+		const tasks = detail.state.tasks.map((task) => ({ ...task, access: { sources: ["pin"] } }));
+		const visible = (stale: boolean) => {
+			const sources = [
+				{
+					id: "doc",
+					name: "Guide",
+					origin: "Knowledge",
+					digest: "digest",
+					generation: "pin",
+					stale,
+					length: 10,
+					bytes: 10,
+					parts: 1,
+					partial: false,
+					addedAtUtc: 20,
+				},
+			];
+			const session = { round: "1", tasks: "1", attempts: "1", plan: { roles: [] }, sources };
+			return visibleAnswer(frame, { ...detail, state: { ...detail.state, tasks, session } });
+		};
+		expect(visible(false)?.text).toBe("answer");
+		expect(visible(true)).toBeUndefined();
+	});
+
 	it("joins from the durable cursor, ignores late fragments and rehydrates after a dropped transport", async () => {
 		const client = new QueryClient();
 		const { connection, onReconnecting, onReconnected, release } = hub.handle;

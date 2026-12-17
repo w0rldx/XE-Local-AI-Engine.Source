@@ -325,6 +325,9 @@ import type {
 	DeleteSlashCommandData,
 	DeleteSlashCommandErrors,
 	DeleteSlashCommandResponses,
+	DeleteSwarmTemplateData,
+	DeleteSwarmTemplateErrors,
+	DeleteSwarmTemplateResponses,
 	DeleteTrainingArtifactData,
 	DeleteTrainingArtifactErrors,
 	DeleteTrainingArtifactResponses,
@@ -729,7 +732,19 @@ import type {
 	GetSwarmArtifactResponses,
 	GetSwarmData,
 	GetSwarmErrors,
+	GetSwarmFactData,
+	GetSwarmFactErrors,
+	GetSwarmFactResponses,
+	GetSwarmMemoryData,
+	GetSwarmMemoryErrors,
+	GetSwarmMemoryResponses,
+	GetSwarmPartData,
+	GetSwarmPartErrors,
+	GetSwarmPartResponses,
 	GetSwarmResponses,
+	GetSwarmRoundData,
+	GetSwarmRoundErrors,
+	GetSwarmRoundResponses,
 	GetToolCapableModelsData,
 	GetToolCapableModelsErrors,
 	GetToolCapableModelsResponses,
@@ -1009,6 +1024,9 @@ import type {
 	ListSwarmsData,
 	ListSwarmsErrors,
 	ListSwarmsResponses,
+	ListSwarmTemplatesData,
+	ListSwarmTemplatesErrors,
+	ListSwarmTemplatesResponses,
 	ListToolMocksData,
 	ListToolMocksErrors,
 	ListToolMocksResponses,
@@ -1252,6 +1270,9 @@ import type {
 	SaveNodeSettingsData,
 	SaveNodeSettingsErrors,
 	SaveNodeSettingsResponses,
+	SaveSwarmTemplateData,
+	SaveSwarmTemplateErrors,
+	SaveSwarmTemplateResponses,
 	SaveTutorialStateData,
 	SaveTutorialStateErrors,
 	SaveTutorialStateResponses,
@@ -1486,6 +1507,9 @@ import type {
 	UploadKnowledgeDocumentData,
 	UploadKnowledgeDocumentErrors,
 	UploadKnowledgeDocumentResponses,
+	UploadSwarmSourceData,
+	UploadSwarmSourceErrors,
+	UploadSwarmSourceResponses,
 	UploadTranscriptionAudioData,
 	UploadTranscriptionAudioErrors,
 	UploadTranscriptionAudioResponses,
@@ -1611,6 +1635,7 @@ import {
 	zDeleteScheduledJobResponse,
 	zDeleteSkillResponse,
 	zDeleteSlashCommandResponse,
+	zDeleteSwarmTemplateResponse,
 	zDeleteTrainingArtifactResponse,
 	zDeleteTrainingDatasetResponse,
 	zDeleteTrainingDefinitionResponse,
@@ -1745,7 +1770,11 @@ import {
 	zGetStableDiffusionCppSourceBuildStatusResponse,
 	zGetSupportBundleResponse,
 	zGetSwarmArtifactResponse,
+	zGetSwarmFactResponse,
+	zGetSwarmMemoryResponse,
+	zGetSwarmPartResponse,
 	zGetSwarmResponse,
+	zGetSwarmRoundResponse,
 	zGetToolCapableModelsResponse,
 	zGetToolCatalogResponse,
 	zGetToolMockResponse,
@@ -1839,6 +1868,7 @@ import {
 	zListSlashCommandsResponse,
 	zListSwarmEventsResponse,
 	zListSwarmsResponse,
+	zListSwarmTemplatesResponse,
 	zListToolMocksResponse,
 	zListTrainingArtifactsResponse,
 	zListTrainingDatasetsResponse,
@@ -1919,6 +1949,7 @@ import {
 	zSaveCloudSettingsResponse,
 	zSaveExternalProviderConnectionResponse,
 	zSaveNodeSettingsResponse,
+	zSaveSwarmTemplateResponse,
 	zSaveTutorialStateResponse,
 	zScoreBenchmarkRunResponse,
 	zSearchKnowledgeResponse,
@@ -1995,6 +2026,7 @@ import {
 	zUploadConversationFileResponse,
 	zUploadImageResponse,
 	zUploadKnowledgeDocumentResponse,
+	zUploadSwarmSourceResponse,
 	zUploadTranscriptionAudioResponse,
 	zUseAutomaticLlamaCppVariantResponse,
 	zValidateExecutableResponse,
@@ -11288,6 +11320,75 @@ export const createSwarm = <ThrowOnError extends boolean = true>(
 		},
 	});
 
+export const listSwarmTemplates = <ThrowOnError extends boolean = true>(
+	options: Options<ListSwarmTemplatesData, ThrowOnError>,
+): RequestResult<ListSwarmTemplatesResponses, ListSwarmTemplatesErrors, ThrowOnError> =>
+	(options.client ?? client).get<ListSwarmTemplatesResponses, ListSwarmTemplatesErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zListSwarmTemplatesResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/templates",
+		...options,
+	});
+
+export const saveSwarmTemplate = <ThrowOnError extends boolean = true>(
+	options: Options<SaveSwarmTemplateData, ThrowOnError>,
+): RequestResult<SaveSwarmTemplateResponses, SaveSwarmTemplateErrors, ThrowOnError> =>
+	(options.client ?? client).post<SaveSwarmTemplateResponses, SaveSwarmTemplateErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zSaveSwarmTemplateResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/templates",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const deleteSwarmTemplate = <ThrowOnError extends boolean = true>(
+	options: Options<DeleteSwarmTemplateData, ThrowOnError>,
+): RequestResult<DeleteSwarmTemplateResponses, DeleteSwarmTemplateErrors, ThrowOnError> =>
+	(options.client ?? client).delete<DeleteSwarmTemplateResponses, DeleteSwarmTemplateErrors, ThrowOnError>({
+		responseValidator: async (data) => await zDeleteSwarmTemplateResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/templates/{templateId}/versions/{version}",
+		...options,
+	});
+
 export const getSwarm = <ThrowOnError extends boolean = true>(
 	options: Options<GetSwarmData, ThrowOnError>,
 ): RequestResult<GetSwarmResponses, GetSwarmErrors, ThrowOnError> =>
@@ -11358,6 +11459,50 @@ export const listSwarmEvents = <ThrowOnError extends boolean = true>(
 		...options,
 	});
 
+export const getSwarmFact = <ThrowOnError extends boolean = true>(
+	options: Options<GetSwarmFactData, ThrowOnError>,
+): RequestResult<GetSwarmFactResponses, GetSwarmFactErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetSwarmFactResponses, GetSwarmFactErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetSwarmFactResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/facts/{factId}/versions/{version}",
+		...options,
+	});
+
+export const getSwarmMemory = <ThrowOnError extends boolean = true>(
+	options: Options<GetSwarmMemoryData, ThrowOnError>,
+): RequestResult<GetSwarmMemoryResponses, GetSwarmMemoryErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetSwarmMemoryResponses, GetSwarmMemoryErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetSwarmMemoryResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/memory/{participantId}",
+		...options,
+	});
+
 export const getSwarmArtifact = <ThrowOnError extends boolean = true>(
 	options: Options<GetSwarmArtifactData, ThrowOnError>,
 ): RequestResult<GetSwarmArtifactResponses, GetSwarmArtifactErrors, ThrowOnError> =>
@@ -11377,6 +11522,77 @@ export const getSwarmArtifact = <ThrowOnError extends boolean = true>(
 			},
 		],
 		url: "/api/local/v1/swarms/{workspaceId}/revisions/{revisionId}",
+		...options,
+	});
+
+export const getSwarmRound = <ThrowOnError extends boolean = true>(
+	options: Options<GetSwarmRoundData, ThrowOnError>,
+): RequestResult<GetSwarmRoundResponses, GetSwarmRoundErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetSwarmRoundResponses, GetSwarmRoundErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetSwarmRoundResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/rounds/{ordinal}",
+		...options,
+	});
+
+export const uploadSwarmSource = <ThrowOnError extends boolean = true>(
+	options: Options<UploadSwarmSourceData, ThrowOnError>,
+): RequestResult<UploadSwarmSourceResponses, UploadSwarmSourceErrors, ThrowOnError> =>
+	(options.client ?? client).post<UploadSwarmSourceResponses, UploadSwarmSourceErrors, ThrowOnError>({
+		...formDataBodySerializer,
+		responseType: "json",
+		responseValidator: async (data) => await zUploadSwarmSourceResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/sources/{operationId}/{expectedVersion}",
+		...options,
+		headers: {
+			"Content-Type": null,
+			...options.headers,
+		},
+	});
+
+export const getSwarmPart = <ThrowOnError extends boolean = true>(
+	options: Options<GetSwarmPartData, ThrowOnError>,
+): RequestResult<GetSwarmPartResponses, GetSwarmPartErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetSwarmPartResponses, GetSwarmPartErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zGetSwarmPartResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/swarms/{workspaceId}/sources/{sourceId}/parts/{index}",
 		...options,
 	});
 

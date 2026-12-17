@@ -9,16 +9,21 @@ import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineEr
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { SwarmActions } from "@/features/swarms/components/SwarmActions";
 import { SwarmBoard } from "@/features/swarms/components/SwarmBoard";
+import { RoundBudget } from "@/features/swarms/components/SwarmBudget";
 import { SwarmConnections } from "@/features/swarms/components/SwarmConnections";
 import { SwarmEvents } from "@/features/swarms/components/SwarmEvents";
+import { SwarmFacts } from "@/features/swarms/components/SwarmFacts";
 import { SwarmFiles } from "@/features/swarms/components/SwarmFiles";
 import { SwarmMailbox } from "@/features/swarms/components/SwarmMailbox";
 import { SwarmMembers } from "@/features/swarms/components/SwarmMembers";
+import { SwarmMemory } from "@/features/swarms/components/SwarmMemory";
 import { SwarmResources } from "@/features/swarms/components/SwarmResources";
+import { RoundHistory, SwarmRounds } from "@/features/swarms/components/SwarmRounds";
+import { SwarmSources } from "@/features/swarms/components/SwarmSources";
 import { SwarmStatus } from "@/features/swarms/components/SwarmStatus";
 import { useSwarmHub, visibleAnswer } from "@/features/swarms/hooks/useSwarmHub";
-import { nextCommand, type SendCommand } from "@/features/swarms/models/SwarmModels";
-import { useSwarm, useSwarmCommand } from "@/features/swarms/queries/useSwarms";
+import { nextCommand, type SendCommand, unfinished } from "@/features/swarms/models/SwarmModels";
+import { useSwarm, useSwarmCommand, useUploadSwarmSource } from "@/features/swarms/queries/useSwarms";
 
 export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 	const { t } = useTranslation();
@@ -26,6 +31,7 @@ export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 	const hub = useSwarmHub(workspaceId);
 	const workspace = useSwarm(workspaceId, hub.connected, hub.version);
 	const command = useSwarmCommand(workspaceId);
+	const upload = useUploadSwarmSource(workspaceId);
 	if (workspace.isPending) {
 		return <Loader aria-label={t("pages.swarms.loading")} />;
 	}
@@ -45,8 +51,10 @@ export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 		.filter((answer) => answer !== undefined);
 	const status = state.status ?? "Unknown";
 	const active = status === "Running" || status === "Pausing" || status === "Waiting";
+	const finishedRound = !!state.session && !state.tasks.some(unfinished);
 	const done = status === "Completed" || status === "Cancelled";
 	const busy = command.isPending || version < hub.version;
+	const current = !state.session || version >= hub.version;
 	const send: SendCommand = (action, onSuccess) => {
 		const retry = command.isError && isTransientError(command.error) ? command.variables.body.command : undefined;
 		command.mutate({ path: { workspaceId }, body: { command: nextCommand(action, version, retry) } }, { onSuccess });
@@ -79,7 +87,7 @@ export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 							</span>
 						</Group>
 						<Group gap="xs">
-							{["Paused", "Blocked", "Interrupted", "Expired"].includes(status) && (
+							{!finishedRound && ["Paused", "Blocked", "Interrupted", "Expired"].includes(status) && (
 								<Button disabled={busy} leftSection={<IconPlayerPlay size={16} />} onClick={() => send({ action: "Resume" })}>
 									{state.attempts ? t("pages.swarms.resume") : t("pages.swarms.start")}
 								</Button>
@@ -104,17 +112,24 @@ export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 							{withoutRuntimeScheme(state.model)}
 						</Text>
 						<Text c="dimmed" size="sm">
-							{t("pages.swarms.progress", {
-								finished: state.tasks.filter((task) => task.result).length,
-								total: state.tasks.length,
-								attempts: state.attempts ?? 0,
-							})}
+							{state.session
+								? t("pages.swarms.rounds.counts", {
+										round: state.session.round,
+										tasks: state.session.tasks,
+										attempts: state.session.attempts,
+									})
+								: t("pages.swarms.progress", {
+										finished: state.tasks.filter((task) => task.result).length,
+										total: state.tasks.length,
+										attempts: state.attempts ?? 0,
+									})}
 						</Text>
 						<Text c={hub.connected ? "teal" : "dimmed"} size="sm">
 							{hub.connected ? t("pages.swarms.live") : t("pages.swarms.fallback")}
 						</Text>
 					</Group>
 					{state.reason && <Alert color="orange">{t(`pages.swarms.reason.${state.reason}`, state.reason)}</Alert>}
+					{finishedRound && !active && status !== "Cancelled" && <Text size="sm">{t("pages.swarms.rounds.finishedHint")}</Text>}
 					{status === "Pausing" && <Text size="sm">{t("pages.swarms.pausing")}</Text>}
 				</Stack>
 			</Card>
@@ -130,6 +145,12 @@ export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 					{detail.canManageMembers && (
 						<Tabs.Tab value="members">{t("pages.swarms.roster", { size: state.participants.length })}</Tabs.Tab>
 					)}
+					<Tabs.Tab value="rounds">{t("pages.swarms.rounds.title")}</Tabs.Tab>
+					{state.session && <Tabs.Tab value="history">{t("pages.swarms.rounds.history")}</Tabs.Tab>}
+					{state.session && <Tabs.Tab value="memory">{t("pages.swarms.memory.title")}</Tabs.Tab>}
+					{state.session && <Tabs.Tab value="sources">{t("pages.swarms.documents.title")}</Tabs.Tab>}
+					{state.session && <Tabs.Tab value="facts">{t("pages.swarms.facts.title")}</Tabs.Tab>}
+					<Tabs.Tab value="budget">{t("pages.swarms.budget.title")}</Tabs.Tab>
 					<Tabs.Tab value="mailbox">{t("pages.swarms.mailbox")}</Tabs.Tab>
 					<Tabs.Tab value="connections">{t("pages.swarms.network.title")}</Tabs.Tab>
 					{actions && <Tabs.Tab value="actions">{t("pages.swarms.effects.title")}</Tabs.Tab>}
@@ -140,27 +161,89 @@ export function SwarmWorkspace({ workspaceId }: { workspaceId: string }) {
 					<Text size="sm" c="dimmed" mb="sm">
 						{t(detail.summaryTargets?.length ? "pages.swarms.summary.available" : "pages.swarms.summary.unsupported")}
 					</Text>
-					<SwarmBoard workspaceId={workspaceId} state={state} answers={answers} restricted={detail.restrictedRevisions ?? []} />
+					<SwarmBoard
+						workspaceId={workspaceId}
+						state={state}
+						answers={current ? answers : []}
+						current={current}
+						restricted={detail.restrictedRevisions ?? []}
+					/>
 				</Tabs.Panel>
 				{detail.canManageMembers && (
 					<Tabs.Panel value="members">
-						<SwarmMembers detail={detail} busy={busy} active={active} send={send} />
+						{current && <SwarmMembers detail={detail} busy={busy} active={active} send={send} />}
 					</Tabs.Panel>
 				)}
+				<Tabs.Panel value="rounds">
+					<SwarmRounds
+						version={version}
+						state={state}
+						factIdsByParticipant={current ? detail.factIdsByParticipant : undefined}
+						disabled={busy || active || status === "Cancelled"}
+						send={send}
+					/>
+				</Tabs.Panel>
+				<Tabs.Panel value="history">
+					<RoundHistory state={state} workspaceId={workspaceId} version={version} send={send} busy={busy} stale={!current} />
+				</Tabs.Panel>
+				<Tabs.Panel value="memory">
+					{state.session && current && (
+						<SwarmMemory
+							workspaceId={workspaceId}
+							version={version}
+							state={state}
+							disabled={busy || active || status === "Cancelled"}
+							send={send}
+						/>
+					)}
+				</Tabs.Panel>
+				<Tabs.Panel value="sources">
+					{state.session && (
+						<SwarmSources
+							stale={!current}
+							upload={upload}
+							workspaceId={workspaceId}
+							version={version}
+							state={state}
+							disabled={busy || active || status === "Cancelled"}
+							busy={busy}
+							send={send}
+						/>
+					)}
+				</Tabs.Panel>
+				<Tabs.Panel value="facts">
+					{state.session && (
+						<SwarmFacts
+							stale={!current}
+							workspaceId={workspaceId}
+							version={version}
+							state={state}
+							disabled={command.isPending}
+							restricted={detail.restrictedRevisions ?? []}
+							send={send}
+						/>
+					)}
+				</Tabs.Panel>
+				<Tabs.Panel value="budget">
+					<RoundBudget key={version} state={state} disabled={busy || active || status === "Cancelled"} send={send} />
+				</Tabs.Panel>
 				<Tabs.Panel value="mailbox">
-					<SwarmMailbox restricted={detail.restrictedRevisions ?? []} state={state} active={active} busy={busy} send={send} />
+					<SwarmMailbox
+						restricted={detail.restrictedRevisions ?? []}
+						stale={!current}
+						state={state}
+						active={active}
+						busy={command.isPending}
+						send={send}
+					/>
 				</Tabs.Panel>
-				<Tabs.Panel value="connections">
-					<SwarmConnections detail={detail} />
-				</Tabs.Panel>
+				<Tabs.Panel value="connections">{current && <SwarmConnections detail={detail} />}</Tabs.Panel>
 				{actions && (
 					<Tabs.Panel value="actions">
-						<SwarmActions detail={detail} busy={busy} active={active} send={send} />
+						{current && <SwarmActions detail={detail} busy={busy} active={active} send={send} />}
 					</Tabs.Panel>
 				)}
-				<Tabs.Panel value="files">
-					<SwarmFiles detail={detail} busy={busy} send={send} />
-				</Tabs.Panel>
+				<Tabs.Panel value="files">{current && <SwarmFiles detail={detail} busy={busy} send={send} />}</Tabs.Panel>
 				<Tabs.Panel value="timeline">
 					<SwarmEvents state={state} version={version} workspaceId={workspaceId} />
 				</Tabs.Panel>

@@ -3,13 +3,19 @@ namespace XE_Local_AI_Engine.Client.Services.Swarms;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.Client.Persistence.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Events;
+using XE_Local_AI_Engine.Client.Services.Invocation.Context;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public sealed class SwarmService
 {
+    private readonly SwarmSources _sources;
+    private readonly SwarmFacts _facts;
+    private readonly SwarmMemory _memory;
+    private readonly int _outputFloor;
     private readonly SwarmStore _store;
     private readonly SwarmBindings _bindings;
     private readonly SwarmArtifacts _artifacts;
@@ -21,7 +27,8 @@ public sealed class SwarmService
     private readonly IWorkerEventDispatcher _dispatcher;
 
     public SwarmService(SwarmStore store, SwarmBindings bindings, SwarmArtifacts artifacts, SwarmSignals signals, TimeProvider clock,
-        IWorkerEventDispatcher dispatcher, SwarmEffects effects, SwarmPrivileges privileges, SwarmKnowledge knowledge)
+        IWorkerEventDispatcher dispatcher, SwarmEffects effects, SwarmPrivileges privileges, SwarmKnowledge knowledge,
+        SwarmMemory memory, SwarmSources sources, SwarmFacts facts, IOptions<ConversationContextBudgetOptions> budgetOptions)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(bindings);
@@ -41,6 +48,14 @@ public sealed class SwarmService
         _privileges = privileges;
         ArgumentNullException.ThrowIfNull(knowledge);
         _knowledge = knowledge;
+        ArgumentNullException.ThrowIfNull(memory);
+        _memory = memory;
+        ArgumentNullException.ThrowIfNull(sources);
+        _sources = sources;
+        ArgumentNullException.ThrowIfNull(facts);
+        _facts = facts;
+        ArgumentNullException.ThrowIfNull(budgetOptions);
+        _outputFloor = budgetOptions.Value.ReservedOutputTokenFloor;
     }
 
     public async Task<IReadOnlyList<SwarmSummary>> ListAsync(Guid ownerId, int offset, CancellationToken cancellationToken)
@@ -69,7 +84,7 @@ public sealed class SwarmService
 
     public async Task<SwarmDetail> GetAsync(Guid ownerId, Guid workspaceId, CancellationToken cancellationToken)
     {
-        var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
         SwarmMembership.Refresh(document.State, _clock.GetUtcNow().ToUnixTimeMilliseconds());
         SwarmEffects.Refresh(document.State, _clock.GetUtcNow().ToUnixTimeMilliseconds());
         SwarmKnowledge.Refresh(document.State);
@@ -99,9 +114,14 @@ public sealed class SwarmService
             SummaryTargets = providers.Summaries,
             ToolOffers = await _effects.Tools.ListAsync(document.State, cancellationToken),
             KnowledgeDestinations = document.State.Notes.Any(item => !item.Withdrawn) ? await _knowledge.DestinationsAsync(cancellationToken) : [],
+            FactIdsByParticipant = document.State.Session is { Facts.Count: > 0 } session
+                ? document.State.Participants.Where(member => !member.Retired && member.ParentId is null)
+                    .ToDictionary(member => member.Id, member => session.Facts.Where(fact => SwarmFacts.CanUse(document.State, fact, member.Id))
+                        .Select(fact => fact.Id).ToArray())
+                : null,
             RestrictedRevisions =
             [
-                .. document.State.Tasks.Where(task => task.Result is not null && !SwarmAssignments.Authorized(document.State, task))
+                .. SwarmRounds.AllTasks(document.State).Where(task => task.Result is not null && !SwarmAssignments.Authorized(document.State, task))
                            .Select(task => task.Result!.Id)
             ]
         };
@@ -109,7 +129,7 @@ public sealed class SwarmService
 
     public async Task<IReadOnlyList<SwarmJournalEntry>> EventsAsync(Guid ownerId, Guid workspaceId, long after, CancellationToken cancellationToken)
     {
-        var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
         if (after < 0 || after > document.Version)
         {
             throw new SwarmValidationException("The replay cursor is outside this workspace's event history.");
@@ -126,10 +146,10 @@ public sealed class SwarmService
 
     public async Task<IReadOnlyList<SwarmUpdateEventArgs>> LiveAttemptsAsync(Guid ownerId, Guid workspaceId, CancellationToken cancellationToken)
     {
-        var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
         return
         [
-            .. document.State.Tasks.Where(task => task.Status == "Running" && task.AttemptId.HasValue)
+            .. document.State.Tasks.Where(task => task.Status == "Running" && task.AttemptId.HasValue && SwarmAssignments.Authorized(document.State, task))
                        .Select(task => _signals.Latest(workspaceId, task.AttemptId!.Value)).OfType<SwarmUpdateEventArgs>()
         ];
     }
@@ -173,7 +193,7 @@ public sealed class SwarmService
 
             try
             {
-                var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
+                var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
                 var state = document.State;
                 var task = state.Tasks.SingleOrDefault(item => item.AttemptId == attemptId && item.Status == "Running");
                 if (state.Status != "Running" || task is null || task.ExpiresAtUtc <= _clock.GetUtcNow().ToUnixTimeMilliseconds()
@@ -193,22 +213,110 @@ public sealed class SwarmService
         }
     }
 
-    public async Task<SwarmArtifact> ReadArtifactAsync(Guid ownerId, Guid workspaceId, Guid revisionId, CancellationToken cancellationToken)
+    public async Task<IDisposable?> AdmitUploadAsync(Guid ownerId, Guid workspaceId, CancellationToken cancellationToken)
     {
         var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
-        var result = await _artifacts.ReadOwnerAsync(document, revisionId, cancellationToken);
-        var current = await LoadAsync(workspaceId, ownerId, cancellationToken);
-        if (current.Version != document.Version)
+        if (document.State.Session is null)
         {
-            _ = SwarmTopics.Find(current.State, revisionId);
-            if (current.State.Tasks.SingleOrDefault(task => task.Result?.Id == revisionId) is { } task
-                && !SwarmAssignments.Authorized(current.State, task))
-            {
-                throw new SwarmNotFoundException();
-            }
+            throw new SwarmConflictException("Enable continuing rounds before uploading.");
+        }
+        return _sources.AdmitExtraction();
+    }
+
+    public async Task<SwarmJournalEntry> UploadAsync(Guid ownerId, Guid workspaceId, Guid operationId, long version,
+        string name, byte[] bytes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
+        var hash = Fingerprint(ownerId, workspaceId, operationId, new { version, name, digest = Convert.ToHexString(SHA256.HashData(bytes)) });
+        if (await _store.FindOperationAsync(workspaceId, operationId, hash, cancellationToken) is { } prior)
+        {
+            return prior;
+        }
+        if (document.Version != version)
+        {
+            throw new SwarmConflictException("The workspace has changed. Check its current contents.");
+        }
+        await _sources.ExtractAsync(document, name, bytes, _clock.GetUtcNow().ToUnixTimeMilliseconds(), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return await CommitAsync(document, "UploadSource", cancellationToken, operationId: operationId, requestHash: hash);
+    }
+
+    public async Task<SwarmFactReading> FactAsync(Guid ownerId, Guid workspaceId, Guid factId, string version, CancellationToken cancellationToken)
+    {
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        var reading = await _facts.ReadAsync(document, factId, version, cancellationToken);
+        var current = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        if (!SwarmAccessRules.Valid(current.State, reading.Fact.Access))
+        {
+            throw new SwarmNotFoundException();
+        }
+        return reading;
+    }
+
+    public async Task<SwarmSourcePart> PartAsync(Guid ownerId, Guid workspaceId, Guid sourceId, int index, CancellationToken cancellationToken)
+    {
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        var source = SwarmSources.Get(document.State, sourceId);
+        var part = await _sources.PartAsync(document, source, index, cancellationToken);
+        var current = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        _ = SwarmSources.Get(current.State, sourceId);
+        return part;
+    }
+
+    public async Task<SwarmMemoryReading> MemoryAsync(Guid ownerId, Guid workspaceId, Guid participantId, CancellationToken cancellationToken)
+    {
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        var member = SwarmAssignments.Participant(document.State, participantId);
+        var cursor = member.Memory ?? throw new SwarmNotFoundException();
+        var reading = await _memory.ReadAsync(document, participantId, cursor, cancellationToken);
+        var current = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        if (SwarmAssignments.Participant(current.State, participantId).Memory?.Digest != cursor.Digest
+            || !SwarmAccessRules.Valid(current.State, cursor.Access))
+        {
+            throw new SwarmNotFoundException();
+        }
+        return reading;
+    }
+
+    public async Task<SwarmRoundDetail> RoundAsync(Guid ownerId, Guid workspaceId, long ordinal, CancellationToken cancellationToken)
+    {
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        if (document.State.Session is not { } session || ordinal < 1 || ordinal >= session.Round)
+        {
+            throw new SwarmNotFoundException();
         }
 
-        return result;
+        var record = await _store.ReadRecordAsync(workspaceId, ownerId, "Round", workspaceId, ordinal, cancellationToken);
+        var snapshot = SwarmRounds.Read(record);
+        var current = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        var restricted = new List<Guid>();
+        foreach (var task in snapshot.Tasks.Where(task => task.Result is not null))
+        {
+            task.Result!.Deleted |= await _store.IsDeletedAsync(workspaceId, task.Result.Id, cancellationToken);
+            if (!SwarmRounds.CanReadArchive(current.State, task))
+            {
+                restricted.Add(task.Result.Id);
+            }
+        }
+        return new SwarmRoundDetail
+        {
+            Round = ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture), Plan = snapshot.Session!.Plan,
+            Labels = snapshot.Participants.ToDictionary(member => member.Id, member => member.Label),
+            Budget = snapshot.RoundBudget, Tasks = snapshot.Tasks, Warnings = snapshot.Session.Warnings, RestrictedRevisions = restricted
+        };
+    }
+
+    public async Task<SwarmArtifact> ReadArtifactAsync(Guid ownerId, Guid workspaceId, Guid revisionId, CancellationToken cancellationToken)
+    {
+        var document = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        var result = await _artifacts.ReadOwnerAsync(document, revisionId, cancellationToken);
+        var current = await ReadViewAsync(workspaceId, ownerId, cancellationToken);
+        if (!SwarmAccessRules.Valid(current.State, result.Access))
+        {
+            throw new SwarmNotFoundException();
+        }
+        return current.Version == document.Version ? result : await _artifacts.ReadOwnerAsync(current, revisionId, cancellationToken);
     }
 
     public async Task<SwarmJournalEntry> CreateAsync(Guid ownerId, SwarmSetup setup, CancellationToken cancellationToken)
@@ -220,6 +328,12 @@ public sealed class SwarmService
             return prior;
         }
 
+        if (setup.Template is { } choice && (!choice.RosterConfirmed || setup.ContinueRounds != true || setup.Participants is null
+            || setup.Participants.Any(member => member?.DefinitionVersion is null)))
+        {
+            throw new SwarmValidationException("Review each participant, current definition and input recipient before creating a workspace.");
+        }
+
         var document = new SwarmDocument
         {
             OwnerId = ownerId,
@@ -227,7 +341,12 @@ public sealed class SwarmService
             Version = 0,
             State = await SwarmAssignments.CreateAsync(setup, _bindings, cancellationToken)
         };
-        return await CommitAsync(document, "Created", cancellationToken, operationId: setup.OperationId, requestHash: hash);
+        SwarmBudgets.Apply(document.State, null, _outputFloor);
+        if (setup.ContinueRounds == true)
+        {
+            SwarmRounds.Adopt(document);
+        }
+        return await CommitAsync(document, "Created", cancellationToken, operationId: setup.OperationId, requestHash: hash, template: setup.Template);
     }
 
     public async Task<SwarmJournalEntry> CommandAsync(Guid ownerId, Guid workspaceId, SwarmCommand command, CancellationToken cancellationToken)
@@ -248,10 +367,32 @@ public sealed class SwarmService
 
         var state = document.State;
         var withdrawing = command.Action is "Revoke" or "DeleteRevision" or "Unsubscribe" or "RevokeAction" or "DenyAction" or "ReconcileAction"
-            or "Retire" or "WithdrawChild" or "WithdrawNote" or "ReconcilePromotion";
-        if (!withdrawing && (state.Status == "Cancelled" || (document.Version >= 512 && command.Action != "Cancel")))
+            or "Retire" or "WithdrawChild" or "WithdrawNote" or "ReconcilePromotion" or "RemoveSource" or "WithdrawFact"
+            || (command.Action == "ConfirmFact" && state.Status != "Cancelled");
+        if (!withdrawing && (state.Status == "Cancelled" || (state.Session is null && document.Version >= 512 && command.Action is not ("Cancel" or "EnableRounds"))))
         {
             throw new SwarmConflictException("The workspace is closed to further work.");
+        }
+
+        if (!withdrawing && command.Action is not ("Pause" or "Cancel") && IsActive(state)
+            && SwarmMembership.ExpiredChildren(state, _clock.GetUtcNow().ToUnixTimeMilliseconds()).Any())
+        {
+            throw new SwarmConflictException("A child has expired. Wait for the active turns to settle.");
+        }
+
+        // A withdrawal can turn a queued attempt into an interrupted one before applying the command.
+        var active = state.Tasks.Where(IsInFlight).ToArray();
+        if (state.Session is { Consent: not null } authorized)
+        {
+            if (!withdrawing && command.Action is not ("Pause" or "Cancel"))
+            {
+                throw new SwarmConflictException("Pause automatic rounds before changing the workspace.");
+            }
+            authorized.Consent = null;
+            if (withdrawing && IsActive(state))
+            {
+                SwarmRunControl.Hold(state, "ReviewDue");
+            }
         }
 
         if (command.Copy is { } copy)
@@ -268,8 +409,20 @@ public sealed class SwarmService
             return result;
         }
 
-        var active = state.Tasks.Where(IsInFlight).ToArray();
+        var count = state.Tasks.Count;
         var stop = await ApplyAsync(document, command, active, cancellationToken);
+        if (state.Session is { } session && command.Action is "Invite" or "Assign" or "Send" && state.Tasks.Count > count)
+        {
+            foreach (var added in state.Tasks.Skip(count))
+            {
+                added.Round = session.Round;
+            }
+            session.Tasks = checked(session.Tasks + state.Tasks.Count - count);
+            if (session.Tasks > SwarmRunControl.Limit(session.Limits?.Tasks))
+            {
+                throw new SwarmConflictException("The assignment exceeds the session task limit.");
+            }
+        }
         var selected = command.Action == "Invite"
             ? state.Tasks[^1].Id
             : command.TaskId ?? command.Proposal?.TaskId
@@ -326,7 +479,7 @@ public sealed class SwarmService
             _artifacts.Delete(command.RevisionId!.Value);
         }
 
-        if (stop)
+        if (stop || withdrawing)
         {
             await Task.WhenAll(active.Where(task => !IsInFlight(task) && task.AttemptId.HasValue)
                                      .Select(task => _signals.CancelAsync(task.AttemptId!.Value)));
@@ -370,10 +523,30 @@ public sealed class SwarmService
         }
     }
 
+    private async Task<SwarmDocument> ReadViewAsync(Guid workspaceId, Guid ownerId, CancellationToken cancellationToken)
+    {
+        var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
+        if (IsActive(document.State))
+        {
+            // Reads lose access immediately, even while the supervisor is draining an expired attempt.
+            SwarmMembership.ExpireChildren(document.State, _clock.GetUtcNow().ToUnixTimeMilliseconds());
+        }
+        return document;
+    }
+
     internal async Task<SwarmDocument> LoadAsync(Guid workspaceId, Guid? ownerId, CancellationToken cancellationToken)
     {
         var row = await _store.ReadAsync(workspaceId, ownerId, cancellationToken) ?? throw new SwarmNotFoundException();
-        return Open(row);
+        var document = Open(row);
+        if (!IsActive(document.State))
+        {
+            var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+            SwarmMembership.ExpireChildren(document.State, now);
+            SwarmMembership.Refresh(document.State, now);
+            SwarmEffects.Refresh(document.State, now);
+        }
+        await _sources.RefreshAsync(document.State, cancellationToken);
+        return document;
     }
 
     internal static SwarmDocument Open(SwarmSnapshot row) =>
@@ -387,18 +560,34 @@ public sealed class SwarmService
 
     internal async Task<SwarmJournalEntry> CommitAsync(SwarmDocument document, string kind, CancellationToken cancellationToken,
         SwarmTask? task = null, SwarmPublication? publication = null, Guid? participantId = null, Guid? operationId = null, byte[]? requestHash = null,
-        WorkspaceTransfer? transfer = null, Guid? revisionId = null)
+        WorkspaceTransfer? transfer = null, Guid? revisionId = null, SwarmTemplateChoice? template = null, SwarmAccess? stepAccess = null)
     {
+        if (document.State.Session is { } session && document.State.Status is not "Running")
+        {
+            session.Consent = null;
+        }
         SwarmMembership.Refresh(document.State, _clock.GetUtcNow().ToUnixTimeMilliseconds());
         SwarmEffects.Refresh(document.State, _clock.GetUtcNow().ToUnixTimeMilliseconds());
         SwarmKnowledge.Refresh(document.State);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(document.State);
-        if (bytes.Length > 1024 * 1024)
+        var reserve = document.State.Session is not null && kind is "Created" or "EnableRounds" or "Budget" or "PlanRound" or "NextRound"
+            or "Assign" or "Invite" or "Steer" or "Send" or "Subscribe" or "Import" or "RunRounds" or "Advanced" or "Queued" or "Compact" or "RebuildMemory" or "AddSource" or "ShareSource" or "UploadSource" or "ConfirmFact" ? 128 * 1024 : 0;
+        if (bytes.Length > 1024 * 1024 - reserve)
         {
+            if (document.State.Session is not null && kind is "Advanced" or "Queued")
+            {
+                // Hold the original snapshot before spending an attempt or archiving a round.
+                var original = await LoadAsync(document.WorkspaceId, document.OwnerId, cancellationToken);
+                if (original.Version == document.Version)
+                {
+                    SwarmRunControl.Hold(original.State, "WorkspaceFull");
+                    return await CommitAsync(original, "Paused", cancellationToken);
+                }
+            }
             throw new SwarmConflictException("The workspace has reached its storage limit.");
         }
 
-        var attempt = kind is "Started" or "Dispatching" or "Published";
+        var attempt = kind is "Started" or "Dispatching" or "Published" or "Compacted" or "Analyzed";
         var bindingTask = attempt ? task : null;
         var receipt = await _store.CommitAsync(new SwarmChange
         {
@@ -408,11 +597,17 @@ public sealed class SwarmService
             OperationId = operationId ?? Guid.NewGuid(),
             RequestHash = requestHash ?? SHA256.HashData(bytes),
             StateJson = bytes,
+            Records = document.Records,
+            TemplateId = template?.Id,
+            TemplateVersion = template is null ? 0 : SwarmTemplates.Version(template.Version),
             IsActive = IsActive(document.State),
-            DefinitionVersions = attempt || kind is "Created" or "Resume" or "Invite"
+            KnowledgePins = document.State.Session is { } current
+                && kind is "AddSource" or "ShareSource" or "ConfirmFact" or "Queued" or "Started" or "Analyzed" or "Compacted" or "Published" or "Advanced" or "PlanRound" or "NextRound"
+                ? [.. current.Sources.Where(item => !item.Stale).SelectMany(item => item.Pins)] : [],
+            DefinitionVersions = attempt || kind is "Created" or "Resume" or "RunRounds" or "Advanced" or "Invite"
                 ?
                 [
-                    .. SwarmBindings.Participants(document.State, bindingTask)
+                    .. SwarmBindings.Participants(document.State, bindingTask, stepAccess)
                                     .Select(member => KeyValuePair.Create(member.DefinitionId, member.DefinitionVersion)).Distinct()
                 ]
                 : [],
@@ -428,6 +623,17 @@ public sealed class SwarmService
         var ready = document.State.Status == "Running" && kind is not ("Queued" or "Started");
         if (!receipt.Replayed)
         {
+            // A peer may still be waiting for a dispatcher slot when a hold commits.
+            if (document.State.Status != "Running")
+            {
+                foreach (var stopped in document.State.Tasks.Where(item => item.Status == "Interrupted" && item.StartedAtUtc is null))
+                {
+                    if (stopped.AttemptId is { } queuedId)
+                    {
+                        await _signals.CancelAsync(queuedId);
+                    }
+                }
+            }
             _signals.Committed(receipt.WorkspaceId, receipt.Sequence, ready);
         }
 
@@ -445,7 +651,12 @@ public sealed class SwarmService
         var message = command.Action is "Assign" or "Steer";
         var grant = command.Action is "Grant" or "Revoke";
         var subscription = command.Action is "Subscribe" or "Unsubscribe";
-        if (command.ParticipantId.HasValue != (message || grant || subscription || command.Action == "Retire")
+        if (command.ParticipantId.HasValue != (message || grant || subscription || command.Action is "Retire" or "Compact" or "ForgetMemory" or "RebuildMemory" or "DisableCompaction")
+            || (command.Fact is not null) != (command.Action is "ConfirmFact" or "WithdrawFact")
+            || (command.Source is not null) != (command.Action is "AddSource" or "ShareSource" or "RemoveSource")
+            || (command.Plan is not null) != (command.Action is "PlanRound" or "NextRound")
+            || (command.Limits is not null) != (command.Action == "RunRounds")
+            || (command.RoundBudget is not null) != (command.Action == "Budget")
             || (command.Invite is not null) != (command.Action == "Invite")
             || (command.Action != "Invite" && command.TaskId.HasValue != (command.Action is "OfferChild" or "WithdrawChild"))
             || command.SenderId.HasValue != (grant || (subscription && !command.RevisionId.HasValue))
@@ -478,8 +689,46 @@ public sealed class SwarmService
             throw new SwarmValidationException("Membership changes are unavailable.");
         }
 
+        if (state.Tasks.Any(item => item.Maintenance is not null)
+            && command.Action is not ("ForgetMemory" or "DisableCompaction" or "Revoke" or "Retire" or "Unsubscribe"
+                or "DeleteRevision" or "RemoveSource" or "ConfirmFact" or "WithdrawFact" or "Cancel" or "Pause" or "Resume" or "Budget" or "RunRounds" or "RevokeAction"))
+        {
+            throw new SwarmConflictException("Complete or abandon the pending private summary first.");
+        }
         switch (command.Action)
         {
+            case "AddSource":
+                await _sources.AddAsync(document, command.Source!, now, cancellationToken);
+                return false;
+            case "ShareSource":
+                SwarmSources.Change(state, command.Source!, false);
+                return false;
+            case "Compact" or "ForgetMemory" or "RebuildMemory" or "DisableCompaction":
+                SwarmMemory.Change(state, command, now);
+                return false;
+            case "EnableRounds":
+                SwarmRounds.Adopt(document);
+                return false;
+            case "EndRound":
+                SwarmRounds.End(state);
+                return false;
+            case "PlanRound" or "NextRound" when !IsActive(state):
+                SwarmRounds.Prepare(document, command.Plan!, now, advance: command.Action == "NextRound");
+                return false;
+            case "RunRounds":
+                SwarmRunControl.Authorize(document, command.Limits!, _privileges, now);
+                if (state.Tasks.All(task => !task.Unfinished))
+                {
+                    if (command.Limits!.Mode == "Manual")
+                    {
+                        return false;
+                    }
+                    SwarmRounds.Prepare(document, state.Session!.Plan, now, advance: true);
+                }
+                return await StartRoundAsync();
+            case "Budget":
+                SwarmBudgets.Apply(state, command.RoundBudget, _outputFloor);
+                return false;
             case "Remember" or "WithdrawNote" or "Promote":
                 await _knowledge.ApplyAsync(document, command, now, cancellationToken);
                 return false;
@@ -491,6 +740,12 @@ public sealed class SwarmService
                 return false;
             case "Invite":
                 await SwarmMembership.InviteAsync(document, command, _bindings, _artifacts, now, cancellationToken);
+                var temporary = state.RoundBudget;
+                SwarmBudgets.Apply(state, null, _outputFloor);
+                if (temporary is not null)
+                {
+                    SwarmBudgets.Apply(state, temporary, _outputFloor);
+                }
                 return false;
             case "OfferChild" or "WithdrawChild":
                 SwarmMembership.ChangeOffer(state, command);
@@ -502,34 +757,12 @@ public sealed class SwarmService
                 return false;
             case "ApproveAction" or "DenyAction" or "RevokeAction" or "ReconcileAction" or "UseLocal":
                 return await _effects.DecideAsync(document, command, now, cancellationToken);
-            case "Resume" when state.Status is "Paused" or "Interrupted" or "Blocked" or "Expired":
-                await _bindings.RevalidateAsync(state, task: null, cancellationToken);
-                foreach (var task in state.Tasks.Where(task => task.Status == "Interrupted"))
-                {
-                    task.Status = "Waiting";
-                    task.HistoryTaskIds = [];
-                    task.DeliveryIds = [];
-                }
-
-                SwarmAssignments.Refresh(state, sequence, now);
-                if (!state.Tasks.Any(task => task.Status is "Ready" or "Listening"))
-                {
-                    throw new SwarmConflictException("No assignment is ready. Check the input grants.");
-                }
-
-                state.Status = "Running";
-                state.Reason = null;
-                state.DeadlineUtc = _clock.GetUtcNow().AddMinutes(30).ToUnixTimeMilliseconds();
-                return false;
+            case "Resume" when state.Status is "Paused" or "Interrupted" or "Blocked" or "Expired" || (state.Status == "Exhausted" && state.Session is not null):
+                return await StartRoundAsync();
             case "Pause" when state.Status is "Running" or "Waiting":
-                state.Status = active.Any(task => task.Status == "Running") ? "Pausing" : "Paused";
-                foreach (var queued in active.Where(task => task.Status == "Queued"))
-                {
-                    queued.Status = "Interrupted";
-                }
-
+                SwarmRunControl.Hold(state);
                 return true;
-            case "Cancel" when state.Status != "Completed":
+            case "Cancel" when state.Status != "Completed" || state.Session is not null:
                 state.Status = "Cancelled";
                 state.Reason = null;
                 foreach (var task in state.Tasks.Where(task => task.Unfinished))
@@ -563,6 +796,8 @@ public sealed class SwarmService
                 }
 
                 return false;
+            case "ConfirmFact" or "WithdrawFact":
+            case "RemoveSource":
             case "Unsubscribe":
             case "DeleteRevision":
             case "Grant" when !IsActive(state):
@@ -575,12 +810,43 @@ public sealed class SwarmService
                     }
 
                     state.Status = "Paused";
-                    state.Reason = "GrantRevoked";
+                    state.Reason = command.Fact is null ? "GrantRevoked" : "FactChanged";
                 }
 
-                if (command.Action == "DeleteRevision")
+                if (command.Fact is { } fact)
                 {
-                    SwarmTopics.Find(state, command.RevisionId!.Value).Deleted = true;
+                    await _facts.ApplyAsync(document, fact, command.Action == "WithdrawFact", now, cancellationToken);
+                }
+                else if (command.Action == "RemoveSource")
+                {
+                    SwarmSources.Change(state, command.Source!, true);
+                }
+                else if (command.Action == "DeleteRevision")
+                {
+                    var id = command.RevisionId!.Value;
+                    if (state.Session is null || state.Files.Any(item => item.Revision.Id == id))
+                    {
+                        SwarmTopics.Find(state, id).Deleted = true;
+                    }
+                    else
+                    {
+                        var source = SwarmRounds.AllTasks(state).SingleOrDefault(item => item.Result?.Id == id)
+                            ?? await _artifacts.ArchivedMetadataAsync(document, id, cancellationToken);
+                        if (source.Result is not { Deleted: false } revision)
+                        {
+                            throw new SwarmNotFoundException();
+                        }
+                        revision.Deleted = true;
+                        // Invalidate derived answers conservatively without walking an unbounded dependency chain.
+                        if (state.Participants.SingleOrDefault(member => member.Id == source.ParticipantId) is { } author)
+                        {
+                            author.HistoryGeneration = Guid.NewGuid();
+                            if (author.Head?.Id == revision.Id)
+                            {
+                                author.Head.Deleted = true;
+                            }
+                        }
+                    }
                     foreach (var subscription in state.Subscriptions.Where(item => item.RevisionId == command.RevisionId))
                     {
                         subscription.Enabled = false;
@@ -597,10 +863,43 @@ public sealed class SwarmService
 
                 SwarmAssignments.Refresh(state, sequence, now);
                 return command.Action != "Grant";
-            case "Resume" or "Pause" or "Cancel" or "Assign" or "Steer" or "Send" or "Grant":
+            case "Resume" or "Pause" or "Cancel" or "Assign" or "Steer" or "Send" or "Grant" or "PlanRound" or "NextRound":
                 throw new SwarmConflictException("This action is unavailable in the current workspace state.");
             default:
                 throw new SwarmValidationException("Unknown swarm action.");
+        }
+
+        async Task<bool> StartRoundAsync()
+        {
+            await _bindings.RevalidateAsync(state, task: null, cancellationToken);
+            foreach (var task in state.Tasks.Where(task => task.Status == "Interrupted"))
+            {
+                task.Status = "Waiting";
+                task.HistoryTaskIds = [];
+                task.DeliveryIds = [];
+            }
+
+            SwarmAssignments.Refresh(state, sequence, now);
+            if (!state.Tasks.Any(task => task.Status is "Ready" or "Listening"))
+            {
+                throw new SwarmConflictException("No assignment is ready. Check the input grants.");
+            }
+
+            state.Status = "Running";
+            state.Reason = null;
+            if (state.Session is { } running)
+            {
+                if (state.DeadlineUtc <= now || running.Attempts >= SwarmRunControl.Limit(running.Limits?.Attempts))
+                {
+                    throw new SwarmConflictException("Extend the expired session limit before resuming.");
+                }
+                running.StartedAtUtc ??= now;
+            }
+            else
+            {
+                state.DeadlineUtc = _clock.GetUtcNow().AddMinutes(30).ToUnixTimeMilliseconds();
+            }
+            return false;
         }
     }
 

@@ -136,7 +136,9 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
         // The arms overlap safely: only the lexical arm touches the non-thread-safe request-scoped SQLite connection, the
         // embed arm only the provider process. Overlap rule: docs/wiki/15-knowledge-base.md ("Hybrid retrieval").
         var ftsArm = RunFtsArmAsync(request.Query, candidatePool, request.DocumentId, collectionId, cancellationToken);
-        var embedArm = RunEmbedArmAsync(request.Query, cancellationToken);
+        var embedArm = request.LexicalOnly
+            ? Task.FromResult(new QueryEmbedding(ReadOnlyMemory<float>.Empty, string.Empty, string.Empty))
+            : RunEmbedArmAsync(request.Query, cancellationToken);
         await Task.WhenAll(ftsArm, embedArm);
 
         // Carry each arm's SCORE into fusion, not only its rank. The raw scales are incomparable and oppositely oriented
@@ -182,7 +184,7 @@ public sealed partial class KnowledgeSearchService : IKnowledgeSearchService
 
         // Optional rerank: a configured reranker reorders the deduped pool BEFORE the top-`limit` cut; off or failed, the order
         // stays RRF. Every knob is read once per search, so a Node Settings edit applies on the next search without a restart.
-        var rerankerModelName = await _runtimeSettings.GetRerankerModelNameAsync(cancellationToken);
+        var rerankerModelName = request.LexicalOnly ? null : await _runtimeSettings.GetRerankerModelNameAsync(cancellationToken);
         var latencyBudget = TimeSpan.FromMilliseconds(Math.Max(1, await _runtimeSettings.GetKnowledgeRetrievalLatencyBudgetMsAsync(cancellationToken)));
         var rerankDecision = AdaptiveRetrievalPolicy.DecideRerank(await _runtimeSettings.GetKnowledgeAdaptiveRerankingEnabledAsync(cancellationToken),
             !string.IsNullOrWhiteSpace(rerankerModelName),

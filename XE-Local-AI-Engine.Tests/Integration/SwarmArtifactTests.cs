@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.Client.Persistence.Entities;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
+using XE_Local_AI_Engine.Client.Services.DocumentIngestion.Implementation;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Client.Services.WorkSessions;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -13,6 +14,103 @@ using static SwarmTestSupport;
 [Category(TestCategories.Integration)]
 public sealed class SwarmArtifactTests
 {
+    [Test]
+    public async Task ArchivedRestrictedAnswer_RejectsWorkSessionReleaseButPermitsOwnerDeletion()
+    {
+        await using var host = await StartAsync(manual: true, enableReleases: true);
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var owner = Guid.NewGuid();
+        var (service, turns, detail) = await CompletedAsync(services, owner);
+        var id = detail.WorkspaceId;
+        var session = await WorkSessionTestSupport.SeedSessionAsync(services, Guid.NewGuid());
+        var revision = AssertEx.NotNull(detail.State.Tasks[1].Result);
+        var input = new SwarmCopy
+        {
+            SessionId = session.Id, SessionVersion = session.Version, SourceId = revision.Id,
+            ContentHash = AssertEx.NotNull(revision.ContentHash), Audience = "NodeOperators"
+        };
+        var adopted = await service.CommandAsync(owner, id, Command("EnableRounds", detail.Version), Token);
+        var plan = AssertEx.NotNull((await service.GetAsync(owner, id, Token)).State.Session).Plan;
+        var retired = await service.CommandAsync(owner, id, Command("Retire", adopted.Sequence, detail.State.Participants[2].Id), Token);
+        var next = await service.CommandAsync(owner, id, Plan("NextRound", retired.Sequence,
+            new SwarmRoundPlan { Roles = [plan.Roles[0]] }), Token);
+        _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() =>
+            service.CommandAsync(owner, id, Copy("Release", next.Sequence, input, "NodeOperators", revision.Id, "draft"), Token));
+        var removed = await service.CommandAsync(owner, id, Command("Retire", next.Sequence, detail.State.Participants[1].Id), Token);
+        _ = await service.CommandAsync(owner, id, Command("Resume", removed.Sequence), Token);
+        var attempt = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        _ = await turns.StartAsync(attempt, Token);
+        await turns.PublishAsync(attempt, Answer("Second"), Token);
+        var complete = await service.GetAsync(owner, id, Token);
+        var archived = await service.CommandAsync(owner, id, Plan("NextRound", complete.Version, AssertEx.NotNull(complete.State.Session).Plan), Token);
+        AssertEx.Equal(1, (await service.GetAsync(owner, id, Token)).State.Participants.Count);
+        _ = await service.CommandAsync(owner, id, RevisionCommand("DeleteRevision", archived.Sequence, revision.Id), Token);
+        AssertEx.True(AssertEx.NotNull((await service.RoundAsync(owner, id, 1, Token)).Tasks[1].Result).Deleted);
+        _ = await AssertEx.ThrowsAsync<SwarmNotFoundException>(() => service.ReadArtifactAsync(owner, id, revision.Id, Token));
+    }
+
+    [Test]
+    public async Task CopiedDocument_UsesTheSameExtractionCapacityAsUploads()
+    {
+        await using var host = await StartAsync(manual: true, enableReleases: true,
+            configure: services => services.AddSingleton(_ => new DocumentExtractionAdmissionGate(1)));
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var owner = Guid.NewGuid();
+        var (service, _, detail) = await SingleAsync(services, owner);
+        var id = detail.WorkspaceId;
+        var session = await WorkSessionTestSupport.SeedSessionAsync(services, Guid.NewGuid());
+        var input = await SaveAsync(services, session, "review text"u8.ToArray(), "application/octet-stream", "review.txt");
+        var copy = await service.CommandAsync(owner, id, Copy("Import", detail.Version, input, "PrivateWorkspace"), Token);
+        var request = Source(copy.Sequence, new SwarmSourceRequest { Kind = "WorkSession", RevisionId = copy.RevisionId });
+        using (AssertEx.NotNull(await service.AdmitUploadAsync(owner, id, Token)))
+        {
+            _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, request, Token));
+            AssertEx.Equal(copy.Sequence, (await service.GetAsync(owner, id, Token)).Version);
+        }
+
+        _ = await service.CommandAsync(owner, id, request, Token);
+        var saved = AssertEx.NotNull((await service.GetAsync(owner, id, Token)).State.Session).Sources.Single();
+        AssertEx.Equal(copy.RevisionId, saved.FileRevisionId);
+        AssertEx.Equal("review text", (await service.PartAsync(owner, id, saved.Id, 1, Token)).Text);
+        using var free = AssertEx.NotNull(await service.AdmitUploadAsync(owner, id, Token));
+    }
+
+    [Test]
+    public async Task NextRound_ImportKeepsTheDeletedFileHeadAsParentAndTheEarlierCopyReadable()
+    {
+        await using var host = await StartAsync(manual: true, enableReleases: true);
+        var services = host.Factory.Services;
+        await using var scope = services.CreateAsyncScope();
+        var owner = Guid.NewGuid();
+        var (service, turns, detail) = await SingleAsync(scope.ServiceProvider, owner);
+        var id = detail.WorkspaceId;
+        var source = await WorkSessionTestSupport.SeedSessionAsync(services, Guid.NewGuid());
+        var first = await SaveAsync(services, source, "first"u8.ToArray());
+        var original = await service.CommandAsync(owner, id, Copy("Import", detail.Version, first, "PrivateWorkspace"), Token);
+        var session = await WorkSessionTestSupport.ReadSessionAsync(services, source.Id);
+        var second = await SaveAsync(services, session, "second"u8.ToArray());
+        var removed = await service.CommandAsync(owner, id, Copy("Import", original.Sequence, second, "PrivateWorkspace"), Token);
+        var deleted = await service.CommandAsync(owner, id, RevisionCommand("DeleteRevision", removed.Sequence, removed.RevisionId!.Value), Token);
+        _ = await service.CommandAsync(owner, id, Command("Resume", deleted.Sequence), Token);
+        var turn = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        _ = await turns.StartAsync(turn, Token);
+        await turns.PublishAsync(turn, Answer("Done"), Token);
+        var done = await service.GetAsync(owner, id, Token);
+        var next = await service.CommandAsync(owner, id, Plan("NextRound", done.Version, done.State.Session!.Plan), Token);
+        var third = await SaveAsync(services, await WorkSessionTestSupport.ReadSessionAsync(services, source.Id), "third"u8.ToArray());
+        var receipt = await service.CommandAsync(owner, id, Copy("Import", next.Sequence, third, "PrivateWorkspace"), Token);
+        var copies = (await service.GetAsync(owner, id, Token)).State.Files;
+        AssertEx.Equal(2, copies.Count);
+        AssertEx.Equal(copies[0].ArtifactId, copies[1].ArtifactId);
+        AssertEx.Equal(3L, copies[1].Revision.Number);
+        AssertEx.Equal(removed.RevisionId, copies[1].Revision.ParentId);
+        AssertEx.Equal("first", (await service.ReadArtifactAsync(owner, id, original.RevisionId!.Value, Token)).Content);
+        AssertEx.Equal("third", (await service.ReadArtifactAsync(owner, id, receipt.RevisionId!.Value, Token)).Content);
+        _ = await AssertEx.ThrowsAsync<SwarmNotFoundException>(() => service.ReadArtifactAsync(owner, id, removed.RevisionId.Value, Token));
+    }
+
     [Test]
     public async Task PrivateCopy_SurvivesSessionReplacement_AndReleaseCannotOverwriteOrFollowADeletedReference()
     {
@@ -183,7 +281,7 @@ public sealed class SwarmArtifactTests
             }
         };
 
-    private static async Task<SwarmCopy> SaveAsync(IServiceProvider services, AgentWorkSessionSnapshot session, byte[] bytes, string mediaType = "text/plain")
+    private static async Task<SwarmCopy> SaveAsync(IServiceProvider services, AgentWorkSessionSnapshot session, byte[] bytes, string mediaType = "text/plain", string name = "output")
     {
         await using var scope = services.CreateAsyncScope();
         var blobs = scope.ServiceProvider.GetRequiredService<IWorkSessionArtifactBlobStore>();
@@ -197,7 +295,7 @@ public sealed class SwarmArtifactTests
             ExpectedVersion = session.Version,
             OperationId = Guid.NewGuid(),
             Kind = AgentWorkSessionArtifactKind.File,
-            Name = "output",
+            Name = name,
             MediaType = mediaType,
             SizeBytes = result.ByteCount,
             ContentSha256 = result.ContentHash,

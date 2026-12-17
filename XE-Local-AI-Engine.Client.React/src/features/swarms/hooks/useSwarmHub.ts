@@ -37,7 +37,11 @@ export function visibleAnswer(update: SwarmUpdate | undefined, detail: GetSwarmR
 		task?.status === "Running" &&
 		task.attemptId === update.attemptId &&
 		task.participantId === update.participantId &&
-		task.invocationId === update.invocationId
+		task.invocationId === update.invocationId &&
+		!task.access?.sources?.some(
+			(id) => !detail.state.session?.sources?.some((source) => source.generation === id && !source.stale),
+		) &&
+		!task.access?.authors?.some((id) => !detail.state.participants.some((member) => member.id === id && !member.retired))
 	) {
 		return { taskId: task.id, text: update.text, slot: update.slot, capacity: update.totalSwarmSlots };
 	}
@@ -61,11 +65,56 @@ export function useSwarmHub(workspaceId: string) {
 			setConnected(false);
 			setFrames({});
 		};
+		let reading = false;
+		let pending = false;
+		let revision = 0;
+		const previews = () => {
+			if (reading) {
+				pending = true;
+				return;
+			}
+			const current = generation;
+			const at = revision;
+			reading = true;
+			connection
+				.invoke<SwarmUpdate[]>("ReadPreviews", workspaceId)
+				.then((items) => {
+					if (!disposed && generation === current && at === revision) {
+						setFrames(
+							Object.fromEntries(
+								items
+									.filter((item) => item.taskId && item.text && item.workspaceId === workspaceId)
+									.map((item) => [item.taskId, item]),
+							),
+						);
+					}
+				})
+				.catch(() => {
+					if (!disposed && generation === current) {
+						setFrames({});
+					}
+				})
+				.finally(() => {
+					reading = false;
+					if (!disposed && pending) {
+						pending = false;
+						previews();
+					}
+				});
+		};
 		const update = (incoming: SwarmUpdate) => {
 			if (disposed || incoming.workspaceId !== workspaceId) {
 				return;
 			}
 			setVersion((current) => Math.max(current, incoming.version));
+			if (!incoming.text && incoming.attemptId && incoming.fragment > 0) {
+				previews();
+				return;
+			}
+			if (!incoming.attemptId) {
+				revision++;
+				setFrames((all) => Object.fromEntries(Object.entries(all).filter(([, frame]) => frame.version >= incoming.version)));
+			}
 			const id = incoming.taskId;
 			if (incoming.channel === "answer" && incoming.fragment > 0 && id && incoming.attemptId) {
 				// Fragments are cumulative. A late snapshot for one task must not replace another task's preview.

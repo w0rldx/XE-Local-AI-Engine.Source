@@ -116,6 +116,7 @@ import {
 	deleteScheduledJob,
 	deleteSkill,
 	deleteSlashCommand,
+	deleteSwarmTemplate,
 	deleteTrainingArtifact,
 	deleteTrainingDataset,
 	deleteTrainingDefinition,
@@ -251,6 +252,10 @@ import {
 	getSupportBundle,
 	getSwarm,
 	getSwarmArtifact,
+	getSwarmFact,
+	getSwarmMemory,
+	getSwarmPart,
+	getSwarmRound,
 	getToolCapableModels,
 	getToolCatalog,
 	getToolMock,
@@ -344,6 +349,7 @@ import {
 	listSlashCommands,
 	listSwarmEvents,
 	listSwarms,
+	listSwarmTemplates,
 	listToolMocks,
 	listTrainingArtifacts,
 	listTrainingDatasets,
@@ -426,6 +432,7 @@ import {
 	saveCloudSettings,
 	saveExternalProviderConnection,
 	saveNodeSettings,
+	saveSwarmTemplate,
 	saveTutorialState,
 	scoreBenchmarkRun,
 	searchKnowledge,
@@ -504,6 +511,7 @@ import {
 	uploadConversationFile,
 	uploadImage,
 	uploadKnowledgeDocument,
+	uploadSwarmSource,
 	uploadTranscriptionAudio,
 	useAutomaticLlamaCppVariant,
 	validateExecutable,
@@ -789,6 +797,9 @@ import type {
 	DeleteSkillResponse,
 	DeleteSlashCommandData,
 	DeleteSlashCommandResponse,
+	DeleteSwarmTemplateData,
+	DeleteSwarmTemplateError,
+	DeleteSwarmTemplateResponse,
 	DeleteTrainingArtifactData,
 	DeleteTrainingArtifactError,
 	DeleteTrainingArtifactResponse,
@@ -1112,7 +1123,19 @@ import type {
 	GetSwarmArtifactError,
 	GetSwarmArtifactResponse,
 	GetSwarmData,
+	GetSwarmFactData,
+	GetSwarmFactError,
+	GetSwarmFactResponse,
+	GetSwarmMemoryData,
+	GetSwarmMemoryError,
+	GetSwarmMemoryResponse,
+	GetSwarmPartData,
+	GetSwarmPartError,
+	GetSwarmPartResponse,
 	GetSwarmResponse,
+	GetSwarmRoundData,
+	GetSwarmRoundError,
+	GetSwarmRoundResponse,
 	GetToolCapableModelsData,
 	GetToolCapableModelsResponse,
 	GetToolCatalogData,
@@ -1329,6 +1352,9 @@ import type {
 	ListSwarmsData,
 	ListSwarmsError,
 	ListSwarmsResponse,
+	ListSwarmTemplatesData,
+	ListSwarmTemplatesError,
+	ListSwarmTemplatesResponse,
 	ListToolMocksData,
 	ListToolMocksResponse,
 	ListTrainingArtifactsData,
@@ -1541,6 +1567,9 @@ import type {
 	SaveNodeSettingsData,
 	SaveNodeSettingsError,
 	SaveNodeSettingsResponse,
+	SaveSwarmTemplateData,
+	SaveSwarmTemplateError,
+	SaveSwarmTemplateResponse,
 	SaveTutorialStateData,
 	SaveTutorialStateError,
 	SaveTutorialStateResponse,
@@ -1762,6 +1791,9 @@ import type {
 	UploadKnowledgeDocumentData,
 	UploadKnowledgeDocumentError,
 	UploadKnowledgeDocumentResponse,
+	UploadSwarmSourceData,
+	UploadSwarmSourceError,
+	UploadSwarmSourceResponse,
 	UploadTranscriptionAudioData,
 	UploadTranscriptionAudioError,
 	UploadTranscriptionAudioResponse,
@@ -10953,6 +10985,107 @@ export const createSwarmMutation = (
 	return mutationOptions;
 };
 
+export const listSwarmTemplatesQueryKey = (options: Options<ListSwarmTemplatesData>) =>
+	createQueryKey("listSwarmTemplates", options, false, ["Swarms"]);
+
+export const listSwarmTemplatesOptions = (options: Options<ListSwarmTemplatesData>) =>
+	queryOptions<
+		ListSwarmTemplatesResponse,
+		AxiosError<ListSwarmTemplatesError>,
+		ListSwarmTemplatesResponse,
+		ReturnType<typeof listSwarmTemplatesQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await listSwarmTemplates({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: listSwarmTemplatesQueryKey(options),
+	});
+
+export const listSwarmTemplatesInfiniteQueryKey = (
+	options: Options<ListSwarmTemplatesData>,
+): QueryKey<Options<ListSwarmTemplatesData>> => createQueryKey("listSwarmTemplates", options, true, ["Swarms"]);
+
+export const listSwarmTemplatesInfiniteOptions = (options: Options<ListSwarmTemplatesData>) => {
+	const opts = infiniteQueryOptions<
+		ListSwarmTemplatesResponse,
+		AxiosError<ListSwarmTemplatesError>,
+		InfiniteData<ListSwarmTemplatesResponse>,
+		QueryKey<Options<ListSwarmTemplatesData>>,
+		number | Pick<QueryKey<Options<ListSwarmTemplatesData>>[0], "body" | "headers" | "path" | "query">
+	>(
+		// @ts-ignore
+		{
+			queryFn: async ({ pageParam, queryKey, signal }) => {
+				// @ts-ignore
+				const page: Pick<QueryKey<Options<ListSwarmTemplatesData>>[0], "body" | "headers" | "path" | "query"> =
+					typeof pageParam === "object"
+						? pageParam
+						: {
+								query: {
+									offset: pageParam,
+								},
+							};
+				const params = createInfiniteParams(queryKey, page);
+				const { data } = await listSwarmTemplates({
+					...options,
+					...params,
+					signal,
+					throwOnError: true,
+				});
+				return data;
+			},
+			queryKey: listSwarmTemplatesInfiniteQueryKey(options),
+		},
+	);
+	return opts as Omit<typeof opts, "initialData">;
+};
+
+export const saveSwarmTemplateMutation = (
+	options?: Partial<Options<SaveSwarmTemplateData>>,
+): UseMutationOptions<SaveSwarmTemplateResponse, AxiosError<SaveSwarmTemplateError>, Options<SaveSwarmTemplateData>> => {
+	const mutationOptions: UseMutationOptions<
+		SaveSwarmTemplateResponse,
+		AxiosError<SaveSwarmTemplateError>,
+		Options<SaveSwarmTemplateData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await saveSwarmTemplate({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const deleteSwarmTemplateMutation = (
+	options?: Partial<Options<DeleteSwarmTemplateData>>,
+): UseMutationOptions<DeleteSwarmTemplateResponse, AxiosError<DeleteSwarmTemplateError>, Options<DeleteSwarmTemplateData>> => {
+	const mutationOptions: UseMutationOptions<
+		DeleteSwarmTemplateResponse,
+		AxiosError<DeleteSwarmTemplateError>,
+		Options<DeleteSwarmTemplateData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await deleteSwarmTemplate({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
 export const getSwarmQueryKey = (options: Options<GetSwarmData>) => createQueryKey("getSwarm", options, false, ["Swarms"]);
 
 export const getSwarmOptions = (options: Options<GetSwarmData>) =>
@@ -11049,6 +11182,50 @@ export const listSwarmEventsInfiniteOptions = (options: Options<ListSwarmEventsD
 	return opts as Omit<typeof opts, "initialData">;
 };
 
+export const getSwarmFactQueryKey = (options: Options<GetSwarmFactData>) =>
+	createQueryKey("getSwarmFact", options, false, ["Swarms"]);
+
+export const getSwarmFactOptions = (options: Options<GetSwarmFactData>) =>
+	queryOptions<
+		GetSwarmFactResponse,
+		AxiosError<GetSwarmFactError>,
+		GetSwarmFactResponse,
+		ReturnType<typeof getSwarmFactQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getSwarmFact({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getSwarmFactQueryKey(options),
+	});
+
+export const getSwarmMemoryQueryKey = (options: Options<GetSwarmMemoryData>) =>
+	createQueryKey("getSwarmMemory", options, false, ["Swarms"]);
+
+export const getSwarmMemoryOptions = (options: Options<GetSwarmMemoryData>) =>
+	queryOptions<
+		GetSwarmMemoryResponse,
+		AxiosError<GetSwarmMemoryError>,
+		GetSwarmMemoryResponse,
+		ReturnType<typeof getSwarmMemoryQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getSwarmMemory({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getSwarmMemoryQueryKey(options),
+	});
+
 export const getSwarmArtifactQueryKey = (options: Options<GetSwarmArtifactData>) =>
 	createQueryKey("getSwarmArtifact", options, false, ["Swarms"]);
 
@@ -11069,6 +11246,70 @@ export const getSwarmArtifactOptions = (options: Options<GetSwarmArtifactData>) 
 			return data;
 		},
 		queryKey: getSwarmArtifactQueryKey(options),
+	});
+
+export const getSwarmRoundQueryKey = (options: Options<GetSwarmRoundData>) =>
+	createQueryKey("getSwarmRound", options, false, ["Swarms"]);
+
+export const getSwarmRoundOptions = (options: Options<GetSwarmRoundData>) =>
+	queryOptions<
+		GetSwarmRoundResponse,
+		AxiosError<GetSwarmRoundError>,
+		GetSwarmRoundResponse,
+		ReturnType<typeof getSwarmRoundQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getSwarmRound({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getSwarmRoundQueryKey(options),
+	});
+
+export const uploadSwarmSourceMutation = (
+	options?: Partial<Options<UploadSwarmSourceData>>,
+): UseMutationOptions<UploadSwarmSourceResponse, AxiosError<UploadSwarmSourceError>, Options<UploadSwarmSourceData>> => {
+	const mutationOptions: UseMutationOptions<
+		UploadSwarmSourceResponse,
+		AxiosError<UploadSwarmSourceError>,
+		Options<UploadSwarmSourceData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await uploadSwarmSource({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const getSwarmPartQueryKey = (options: Options<GetSwarmPartData>) =>
+	createQueryKey("getSwarmPart", options, false, ["Swarms"]);
+
+export const getSwarmPartOptions = (options: Options<GetSwarmPartData>) =>
+	queryOptions<
+		GetSwarmPartResponse,
+		AxiosError<GetSwarmPartError>,
+		GetSwarmPartResponse,
+		ReturnType<typeof getSwarmPartQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await getSwarmPart({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: getSwarmPartQueryKey(options),
 	});
 
 export const getToolCatalogQueryKey = (options?: Options<GetToolCatalogData>) =>

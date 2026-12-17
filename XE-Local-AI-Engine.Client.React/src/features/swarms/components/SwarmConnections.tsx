@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { GetSwarmResponse } from "@/core/api/generated";
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { SwarmStatus } from "@/features/swarms/components/SwarmStatus";
-import { canReceive, deliveryAllowed, labelOf } from "@/features/swarms/models/SwarmModels";
+import { allTasks, canReceive, deliveryAllowed, labelOf } from "@/features/swarms/models/SwarmModels";
 
 export function SwarmConnections({ detail }: { detail: GetSwarmResponse }) {
 	const { t } = useTranslation();
@@ -132,7 +132,7 @@ export function SwarmConnections({ detail }: { detail: GetSwarmResponse }) {
 					)}
 					{tasks.map((task) => {
 						const references = [...task.inputTaskIds, ...(task.historyTaskIds ?? [])]
-							.map((id) => state.tasks.find((source) => source.id === id)?.result)
+							.map((id) => allTasks(state).find((source) => source.id === id)?.result)
 							.filter((revision) => revision && !revision.deleted && !restrictedRevisions.includes(revision.id))
 							.map((revision) => `#${revision?.sequence}`);
 						const deliveries =

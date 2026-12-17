@@ -176,6 +176,10 @@ public sealed class NodeChatDbContext : DbContext
 
     internal DbSet<TrainingComparisonReport> TrainingComparisonReports => Set<TrainingComparisonReport>();
 
+    internal DbSet<SwarmArchiveEntry> SwarmArchive => Set<SwarmArchiveEntry>();
+
+    internal DbSet<SwarmTemplate> SwarmTemplates => Set<SwarmTemplate>();
+
     internal DbSet<SwarmWorkspace> SwarmWorkspaces => Set<SwarmWorkspace>();
 
     internal DbSet<SwarmEvent> SwarmEvents => Set<SwarmEvent>();
@@ -720,6 +724,8 @@ public sealed class NodeChatDbContext : DbContext
         modelBuilder.ApplyConfiguration(new TrainingArtifactConfiguration());
         modelBuilder.ApplyConfiguration(new TrainingEvaluationRunConfiguration());
         modelBuilder.ApplyConfiguration(new TrainingComparisonReportConfiguration());
+        modelBuilder.ApplyConfiguration(new SwarmArchiveEntryConfiguration());
+        modelBuilder.ApplyConfiguration(new SwarmTemplateConfiguration());
         modelBuilder.ApplyConfiguration(new SwarmWorkspaceConfiguration());
         modelBuilder.ApplyConfiguration(new SwarmEventConfiguration());
         modelBuilder.ApplyConfiguration(new WorkspaceArtifactRevisionConfiguration());

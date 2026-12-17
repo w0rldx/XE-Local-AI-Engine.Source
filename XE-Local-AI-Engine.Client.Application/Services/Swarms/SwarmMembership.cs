@@ -13,7 +13,7 @@ internal static class SwarmMembership
     {
         var state = document.State;
         if (SwarmService.IsActive(state) || state.Status == "Exhausted" || state.Participants.Count >= SwarmAssignments.MaxParticipants
-            || state.Tasks.Count >= SwarmAssignments.MaxTasks || state.Attempts >= SwarmAssignments.MaxAttempts)
+            || state.Tasks.Count >= SwarmAssignments.MaxTasks || (state.Session is null && state.Attempts >= SwarmAssignments.MaxAttempts))
         {
             throw new SwarmConflictException("Pause the workspace and check the remaining roster and turn limits.");
         }
@@ -41,18 +41,23 @@ internal static class SwarmMembership
 
         await bindings.RevalidateAsync(state, task: null, cancellationToken);
         var member = await SwarmAssignments.BindAsync(invite, state.Model, state.Participants, bindings, cancellationToken, request: request);
+        if (state.Session is not null)
+        {
+            member.HistoryGeneration = Guid.NewGuid();
+            if (request is not null && !state.Participants.Any(item => item.ParentId == request.ParticipantId && !item.Retired))
+            {
+                SwarmAssignments.Participant(state, request.ParticipantId).FamilyAttempts = Spent(state, request.ParticipantId);
+            }
+        }
         state.Participants = [.. state.Participants, member];
         if (request is not null)
         {
+            state.Grants = [.. state.Grants, new SwarmGrant { SenderId = request.ParticipantId, RecipientId = member.Id, Generation = Guid.NewGuid() }];
+            if (!SwarmAssignments.CanShare(state, request, member.Id))
+            {
+                throw new SwarmConflictException("The child cannot read the inputs behind this request. Withdraw it and use a private assignment.");
+            }
             request.ChildRequest = "Accepted";
-            state.Grants =
-            [
-                .. state.Grants, new SwarmGrant
-                {
-                    SenderId = request.ParticipantId,
-                    RecipientId = member.Id
-                }
-            ];
         }
 
         state.Tasks = [.. state.Tasks, SwarmAssignments.NewTask(member.Id, member.Objective, request is null ? [] : [request.Id])];
@@ -82,23 +87,39 @@ internal static class SwarmMembership
         task.ChildRequest = "Offered";
     }
 
-    internal static void Request(SwarmState state, SwarmTask task, string answer)
+    internal static void Request(SwarmState state, SwarmTask task, string answer, long now = 0)
     {
         if (task.ChildRequest == "Offered")
         {
             task.ChildRequest = RequestedObjective(answer) is null ? "Unused" : "Pending";
-            task.ChildDeadlineUtc = state.DeadlineUtc;
+            task.ChildDeadlineUtc = state.Session is null ? state.DeadlineUtc : Math.Min(state.DeadlineUtc ?? long.MaxValue, now + 30 * 60 * 1000);
         }
     }
 
     internal static bool Retire(SwarmState state, Guid? id)
     {
         var retiring = SwarmAssignments.Participant(state, id);
+        if (!retiring.ParentId.HasValue && state.Session is { } session
+            && (state.Participants.Count >= SwarmAssignments.MaxParticipants || state.Tasks.Count >= SwarmAssignments.MaxTasks
+                || session.Tasks >= SwarmRunControl.Limit(session.Limits?.Tasks))
+            && !state.Participants.Any(member => !member.Retired && member.Id != retiring.Id && !member.ParentId.HasValue))
+        {
+            throw new SwarmConflictException("Make room for a replacement before removing the last participant.");
+        }
         var removed = new HashSet<Guid>();
         foreach (var member in state.Participants.Where(item => item.Id == retiring.Id || item.ParentId == retiring.Id))
         {
             member.Retired = true;
             _ = removed.Add(member.Id);
+        }
+
+        if (state.RoundBudget is { Participants.Count: > 0 } budget)
+        {
+            state.RoundBudget = new SwarmRoundBudget
+            {
+                Defaults = budget.Defaults,
+                Participants = [.. budget.Participants.Where(item => !removed.Contains(item.ParticipantId))]
+            };
         }
 
         foreach (var grant in state.Grants.Where(item => removed.Contains(item.SenderId) || removed.Contains(item.RecipientId)))
@@ -142,13 +163,28 @@ internal static class SwarmMembership
             }
         }
 
+        if (state.Tasks.Any(task => task.Maintenance is not null && !task.Unfinished))
+        {
+            state.Tasks = [.. state.Tasks.Where(task => task.Maintenance is null || task.Unfinished)];
+        }
+
         if (SwarmService.IsActive(state))
         {
-            state.Status = state.Tasks.Any(SwarmService.IsInFlight) ? "Pausing" : "Paused";
-            state.Reason = "MembershipChanged";
+            SwarmRunControl.Hold(state, "MembershipChanged");
         }
 
         return interrupted;
+    }
+
+    internal static IEnumerable<SwarmParticipant> ExpiredChildren(SwarmState state, long now) =>
+        state.Session is null ? [] : state.Participants.Where(item => !item.Retired && item.ParentDeadlineUtc <= now);
+
+    internal static void ExpireChildren(SwarmState state, long now)
+    {
+        foreach (var member in ExpiredChildren(state, now))
+        {
+            _ = Retire(state, member.Id);
+        }
     }
 
     internal static void Refresh(SwarmState state, long now)
@@ -165,13 +201,24 @@ internal static class SwarmMembership
     internal static bool HasBudget(SwarmState state, SwarmParticipant member)
     {
         var root = member.ParentId ?? member.Id;
+        if (state.Session is not null)
+        {
+            return !state.Participants.Any(item => item.ParentId == root && !item.Retired)
+                || SwarmAssignments.Participant(state, root).FamilyAttempts < SwarmAssignments.MaxAttemptsPerParticipant;
+        }
+        return Spent(state, root) < SwarmAssignments.MaxAttemptsPerParticipant;
+    }
+
+    internal static int Spent(SwarmState state, Guid root)
+    {
         var family = state.Participants.Where(item => item.Id == root || item.ParentId == root).Select(item => item.Id).ToHashSet();
-        return state.Tasks.Where(item => family.Contains(item.ParticipantId)).Sum(item => item.Attempts) < SwarmAssignments.MaxAttemptsPerParticipant;
+        return state.Tasks.Where(item => family.Contains(item.ParticipantId)).Sum(item => item.Attempts);
     }
 
     private static void CheckParent(SwarmState state, SwarmParticipant parent)
     {
-        if (parent.ParentId.HasValue || !HasBudget(state, parent))
+        if (parent.ParentId.HasValue || !HasBudget(state, parent)
+            || Spent(state, parent.Id) >= SwarmAssignments.MaxAttemptsPerParticipant)
         {
             throw new SwarmConflictException("The child depth or family turn limit has been reached.");
         }

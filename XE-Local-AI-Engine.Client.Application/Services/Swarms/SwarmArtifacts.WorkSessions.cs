@@ -42,6 +42,15 @@ public sealed partial class SwarmArtifacts
         }
 
         var name = Label(copy.Name);
+        if (document.State.Session is not null && !document.State.Files.Any(item => item.Revision.Id == copy.SourceId))
+        {
+            var task = SwarmRounds.AllTasks(document.State).FirstOrDefault(item => item.Result?.Id == copy.SourceId)
+                ?? await ArchivedTaskAsync(document, copy.SourceId, cancellationToken);
+            if (SwarmAccessRules.Restricted(task))
+            {
+                throw new SwarmValidationException("A result using private workspace sources cannot be released.");
+            }
+        }
         var source = await ReadOwnerAsync(document, copy.SourceId, cancellationToken);
         if (!string.Equals(source.ContentHash, copy.ContentHash, StringComparison.OrdinalIgnoreCase))
         {
@@ -105,8 +114,17 @@ public sealed partial class SwarmArtifacts
         }
 
         var type = SafeType(source.MediaType, read.Content.Span);
-        var head = document.State.Files.LastOrDefault(file => file.SourceSessionId == copy.SessionId && file.Name == name);
-        var revision = await StageRevisionAsync(document, head?.ArtifactId ?? Guid.NewGuid(), head?.Revision, document.OwnerId,
+        var lineage = document.State.Files.LastOrDefault(file => file.SourceSessionId == copy.SessionId && file.Name == name);
+        var parent = lineage?.Revision;
+        if (lineage is not null && document.State.Session is not null)
+        {
+            // Rollover prunes deleted copies from the board, but a deleted head still anchors the revision chain.
+            var head = await _store.ReadHeadAsync(document.WorkspaceId, lineage.ArtifactId, cancellationToken)
+                ?? throw new SwarmConflictException("The selected file history is incomplete.");
+            parent = Describe(head, head.Sequence, head.OperationId);
+        }
+
+        var revision = await StageRevisionAsync(document, lineage?.ArtifactId ?? Guid.NewGuid(), parent, document.OwnerId,
             operationId, read.Content, cancellationToken);
         document.State.Files =
         [

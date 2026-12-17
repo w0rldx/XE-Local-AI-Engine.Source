@@ -112,7 +112,7 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
 
         try
         {
-            var (document, inputBytes) = await ReadStructuredAsync(reader, content, fileName, normalizedExtension, cancellationToken);
+            var (document, inputBytes, _) = await ReadStructuredAsync(reader, content, fileName, normalizedExtension, cancellationToken);
             var serialized = IngestionDocumentMarkdownSerializer.Serialize(document);
 
             // Bomb guard: reject a small upload that expanded into a huge text body (bytes-out vs bytes-in ratio) before
@@ -194,7 +194,7 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
         {
             // Return the reader's structured document verbatim, since the chunking lane needs the heading structure and
             // bounds each chunk itself, but bound its AGGREGATE size so no bomb-expanded document reaches persistence.
-            var (document, inputBytes) = await ReadStructuredAsync(reader, content, fileName, normalizedExtension, cancellationToken);
+            var (document, inputBytes, pageCount) = await ReadStructuredAsync(reader, content, fileName, normalizedExtension, cancellationToken);
 
             var totalChars = SumContentChars(document);
             var boundsReason = EvaluateStructuredBounds(inputBytes, totalChars);
@@ -213,6 +213,7 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
             {
                 Status = DocumentExtractionStatus.Extracted,
                 Document = document,
+                PageCount = pageCount,
                 Error = null
             };
         }
@@ -258,7 +259,7 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
         // Pre-parse preflight: reject a compressed container on its OWN cheap metadata BEFORE the reader materializes it,
         // so it cannot exhaust parser memory first. A header can LIE, so the post-parse guards remain the backstop.
         buffer.Position = 0;
-        var preflightReason = EvaluatePreflight(normalizedExtension, buffer);
+        var preflightReason = EvaluatePreflight(normalizedExtension, buffer, out var pages);
         if (preflightReason is not null)
         {
             throw new DocumentPreflightRejectedException(preflightReason);
@@ -266,17 +267,18 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
 
         buffer.Position = 0;
         var document = await reader.ReadAsync(buffer, fileName, normalizedExtension, cancellationToken);
-        return new ExtractedDocument(document, inputBytes);
+        return new ExtractedDocument(document, inputBytes, pages);
     }
 
     // Dispatches the cheap pre-parse bounds check by format. Only compressed containers carry metadata worth
     // inspecting, so plaintext yields no reason. Returns a content-free rejection reason, or null to proceed to the parser.
-    private string? EvaluatePreflight(string normalizedExtension, MemoryStream buffer)
+    private string? EvaluatePreflight(string normalizedExtension, MemoryStream buffer, out int? pages)
     {
+        pages = null;
         return normalizedExtension switch
         {
             ".docx" => EvaluateZipPreflight(buffer),
-            ".pdf" => EvaluatePdfPreflight(buffer),
+            ".pdf" => EvaluatePdfPreflight(buffer, out pages),
             _ => null
         };
     }
@@ -484,9 +486,9 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
     ///     no-reparse: only PdfPig's own format exceptions are caught, never resource failures such as
     ///     <c>OutOfMemoryException</c>, and a format failure returns a content-free reason rather than null.
     /// </remarks>
-    private string? EvaluatePdfPreflight(MemoryStream buffer)
+    private string? EvaluatePdfPreflight(MemoryStream buffer, out int? pageCount)
     {
-        int pageCount;
+        pageCount = null;
         using (var view = new MemoryStream(buffer.GetBuffer(), 0, (int)buffer.Length, writable: false, publiclyVisible: false))
         {
             try
@@ -605,5 +607,5 @@ public sealed class DocumentTextExtractor : IDocumentTextExtractor
     internal readonly record struct ZipEntrySize(long Length, long CompressedLength);
 
     // A parsed structured document plus the raw byte count buffered to produce it (the expansion-ratio denominator).
-    private sealed record ExtractedDocument(IngestionDocument Document, long InputBytes);
+    private sealed record ExtractedDocument(IngestionDocument Document, long InputBytes, int? PageCount);
 }

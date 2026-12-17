@@ -7,7 +7,7 @@ import { formatTimestamp } from "@/core/formatting/TimeFormatting";
 import { useConfirm } from "@/core/ui/hooks/useConfirm";
 import { SwarmStatus } from "@/features/swarms/components/SwarmStatus";
 import { useSwarmSummary } from "@/features/swarms/hooks/useSwarmSummary";
-import { labelOf, type SendCommand, type SwarmState, type SwarmTask } from "@/features/swarms/models/SwarmModels";
+import { allTasks, labelOf, type SendCommand, type SwarmState, type SwarmTask } from "@/features/swarms/models/SwarmModels";
 import { useSwarmApprovalInputs } from "@/features/swarms/queries/useSwarms";
 
 interface Props {
@@ -34,6 +34,13 @@ export function SwarmActions(props: Props) {
 		const member = state.participants.find((entry) => entry.id === item.participantId);
 		return (
 			item.status === "Ready" &&
+			(!state.session ||
+				(!item.coverage?.length &&
+					!item.role?.facts?.length &&
+					!item.maintenance &&
+					item.inputTaskIds.every((id) =>
+						allTasks(state).some((source) => source.id === id && source.participantId === item.participantId),
+					))) &&
 			!member?.parentId &&
 			item.childRequest !== "Offered" &&
 			!item.effectId &&
@@ -202,7 +209,7 @@ function EffectCard({ detail, active, busy, send, effect }: Props & { effect: Ef
 	const confirmKey = isTool ? "pages.swarms.effects.confirmTool" : providerConsent;
 	const inputs = current && effect.status === "Proposed" ? task.inputTaskIds : [];
 	const revisions = inputs.flatMap((id) => {
-		const source = state.tasks.find((item) => item.id === id)?.result;
+		const source = allTasks(state).find((item) => item.id === id)?.result;
 		return source && !source.deleted && !detail.restrictedRevisions?.includes(source.id) ? [source.id] : [];
 	});
 	const documents = useSwarmApprovalInputs(detail.workspaceId, revisions);

@@ -112,6 +112,10 @@ public sealed class SwarmKnowledge
             throw new SwarmConflictException("This knowledge reference is unavailable or already recorded.");
         }
 
+        if (state.Tasks.Any(item => item.Result?.Id == request.RevisionId && SwarmAccessRules.Restricted(item)))
+        {
+            throw new SwarmValidationException("A result using private workspace sources cannot be released to Knowledge.");
+        }
         await RequireReleaseAsync(request, cancellationToken);
         if (state.Promotions.Any(item => item.Release.RevisionId == request.RevisionId && item.Release.CollectionId == request.CollectionId
                                                                                        && item.Status == "Indeterminate"))

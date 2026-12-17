@@ -7,7 +7,7 @@ public sealed class SwarmRoute
     public required IReadOnlyList<Guid> Recipients { get; init; }
     public int SchemaVersion { get; init; } = 1;
     public string? Key { get; init; }
-    public int? ExpectedVersion { get; init; }
+    public long? ExpectedVersion { get; init; }
     public Guid? ReplyTo { get; init; }
     public int LifetimeMinutes { get; init; } = 30;
 }
@@ -30,8 +30,9 @@ public sealed class SwarmPost
     public required int Hops { get; init; }
     public Guid? ParentId { get; init; }
     public string? Key { get; init; }
-    public int? Version { get; init; }
+    public long? Version { get; init; }
     public Guid? SenderId { get; init; }
     public Guid? SourceTaskId { get; init; }
+    public Guid? RevisionId { get; init; }
     public string? Text { get; init; }
 }

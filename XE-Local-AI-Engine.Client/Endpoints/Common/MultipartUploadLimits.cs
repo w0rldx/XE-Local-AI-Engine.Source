@@ -55,6 +55,25 @@ internal static class MultipartUploadLimits
         return null;
     }
 
+    /// <summary>Copies the stream into memory, or returns <see langword="null" /> as soon as it passes <paramref name="cap" />.</summary>
+    internal static async Task<byte[]?> ReadCappedAsync(Stream source, long cap, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await source.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > cap)
+            {
+                return null;
+            }
+
+            await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+        }
+
+        return buffer.ToArray();
+    }
+
     // BadHttpRequestException derives from IOException, so this covers a body the server itself refused as well as one
     // the multipart reader ran off the end of. A cancellation is neither, and must keep propagating.
     internal static bool IsMalformedBody(Exception exception) =>

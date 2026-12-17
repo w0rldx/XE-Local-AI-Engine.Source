@@ -5574,6 +5574,8 @@ export const zXeLocalAiEngineClientEndpointsSkillsV1SkillImportPreviewResponse =
 	warnings: z.array(z.string()),
 });
 
+export const zXeLocalAiEngineClientEndpointsSwarmsV1DeleteSwarmTemplateRequest = z.record(z.string(), z.never());
+
 export const zXeLocalAiEngineClientEndpointsSwarmsV1ListSwarmsRequest = z.record(z.string(), z.never());
 
 export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmArtifactRequest = z.record(z.string(), z.never());
@@ -5597,7 +5599,19 @@ export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmEventsResponse = z.obje
 	events: z.array(zXeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse),
 });
 
+export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmFactVersionRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmMemoryRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmPartRequest = z.record(z.string(), z.never());
+
 export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmRoundRequest = z.record(z.string(), z.never());
+
+export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmUploadRequest = z.object({
+	file: z.string().min(1),
+});
 
 export const zXeLocalAiEngineClientEndpointsTrainingBaseArtifactsV1BaseArtifactBlockedResponse = z.object({
 	reason: z.string(),
@@ -7255,6 +7269,24 @@ export const zXeLocalAiEngineClientEndpointsAgentsV1UpdatePlaybookActionRequest 
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
 		.optional(),
+});
+
+export const zXeLocalAiEngineClientPersistenceStoresSwarmKnowledgePin = z.object({
+	chunkId: z.guid(),
+	documentId: z.guid(),
+	collectionId: z.string(),
+	updatedAtUtc: z.int(),
+	documentDigest: z.string(),
+	digest: z.string(),
+	index: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	page: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
 });
 
 export const zXeLocalAiEngineClientPersistenceStoresTrainingSampleReviewVerb = z.enum(["Approve", "Reject", "Relabel"]);
@@ -10206,12 +10238,41 @@ export const zXeLocalAiEngineClientEndpointsNodeBackupsV1NodeBackupListResponse 
 	lastAutomaticBackup: zXeLocalAiEngineClientEndpointsNodeBackupsV1NodeAutomaticBackupResponse,
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmAccess = z.object({
+	audience: z.array(z.guid()).nullish(),
+	historyGenerations: z.array(z.guid()).optional(),
+	grants: z.array(z.guid()).optional(),
+	authors: z.array(z.guid()).optional(),
+	subscriptions: z.array(z.guid()).optional(),
+	files: z.array(z.guid()).optional(),
+	sources: z.array(z.guid()).optional(),
+	facts: z.array(z.guid()).optional(),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmArtifact = z.object({
 	revisionId: z.guid(),
 	mediaType: z.string(),
 	contentHash: z.string(),
 	content: z.string(),
 	isBase64: z.boolean().optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmBudget = z.object({
+	contextTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	maxOutputTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	timeoutSeconds: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
 });
 
 export const zXeLocalAiEngineClientServicesSwarmsSwarmCondition = z.object({
@@ -10227,6 +10288,41 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmCopy = z.object({
 	contentHash: z.string(),
 	audience: z.string(),
 	name: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmCoverage = z.object({
+	sourceId: z.guid(),
+	generation: z.guid(),
+	mode: z.string(),
+	start: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	end: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	total: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	partial: z.boolean(),
+	digest: z.string(),
+	sequence: z.int().optional(),
+	through: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.optional(),
+	calls: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.optional(),
+	inputTokens: z.int().optional(),
+	outputTokens: z.int().optional(),
+	reductionDigest: z.string().nullish(),
+	cited: z.boolean().optional(),
 });
 
 export const zXeLocalAiEngineClientServicesSwarmsSwarmDecision = z.object({
@@ -10248,7 +10344,62 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmDelivery = z.object({
 	text: z.string().nullish(),
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmFact = z.object({
+	id: z.guid(),
+	generation: z.guid(),
+	kind: z.string(),
+	key: z.string(),
+	version: z.string(),
+	type: z.string(),
+	digest: z.string(),
+	length: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	updatedAtUtc: z.int(),
+	ownerId: z.guid(),
+	audience: z.array(z.guid()),
+	revisionId: z.guid().nullish(),
+	authorId: z.guid().nullish(),
+	sourceId: z.guid().nullish(),
+	postId: z.guid().nullish(),
+	restoredFrom: z.string().nullish(),
+	access: zXeLocalAiEngineClientServicesSwarmsSwarmAccess.nullish(),
+	withdrawn: z.boolean().optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmFactPin = z.object({
+	id: z.guid(),
+	generation: z.guid(),
+	key: z.string(),
+	version: z.string(),
+	digest: z.string(),
+	length: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmFactReading = z.object({
+	fact: zXeLocalAiEngineClientServicesSwarmsSwarmFact,
+	value: z.string(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmFactRequest = z.object({
+	kind: z.string(),
+	key: z.string(),
+	expectedVersion: z.string(),
+	type: z.string().nullish(),
+	value: z.string().nullish(),
+	audience: z.array(z.guid()).optional(),
+	revisionId: z.guid().nullish(),
+	sourceId: z.guid().nullish(),
+	postId: z.guid().nullish(),
+	restoreVersion: z.string().nullish(),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmGrant = z.object({
+	generation: z.guid().optional(),
 	senderId: z.guid(),
 	recipientId: z.guid(),
 	enabled: z.boolean().optional(),
@@ -10271,23 +10422,9 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmNote = z.object({
 	withdrawn: z.boolean().optional(),
 });
 
-export const zXeLocalAiEngineClientServicesSwarmsSwarmParticipant = z.object({
-	id: z.guid(),
-	definitionId: z.guid(),
-	definitionVersion: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
-	model: z.string().nullish(),
-	modelFingerprint: z.string().nullish(),
-	parentId: z.guid().nullish(),
-	parentTaskId: z.guid().nullish(),
-	parentDeadlineUtc: z.int().nullish(),
-	retired: z.boolean().optional(),
-	artifactId: z.guid(),
-	label: z.string(),
-	objective: z.string(),
-	reasoningEffort: z.string().nullable(),
+export const zXeLocalAiEngineClientServicesSwarmsSwarmParticipantBudget = z.object({
+	participantId: z.guid(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget,
 });
 
 export const zXeLocalAiEngineClientServicesSwarmsSwarmPost = z.object({
@@ -10306,13 +10443,10 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmPost = z.object({
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
 	parentId: z.guid().nullish(),
 	key: z.string().nullish(),
-	version: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
-		.nullish(),
+	version: z.int().nullish(),
 	senderId: z.guid().nullish(),
 	sourceTaskId: z.guid().nullish(),
+	revisionId: z.guid().nullish(),
 	text: z.string().nullish(),
 });
 
@@ -10361,10 +10495,7 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmRelease = z.object({
 
 export const zXeLocalAiEngineClientServicesSwarmsSwarmRevision = z.object({
 	id: z.guid(),
-	number: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	number: z.int(),
 	parentId: z.guid().nullable(),
 	sequence: z.int(),
 	sizeBytes: z.int(),
@@ -10383,7 +10514,21 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmFile = z.object({
 	revision: zXeLocalAiEngineClientServicesSwarmsSwarmRevision,
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmRole = z.object({
+	checkFacts: z.boolean().optional(),
+	requireReferences: z.boolean().optional(),
+	participantId: z.guid(),
+	instruction: z.string(),
+	from: z.array(z.guid()).optional(),
+	previous: z.array(z.guid()).optional(),
+	independent: z.boolean().optional(),
+	compaction: z.string().optional(),
+	sources: z.array(z.guid()).optional(),
+	facts: z.array(z.guid()).optional(),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmRosterEntry = z.object({
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
 	definitionId: z.guid(),
 	definitionVersion: z
 		.int()
@@ -10404,6 +10549,15 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmRosterEntry = z.object({
 	model: z.string().nullish(),
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmRoundBudget = z.object({
+	defaults: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
+	participants: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmParticipantBudget).optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmRoundPlan = z.object({
+	roles: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmRole),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmRoute = z.object({
 	kind: z.string(),
 	recipients: z.array(z.guid()),
@@ -10413,11 +10567,7 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmRoute = z.object({
 		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
 		.optional(),
 	key: z.string().nullish(),
-	expectedVersion: z
-		.int()
-		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
-		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
-		.nullish(),
+	expectedVersion: z.int().nullish(),
 	replyTo: z.guid().nullish(),
 	lifetimeMinutes: z
 		.int()
@@ -10426,7 +10576,122 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmRoute = z.object({
 		.optional(),
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmRunLimits = z.object({
+	mode: z.string(),
+	rounds: z.string().nullish(),
+	tasks: z.string().nullish(),
+	attempts: z.string().nullish(),
+	seconds: z.string().nullish(),
+	reviewEvery: z.string().nullish(),
+	pauseOnWarning: z.boolean().optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmRunWarning = z.object({
+	evidence: z.string().nullish(),
+	participantId: z.guid(),
+	reason: z.string(),
+	revisionId: z.guid(),
+	previousRevisionId: z.guid().nullish(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmSource = z.object({
+	id: z.guid(),
+	name: z.string(),
+	origin: z.string(),
+	digest: z.string(),
+	length: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	bytes: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	parts: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	partial: z.boolean(),
+	addedAtUtc: z.int(),
+	fileRevisionId: z.guid().nullish(),
+	pins: z.array(zXeLocalAiEngineClientPersistenceStoresSwarmKnowledgePin).optional(),
+	stale: z.boolean().optional(),
+	generation: z.guid().optional(),
+	mode: z.string().optional(),
+	start: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.optional(),
+	end: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.optional(),
+	audience: z.array(z.guid()).optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmSourceLocation = z.object({
+	start: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	page: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	section: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	chunkId: z.guid().nullish(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmSourcePart = z.object({
+	sourceId: z.guid(),
+	index: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	start: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	digest: z.string(),
+	text: z.string(),
+	locations: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmSourceLocation),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmSourceRequest = z.object({
+	kind: z.string(),
+	name: z.string().nullish(),
+	text: z.string().nullish(),
+	revisionId: z.guid().nullish(),
+	sourceId: z.guid().nullish(),
+	collectionId: z.string().nullish(),
+	documentId: z.guid().nullish(),
+	mode: z.string().nullish(),
+	start: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	end: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	audience: z.array(z.guid()).optional(),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmCommand = z.object({
+	fact: zXeLocalAiEngineClientServicesSwarmsSwarmFactRequest.nullish(),
+	source: zXeLocalAiEngineClientServicesSwarmsSwarmSourceRequest.nullish(),
+	plan: zXeLocalAiEngineClientServicesSwarmsSwarmRoundPlan.nullish(),
+	limits: zXeLocalAiEngineClientServicesSwarmsSwarmRunLimits.nullish(),
+	roundBudget: zXeLocalAiEngineClientServicesSwarmsSwarmRoundBudget.nullish(),
 	operationId: z.guid(),
 	expectedVersion: z.int(),
 	action: z.string(),
@@ -10450,14 +10715,6 @@ export const zXeLocalAiEngineClientEndpointsSwarmsV1SwarmCommandRequest = z.obje
 	command: zXeLocalAiEngineClientServicesSwarmsSwarmCommand,
 });
 
-export const zXeLocalAiEngineClientServicesSwarmsSwarmSetup = z.object({
-	operationId: z.guid(),
-	title: z.string(),
-	model: z.string(),
-	assignment: z.string(),
-	participants: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmRosterEntry),
-});
-
 export const zXeLocalAiEngineClientServicesSwarmsSwarmSummary = z.object({
 	workspaceId: z.guid(),
 	title: z.string(),
@@ -10469,7 +10726,79 @@ export const zXeLocalAiEngineClientEndpointsSwarmsV1ListSwarmsResponse = z.objec
 	workspaces: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmSummary),
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmTemplateChoice = z.object({
+	id: z.guid(),
+	version: z.string(),
+	rosterConfirmed: z.boolean(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmSetup = z.object({
+	template: zXeLocalAiEngineClientServicesSwarmsSwarmTemplateChoice.nullish(),
+	continueRounds: z.boolean().nullish(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
+	operationId: z.guid(),
+	title: z.string(),
+	model: z.string(),
+	assignment: z.string(),
+	participants: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmRosterEntry),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmTemplateRole = z.object({
+	label: z.string(),
+	objective: z.string(),
+	definitionId: z.guid().nullish(),
+	definitionVersion: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	reasoningEffort: z.string().nullish(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
+	readFrom: z.array(z.string()).optional(),
+	needsDocuments: z.boolean().optional(),
+	needsFacts: z.boolean().optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmTemplateSetup = z.object({
+	name: z.string(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
+	roles: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmTemplateRole),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmTemplateDetail = z.object({
+	id: z.guid(),
+	version: z.string(),
+	updatedAtUtc: z.int(),
+	setup: zXeLocalAiEngineClientServicesSwarmsSwarmTemplateSetup,
+});
+
+export const zXeLocalAiEngineClientEndpointsSwarmsV1ListSwarmTemplatesResponse = z.object({
+	templates: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmTemplateDetail),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmTemplateWrite = z.object({
+	id: z.guid().nullish(),
+	expectedVersion: z.string(),
+	setup: zXeLocalAiEngineClientServicesSwarmsSwarmTemplateSetup,
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmTiming = z.object({
+	finishReason: z.string().nullish(),
+	contextTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	reservedTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	timeoutSeconds: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
 	permitWaitMs: z.int().optional(),
 	modelReadyMs: z.int().nullish(),
 	firstReasoningMs: z.int().nullish(),
@@ -10483,7 +10812,111 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmTiming = z.object({
 	admission: z.string().nullish(),
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmMemoryCursor = z.object({
+	sequence: z.int(),
+	through: z.int(),
+	offset: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	length: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	digest: z.string(),
+	sourceId: z.guid(),
+	access: zXeLocalAiEngineClientServicesSwarmsSwarmAccess,
+	model: z.string(),
+	inputTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullable(),
+	outputTokens: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullable(),
+	timing: zXeLocalAiEngineClientServicesSwarmsSwarmTiming.nullable(),
+	finishReason: z.string(),
+	omitted: z.int().optional(),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmMemoryReading = z.object({
+	cursor: zXeLocalAiEngineClientServicesSwarmsSwarmMemoryCursor,
+	text: z.string(),
+	inputDigest: z.string(),
+	priorDigest: z.string().nullish(),
+	start: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	end: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	total: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmParticipant = z.object({
+	head: zXeLocalAiEngineClientServicesSwarmsSwarmRevision.nullish(),
+	readThrough: z.int().optional(),
+	familyAttempts: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.optional(),
+	lastRoundTaskId: z.guid().nullish(),
+	historyGeneration: z.guid().optional(),
+	answerDigest: z.string().nullish(),
+	memory: zXeLocalAiEngineClientServicesSwarmsSwarmMemoryCursor.nullish(),
+	skipThrough: z.int().optional(),
+	lastWindow: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
+	id: z.guid(),
+	definitionId: z.guid(),
+	definitionVersion: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	model: z.string().nullish(),
+	modelFingerprint: z.string().nullish(),
+	parentId: z.guid().nullish(),
+	parentTaskId: z.guid().nullish(),
+	parentDeadlineUtc: z.int().nullish(),
+	retired: z.boolean().optional(),
+	artifactId: z.guid(),
+	label: z.string(),
+	objective: z.string(),
+	reasoningEffort: z.string().nullable(),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmTask = z.object({
+	pinnedFacts: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmFactPin).optional(),
+	coverage: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmCoverage).optional(),
+	round: z.int().optional(),
+	access: zXeLocalAiEngineClientServicesSwarmsSwarmAccess.nullish(),
+	role: zXeLocalAiEngineClientServicesSwarmsSwarmRole.nullish(),
+	maintenance: z.string().nullish(),
+	progress: zXeLocalAiEngineClientServicesSwarmsSwarmMemoryCursor.nullish(),
+	step: z.string().nullish(),
+	usesMemory: z.boolean().optional(),
+	rebuildThrough: z.int().optional(),
+	omittedTurns: z.int().optional(),
+	pressurePercent: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" })
+		.nullish(),
+	archived: z.boolean().optional(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
 	id: z.guid(),
 	participantId: z.guid(),
 	instruction: z.string(),
@@ -10523,6 +10956,30 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmTask = z.object({
 	result: zXeLocalAiEngineClientServicesSwarmsSwarmRevision.nullish(),
 });
 
+export const zXeLocalAiEngineClientServicesSwarmsSwarmRoundDetail = z.object({
+	labels: z.record(z.string(), z.string()),
+	round: z.string(),
+	plan: zXeLocalAiEngineClientServicesSwarmsSwarmRoundPlan,
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmRoundBudget.nullish(),
+	tasks: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmTask),
+	restrictedRevisions: z.array(z.guid()),
+	warnings: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmRunWarning),
+});
+
+export const zXeLocalAiEngineClientServicesSwarmsSwarmSession = z.object({
+	facts: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmFact).optional(),
+	sources: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmSource).optional(),
+	round: z.string().optional(),
+	tasks: z.string().optional(),
+	attempts: z.string().optional(),
+	startedAtUtc: z.int().nullish(),
+	plan: zXeLocalAiEngineClientServicesSwarmsSwarmRoundPlan,
+	limits: zXeLocalAiEngineClientServicesSwarmsSwarmRunLimits.nullish(),
+	consent: z.string().nullish(),
+	recent: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmTask).optional(),
+	warnings: z.array(zXeLocalAiEngineClientServicesSwarmsSwarmRunWarning).optional(),
+});
+
 export const zXeLocalAiEngineClientServicesSwarmsSwarmToolOffer = z.object({
 	participantId: z.guid(),
 	name: z.string(),
@@ -10540,6 +10997,9 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmTopicSubscription = z.obje
 });
 
 export const zXeLocalAiEngineClientServicesSwarmsSwarmState = z.object({
+	session: zXeLocalAiEngineClientServicesSwarmsSwarmSession.nullish(),
+	budget: zXeLocalAiEngineClientServicesSwarmsSwarmBudget.nullish(),
+	roundBudget: zXeLocalAiEngineClientServicesSwarmsSwarmRoundBudget.nullish(),
 	title: z.string(),
 	model: z.string(),
 	assignment: z.string(),
@@ -10590,6 +11050,7 @@ export const zXeLocalAiEngineClientServicesSwarmsSwarmDetail = z.object({
 	summaryTargets: z.array(z.string()).optional(),
 	providerTargets: z.array(z.string()).optional(),
 	restrictedRevisions: z.array(z.guid()).optional(),
+	factIdsByParticipant: z.record(z.string(), z.array(z.guid())).nullish(),
 });
 
 export const zXeLocalAiEngineClientServicesTrainingDatasetsDatasetExportFormat = z.enum(["Jsonl", "Hermes"]);
@@ -14822,6 +15283,35 @@ export const zCreateSwarmBody = zXeLocalAiEngineClientServicesSwarmsSwarmSetup;
  */
 export const zCreateSwarmResponse = zXeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse;
 
+export const zListSwarmTemplatesQuery = z.object({
+	offset: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+});
+
+/**
+ * Success
+ */
+export const zListSwarmTemplatesResponse = zXeLocalAiEngineClientEndpointsSwarmsV1ListSwarmTemplatesResponse;
+
+export const zSaveSwarmTemplateBody = zXeLocalAiEngineClientServicesSwarmsSwarmTemplateWrite;
+
+/**
+ * Success
+ */
+export const zSaveSwarmTemplateResponse = zXeLocalAiEngineClientServicesSwarmsSwarmTemplateDetail;
+
+export const zDeleteSwarmTemplatePath = z.object({
+	templateId: z.guid(),
+	version: z.string(),
+});
+
+/**
+ * No Content
+ */
+export const zDeleteSwarmTemplateResponse = z.void();
+
 export const zGetSwarmPath = z.object({
 	workspaceId: z.guid(),
 });
@@ -14855,6 +15345,27 @@ export const zListSwarmEventsQuery = z.object({
  */
 export const zListSwarmEventsResponse = zXeLocalAiEngineClientEndpointsSwarmsV1SwarmEventsResponse;
 
+export const zGetSwarmFactPath = z.object({
+	workspaceId: z.guid(),
+	factId: z.guid(),
+	version: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zGetSwarmFactResponse = zXeLocalAiEngineClientServicesSwarmsSwarmFactReading;
+
+export const zGetSwarmMemoryPath = z.object({
+	workspaceId: z.guid(),
+	participantId: z.guid(),
+});
+
+/**
+ * Success
+ */
+export const zGetSwarmMemoryResponse = zXeLocalAiEngineClientServicesSwarmsSwarmMemoryReading;
+
 export const zGetSwarmArtifactPath = z.object({
 	workspaceId: z.guid(),
 	revisionId: z.guid(),
@@ -14864,6 +15375,43 @@ export const zGetSwarmArtifactPath = z.object({
  * Success
  */
 export const zGetSwarmArtifactResponse = zXeLocalAiEngineClientServicesSwarmsSwarmArtifact;
+
+export const zGetSwarmRoundPath = z.object({
+	workspaceId: z.guid(),
+	ordinal: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zGetSwarmRoundResponse = zXeLocalAiEngineClientServicesSwarmsSwarmRoundDetail;
+
+export const zUploadSwarmSourceBody = zXeLocalAiEngineClientEndpointsSwarmsV1SwarmUploadRequest;
+
+export const zUploadSwarmSourcePath = z.object({
+	workspaceId: z.guid(),
+	operationId: z.guid(),
+	expectedVersion: z.int(),
+});
+
+/**
+ * Success
+ */
+export const zUploadSwarmSourceResponse = zXeLocalAiEngineClientEndpointsSwarmsV1SwarmEventResponse;
+
+export const zGetSwarmPartPath = z.object({
+	workspaceId: z.guid(),
+	sourceId: z.guid(),
+	index: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+});
+
+/**
+ * Success
+ */
+export const zGetSwarmPartResponse = zXeLocalAiEngineClientServicesSwarmsSwarmSourcePart;
 
 /**
  * Success

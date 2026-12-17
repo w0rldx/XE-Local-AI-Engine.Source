@@ -1,8 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Integration;
 
+using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NSubstitute;
+using XE_Local_AI_Engine.Client.Endpoints.Swarms.V1.Mappers;
 using XE_Local_AI_Engine.Client.Hubs;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
@@ -24,10 +26,11 @@ internal static class SwarmTestSupport
     internal const string Model = EngineRuntimeModelProvider.LlamaCppIdPrefix + Key;
     internal const string Root = "/api/local/v1/swarms";
     internal static readonly CancellationToken Token = CancellationToken.None;
+    internal static Guid OperatorId => SwarmMapper.OwnerId(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "node-admin-test")])));
 
     internal static async Task<EngineRuntimeTestHost> StartAsync(bool manual = false, IInvocationRunner? runner = null, bool wide = false,
         bool? enableReleases = null, string? dataRoot = null, TimeProvider? clock = null, string? peerKey = null,
-        Action<IServiceCollection>? configure = null, bool allowSummaries = false)
+        Action<IServiceCollection>? configure = null, bool allowSummaries = false, ModelRole peerRole = ModelRole.Chat)
     {
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         string[] keys = peerKey is null ? [Key] : [Key, peerKey];
@@ -36,7 +39,7 @@ internal static class SwarmTestSupport
             .. keys.Select(key => new LlamaServerProcessHealth
             {
                 ModelName = key,
-                Role = ModelRole.Chat,
+                Role = key == peerKey ? peerRole : ModelRole.Chat,
                 IsResponsive = true,
                 Detail = "Ready",
                 EffectiveContextTokens = 32768
@@ -120,29 +123,31 @@ internal static class SwarmTestSupport
             dataRoot: dataRoot, gatewayOptions: new FakeOpenAiGatewayOptions
             {
                 AllowUnlistedModels = true,
-                DefaultCompletionText = "A verified draft."
+                DefaultCompletionText = "A verified draft.",
+                EmbeddingDimensions = peerRole == ModelRole.Embedding ? 768 : 384
             });
         foreach (var key in keys)
         {
-            supervisor.GetRuntimeInfo(key, ModelRole.Chat).Returns(new LlamaServerRuntimeInfo
+            var role = key == peerKey ? peerRole : ModelRole.Chat;
+            supervisor.GetRuntimeInfo(key, role).Returns(new LlamaServerRuntimeInfo
             {
                 EffectiveContextTokens = 32768
             });
             var endpoint = new LlamaServerEndpoint
             {
                 ModelName = key,
-                Role = ModelRole.Chat,
+                Role = role,
                 BaseAddress = host.Gateway.BaseAddress,
                 ParallelSlots = wide ? 4 : 1,
                 VerifiedSwarmPool = wide
             };
-            supervisor.FindRunningEndpoint(key, ModelRole.Chat).Returns(endpoint);
+            supervisor.FindRunningEndpoint(key, role).Returns(endpoint);
             supervisor.IsGrantedProcessServing(endpoint).Returns(true);
-            supervisor.EnsureRunningAsync(key, ModelRole.Chat, Arg.Any<CancellationToken>()).Returns(endpoint);
-            supervisor.EnsureRunningAsync(key, ModelRole.Chat, Arg.Any<ModelResidencyIntent>(), Arg.Any<CancellationToken>()).Returns(endpoint);
-            supervisor.TryAcquireInferenceLease(key, ModelRole.Chat)
+            supervisor.EnsureRunningAsync(key, role, Arg.Any<CancellationToken>()).Returns(endpoint);
+            supervisor.EnsureRunningAsync(key, role, Arg.Any<ModelResidencyIntent>(), Arg.Any<CancellationToken>()).Returns(endpoint);
+            supervisor.TryAcquireInferenceLease(key, role)
                       .Returns(_ => LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>(), endpoint));
-            supervisor.TryAcquireInferenceLease(key, ModelRole.Chat, Arg.Any<ModelResidencyIntent>())
+            supervisor.TryAcquireInferenceLease(key, role, Arg.Any<ModelResidencyIntent>())
                       .Returns(_ => LlamaServerLeaseAcquisition.Granted(Substitute.For<ILlamaServerInferenceLease>(), endpoint));
         }
 
@@ -200,6 +205,17 @@ internal static class SwarmTestSupport
                 }
             ]
         };
+
+    internal static SwarmCommand Invite(SwarmParticipant parent, long version, string label, Guid? task = null, int? definitionVersion = null,
+        string objective = "Check spelling", SwarmBudget? budget = null) => new()
+    {
+        OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Invite", TaskId = task,
+        Invite = new SwarmRosterEntry
+        {
+            DefinitionId = parent.DefinitionId, DefinitionVersion = definitionVersion ?? parent.DefinitionVersion, Label = label,
+            Budget = budget, Objective = objective, Model = parent.Model, ReasoningEffort = parent.ReasoningEffort
+        }
+    };
 
     internal static SwarmCommand Command(string action, long version, Guid? recipient = null, string? text = null, Guid? sender = null) =>
         new()
@@ -271,4 +287,55 @@ internal static class SwarmTestSupport
         }, TestBudgets.Contended);
         return AssertEx.NotNull(detail);
     }
+
+    internal static SwarmCommand Run(long version, SwarmRunLimits limits) =>
+        new() { OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "RunRounds", Limits = limits };
+
+    internal static SwarmCommand Plan(string action, long version, SwarmRoundPlan plan) =>
+        new() { OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = action, Plan = plan };
+
+    internal static void TwoSwarmSlots(IServiceCollection services)
+    {
+        var dispatcher = Substitute.For<IWorkerEventDispatcher>();
+        dispatcher.SwarmSlots(Key).Returns(new SwarmSlotUsage(1, 2));
+        services.AddSingleton(dispatcher);
+    }
+
+    internal static async Task<SwarmAttempt> OccupySlotAsync(IServiceProvider services, Guid owner)
+    {
+        var (service, turns, detail) = await SingleAsync(services, owner);
+        _ = await service.CommandAsync(owner, detail.WorkspaceId, Command("Resume", detail.Version), Token);
+        var active = AssertEx.NotNull(await turns.ClaimAsync(Token));
+        _ = await turns.StartAsync(active, Token);
+        return active;
+    }
+
+    internal static async Task<CompletedGroup> SingleAsync(IServiceProvider services, Guid owner, SwarmBudget? budget = null)
+    {
+        var service = services.GetRequiredService<SwarmService>();
+        var definition = await AddAgentAsync(services);
+        var setup = new SwarmSetup
+        {
+            OperationId = Guid.NewGuid(), Title = "Session", Model = Model, ContinueRounds = true, Budget = budget,
+            Assignment = "Check changes.", Participants = [Setup(definition.Id).Participants[0]]
+        };
+        var id = (await service.CreateAsync(owner, setup, Token)).WorkspaceId;
+        return new CompletedGroup(service, services.GetRequiredService<SwarmTurns>(), await service.GetAsync(owner, id, Token));
+    }
+
+    internal static SwarmAnswer Fold(string content, string? finish = "stop") => new()
+    {
+        Content = content, FinishReason = finish, InputTokens = 52, OutputTokens = 9, FirstFragmentMs = 3
+    };
+
+    internal static SwarmSourceRequest Paste(string text) => new() { Kind = "Paste", Name = "Input", Text = text };
+
+    internal static SwarmCommand Source(long version, SwarmSourceRequest source, string action = "AddSource") =>
+        new() { Action = action, ExpectedVersion = version, OperationId = Guid.NewGuid(), Source = source };
+
+    internal static SwarmCommand Share(long version, Guid id, Guid[] members, string mode = "Full", int? start = null, int? end = null) =>
+        Source(version, new SwarmSourceRequest { Kind = "Access", SourceId = id, Mode = mode, Audience = members, Start = start, End = end }, "ShareSource");
+
+    internal static SwarmCommand Remove(long version, Guid id) =>
+        Source(version, new SwarmSourceRequest { Kind = "Access", SourceId = id }, "RemoveSource");
 }

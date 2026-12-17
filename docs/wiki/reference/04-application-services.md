@@ -32,11 +32,16 @@ group can start. `SwarmSupervisor` wakes on committed work. `SwarmTurns.ClaimAsy
 and among ready participants within each group. Each group gets a turn before the others cycle again.
 At most two attempts can run at once. Sharing a managed llama.cpp process requires verified spare slots.
 If the next ready group needs a different local model, it keeps its place while the active turn finishes.
-A busy participant cannot claim another task. Each attempt reserves one of 32 turns, with at most 12 per
-participant or parent family. The task board holds up to 24 tasks and the mailbox accepts up to 32 operator
-notes. Each run has a 30-minute deadline. Each local inference turn has five minutes including the dispatcher
-wait, one provider call, an estimated 16,384 input tokens and up to 2,048 output tokens.
-Existing node limits can reduce these allowances.
+A busy participant cannot claim another task. The active board holds up to 24 assignments and 32 operator
+notes. A single run without continuing rounds allows 32 attempts, at most 12 per participant or family, and
+30 minutes. By default a local inference turn allows five minutes including the dispatcher wait, one
+provider call, an estimated 16,384 input tokens and up to 2,048 output tokens.
+In continuing sessions, **Model default** uses 16,384 tokens to size inputs until the participant observes
+the loaded window. Local calls then have room for documents and private summaries up to the Swarm ceiling
+of 131,072 tokens, subject to the actual model window and node limits.
+A configured local turn can request a logical window, output limit and timeout. `SwarmBudgets` resolves
+overrides at claim. The invocation budgeter rejects any loss of required context. The loaded window,
+reserved reply floor and existing node limits still apply. External approvals keep their own restrictions.
 
 `WorkerEventDispatcher` delegates local slot ownership to `InvocationSlotScheduler`. They share one lock
 so holder changes and invocation records stay consistent. The scheduler can promote an ordinary holder
@@ -55,6 +60,18 @@ or high. A participant setting overrides a saved agent's effort. GGUF fingerprin
 from the manifest without repairing it. vLLM requires a verified, offered model. The managed coordinator checks the launch
 identity and reserves the fixed footprint. The adapter holds the generation lease through the turn.
 These requests run one at a time.
+
+In a continuing session, `SwarmRunControl` checks the saved limits and ties automatic consent to the owner,
+node process, team, plan, inputs and permissions. `SwarmRounds` advances one round at a time. The same
+SQLite transaction archives the previous round and replaces the active snapshot. `SwarmStore` keeps
+encrypted history with indexes for the round number, workspace sequence and revision. The active state
+retains a bounded recent history, live references and the latest publication for each participant.
+Private summaries reduce the context of future turns. Originals still consume storage.
+
+`SwarmMemory` and `SwarmSources` select one bounded batch at a time. Each batch claims an attempt through
+the ordinary dispatcher and yields after committing its cursor. `SwarmFacts` pins the selected exact values
+to their confirmed versions. `SwarmTemplates` persists only reusable setup fields. Opening a template
+requires fresh model selection and roster review.
 
 Each [Swarm Studio](../04-agent-mode.md#6-swarm-studio) proposal authorizes at most one action after approval.
 

@@ -814,11 +814,18 @@ public sealed partial class InvocationRunner : IInvocationRunner
         int defaultContextTokens,
         CancellationToken cancellationToken)
     {
-        return await ProviderCallBudgetOptionsResolver.ResolveAsync(_providerCallBudgetOptions,
+        var options = await ProviderCallBudgetOptionsResolver.ResolveAsync(_providerCallBudgetOptions,
             _runtimeSettings,
             defaultContextTokens,
             package.ReservedOutputTokensOverride,
             cancellationToken);
+        if (package.RequireCompleteContext)
+        {
+            // A provider can report a smaller window after the outer context check. Pin the full request on retry.
+            options.RecentMessagesToKeep = int.MaxValue;
+            options.OversizedToolResultExcerptChars = int.MaxValue;
+        }
+        return options;
     }
 
     /// <summary>Emits the terminal token-usage counter for a completed turn, and nothing when the model reported no usage.</summary>
