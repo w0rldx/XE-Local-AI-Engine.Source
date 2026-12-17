@@ -174,7 +174,7 @@ public sealed class RuntimeStatePackagingTests
         var missing = RuntimeDirectoryProtections
                       .Select(static protection => protection.ProjectGlob.Replace("/**", string.Empty, StringComparison.Ordinal))
                       .Where(directory => !guard.Contains($"\"{directory}|", StringComparison.Ordinal)
-                          || !windowsGuard.Contains($"Pattern = \"{directory}\"", StringComparison.Ordinal))
+                                          || !windowsGuard.Contains($"Pattern = \"{directory}\"", StringComparison.Ordinal))
                       .ToArray();
 
         AssertEx.Empty(missing, $"A release guard is missing {string.Join(", ", missing)}.");

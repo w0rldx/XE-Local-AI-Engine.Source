@@ -429,7 +429,10 @@ public sealed class LlamaServerLaunchProjectionTests
         AssertEx.Equal(parallel, effective.Parallel);
         AssertEx.Equal(65536, effective.SlotContextTokens);
         AssertEx.Equal(pool, effective.ContextTokens);
-        var single = LlamaServerLaunchProjection.From(GpuVariant.Cuda, ResolvedLaunchArguments.Explore(), plan with { ChatSlots = 1 }, ModelRole.Chat);
+        var single = LlamaServerLaunchProjection.From(GpuVariant.Cuda, ResolvedLaunchArguments.Explore(), plan with
+        {
+            ChatSlots = 1
+        }, ModelRole.Chat);
         AssertEx.False(string.Equals(effective.ComputeIdentity(), single.ComputeIdentity(), StringComparison.Ordinal));
     }
 

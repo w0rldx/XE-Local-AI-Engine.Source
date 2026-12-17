@@ -4,9 +4,9 @@ using System.ClientModel;
 using System.Globalization;
 using System.Net;
 using Microsoft.Extensions.AI;
-using BoundGenerator = LlamaServerAdapterCache<Microsoft.Extensions.AI.IEmbeddingGenerator<string, Microsoft.Extensions.AI.Embedding<float>>>.Binding;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
+using BoundGenerator = LlamaServerAdapterCache<Microsoft.Extensions.AI.IEmbeddingGenerator<string, Microsoft.Extensions.AI.Embedding<float>>>.Binding;
 
 /// <summary>
 ///     An <see cref="IEmbeddingGenerator{TInput,TEmbedding}" /> that defers the embedding process start to first use:
@@ -48,8 +48,7 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
         _supervisor = supervisor;
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
         _modelName = modelName;
-        _adapters = new LlamaServerAdapterCache<IEmbeddingGenerator<string, Embedding<float>>>(
-            address => LlamaServerOpenAIAdapterFactory.CreateEmbeddingGenerator(address, modelName, networkTimeout));
+        _adapters = new LlamaServerAdapterCache<IEmbeddingGenerator<string, Embedding<float>>>(address => LlamaServerOpenAIAdapterFactory.CreateEmbeddingGenerator(address, modelName, networkTimeout));
         _intent = intent;
     }
 
@@ -208,7 +207,8 @@ internal sealed class DeferredLlamaServerEmbeddingGenerator : IEmbeddingGenerato
         return binding?.Adapter.GetService(serviceType, serviceKey);
     }
 
-    public void Dispose() => _adapters.Dispose();
+    public void Dispose() =>
+        _adapters.Dispose();
 
     private async Task<BoundGenerator> EnsureInnerAsync(CancellationToken ct)
     {

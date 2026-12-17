@@ -104,7 +104,10 @@ internal static class ResponsesEndpoint
         {
             await Emit("response.reasoning_summary_text.delta", new JsonObject
             {
-                ["item_id"] = ReasoningId, ["output_index"] = 0, ["summary_index"] = 0, ["delta"] = summary
+                ["item_id"] = ReasoningId,
+                ["output_index"] = 0,
+                ["summary_index"] = 0,
+                ["delta"] = summary
             });
         }
 

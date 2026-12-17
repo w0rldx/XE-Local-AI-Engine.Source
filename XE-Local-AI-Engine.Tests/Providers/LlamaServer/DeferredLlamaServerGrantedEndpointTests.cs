@@ -118,13 +118,16 @@ public sealed class DeferredLlamaServerGrantedEndpointTests
     public async Task ActiveStream_RetiresItsAdapterOnlyAfterTheLastRequestExits(bool rebind)
     {
         var old = new Uri("http://127.0.0.1:8081/v1");
-        var supervisor = new FakeProcessSupervisor { EnsureEndpoint = old };
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = old
+        };
         var first = Substitute.For<IChatClient>();
         first.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Updates());
+             .Returns(_ => Updates());
         var second = Substitute.For<IChatClient>();
         second.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
-            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, "replacement")));
+              .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, "replacement")));
         using var client = new DeferredLlamaServerChatClient(supervisor, "model-a", TimeSpan.FromSeconds(30),
             clientFactory: address => address == old ? first : second);
         ChatMessage[] messages = [new(ChatRole.User, "hi")];
@@ -168,7 +171,10 @@ public sealed class DeferredLlamaServerGrantedEndpointTests
         using var server = CapturingServer.Start(CompletionBody, "application/json");
         var old = new Uri("http://127.0.0.1:9/v1");
         using var first = new RecordingInferenceLease();
-        var supervisor = new FakeProcessSupervisor { EnsureEndpoint = server.BaseAddress };
+        var supervisor = new FakeProcessSupervisor
+        {
+            EnsureEndpoint = server.BaseAddress
+        };
         supervisor.EnsureEndpointSequence.Enqueue(old);
         supervisor.LeaseSequence.Enqueue(LlamaServerLeaseAcquisition.Granted(first));
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

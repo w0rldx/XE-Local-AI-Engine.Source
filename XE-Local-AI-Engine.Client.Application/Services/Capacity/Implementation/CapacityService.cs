@@ -595,8 +595,8 @@ public sealed class CapacityService : ICapacityService
     internal static bool HasSwarmHeadroom(ResourceFootprint total, ResourceFootprint available, ResourceFootprint reserved,
         ResourceFootprint request, LlamaServerLaunchPolicyOptions options) =>
         total is { GpuBytes: > 0, RamBytes: > 0 } && available is { GpuBytes: > 0, RamBytes: > 0 }
-        && FitsWithReserve(available.GpuBytes, reserved.GpuBytes, options.GpuReserveBytes(total.GpuBytes), request.GpuBytes)
-        && FitsWithReserve(available.RamBytes, reserved.RamBytes, options.RamReserveBytes(total.RamBytes), request.RamBytes);
+                                                  && FitsWithReserve(available.GpuBytes, reserved.GpuBytes, options.GpuReserveBytes(total.GpuBytes), request.GpuBytes)
+                                                  && FitsWithReserve(available.RamBytes, reserved.RamBytes, options.RamReserveBytes(total.RamBytes), request.RamBytes);
 
     private static bool FitsWithReserve(long available, long pending, long reserve, long demand) =>
         pending >= 0 && demand >= 0 && available >= reserve && available - reserve - pending >= demand;

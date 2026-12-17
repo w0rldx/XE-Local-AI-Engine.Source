@@ -49,7 +49,9 @@ internal static class ConversationStateSourceMessageMapper
             var root = document.RootElement;
             return root.ValueKind == JsonValueKind.Object &&
                    (root.TryGetProperty("path", out var path) || root.TryGetProperty("filePath", out path)) &&
-                   path.ValueKind == JsonValueKind.String ? path.GetString() : null;
+                   path.ValueKind == JsonValueKind.String
+                ? path.GetString()
+                : null;
         }
         catch (JsonException)
         {
@@ -63,7 +65,11 @@ internal static class ConversationStateSourceMessageMapper
         {
             if (tool.Path is { Length: > 0 and <= 120 } path && !path.Any(char.IsControl))
             {
-                yield return new ConversationArtifact { Sequence = message.Sequence, Value = path };
+                yield return new ConversationArtifact
+                {
+                    Sequence = message.Sequence,
+                    Value = path
+                };
             }
         }
 
@@ -77,7 +83,11 @@ internal static class ConversationStateSourceMessageMapper
                     ((value.Contains('-', StringComparison.Ordinal) && value.Any(char.IsDigit)) ||
                      (value.Contains('/', StringComparison.Ordinal) && value.Contains('.', StringComparison.Ordinal) && !value.Contains(':', StringComparison.Ordinal))))
                 {
-                    yield return new ConversationArtifact { Sequence = message.Sequence, Value = label + value };
+                    yield return new ConversationArtifact
+                    {
+                        Sequence = message.Sequence,
+                        Value = label + value
+                    };
                 }
 
                 // Preserve the noun that disambiguates an identifier from a version, ticket or channel.

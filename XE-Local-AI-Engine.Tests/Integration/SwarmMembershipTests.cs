@@ -3,9 +3,8 @@ namespace XE_Local_AI_Engine.Tests.Integration;
 using Microsoft.Extensions.DependencyInjection;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Swarms;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmMembershipTests
@@ -163,21 +162,33 @@ public sealed class SwarmMembershipTests
         return await group.ReadAsync();
     }
 
-    private static SwarmCommand Offer(Guid task, long version) => new()
-    {
-        OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "OfferChild", TaskId = task
-    };
+    private static SwarmCommand Offer(Guid task, long version) =>
+        new()
+        {
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "OfferChild",
+            TaskId = task
+        };
 
     private static SwarmCommand Invite(SwarmParticipant parent, long version, string label, Guid? task = null, int? definitionVersion = null,
-        string objective = Objective) => new()
-    {
-        OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Invite", TaskId = task,
-        Invite = new SwarmRosterEntry
+        string objective = Objective) =>
+        new()
         {
-            DefinitionId = parent.DefinitionId, DefinitionVersion = definitionVersion ?? parent.DefinitionVersion, Label = label,
-            Objective = objective, Model = parent.Model, ReasoningEffort = parent.ReasoningEffort
-        }
-    };
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "Invite",
+            TaskId = task,
+            Invite = new SwarmRosterEntry
+            {
+                DefinitionId = parent.DefinitionId,
+                DefinitionVersion = definitionVersion ?? parent.DefinitionVersion,
+                Label = label,
+                Objective = objective,
+                Model = parent.Model,
+                ReasoningEffort = parent.ReasoningEffort
+            }
+        };
 
     private static async Task<Group> CreateAsync(IServiceProvider services)
     {
@@ -186,8 +197,19 @@ public sealed class SwarmMembershipTests
         var owner = Guid.NewGuid();
         var receipt = await service.CreateAsync(owner, new SwarmSetup
         {
-            OperationId = Guid.NewGuid(), Model = Model, Title = "Group", Assignment = "Test",
-            Participants = [new SwarmRosterEntry { DefinitionId = agent.Id, Label = "Parent", Objective = "Check" }]
+            OperationId = Guid.NewGuid(),
+            Model = Model,
+            Title = "Group",
+            Assignment = "Test",
+            Participants =
+            [
+                new SwarmRosterEntry
+                {
+                    DefinitionId = agent.Id,
+                    Label = "Parent",
+                    Objective = "Check"
+                }
+            ]
         }, Token);
         var detail = await service.GetAsync(owner, receipt.WorkspaceId, Token);
         return new Group(owner, service, services.GetRequiredService<SwarmTurns>(), detail);
@@ -198,7 +220,11 @@ public sealed class SwarmMembershipTests
         public Guid Id => Detail.WorkspaceId;
         public long Version => Detail.Version;
         public SwarmState State => Detail.State;
-        public async Task<long> SendAsync(SwarmCommand command) => (await Service.CommandAsync(Owner, Id, command, Token)).Sequence;
-        public Task<SwarmDetail> ReadAsync() => Service.GetAsync(Owner, Id, Token);
+
+        public async Task<long> SendAsync(SwarmCommand command) =>
+            (await Service.CommandAsync(Owner, Id, command, Token)).Sequence;
+
+        public Task<SwarmDetail> ReadAsync() =>
+            Service.GetAsync(Owner, Id, Token);
     }
 }

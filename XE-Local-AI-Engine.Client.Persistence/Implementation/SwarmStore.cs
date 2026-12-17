@@ -30,7 +30,7 @@ public sealed class SwarmStore
     {
         // A damaged row must neither stop the node from booting nor be dispatched or rewritten.
         var query = _db.SwarmWorkspaces.Where(row => row.IsActive)
-            .OrderBy(row => row.UpdatedAtUtc).ThenBy(row => row.Id).Take(MaxActiveWorkspaces);
+                       .OrderBy(row => row.UpdatedAtUtc).ThenBy(row => row.Id).Take(MaxActiveWorkspaces);
         var rows = await _db.ListSkippingUnreadableAsync(query, cancellationToken);
         return [.. rows.Select(Snapshot)];
     }
@@ -74,7 +74,7 @@ public sealed class SwarmStore
                              .Select(row => row.Id).ToArrayAsync(cancellationToken);
         // Materialize the authenticated event before treating a committed revision as a tombstone.
         var deleted = await _db.ListSkippingUnreadableAsync(_db.SwarmEvents.Where(row => row.Kind == "DeleteRevision" && row.RevisionId.HasValue
-            && candidates.Contains(row.RevisionId.Value)), cancellationToken);
+                                                                                                                      && candidates.Contains(row.RevisionId.Value)), cancellationToken);
         var released = deleted.Select(row => row.RevisionId!.Value).ToHashSet();
         return [.. candidates.Where(id => !known.Contains(id) || released.Contains(id))];
     }
@@ -82,7 +82,7 @@ public sealed class SwarmStore
     public async Task<IReadOnlyList<Guid>> UnreferencedCopiesAsync(Guid sessionId, IReadOnlyCollection<Guid> candidates, CancellationToken cancellationToken)
     {
         var known = await _db.AgentWorkSessionArtifacts.AsNoTracking().Where(row => row.SessionId == sessionId && candidates.Contains(row.Id))
-            .Select(row => row.Id).ToArrayAsync(cancellationToken);
+                             .Select(row => row.Id).ToArrayAsync(cancellationToken);
         return [.. candidates.Except(known)];
     }
 
@@ -90,19 +90,21 @@ public sealed class SwarmStore
     {
         var row = await _db.WorkspaceArtifactRevisions.AsNoTracking()
                            .SingleOrDefaultAsync(value => value.WorkspaceId == workspaceId && value.Id == revisionId, cancellationToken);
-        return row is null ? null : new SwarmPublication
-        {
-            RevisionId = row.Id,
-            ArtifactId = row.ArtifactId,
-            Number = row.Number,
-            ParentId = row.ParentId,
-            AuthorId = row.AuthorId,
-            TaskId = row.TaskId,
-            SizeBytes = row.SizeBytes,
-            ContentHash = Convert.ToHexString(row.ContentHash),
-            OperationId = row.OperationId,
-            Sequence = row.Sequence
-        };
+        return row is null
+            ? null
+            : new SwarmPublication
+            {
+                RevisionId = row.Id,
+                ArtifactId = row.ArtifactId,
+                Number = row.Number,
+                ParentId = row.ParentId,
+                AuthorId = row.AuthorId,
+                TaskId = row.TaskId,
+                SizeBytes = row.SizeBytes,
+                ContentHash = Convert.ToHexString(row.ContentHash),
+                OperationId = row.OperationId,
+                Sequence = row.Sequence
+            };
     }
 
     public async Task<SwarmJournalEntry> CommitAsync(SwarmChange change, CancellationToken cancellationToken)
@@ -123,7 +125,7 @@ public sealed class SwarmStore
         }
 
         if (change.IsActive && workspace?.IsActive != true
-            && await _db.SwarmWorkspaces.CountAsync(row => row.IsActive, cancellationToken) >= MaxActiveWorkspaces)
+                            && await _db.SwarmWorkspaces.CountAsync(row => row.IsActive, cancellationToken) >= MaxActiveWorkspaces)
         {
             throw new SwarmConflictException("The node has reached its limit of active workspaces. Pause a group or try again later.");
         }
@@ -132,7 +134,11 @@ public sealed class SwarmStore
         {
             var ids = change.DefinitionVersions.Select(pair => pair.Key).ToArray();
             var current = await _db.AgentDefinitions.AsNoTracking().Where(row => ids.Contains(row.Id))
-                                   .Select(row => new { row.Id, row.Version }).ToDictionaryAsync(row => row.Id, row => row.Version, cancellationToken);
+                                   .Select(row => new
+                                   {
+                                       row.Id,
+                                       row.Version
+                                   }).ToDictionaryAsync(row => row.Id, row => row.Version, cancellationToken);
             if (change.DefinitionVersions.Any(pair => !current.TryGetValue(pair.Key, out var version) || version != pair.Value))
             {
                 throw new SwarmConflictException("A saved participant changed during this operation.");
@@ -141,7 +147,7 @@ public sealed class SwarmStore
 
         var revision = change.Publication is null ? null : await PrepareRevisionAsync(change, change.Publication, cancellationToken);
         if (change.RevisionId.HasValue && !await _db.WorkspaceArtifactRevisions.AsNoTracking()
-                .AnyAsync(row => row.WorkspaceId == change.WorkspaceId && row.Id == change.RevisionId, cancellationToken))
+                                                    .AnyAsync(row => row.WorkspaceId == change.WorkspaceId && row.Id == change.RevisionId, cancellationToken))
         {
             throw new SwarmConflictException("The selected revision no longer exists in this workspace.");
         }
@@ -153,7 +159,11 @@ public sealed class SwarmStore
 
         if (workspace is null)
         {
-            workspace = new SwarmWorkspace { Id = change.WorkspaceId, OwnerId = change.OwnerId };
+            workspace = new SwarmWorkspace
+            {
+                Id = change.WorkspaceId,
+                OwnerId = change.OwnerId
+            };
             _db.SwarmWorkspaces.Add(workspace);
         }
         else
@@ -213,7 +223,7 @@ public sealed class SwarmStore
             && copy.SizeBytes == source.SizeBytes && string.Equals(copy.ContentHash, source.ContentSha256, StringComparison.OrdinalIgnoreCase))
         {
             var current = await _db.AgentWorkSessionArtifacts.AsNoTracking()
-                .SingleOrDefaultAsync(row => row.Id == source.Id && row.SessionId == source.SessionId && row.IsValid, cancellationToken);
+                                   .SingleOrDefaultAsync(row => row.Id == source.Id && row.SessionId == source.SessionId && row.IsValid, cancellationToken);
             if (current is null || current.SizeBytes != source.SizeBytes || current.ContentSha256 != source.ContentSha256
                 || current.MediaType != source.MediaType || current.Name != source.Name || current.Sequence != source.Sequence
                 || !await _db.AgentWorkSessions.AsNoTracking().AnyAsync(row =>
@@ -244,9 +254,9 @@ public sealed class SwarmStore
                             .Where(row => row.WorkspaceId == change.WorkspaceId && row.ArtifactId == revision.ArtifactId)
                             .OrderByDescending(row => row.Number).FirstOrDefaultAsync(cancellationToken);
         if (revision.ParentId != head?.Id || revision.Number != (head?.Number ?? 0) + 1
-            || revision.AuthorId != (change.Transfer?.Source is null ? change.ParticipantId : change.OwnerId)
-            || revision.TaskId != (change.Transfer?.Source is null ? change.TaskId : change.OperationId)
-            || await _db.WorkspaceArtifactRevisions.AnyAsync(row => row.WorkspaceId == change.WorkspaceId && row.TaskId == revision.TaskId, cancellationToken))
+                                          || revision.AuthorId != (change.Transfer?.Source is null ? change.ParticipantId : change.OwnerId)
+                                          || revision.TaskId != (change.Transfer?.Source is null ? change.TaskId : change.OperationId)
+                                          || await _db.WorkspaceArtifactRevisions.AnyAsync(row => row.WorkspaceId == change.WorkspaceId && row.TaskId == revision.TaskId, cancellationToken))
         {
             throw new SwarmConflictException("The task or artifact head no longer matches this publication.");
         }
@@ -267,27 +277,29 @@ public sealed class SwarmStore
         };
     }
 
-    private static SwarmSnapshot Snapshot(SwarmWorkspace workspace) => new()
-    {
-        WorkspaceId = workspace.Id,
-        OwnerId = workspace.OwnerId,
-        Version = workspace.Version,
-        UpdatedAtUtc = workspace.UpdatedAtUtc,
-        StateJson = workspace.StateJson
-    };
+    private static SwarmSnapshot Snapshot(SwarmWorkspace workspace) =>
+        new()
+        {
+            WorkspaceId = workspace.Id,
+            OwnerId = workspace.OwnerId,
+            Version = workspace.Version,
+            UpdatedAtUtc = workspace.UpdatedAtUtc,
+            StateJson = workspace.StateJson
+        };
 
-    private static SwarmJournalEntry Entry(SwarmEvent row, bool replayed = false) => new()
-    {
-        Replayed = replayed,
-        WorkspaceId = row.WorkspaceId,
-        Sequence = row.Sequence,
-        OperationId = row.Id,
-        Kind = row.Kind,
-        OccurredAtUtc = row.OccurredAtUtc,
-        ParticipantId = row.ParticipantId,
-        TaskId = row.TaskId,
-        AttemptId = row.AttemptId,
-        InvocationId = row.InvocationId,
-        RevisionId = row.RevisionId
-    };
+    private static SwarmJournalEntry Entry(SwarmEvent row, bool replayed = false) =>
+        new()
+        {
+            Replayed = replayed,
+            WorkspaceId = row.WorkspaceId,
+            Sequence = row.Sequence,
+            OperationId = row.Id,
+            Kind = row.Kind,
+            OccurredAtUtc = row.OccurredAtUtc,
+            ParticipantId = row.ParticipantId,
+            TaskId = row.TaskId,
+            AttemptId = row.AttemptId,
+            InvocationId = row.InvocationId,
+            RevisionId = row.RevisionId
+        };
 }

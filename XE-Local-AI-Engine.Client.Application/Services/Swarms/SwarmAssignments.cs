@@ -36,7 +36,11 @@ internal static class SwarmAssignments
             }
 
             var member = await BindAsync(input, model, members, bindings, cancellationToken, baseline);
-            grants.AddRange(input.ReadFrom.Select(index => new SwarmGrant { SenderId = members[index].Id, RecipientId = member.Id }));
+            grants.AddRange(input.ReadFrom.Select(index => new SwarmGrant
+            {
+                SenderId = members[index].Id,
+                RecipientId = member.Id
+            }));
             tasks.Add(NewTask(member.Id, member.Objective, [.. input.ReadFrom.Select(index => tasks[index].Id)]));
             members.Add(member);
         }
@@ -127,13 +131,16 @@ internal static class SwarmAssignments
             throw new SwarmConflictException("The workspace has reached its steering message limit.");
         }
 
-        state.Deliveries = [.. state.Deliveries, new SwarmDelivery
-        {
-            Id = Guid.NewGuid(),
-            RecipientId = member.Id,
-            Sequence = sequence,
-            Text = Text(command.Text, 1000)
-        }];
+        state.Deliveries =
+        [
+            .. state.Deliveries, new SwarmDelivery
+            {
+                Id = Guid.NewGuid(),
+                RecipientId = member.Id,
+                Sequence = sequence,
+                Text = Text(command.Text, 1000)
+            }
+        ];
     }
 
     public static void SetGrant(SwarmState state, SwarmCommand command, bool enabled)
@@ -158,7 +165,14 @@ internal static class SwarmAssignments
                 throw new SwarmValidationException("This grant does not exist.");
             }
 
-            state.Grants = [.. state.Grants, new SwarmGrant { SenderId = sender.Id, RecipientId = recipient.Id }];
+            state.Grants =
+            [
+                .. state.Grants, new SwarmGrant
+                {
+                    SenderId = sender.Id,
+                    RecipientId = recipient.Id
+                }
+            ];
         }
         else
         {
@@ -178,7 +192,8 @@ internal static class SwarmAssignments
             }
 
             foreach (var subscription in state.Subscriptions.Where(item => item.RecipientId == recipient.Id
-                && (item.SenderId == sender.Id || state.Deliveries.Any(message => message.SubscriptionId == item.Id && message.SenderId == sender.Id))))
+                                                                           && (item.SenderId == sender.Id || state.Deliveries.Any(message =>
+                                                                               message.SubscriptionId == item.Id && message.SenderId == sender.Id))))
             {
                 subscription.Enabled = false;
             }
@@ -192,8 +207,8 @@ internal static class SwarmAssignments
     {
         // Routed assignments are immutable. Later tasks may explicitly depend on the result that can no longer be published.
         foreach (var task in state.Tasks.Where(task => task.Unfinished && !SwarmService.IsInFlight(task)
-            && (SwarmMailbox.Superseded(state, task.Route)
-                || state.Tasks.Any(source => source.Status == "Withdrawn" && task.InputTaskIds.Contains(source.Id)))))
+                                                                       && (SwarmMailbox.Superseded(state, task.Route)
+                                                                           || state.Tasks.Any(source => source.Status == "Withdrawn" && task.InputTaskIds.Contains(source.Id)))))
         {
             task.Status = "Withdrawn";
         }
@@ -212,7 +227,7 @@ internal static class SwarmAssignments
 
             task.Status = Readiness(state, task, sequence);
             if (task.Status == "Ready" && task.WaitFor is { } condition
-                && SwarmTopics.Unread(state, task.ParticipantId, sequence, now, condition).Count == 0)
+                                       && SwarmTopics.Unread(state, task.ParticipantId, sequence, now, condition).Count == 0)
             {
                 task.Status = "Listening";
             }
@@ -221,12 +236,15 @@ internal static class SwarmAssignments
 
     public static bool CanReadInput(SwarmState state, SwarmTask source, Guid recipientId) =>
         source.Result is { } result && CanShare(state, source, recipientId)
-        && state.Deliveries.Any(message => message.PostId is null && message.SubscriptionId is null && message.RecipientId == recipientId && message.SourceTaskId == source.Id
-            && message.SenderId == source.ParticipantId && message.RevisionId == result.Id);
+                                    && state.Deliveries.Any(message => message.PostId is null && message.SubscriptionId is null && message.RecipientId == recipientId &&
+                                                                       message.SourceTaskId == source.Id
+                                                                       && message.SenderId == source.ParticipantId && message.RevisionId == result.Id);
 
     public static IReadOnlyList<Guid> History(SwarmState state, Guid participantId) =>
-        [.. state.Tasks.Where(task => task.ParticipantId == participantId && task.Result is not null && Authorized(state, task))
-                       .TakeLast(MaxHistory).Select(task => task.Id)];
+    [
+        .. state.Tasks.Where(task => task.ParticipantId == participantId && task.Result is not null && Authorized(state, task))
+                .TakeLast(MaxHistory).Select(task => task.Id)
+    ];
 
     // Follow both the explicit inputs and the private history used to produce an answer. Either may contain revoked data.
     public static bool Authorized(SwarmState state, SwarmTask task, HashSet<Guid>? lineage = null, HashSet<Guid>? participantIds = null)
@@ -331,15 +349,18 @@ internal static class SwarmAssignments
             }
             else if (!state.Deliveries.Any(message => message.PostId is null && message.SubscriptionId is null && message.RecipientId == task.ParticipantId && message.SourceTaskId == input))
             {
-                state.Deliveries = [.. state.Deliveries, new SwarmDelivery
-                {
-                    Id = Guid.NewGuid(),
-                    RecipientId = task.ParticipantId,
-                    SenderId = source.ParticipantId,
-                    SourceTaskId = source.Id,
-                    RevisionId = source.Result.Id,
-                    Sequence = sequence
-                }];
+                state.Deliveries =
+                [
+                    .. state.Deliveries, new SwarmDelivery
+                    {
+                        Id = Guid.NewGuid(),
+                        RecipientId = task.ParticipantId,
+                        SenderId = source.ParticipantId,
+                        SourceTaskId = source.Id,
+                        RevisionId = source.Result.Id,
+                        Sequence = sequence
+                    }
+                ];
             }
         }
 
@@ -352,16 +373,17 @@ internal static class SwarmAssignments
     internal static bool Granted(SwarmState state, Guid senderId, Guid recipientId) =>
         state.Grants.Any(grant => grant.SenderId == senderId && grant.RecipientId == recipientId && grant.Enabled);
 
-    internal static SwarmTask NewTask(Guid participantId, string instruction, IReadOnlyList<Guid> inputs, SwarmCommand? command = null) => new()
-    {
-        Id = Guid.NewGuid(),
-        ParticipantId = participantId,
-        Instruction = instruction,
-        InputTaskIds = inputs,
-        WaitFor = command?.WaitFor,
-        Route = command?.Route,
-        Status = inputs.Count == 0 ? "Ready" : "Waiting"
-    };
+    internal static SwarmTask NewTask(Guid participantId, string instruction, IReadOnlyList<Guid> inputs, SwarmCommand? command = null) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            ParticipantId = participantId,
+            Instruction = instruction,
+            InputTaskIds = inputs,
+            WaitFor = command?.WaitFor,
+            Route = command?.Route,
+            Status = inputs.Count == 0 ? "Ready" : "Waiting"
+        };
 
     internal static string Text(string? value, int maxLength)
     {

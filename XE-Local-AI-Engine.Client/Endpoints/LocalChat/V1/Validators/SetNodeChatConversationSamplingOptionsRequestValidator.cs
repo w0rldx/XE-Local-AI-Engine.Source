@@ -28,8 +28,8 @@ public sealed class SetNodeChatConversationSamplingOptionsRequestValidator : Val
         {
             RuleFor(static request => request.SamplingOptions!.CompactionModel)
                 .Must(static model => model is null or "chat" or "default" ||
-                    (RuntimeModelId.TryParse(model, out var runtime, out var key) && runtime == RuntimeIds.LlamaCpp
-                     && key.Length <= RuntimeModelId.MaxArtifactKeyLength && !key.Any(char.IsControl)));
+                                      (RuntimeModelId.TryParse(model, out var runtime, out var key) && runtime == RuntimeIds.LlamaCpp
+                                                                                                    && key.Length <= RuntimeModelId.MaxArtifactKeyLength && !key.Any(char.IsControl)));
             Range(static request => request.SamplingOptions!.Temperature, 0f, 2f);
             Range(static request => request.SamplingOptions!.TopP, 0f, 1f);
             Range(static request => request.SamplingOptions!.TopK, 1, 200);

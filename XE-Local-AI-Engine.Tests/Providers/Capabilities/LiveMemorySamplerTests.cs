@@ -168,7 +168,10 @@ public sealed class LiveMemorySamplerTests
     [Test]
     public async Task Sample_FailedProbeIsRetriedInsideTheCacheWindow()
     {
-        var probe = new ScriptedProbe("24564, 4000, 20000") { OnStart = () => throw new IOException("probe unavailable") };
+        var probe = new ScriptedProbe("24564, 4000, 20000")
+        {
+            OnStart = () => throw new IOException("probe unavailable")
+        };
         var sampler = CreateSampler(probe);
         await AssertEx.ThrowsAsync<IOException>(() => sampler.SampleAsync(CancellationToken.None));
         probe.OnStart = null;

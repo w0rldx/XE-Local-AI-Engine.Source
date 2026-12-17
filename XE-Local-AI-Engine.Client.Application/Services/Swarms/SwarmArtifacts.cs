@@ -87,21 +87,23 @@ public sealed partial class SwarmArtifacts
         };
     }
 
-    internal static SwarmRevision Describe(SwarmPublication revision, long sequence, Guid operationId) => new()
-    {
-        Id = revision.RevisionId,
-        Number = revision.Number,
-        ParentId = revision.ParentId,
-        Sequence = sequence,
-        SizeBytes = revision.SizeBytes,
-        ContentHash = revision.ContentHash,
-        OperationId = operationId
-    };
+    internal static SwarmRevision Describe(SwarmPublication revision, long sequence, Guid operationId) =>
+        new()
+        {
+            Id = revision.RevisionId,
+            Number = revision.Number,
+            ParentId = revision.ParentId,
+            Sequence = sequence,
+            SizeBytes = revision.SizeBytes,
+            ContentHash = revision.ContentHash,
+            OperationId = operationId
+        };
 
     internal Task<SwarmArtifact> ReadAsync(SwarmDocument document, SwarmTask source, Guid? recipientId, CancellationToken cancellationToken)
     {
         if (source.Result is not { Deleted: false } result || !SwarmAssignments.Authorized(document.State, source)
-            || (recipientId.HasValue && recipientId != source.ParticipantId && !SwarmAssignments.CanReadInput(document.State, source, recipientId.Value)))
+                                                           || (recipientId.HasValue && recipientId != source.ParticipantId &&
+                                                               !SwarmAssignments.CanReadInput(document.State, source, recipientId.Value)))
         {
             throw new SwarmNotFoundException();
         }
@@ -153,7 +155,8 @@ public sealed partial class SwarmArtifacts
         };
     }
 
-    internal void Delete(Guid revisionId) => _blobs.DeleteScope(revisionId);
+    internal void Delete(Guid revisionId) =>
+        _blobs.DeleteScope(revisionId);
 
     // Startup runs before the first request or publisher. A failed commit may still have reached disk.
     internal async Task RecoverAsync(DateTimeOffset now, CancellationToken cancellationToken)

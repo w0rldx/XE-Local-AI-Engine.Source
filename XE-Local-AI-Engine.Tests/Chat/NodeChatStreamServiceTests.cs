@@ -238,12 +238,20 @@ public sealed class NodeChatStreamServiceTests
     public async Task SendMessageAsync_CannotAttachToAnotherTurnsIdOrCancelItWhileQueued()
     {
         var dispatcher = CreateRealDispatcher();
-        var holder = RuntimePackageBuilderFor(Guid.NewGuid()) with { ExcludeFromChatStreaming = true };
+        var holder = RuntimePackageBuilderFor(Guid.NewGuid()) with
+        {
+            ExcludeFromChatStreaming = true
+        };
         var id = holder.InvocationId;
         var conversation = Guid.NewGuid();
         var message = Guid.NewGuid();
         var request = new NodeChatStreamRequest(conversation, "hello", MessageId: message, RequestId: id);
-        var correlation = new NodeChatMessageCorrelation { ConversationId = conversation, MessageId = message, RequestId = id };
+        var correlation = new NodeChatMessageCorrelation
+        {
+            ConversationId = conversation,
+            MessageId = message,
+            RequestId = id
+        };
         var registry = new NodeChatStreamCancellationRegistry();
         var runner = Substitute.For<IInvocationRunner>();
         NodeChatTerminalizeMessageRequest? terminal = null;

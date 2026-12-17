@@ -178,7 +178,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         {
             // Until this send owns a lease, its caller-provided id can belong to a different turn.
             if (_eventDispatcher.GetLiveInvocations().Any(state => state.InvocationId == requestId
-                    && state.ConversationId == correlation.ConversationId && !state.ExcludeFromChatStreaming))
+                                                                   && state.ConversationId == correlation.ConversationId && !state.ExcludeFromChatStreaming))
             {
                 _invocationRunner.Cancel(requestId);
             }

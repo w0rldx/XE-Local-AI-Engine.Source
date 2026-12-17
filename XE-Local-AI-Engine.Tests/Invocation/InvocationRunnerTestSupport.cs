@@ -1495,7 +1495,10 @@ internal static class InvocationRunnerTestSupport
                            pipeline,
                            instructions: definition.Instructions),
                        Session = null,
-                       RunOptions = new ChatClientAgentRunOptions { ChatOptions = new ChatOptions() },
+                       RunOptions = new ChatClientAgentRunOptions
+                       {
+                           ChatOptions = new ChatOptions()
+                       },
                        SeedMessages = definition.ConversationContext.Prepend(new ChatMessage(ChatRole.System, definition.Instructions)).ToList()
                    });
                });

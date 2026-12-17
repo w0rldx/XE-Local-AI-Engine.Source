@@ -24,16 +24,14 @@ public sealed partial class ProcessContextAllocationResolver
     private ProcessContextAllocation? WithSwarmCapacity(string modelName, ProcessContextAllocation? allocation)
     {
         // A shared cached decision always describes an ordinary launch. Demand and sticky OOM caps are applied per caller.
-        if (allocation is { Source: ProcessContextAllocationSource.HardwareTier, IsTransient: false,
-                Placement: ProcessPlacementMode.GpuResident, ChatSlots: LlamaServerChatSlots.Count }
+        if (allocation is { Source: ProcessContextAllocationSource.HardwareTier, IsTransient: false, Placement: ProcessPlacementMode.GpuResident, ChatSlots: LlamaServerChatSlots.Count }
             && LlamaServerSwarmScope.Requested(modelName)
             && _hardwareAllocationContexts.TryGetValue(allocation.CacheKey, out var context)
             && context.Role == ModelRole.Chat && context.KvCacheQuant is null
             && MemoryFitEstimator.EstimateKvCacheFootprint(context.Facts.BlockCount ?? 0, context.Facts.AttentionHeadCountKV ?? 0,
                 context.Facts.EmbeddingLength ?? 0, context.Facts.AttentionHeadCount ?? 0, allocation.ProcessContextTokens,
                 KvCacheQuant.F16, MemoryFitEstimator.AttentionShapeOf(context.Facts)).BytesAtContext > 0
-            && context.Profile is { GpuProbeIndeterminate: false, GpuAccelAvailable: true, VramKnown: true,
-                VramBytes: > 0, TotalRamBytes: > 0, AvailableVramBytes: not null }
+            && context.Profile is { GpuProbeIndeterminate: false, GpuAccelAvailable: true, VramKnown: true, VramBytes: > 0, TotalRamBytes: > 0, AvailableVramBytes: not null }
             && context.ProcessGpuBudget is > 0 && context.TrainCeiling is > 0)
         {
             for (var slots = LlamaServerChatSlots.Maximum; slots > LlamaServerChatSlots.Count; slots--)

@@ -573,7 +573,7 @@ public sealed partial class InvocationRunner
         }
 
         var builder = new StringBuilder("Conversation history was trimmed to fit the model's context window (")
-            .AppendJoin(", ", changes).Append("). ");
+                      .AppendJoin(", ", changes).Append("). ");
 
         _ = result.ReasoningStrippedCount > 0 || result.ProtectedResultsExcerptedCount > 0
             ? builder.Append(

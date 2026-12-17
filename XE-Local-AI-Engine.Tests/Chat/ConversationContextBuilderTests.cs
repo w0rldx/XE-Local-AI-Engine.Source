@@ -24,8 +24,21 @@ public sealed class ConversationContextBuilderTests
     public void Replay_PreservesCallsAndPathsButSendsAnIdenticalLargeResultOnce()
     {
         var id = Guid.NewGuid();
-        var part = CompletedToolPart("first", "read_file") with { Args = """{"path":"src/Pebble.cs"}""", Result = new string('x', 500) };
-        var message = Message(id, 1, "assistant", "read") with { Parts = [part, part with { ToolCallId = "second" }] };
+        var part = CompletedToolPart("first", "read_file") with
+        {
+            Args = """{"path":"src/Pebble.cs"}""",
+            Result = new string('x', 500)
+        };
+        var message = Message(id, 1, "assistant", "read") with
+        {
+            Parts =
+            [
+                part, part with
+                {
+                    ToolCallId = "second"
+                }
+            ]
+        };
         var exchanges = AssertEx.NotNull(ConversationContextBuilder.ProjectSendableToolExchanges(message, 2000));
         AssertEx.Equal("second", exchanges[1].CallId);
         AssertEx.Equal(part.Result, exchanges[0].Result);
@@ -38,8 +51,13 @@ public sealed class ConversationContextBuilderTests
     public void Build_ReplaysOnlyTheLatestMatchingCoveredUserReferenceWhenEnabled()
     {
         var id = Guid.NewGuid();
-        var history = new[] { Message(id, 1, "user", "AZ-491 was BLUE"), Message(id, 2, "assistant", "secret AZ-491"),
-            Message(id, 3, "user", "AZ-491 is AMBER"), Message(id, 4, "assistant", "done") };
+        var history = new[]
+        {
+            Message(id, 1, "user", "AZ-491 was BLUE"),
+            Message(id, 2, "assistant", "secret AZ-491"),
+            Message(id, 3, "user", "AZ-491 is AMBER"),
+            Message(id, 4, "assistant", "done")
+        };
         var conversation = Conversation(id, history, "synopsis", coversToSequence: 4);
         var seed = Message(id, 5, "user", "What about AZ-491?");
         var memory = ConversationContextBuilder.Build(conversation, seed, null, null, recoverReferences: true)[0].Content;

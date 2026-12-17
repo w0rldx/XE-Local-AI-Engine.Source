@@ -563,7 +563,10 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     private EnsureDecision Join(ProcessKey key, InflightSpawn joined, ModelResidencyIntent intent) =>
         TryJoinInflightSpawn(key, joined, intent)
             ? new EnsureDecision(Reused: null, joined.Task)
-            : new EnsureDecision(Reused: null, SpawnTask: null) { Refused = joined };
+            : new EnsureDecision(Reused: null, SpawnTask: null)
+            {
+                Refused = joined
+            };
 
     /// <summary>
     ///     Starts the detached spawn for <paramref name="launchTicket" /> on its OWN lifetime — the shutdown token, never a
@@ -1012,7 +1015,8 @@ public sealed partial class LlamaServerProcessSupervisor : ILlamaServerProcessSu
     }
 
     /// <summary>Builds a sanitized failure flagged as a deterministic (non-retryable) policy/config outcome.</summary>
-    internal static LlamaRuntimeException NonRetryable(string sanitizedMessage) => NonRetryable(sanitizedMessage, capacity: false);
+    internal static LlamaRuntimeException NonRetryable(string sanitizedMessage) =>
+        NonRetryable(sanitizedMessage, capacity: false);
 
     internal static LlamaRuntimeException NonRetryable(string sanitizedMessage, bool capacity)
     {

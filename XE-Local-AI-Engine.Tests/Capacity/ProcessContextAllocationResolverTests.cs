@@ -265,16 +265,28 @@ public sealed class ProcessContextAllocationResolverTests
             AssertEx.True(candidate.Footprint.GpuBytes + new LlamaServerLaunchPolicyOptions().GpuReserveBytes(budget) <= budget);
         }
 
-        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with { AvailableVramBytes = null }, default, default, new LlamaServerLaunchPolicyOptions()));
-        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with { GpuProbeIndeterminate = true }, default, default, new LlamaServerLaunchPolicyOptions()));
-        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with { AvailableRamBytes = 0 }, default, default, new LlamaServerLaunchPolicyOptions()));
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with
+        {
+            AvailableVramBytes = null
+        }, default, default, new LlamaServerLaunchPolicyOptions()));
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with
+        {
+            GpuProbeIndeterminate = true
+        }, default, default, new LlamaServerLaunchPolicyOptions()));
+        AssertEx.False(CapacityService.HasSwarmHeadroom(profile with
+        {
+            AvailableRamBytes = 0
+        }, default, default, new LlamaServerLaunchPolicyOptions()));
     }
 
     [Test]
     public async Task Swarm_QuantizedExtrasPreserveFullPrecisionRetryAndLiveReserve()
     {
         const long budget = 32 * Gb;
-        var profile = Profile(64 * Gb, budget, vramKnown: true) with { AvailableVramBytes = 30_000L * 1024 * 1024 };
+        var profile = Profile(64 * Gb, budget, vramKnown: true) with
+        {
+            AvailableVramBytes = 30_000L * 1024 * 1024
+        };
         var options = new LlamaServerLaunchPolicyOptions();
         var resolver = BuildResolver(profile, budget, Qwen38DenseFacts(), options);
         var ordinary = await ResolveChatAsync(resolver);
@@ -303,7 +315,11 @@ public sealed class ProcessContextAllocationResolverTests
     public async Task Swarm_ZeroFreeMemoryAtDiscoveryDoesNotLatchOutLaterLiveHeadroom()
     {
         var live = Profile(96 * Gb, 80 * Gb, vramKnown: true);
-        var busy = live with { AvailableVramBytes = 0, AvailableRamBytes = 0 };
+        var busy = live with
+        {
+            AvailableVramBytes = 0,
+            AvailableRamBytes = 0
+        };
         var resolver = BuildResolver(busy, processBudget: 80 * Gb);
         using var demand = new LlamaServerSwarmScope(Model);
 

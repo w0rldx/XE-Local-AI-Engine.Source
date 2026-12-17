@@ -6,21 +6,20 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Client.Endpoints.Common;
 using XE_Local_AI_Engine.Client.Endpoints.Swarms.V1;
 using XE_Local_AI_Engine.Client.Endpoints.Swarms.V1.Mappers;
 using XE_Local_AI_Engine.Client.Hubs;
-using Microsoft.Extensions.Logging;
-using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Swarms;
-using XE_Local_AI_Engine.Client.Testing.Fakes;
 using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Providers.OpenAICompat;
 using XE_Local_AI_Engine.Testing.FakeOpenAiGateway;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmProviderTests
@@ -62,7 +61,10 @@ public sealed class SwarmProviderTests
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommandAsync(owner, id, Decision(effect, pending.Version, digest: "wrong"), Token));
         using var client = host.Factory.CreateClient();
         using var result = await host.SendAsync(client, HttpMethod.Post, $"{Root}/{id}/commands",
-            JsonContent.Create(new SwarmCommandRequest { Command = approval }));
+            JsonContent.Create(new SwarmCommandRequest
+            {
+                Command = approval
+            }));
         AssertEx.Equal(HttpStatusCode.OK, result.StatusCode);
         var approved = AssertEx.NotNull(await result.Content.ReadFromJsonAsync<SwarmEventResponse>(Token));
         AssertEx.Equal(approved.Sequence, (await service.CommandAsync(owner, id, approval, Token)).Sequence);
@@ -141,8 +143,23 @@ public sealed class SwarmProviderTests
         {
             var chunk = JsonSerializer.Serialize(new
             {
-                id = "turn", @object = "chat.completion.chunk", created = 0, model = "assistant",
-                choices = new[] { new { index = 0, delta = new { role = "assistant", content = "Draft" }, finish_reason = ending == "missing" ? null : ending } }
+                id = "turn",
+                @object = "chat.completion.chunk",
+                created = 0,
+                model = "assistant",
+                choices = new[]
+                {
+                    new
+                    {
+                        index = 0,
+                        delta = new
+                        {
+                            role = "assistant",
+                            content = "Draft"
+                        },
+                        finish_reason = ending == "missing" ? null : ending
+                    }
+                }
             });
             receiver.State.EnqueueRawResponse(200, $"data: {chunk}\n\ndata: [DONE]\n\n");
         }
@@ -184,7 +201,11 @@ public sealed class SwarmProviderTests
     public async Task DisabledOrWithheldProvider_CannotBeSelectedById()
     {
         await using var receiver = await ReceiverAsync();
-        foreach (var enabled in new[] { false, true })
+        foreach (var enabled in new[]
+                 {
+                     false,
+                     true
+                 })
         {
             await using var host = await StartAsync(manual: true, enableReleases: enabled);
             await using var scope = host.Factory.Services.CreateAsyncScope();
@@ -386,7 +407,11 @@ public sealed class SwarmProviderTests
     {
         const string visible = "Public progress summary";
         await using var receiver = await ReceiverAsync();
-        receiver.State.SetScript(new FakeOpenAiGatewayScript { CompletionText = "Checked.", ReasoningSummary = visible });
+        receiver.State.SetScript(new FakeOpenAiGatewayScript
+        {
+            CompletionText = "Checked.",
+            ReasoningSummary = visible
+        });
         await using var host = await StartAsync(manual: true, configure: AddProvider, allowSummaries: true);
         await using var scope = host.Factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -415,7 +440,11 @@ public sealed class SwarmProviderTests
             AssertEx.False(body.Contains("encrypted_content", StringComparison.Ordinal));
             var saved = JsonSerializer.Serialize(await service.GetAsync(owner, detail.WorkspaceId, Token));
             var logs = services.GetRequiredService<RecordingLogger<InvocationRunner>>().AllText;
-            foreach (var secret in new[] { visible, FakeOpenAiGatewayServer.EncryptedReasoning })
+            foreach (var secret in new[]
+                     {
+                         visible,
+                         FakeOpenAiGatewayServer.EncryptedReasoning
+                     })
             {
                 AssertEx.False(saved.Contains(secret, StringComparison.Ordinal));
                 AssertEx.False(logs.Contains(secret, StringComparison.Ordinal));
@@ -454,14 +483,14 @@ public sealed class SwarmProviderTests
             await using var nonOwner = service.WatchSummaryAsync(Guid.NewGuid(), id, attempt.AttemptId, ct).GetAsyncEnumerator(ct);
             AssertEx.False(await nonOwner.MoveNextAsync());
             await using var connection = new HubConnectionBuilder()
-                .WithUrl("http://localhost" + LocalApiRoutes.Swarms.Hub, options =>
-                {
-                    options.HttpMessageHandlerFactory = _ => host.Factory.Server.CreateHandler();
-                    options.AccessTokenProvider = () => Task.FromResult<string?>(host.Factory.CreateNodeAccessToken());
-                    options.Headers.Add("Origin", "http://localhost");
-                })
-                .WithNodeJsonProtocol()
-                .Build();
+                                         .WithUrl("http://localhost" + LocalApiRoutes.Swarms.Hub, options =>
+                                         {
+                                             options.HttpMessageHandlerFactory = _ => host.Factory.Server.CreateHandler();
+                                             options.AccessTokenProvider = () => Task.FromResult<string?>(host.Factory.CreateNodeAccessToken());
+                                             options.Headers.Add("Origin", "http://localhost");
+                                         })
+                                         .WithNodeJsonProtocol()
+                                         .Build();
             await connection.StartAsync(ct);
             var wrong = await connection.StreamAsChannelAsync<string>("WatchSummary", id, Guid.NewGuid(), ct);
             AssertEx.False(await wrong.WaitToReadAsync(ct));
@@ -528,7 +557,11 @@ public sealed class SwarmProviderTests
     }
 
     private static Task<FakeOpenAiGatewayServer> ReceiverAsync() =>
-        FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions { AllowUnlistedModels = true, DefaultCompletionText = "Checked." });
+        FakeOpenAiGatewayServer.StartAsync(new FakeOpenAiGatewayOptions
+        {
+            AllowUnlistedModels = true,
+            DefaultCompletionText = "Checked."
+        });
 
     private static async Task ConfigureAsync(IServiceProvider services, FakeOpenAiGatewayServer receiver, bool grant = true, bool summaries = false)
     {
@@ -538,12 +571,21 @@ public sealed class SwarmProviderTests
             BaseUrl = receiver.BaseAddress.AbsoluteUri,
             DisplayName = "Review",
             Locality = ExternalProviderLocality.Cloud,
-            CloudGrants = new ExternalProviderCloudGrants { LocalData = grant, UnattendedRuns = grant },
-            Models = [new ExternalProviderModelSaveRequest
+            CloudGrants = new ExternalProviderCloudGrants
             {
-                WireId = "assistant", ContextLength = 32768, SupportsReasoning = summaries,
-                ApiSurface = summaries ? ExternalProviderApiSurface.Responses : ExternalProviderApiSurface.ChatCompletions
-            }]
+                LocalData = grant,
+                UnattendedRuns = grant
+            },
+            Models =
+            [
+                new ExternalProviderModelSaveRequest
+                {
+                    WireId = "assistant",
+                    ContextLength = 32768,
+                    SupportsReasoning = summaries,
+                    ApiSurface = summaries ? ExternalProviderApiSurface.Responses : ExternalProviderApiSurface.ChatCompletions
+                }
+            ]
         }, Token);
         AssertEx.True(result is ExternalProviderWriteResult.Committed, $"Connection save failed ({result.GetType().Name}).");
     }
@@ -570,15 +612,31 @@ public sealed class SwarmProviderTests
         return AssertEx.NotNull(await turns.ClaimAsync(Token));
     }
 
-    private static SwarmCommand Propose(Guid task, long version, bool summary = false) => new()
-    {
-        OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = "Propose",
-        Proposal = new SwarmProposal { TaskId = task, Kind = "Inference", Target = Target, DisplaySummary = summary }
-    };
+    private static SwarmCommand Propose(Guid task, long version, bool summary = false) =>
+        new()
+        {
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = "Propose",
+            Proposal = new SwarmProposal
+            {
+                TaskId = task,
+                Kind = "Inference",
+                Target = Target,
+                DisplaySummary = summary
+            }
+        };
 
-    private static SwarmCommand Decision(SwarmEffect effect, long version, string action = "ApproveAction", string? digest = null) => new()
-    {
-        OperationId = Guid.NewGuid(), ExpectedVersion = version, Action = action,
-        Decision = new SwarmDecision { EffectId = effect.Id, Digest = digest ?? effect.Digest }
-    };
+    private static SwarmCommand Decision(SwarmEffect effect, long version, string action = "ApproveAction", string? digest = null) =>
+        new()
+        {
+            OperationId = Guid.NewGuid(),
+            ExpectedVersion = version,
+            Action = action,
+            Decision = new SwarmDecision
+            {
+                EffectId = effect.Id,
+                Digest = digest ?? effect.Digest
+            }
+        };
 }

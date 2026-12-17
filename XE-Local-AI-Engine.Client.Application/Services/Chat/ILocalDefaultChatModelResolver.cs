@@ -10,7 +10,8 @@ namespace XE_Local_AI_Engine.Client.Services.Chat;
 public interface ILocalDefaultChatModelResolver
 {
     /// <summary>Only the named installed chat model, even when another model is warm.</summary>
-    Task<string?> ResolveInstalledAsync(string model, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+    Task<string?> ResolveInstalledAsync(string model, CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(null);
 
     /// <summary>
     ///     The local-default chat model name, or <see langword="null" /> when no installed GGUF chat model exists, so

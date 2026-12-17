@@ -5,8 +5,10 @@ using System.Text.Json.Serialization;
 public sealed class SwarmRosterEntry
 {
     public required Guid DefinitionId { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DefinitionVersion { get; init; }
+
     public required string Label { get; init; }
     public required string Objective { get; init; }
     public string? ReasoningEffort { get; init; }
@@ -38,16 +40,22 @@ public sealed class SwarmCommand
     // Absent extensions must not change the idempotency fingerprint of a previously committed command.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmRosterEntry? Invite { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? TaskId { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmProposal? Proposal { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmDecision? Decision { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmKnowledgeRequest? Knowledge { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? PromotionId { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SwarmCopy? Copy { get; init; }
 

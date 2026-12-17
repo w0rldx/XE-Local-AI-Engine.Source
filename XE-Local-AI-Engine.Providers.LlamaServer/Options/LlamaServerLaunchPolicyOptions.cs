@@ -144,10 +144,12 @@ public sealed class LlamaServerLaunchPolicyOptions
     public double RamReserveFraction { get; init; } = DefaultRamReserveFraction;
 
     /// <summary>Headroom kept free for other GPU users during launch and while sharing a resident process.</summary>
-    public long GpuReserveBytes(long total) => Math.Max(MinimumGpuReserveBytes, (long)(total * GpuReserveFraction));
+    public long GpuReserveBytes(long total) =>
+        Math.Max(MinimumGpuReserveBytes, (long)(total * GpuReserveFraction));
 
     /// <summary>Host RAM that must remain available outside the model booking.</summary>
-    public long RamReserveBytes(long total) => Math.Max(MinimumRamReserveBytes, (long)(total * RamReserveFraction));
+    public long RamReserveBytes(long total) =>
+        Math.Max(MinimumRamReserveBytes, (long)(total * RamReserveFraction));
 
     /// <summary>
     ///     Explicit generation thread count (<c>-t</c>) override. When set (&gt; 0) it wins over the physical-core

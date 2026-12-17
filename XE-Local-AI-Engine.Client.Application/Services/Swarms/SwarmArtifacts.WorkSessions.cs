@@ -52,15 +52,18 @@ public sealed partial class SwarmArtifacts
         ValidateSize(bytes.LongLength);
         var artifactId = Guid.NewGuid();
         var written = await _sessionBlobs.WriteAsync(session.Id, artifactId, bytes, cancellationToken);
-        document.State.Releases = [.. document.State.Releases, new SwarmRelease
-        {
-            RevisionId = source.RevisionId,
-            SessionId = session.Id,
-            ArtifactId = artifactId,
-            Name = name,
-            ContentHash = source.ContentHash,
-            Sequence = document.Version + 1
-        }];
+        document.State.Releases =
+        [
+            .. document.State.Releases, new SwarmRelease
+            {
+                RevisionId = source.RevisionId,
+                SessionId = session.Id,
+                ArtifactId = artifactId,
+                Name = name,
+                ContentHash = source.ContentHash,
+                Sequence = document.Version + 1
+            }
+        ];
         return new WorkspaceTransfer
         {
             SessionVersion = session.Version,
@@ -105,18 +108,26 @@ public sealed partial class SwarmArtifacts
         var head = document.State.Files.LastOrDefault(file => file.SourceSessionId == copy.SessionId && file.Name == name);
         var revision = await StageRevisionAsync(document, head?.ArtifactId ?? Guid.NewGuid(), head?.Revision, document.OwnerId,
             operationId, read.Content, cancellationToken);
-        document.State.Files = [.. document.State.Files, new SwarmFile
-        {
-            ArtifactId = revision.ArtifactId,
-            Revision = Describe(revision, document.Version + 1, operationId),
-            SourceSessionId = copy.SessionId,
-            SourceArtifactId = source.Id,
-            SessionVersion = copy.SessionVersion,
-            Name = name,
-            MediaType = type
-        }];
+        document.State.Files =
+        [
+            .. document.State.Files, new SwarmFile
+            {
+                ArtifactId = revision.ArtifactId,
+                Revision = Describe(revision, document.Version + 1, operationId),
+                SourceSessionId = copy.SessionId,
+                SourceArtifactId = source.Id,
+                SessionVersion = copy.SessionVersion,
+                Name = name,
+                MediaType = type
+            }
+        ];
 
-        return new WorkspaceTransfer { SessionVersion = copy.SessionVersion, Source = source, Imported = revision };
+        return new WorkspaceTransfer
+        {
+            SessionVersion = copy.SessionVersion,
+            Source = source,
+            Imported = revision
+        };
     }
 
     internal Task NotifyAsync(WorkspaceTransfer transfer, CancellationToken cancellationToken) =>

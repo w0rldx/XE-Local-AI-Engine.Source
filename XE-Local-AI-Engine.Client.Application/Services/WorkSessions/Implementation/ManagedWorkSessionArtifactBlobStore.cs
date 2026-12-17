@@ -65,7 +65,8 @@ public sealed class ManagedWorkSessionArtifactBlobStore : IWorkSessionArtifactBl
         _blobs.DeleteScope(sessionId);
     }
 
-    public IReadOnlyList<Guid> ListStagedIds(Guid sessionId) => _blobs.ListStagedIds(sessionId);
+    public IReadOnlyList<Guid> ListStagedIds(Guid sessionId) =>
+        _blobs.ListStagedIds(sessionId);
 
     public IReadOnlyList<Guid> ListSessionIdsLastWrittenBefore(DateTimeOffset cutoffUtc)
     {

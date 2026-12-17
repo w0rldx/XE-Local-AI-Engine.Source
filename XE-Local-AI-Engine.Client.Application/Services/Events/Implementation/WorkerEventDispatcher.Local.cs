@@ -11,7 +11,7 @@ public sealed partial class WorkerEventDispatcher
     {
         ArgumentNullException.ThrowIfNull(package);
         if (ExternalProviderCallScope.Current is { } grant && package.ExcludeFromChatStreaming
-            && package.IsUnattended && package.ModelProfile == grant.ModelId)
+                                                           && package.IsUnattended && package.ModelProfile == grant.ModelId)
         {
             cancellationToken.ThrowIfCancellationRequested();
             InvocationState external;
@@ -53,7 +53,8 @@ public sealed partial class WorkerEventDispatcher
         }
     }
 
-    public SwarmSlotUsage SwarmSlots(string modelName) => _slots.SwarmSlots(modelName);
+    public SwarmSlotUsage SwarmSlots(string modelName) =>
+        _slots.SwarmSlots(modelName);
 
     public async Task<IAsyncDisposable> AssignSwarmAsync(RuntimePackage package, LlamaServerSwarmScope demand, CancellationToken cancellationToken)
     {

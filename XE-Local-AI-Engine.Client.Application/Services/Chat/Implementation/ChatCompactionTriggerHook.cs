@@ -29,8 +29,10 @@ internal static class ChatCompactionTriggerHook
             // Distil first: the single worker runs FIFO, so the compaction queued behind it folds over a state that has
             // already caught up and has less left to distil under its own deadline.
             var snapshot = state.ContextSnapshot;
-            var overhead = snapshot is null ? 0 : (long)snapshot.SystemPromptTokens + snapshot.InstructionsTokens
-                + snapshot.ToolSchemaTokens + snapshot.ToolTemplatePreambleTokens;
+            var overhead = snapshot is null
+                ? 0
+                : (long)snapshot.SystemPromptTokens + snapshot.InstructionsTokens
+                                                    + snapshot.ToolSchemaTokens + snapshot.ToolTemplatePreambleTokens;
             foreach (var kind in (ReadOnlySpan<ConversationMaintenanceKind>)[ConversationMaintenanceKind.Distill, ConversationMaintenanceKind.Compact])
             {
                 dispatcher.Dispatch(new ConversationMaintenanceJob

@@ -748,7 +748,7 @@ public sealed class GgufStoreTests
         var options = Infra.Options(dir.Path);
         using var registry = Infra.Registry(options);
         var header = new GgufHeaderBytesBuilder().WithString("general.architecture", "qwen2")
-            .WithUint32("qwen2.context_length", value: 32768).Build();
+                                                 .WithUint32("qwen2.context_length", value: 32768).Build();
         var entry = await SeedInstalledModel(dir, registry, "qwen2-Q4_K_M.gguf", header);
         using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) =>
             throw new InvalidOperationException("Revalidating a binding must not download."));

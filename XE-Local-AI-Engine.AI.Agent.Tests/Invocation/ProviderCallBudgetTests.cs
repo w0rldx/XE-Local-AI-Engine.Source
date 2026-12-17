@@ -19,7 +19,10 @@ public sealed class ProviderCallBudgetTests
     public void InputCap_OnlyTightensTheNodeLimit(int nodeLimit, int callerLimit)
     {
         using var cap = ProviderCallBudget.BeginCallCapScope(2, callerLimit);
-        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { MaxCumulativeInputTokens = nodeLimit });
+        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions
+        {
+            MaxCumulativeInputTokens = nodeLimit
+        });
         var budget = AssertEx.NotNull(ProviderCallBudget.Current);
         budget.RegisterProviderRound(100);
         var exceeded = AssertEx.Throws<ProviderCallBudgetExceededException>(() => budget.RegisterProviderRound(1));

@@ -220,7 +220,12 @@ public sealed class ConversationMaintenanceWorker : BackgroundService
                 CompactionSummary = result.Summary,
                 CompactionSummaryCoversToSequence = cutoff,
                 ConversationState = result.ReplayState ?? conversation.ConversationState,
-                Messages = conversation.Messages.Select(message => anchor(message) <= cutoff ? message with { Parts = null } : message).ToList()
+                Messages = conversation.Messages.Select(message => anchor(message) <= cutoff
+                    ? message with
+                    {
+                        Parts = null
+                    }
+                    : message).ToList()
             };
             var after = ConversationStepContextBound.Project(folded, estimator, job.ModelName, job.IncludeToolHistory);
             _logger.LogInformation("Compaction used {Model} in {DurationMs} ms. Estimated replay {Before} to {After} tokens, reclaimed {Saved}, still above threshold {StillOver}.",
@@ -275,7 +280,8 @@ public sealed class ConversationMaintenanceWorker : BackgroundService
         }
 
         var outcome = await services.GetRequiredService<IConversationStateDistillationService>()
-                                    .DistillPendingAsync(job.ConversationId, requestedModel: conversation.SamplingOptions?.CompactionModel == "chat" ? job.ModelName : null, upToAnchorSequence: null, ModelResidencyIntent.Background, cancellationToken);
+                                    .DistillPendingAsync(job.ConversationId, requestedModel: conversation.SamplingOptions?.CompactionModel == "chat" ? job.ModelName : null, upToAnchorSequence: null,
+                                        ModelResidencyIntent.Background, cancellationToken);
         _logger.LogInformation(
             "Conversation {ConversationId} had {Pending} undistilled message(s) (~{Tokens} token(s)); distillation reported {Status} after {Calls} call(s), state now covers sequence {CoversTo}.",
             job.ConversationId,

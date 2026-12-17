@@ -583,7 +583,10 @@ public sealed class ProviderCallBudgetChatClientTests
         using var sut = new ProviderCallBudgetChatClient(inner, NullLogger<ProviderCallBudgetChatClient>.Instance);
         var options = new ChatOptions
         {
-            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High },
+            Reasoning = new ReasoningOptions
+            {
+                Effort = ReasoningEffort.High
+            },
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["num_ctx"] = 65536,
@@ -1180,7 +1183,10 @@ public sealed class ProviderCallBudgetChatClientTests
     {
         using var inner = new CapturingChatClient();
         using var sut = new ProviderCallBudgetChatClient(inner, NullLogger<ProviderCallBudgetChatClient>.Instance);
-        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { MaxProviderCallsPerInvocation = 1 });
+        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions
+        {
+            MaxProviderCallsPerInvocation = 1
+        });
         var budget = AssertEx.NotNull(ProviderCallBudget.Current);
         using var attempt = budget.BeginStreamEstablishment();
         ChatMessage[] messages = [new(ChatRole.User, "hi")];

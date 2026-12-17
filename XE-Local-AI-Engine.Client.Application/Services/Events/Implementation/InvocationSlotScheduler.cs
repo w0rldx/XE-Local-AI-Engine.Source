@@ -223,7 +223,7 @@ internal sealed class InvocationSlotScheduler
         if (package is null)
         {
             return _slotHolderId == invocationId && _live.TryGetValue(invocationId, out var state)
-                && state.ExcludeFromChatStreaming && Matches(state.ModelUsed, pool.ModelName);
+                                                 && state.ExcludeFromChatStreaming && Matches(state.ModelUsed, pool.ModelName);
         }
 
         return _slotHolderId is { } holder
@@ -277,7 +277,8 @@ internal sealed class InvocationSlotScheduler
         }
     }
 
-    private InvocationState? FindAssigned(Guid id) => _live.GetValueOrDefault(id) ?? _ended.GetValueOrDefault(id);
+    private InvocationState? FindAssigned(Guid id) =>
+        _live.GetValueOrDefault(id) ?? _ended.GetValueOrDefault(id);
 
     // Caller must hold SyncRoot. Its continuations run asynchronously, so completing it under the lock runs no waiter here.
     private void SignalSlotChanged()

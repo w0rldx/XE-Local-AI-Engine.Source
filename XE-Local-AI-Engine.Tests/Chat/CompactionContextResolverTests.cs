@@ -12,10 +12,22 @@ public sealed class CompactionContextResolverTests
     [Test]
     public void References_AreLocalOnlyAndCannotCrossTheCoveredBoundary()
     {
-        var message = new ConversationStateSourceMessage { Sequence = 2, Role = "user", Content = "Fix AZ-491 in src/Pebble.cs." };
+        var message = new ConversationStateSourceMessage
+        {
+            Sequence = 2,
+            Role = "user",
+            Content = "Fix AZ-491 in src/Pebble.cs."
+        };
         var state = ConversationStateSerializer.Serialize(new ConversationStateDocument
         {
-            Artifacts = [.. ConversationStateSourceMessageMapper.References(message), new ConversationArtifact { Sequence = 9, Value = "future.txt" }]
+            Artifacts =
+            [
+                .. ConversationStateSourceMessageMapper.References(message), new ConversationArtifact
+                {
+                    Sequence = 9,
+                    Value = "future.txt"
+                }
+            ]
         });
         var conversation = Conversation("synopsis", state);
         var local = AssertEx.NotNull(CompactionContextResolver.Resolve(conversation, 0, includeReferences: true)).Summary.Content;
@@ -29,7 +41,10 @@ public sealed class CompactionContextResolverTests
     [Test]
     public void FittingMemoryKeepsStateAndFencesTheShorterSynopsis()
     {
-        var state = ConversationStateSerializer.Serialize(new ConversationStateDocument { Entries = [Entry("e1", "Retain this goal", [1])] });
+        var state = ConversationStateSerializer.Serialize(new ConversationStateDocument
+        {
+            Entries = [Entry("e1", "Retain this goal", [1])]
+        });
         var conversation = Conversation(new string('x', 4000), state);
         var original = AssertEx.NotNull(CompactionContextResolver.Resolve(conversation, 0)).Summary;
         var source = AssertEx.NotNull(original.Compaction);

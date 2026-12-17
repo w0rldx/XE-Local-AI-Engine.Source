@@ -25,7 +25,7 @@ public sealed class LlamaServerSwarmScope : IDisposable
     /// <summary>Only the matching managed launch may price a wider pool.</summary>
     public static bool Requested(string modelName) =>
         Current.Value is { } scope && Volatile.Read(ref scope._disposed) == 0
-            && string.Equals(scope.ModelName, modelName, StringComparison.Ordinal);
+                                   && string.Equals(scope.ModelName, modelName, StringComparison.Ordinal);
 
     /// <summary>Transfers ownership of the extra process lease on success only, while the dispatcher holds its assignment lock.</summary>
     public bool TryBind(LlamaServerLeaseAcquisition grant, int slot)
@@ -53,7 +53,7 @@ public sealed class LlamaServerSwarmScope : IDisposable
         }
 
         if (Volatile.Read(ref scope._disposed) != 0 || !Requested(endpoint.ModelName)
-            || scope.Endpoint is not null && (!ReferenceEquals(scope.Endpoint, endpoint) || scope._lease is null))
+                                                    || scope.Endpoint is not null && (!ReferenceEquals(scope.Endpoint, endpoint) || scope._lease is null))
         {
             throw new LlamaServerModelEjectedException("The Swarm slot no longer belongs to this process.");
         }

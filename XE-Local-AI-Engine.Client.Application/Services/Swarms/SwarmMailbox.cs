@@ -12,7 +12,7 @@ internal static class SwarmMailbox
         }
 
         if (state.Tasks.Any(input => command.InputTaskIds.Contains(input.Id) && input.Result is null
-            && Reaches(state, input.ParticipantId, recipient)))
+                                                                             && Reaches(state, input.ParticipantId, recipient)))
         {
             throw new SwarmValidationException("These assignments would wait on each other.");
         }
@@ -30,7 +30,7 @@ internal static class SwarmMailbox
         }
 
         if (condition.Kind == "Published" && !state.Subscriptions.Any(item => item.Enabled && item.RecipientId == recipient
-            && (!condition.SenderId.HasValue || item.SenderId == condition.SenderId)))
+                                                                                           && (!condition.SenderId.HasValue || item.SenderId == condition.SenderId)))
         {
             throw new SwarmValidationException("Subscribe to the publication before waiting for it.");
         }
@@ -78,10 +78,19 @@ internal static class SwarmMailbox
         var parent = Parent(state, route, source);
         var post = new SwarmPost
         {
-            Id = Guid.NewGuid(), Sequence = sequence, CreatedAtUtc = now, ExpiresAtUtc = now + route.LifetimeMinutes * 60_000L,
-            Kind = route.Kind, Key = route.Key, Version = route.ExpectedVersion + 1, SchemaVersion = route.SchemaVersion,
-            SenderId = source?.ParticipantId, SourceTaskId = source?.Id, Text = source is null ? SwarmAssignments.Text(text, 1000) : null,
-            ParentId = parent?.Id, Hops = (parent?.Hops ?? 0) + 1
+            Id = Guid.NewGuid(),
+            Sequence = sequence,
+            CreatedAtUtc = now,
+            ExpiresAtUtc = now + route.LifetimeMinutes * 60_000L,
+            Kind = route.Kind,
+            Key = route.Key,
+            Version = route.ExpectedVersion + 1,
+            SchemaVersion = route.SchemaVersion,
+            SenderId = source?.ParticipantId,
+            SourceTaskId = source?.Id,
+            Text = source is null ? SwarmAssignments.Text(text, 1000) : null,
+            ParentId = parent?.Id,
+            Hops = (parent?.Hops ?? 0) + 1
         };
         if (post.Hops > 4 || (parent is not null && state.Posts.Count(item => item.ParentId == parent.Id) >= 4))
         {
@@ -89,19 +98,36 @@ internal static class SwarmMailbox
         }
 
         state.Posts = [.. state.Posts, post];
-        state.Deliveries = [.. state.Deliveries, .. route.Recipients.Select(id => new SwarmDelivery
-        {
-            Id = Guid.NewGuid(), PostId = post.Id, Sequence = sequence, RecipientId = id,
-            SourceTaskId = source?.Id, SenderId = source?.ParticipantId, RevisionId = source?.Result?.Id
-        })];
+        state.Deliveries =
+        [
+            .. state.Deliveries, .. route.Recipients.Select(id => new SwarmDelivery
+            {
+                Id = Guid.NewGuid(),
+                PostId = post.Id,
+                Sequence = sequence,
+                RecipientId = id,
+                SourceTaskId = source?.Id,
+                SenderId = source?.ParticipantId,
+                RevisionId = source?.Result?.Id
+            })
+        ];
         if (route.Kind == "Delegate")
         {
-            state.Tasks = [.. state.Tasks, new SwarmTask
-            {
-                Id = Guid.NewGuid(), ParticipantId = route.Recipients[0], InputTaskIds = [],
-                Instruction = "Use the delegated reference as data for your assigned objective.",
-                WaitFor = new SwarmCondition { Kind = "Delegate", SenderId = source!.ParticipantId }
-            }];
+            state.Tasks =
+            [
+                .. state.Tasks, new SwarmTask
+                {
+                    Id = Guid.NewGuid(),
+                    ParticipantId = route.Recipients[0],
+                    InputTaskIds = [],
+                    Instruction = "Use the delegated reference as data for your assigned objective.",
+                    WaitFor = new SwarmCondition
+                    {
+                        Kind = "Delegate",
+                        SenderId = source!.ParticipantId
+                    }
+                }
+            ];
         }
     }
 
@@ -145,7 +171,7 @@ internal static class SwarmMailbox
 
         // Derive causality from consumed inputs. A model cannot reset the hop count or pick a sibling's message.
         var parents = state.Deliveries.Where(item => source.DeliveryIds.Contains(item.Id) && item.PostId.HasValue)
-            .Select(item => state.Posts.Single(post => post.Id == item.PostId));
+                           .Select(item => state.Posts.Single(post => post.Id == item.PostId));
         return parents.OrderByDescending(item => item.Hops).ThenByDescending(item => item.Sequence).FirstOrDefault();
     }
 
@@ -155,10 +181,12 @@ internal static class SwarmMailbox
     private static void ValidateRoute(SwarmState state, SwarmRoute route, Guid? sender, long now)
     {
         if (route.Kind is not ("Message" or "Delegate" or "Blackboard" or "Environment") || route.SchemaVersion != 1
-            || route.Recipients is not { Count: >= 1 and <= 4 } || route.Recipients.Distinct().Count() != route.Recipients.Count
-            || route.LifetimeMinutes is < 1 or > 30 || !ValidKey(route.Kind, route.Key)
-            || (route.Key is null) != (route.ExpectedVersion is null)
-            || (route.ReplyTo is { } parent && (sender.HasValue || !state.Posts.Any(item => item.Id == parent && item.ExpiresAtUtc > now))))
+                                                                                         || route.Recipients is not { Count: >= 1 and <= 4 } ||
+                                                                                         route.Recipients.Distinct().Count() != route.Recipients.Count
+                                                                                         || route.LifetimeMinutes is < 1 or > 30 || !ValidKey(route.Kind, route.Key)
+                                                                                         || (route.Key is null) != (route.ExpectedVersion is null)
+                                                                                         || (route.ReplyTo is { } parent && (sender.HasValue ||
+                                                                                                                             !state.Posts.Any(item => item.Id == parent && item.ExpiresAtUtc > now))))
         {
             throw new SwarmValidationException("Choose a supported route, one to four distinct recipients and a valid state version.");
         }
@@ -173,7 +201,7 @@ internal static class SwarmMailbox
         }
 
         if (route.Kind == "Delegate" && (!sender.HasValue || route.Recipients.Count != 1 || state.Tasks.Count >= SwarmAssignments.MaxTasks
-            || state.Tasks.Any(task => task.ParticipantId == route.Recipients[0] && task.Unfinished)))
+                                         || state.Tasks.Any(task => task.ParticipantId == route.Recipients[0] && task.Unfinished)))
         {
             throw new SwarmConflictException("Delegation requires an available participant and space on the board.");
         }

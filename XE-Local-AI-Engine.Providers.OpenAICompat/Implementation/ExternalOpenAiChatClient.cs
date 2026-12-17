@@ -108,13 +108,13 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         }
 
         var transport = await _registry.FindTransportBindingAsync(_modelId, cancellationToken).ConfigureAwait(false)
-            ?? throw new ExternalProviderModelUnavailableException();
+                        ?? throw new ExternalProviderModelUnavailableException();
         var binding = transport.Binding;
         VerifyStillAuthorized(binding);
         var registration = binding.Registration;
         var expected = grant.DisplaySummary is null ? ExternalProviderApiSurface.ChatCompletions : ExternalProviderApiSurface.Responses;
         if (registration.ModelId != grant.ModelId || registration.Model.ApiSurface != expected
-            || (grant.DisplaySummary is not null && !registration.Model.SupportsReasoning))
+                                                  || (grant.DisplaySummary is not null && !registration.Model.SupportsReasoning))
         {
             throw new ExternalProviderBindingChangedException();
         }
@@ -154,8 +154,8 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
             message.Role == role && message.Contents is [TextContent text] && text.Text == content;
 
         return (messages is [var user] && options.Instructions == grant.Instructions && TextOnly(user, ChatRole.User, grant.Prompt))
-            || (messages is [var system, var request] && string.IsNullOrEmpty(options.Instructions)
-                && TextOnly(system, ChatRole.System, grant.Instructions) && TextOnly(request, ChatRole.User, grant.Prompt));
+               || (messages is [var system, var request] && string.IsNullOrEmpty(options.Instructions)
+                                                         && TextOnly(system, ChatRole.System, grant.Instructions) && TextOnly(request, ChatRole.User, grant.Prompt));
     }
 
     private readonly record struct ApprovedSend(ExternalProviderCallScope Grant, ExternalProviderBinding Binding);
@@ -299,13 +299,14 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
         return OpenAICompatibleResponsesRequest.Stateless(responses, model.SupportsReasoning, effort, parallelToolCalls: null);
     }
 
-    internal static SocketsHttpHandler CreateTransportHandler() => new()
-    {
-        ConnectTimeout = ConnectTimeout,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        // A redirect could move the prompt beyond the operator-approved origin.
-        AllowAutoRedirect = false
-    };
+    internal static SocketsHttpHandler CreateTransportHandler() =>
+        new()
+        {
+            ConnectTimeout = ConnectTimeout,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            // A redirect could move the prompt beyond the operator-approved origin.
+            AllowAutoRedirect = false
+        };
 
     // Assembles the per-connection stack: hardened transport, endpoint guard, echo guard, then the adapter for the
     // model's API surface. Every disposable transfers into the returned ResolvedEndpoint, an ownership CA2000 cannot follow.
@@ -375,6 +376,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
     private sealed class ResolvedEndpoint : IDisposable
     {
         private readonly HttpClient _httpClient;
+
         // The cache (or a one-use approval) owns the first reference. Each concurrent send holds its own until it finishes.
         private int _references = 1;
 
@@ -414,6 +416,7 @@ internal sealed class ExternalOpenAiChatClient : IChatClient
     /// <summary>The adapter to send through, and the model descriptor its request options are shaped for.</summary>
     private readonly record struct InnerTarget(ResolvedEndpoint Endpoint, ExternalProviderModelDescriptor Model) : IDisposable
     {
-        public void Dispose() => Endpoint.Dispose();
+        public void Dispose() =>
+            Endpoint.Dispose();
     }
 }

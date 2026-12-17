@@ -7,7 +7,7 @@ using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmKnowledgeTests
@@ -35,7 +35,16 @@ public sealed class SwarmKnowledgeTests
 
         var release = CommandFor(revision, version, "Promote", Collection, Audience, true);
         _ = await AssertEx.ThrowsAsync<SwarmNotFoundException>(() => service.CommandAsync(Guid.NewGuid(), id, release, Token));
-        foreach (var destination in new string?[] { null, " ", "DEFAULT", "new", "TEAM ", "UNLISTED", "../test" })
+        foreach (var destination in new string?[]
+                 {
+                     null,
+                     " ",
+                     "DEFAULT",
+                     "new",
+                     "TEAM ",
+                     "UNLISTED",
+                     "../test"
+                 })
         {
             _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() =>
                 service.CommandAsync(owner, id, CommandFor(revision, version, "Promote", destination, Audience, true), Token));
@@ -118,7 +127,10 @@ public sealed class SwarmKnowledgeTests
             AssertEx.Equal("Dispatching", pending.Status);
             reconcile = new SwarmCommand
             {
-                OperationId = Guid.NewGuid(), ExpectedVersion = active.Version, Action = "ReconcilePromotion", PromotionId = pending.Id
+                OperationId = Guid.NewGuid(),
+                ExpectedVersion = active.Version,
+                Action = "ReconcilePromotion",
+                PromotionId = pending.Id
             };
             _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => reader.CommandAsync(owner, id, reconcile, Token));
             _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => reader.CommandAsync(owner, id,
@@ -169,20 +181,33 @@ public sealed class SwarmKnowledgeTests
         var bytes = "public fixture"u8.ToArray();
         _ = await blobs.AddAsync(new KnowledgeDocumentInput
         {
-            DocumentId = Guid.NewGuid(), OriginalFileName = "note.txt", MimeType = "text/plain", Extension = ".txt",
-            Content = bytes, SizeBytes = bytes.Length, ContentHash = Convert.ToHexString(SHA256.HashData(bytes)),
-            CollectionId = Collection, EmbeddingModel = Model
+            DocumentId = Guid.NewGuid(),
+            OriginalFileName = "note.txt",
+            MimeType = "text/plain",
+            Extension = ".txt",
+            Content = bytes,
+            SizeBytes = bytes.Length,
+            ContentHash = Convert.ToHexString(SHA256.HashData(bytes)),
+            CollectionId = Collection,
+            EmbeddingModel = Model
         }, Token);
     }
 
     private static SwarmCommand CommandFor(SwarmRevision revision, long version, string action, string? collection = null,
-        string? audience = null, bool retain = false, string? hash = null) => new()
-    {
-        OperationId = Guid.NewGuid(), Action = action, ExpectedVersion = version,
-        Knowledge = new SwarmKnowledgeRequest
+        string? audience = null, bool retain = false, string? hash = null) =>
+        new()
         {
-            Kind = "Finding", RevisionId = revision.Id, ContentHash = hash ?? revision.ContentHash!,
-            CollectionId = collection, Audience = audience, RetainCopy = retain
-        }
-    };
+            OperationId = Guid.NewGuid(),
+            Action = action,
+            ExpectedVersion = version,
+            Knowledge = new SwarmKnowledgeRequest
+            {
+                Kind = "Finding",
+                RevisionId = revision.Id,
+                ContentHash = hash ?? revision.ContentHash!,
+                CollectionId = collection,
+                Audience = audience,
+                RetainCopy = retain
+            }
+        };
 }

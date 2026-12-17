@@ -240,7 +240,7 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
 
     private static bool IsCompaction(ChatMessage message) =>
         message.Role == ChatRole.User && message.AdditionalProperties?.TryGetValue(ContextMessageKinds.Key, out var kind) == true
-        && kind as string == ContextMessageKinds.Compaction;
+                                      && kind as string == ContextMessageKinds.Compaction;
 
     /// <summary>Evict ordinary history before the compacted representation of earlier turns.</summary>
     private static void DropOldestTurns(BudgetState state, int protectedFrom, bool[]? pinned)

@@ -176,9 +176,12 @@ public sealed class InvocationRunnerAnswerTests
         using var cap = ProviderCallBudget.BeginCallCapScope(1, 8192);
         using var model = Substitute.For<IChatClient>();
         model.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Send());
+             .Returns(_ => Send());
         await using var pipeline = BuildPipeline(model, TimeProvider.System);
-        var resilience = new ProviderStreamResilience(Options.Create(new ProviderResilienceOptions { BaseDelayMilliseconds = 0 }),
+        var resilience = new ProviderStreamResilience(Options.Create(new ProviderResilienceOptions
+            {
+                BaseDelayMilliseconds = 0
+            }),
             StubNodeRuntimeSettings.Create().WithProviderMaxRetries(2).Build(), TimeProvider.System, NullLogger<ProviderStreamResilience>.Instance);
         var runner = CreateRunner(RealPipelineFactory(pipeline, []), eventDispatcher: dispatcher, providerStreamResilience: resilience, externalProviderRegistry: registry);
         var package = singleUse ? RuntimePackageBuilder.Valid().WithModel(ExternalProviderTestData.ModelId).Build() : RuntimePackageBuilder.Valid().Build();
@@ -215,7 +218,10 @@ public sealed class InvocationRunnerAnswerTests
                 throw new HttpRequestException("connection failed");
             }
 
-            yield return new ChatResponseUpdate(ChatRole.Assistant, "answer") { FinishReason = ChatFinishReason.Stop };
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "answer")
+            {
+                FinishReason = ChatFinishReason.Stop
+            };
         }
     }
 
@@ -237,7 +243,7 @@ public sealed class InvocationRunnerAnswerTests
 
         AssertEx.Equal(1, calls);
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer
-            && payload.Message.Contains("inside its reasoning", StringComparison.Ordinal)));
+                                                                                                && payload.Message.Contains("inside its reasoning", StringComparison.Ordinal)));
     }
 
     [Test]
@@ -332,7 +338,7 @@ public sealed class InvocationRunnerAnswerTests
         {
             await dispatcher.DidNotReceive().ReportInvocationStreamChunkAsync(Arg.Any<Guid>(), Arg.Any<string>());
             await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload => payload.Kind == TurnNoticeKind.EmptyAnswer
-                && payload.Message.Contains("stopped while thinking", StringComparison.Ordinal)));
+                                                                                                    && payload.Message.Contains("stopped while thinking", StringComparison.Ordinal)));
         }
     }
 
@@ -382,7 +388,10 @@ public sealed class InvocationRunnerAnswerTests
             budget.RegisterProviderRound(100);
             if (boundary == "no-tool")
             {
-                yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("thinking")]) { FinishReason = ChatFinishReason.Stop };
+                yield return new AgentResponseUpdate(ChatRole.Assistant, [new TextReasoningContent("thinking")])
+                {
+                    FinishReason = ChatFinishReason.Stop
+                };
                 yield break;
             }
 

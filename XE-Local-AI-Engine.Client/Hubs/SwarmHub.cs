@@ -62,5 +62,6 @@ public sealed class SwarmHub : Hub
     public Task UnsubscribeWorkspace(Guid workspaceId) =>
         Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(workspaceId), Context.ConnectionAborted);
 
-    internal static string Group(Guid workspaceId) => $"swarm-{workspaceId:N}";
+    internal static string Group(Guid workspaceId) =>
+        $"swarm-{workspaceId:N}";
 }

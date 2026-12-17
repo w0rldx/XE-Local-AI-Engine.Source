@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Swarms;
 
+using System.Globalization;
 using XE_Local_AI_Engine.Client.Persistence;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Chat;
@@ -45,7 +46,8 @@ public sealed class SwarmBindings
         _capabilities = capabilities;
     }
 
-    internal static string Model(SwarmState state, SwarmParticipant member) => member.Model ?? state.Model;
+    internal static string Model(SwarmState state, SwarmParticipant member) =>
+        member.Model ?? state.Model;
 
     internal readonly record struct ModelBinding(ModelCapabilitySnapshot Capabilities, string? Fingerprint);
 
@@ -89,7 +91,7 @@ public sealed class SwarmBindings
                     throw new SwarmValidationException("Verify this managed vLLM model before selecting it.");
                 }
 
-                return verified.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return verified.UtcTicks.ToString(CultureInfo.InvariantCulture);
             default:
                 throw new SwarmValidationException("This runtime cannot serve workspace participants.");
         }

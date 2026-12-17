@@ -26,9 +26,9 @@ internal sealed class LlamaServerLayerPlacementSniffer
         lock (_gate)
         {
             return !_fitFailed && _unified && _sawGpuModelBuffer
-                && launch is { Parallel: > LlamaServerChatSlots.Count and <= LlamaServerChatSlots.Maximum, SlotContextTokens: > 0 }
-                && _sequences == launch.Parallel && _pool == launch.ContextTokens && effectiveWindow == launch.SlotContextTokens
-                && _pool == LlamaServerChatSlots.PoolTokens(launch.SlotContextTokens.Value, _sequences);
+                   && launch is { Parallel: > LlamaServerChatSlots.Count and <= LlamaServerChatSlots.Maximum, SlotContextTokens: > 0 }
+                   && _sequences == launch.Parallel && _pool == launch.ContextTokens && effectiveWindow == launch.SlotContextTokens
+                   && _pool == LlamaServerChatSlots.PoolTokens(launch.SlotContextTokens.Value, _sequences);
         }
     }
 

@@ -68,7 +68,7 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
         {
             var now = _timeProvider.GetUtcNow();
             if (!fresh && _probe is { } existing
-                && (!existing.IsCompleted || (existing.IsCompletedSuccessfully && now - _probeStartedAtUtc < CacheWindow)))
+                       && (!existing.IsCompleted || (existing.IsCompletedSuccessfully && now - _probeStartedAtUtc < CacheWindow)))
             {
                 return existing;
             }
@@ -158,7 +158,9 @@ internal sealed class LiveMemorySampler : ILiveMemorySampler
                     UsedVramBytes = used,
                     AvailableVramBytes = free,
                     UtilizationPercent = columns.Length == 4 && int.TryParse(columns[3].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var percent)
-                        && percent is >= 0 and <= 100 ? percent : null
+                                                             && percent is >= 0 and <= 100
+                        ? percent
+                        : null
                 });
             }
         }

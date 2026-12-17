@@ -57,7 +57,8 @@ public sealed partial class WorkerEventDispatcher : IWorkerEventDispatcher
     // (see IWorkerEventDispatcher.CurrentInvocation). Internal callers hold _syncRoot; SlotHolder and GetLiveInvocations return locked clones.
     public InvocationState? CurrentInvocation { get; private set; }
 
-    private InvocationState? PreferredHolder() => _slots.PreferredHolderId is { } id ? FindState(id) : null;
+    private InvocationState? PreferredHolder() =>
+        _slots.PreferredHolderId is { } id ? FindState(id) : null;
 
     public InvocationState? SlotHolder
     {

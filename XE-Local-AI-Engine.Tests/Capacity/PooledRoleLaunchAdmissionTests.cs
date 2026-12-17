@@ -474,9 +474,9 @@ public sealed class PooledRoleLaunchAdmissionTests
         AssertEx.Equal(ProcessPlacementMode.ExpertOffload, stable.Placement);
         AssertEx.Null(stable.MoeCacheMiB);
         await using var provider = new ServiceCollection()
-            .AddSingleton<ICapacityService>(capacity.Service)
-            .AddSingleton(capacity.Audit)
-            .BuildServiceProvider();
+                                   .AddSingleton<ICapacityService>(capacity.Service)
+                                   .AddSingleton(capacity.Audit)
+                                   .BuildServiceProvider();
         var admission = new PooledRoleLaunchAdmission(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, NullLogger<PooledRoleLaunchAdmission>.Instance);
         var evictions = new EvictionRecorder();
 

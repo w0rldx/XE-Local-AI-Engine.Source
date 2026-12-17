@@ -68,7 +68,7 @@ public sealed partial class LlamaServerProcessSupervisor
     {
         ct.ThrowIfCancellationRequested();
         if (running.IsProfilingOwned || running.IsProfilingPinned
-            || running.ActiveLeases > 0 || !running.TryBeginEvict(forProfiling: false, out _))
+                                     || running.ActiveLeases > 0 || !running.TryBeginEvict(forProfiling: false, out _))
         {
             return false;
         }

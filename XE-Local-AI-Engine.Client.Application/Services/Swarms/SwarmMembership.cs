@@ -27,7 +27,7 @@ internal static class SwarmMembership
         if (command.TaskId is { } id)
         {
             request = state.Tasks.SingleOrDefault(task => task.Id == id && task.ChildRequest == "Pending")
-                ?? throw new SwarmConflictException("The selected request is no longer pending.");
+                      ?? throw new SwarmConflictException("The selected request is no longer pending.");
             var parent = SwarmAssignments.Participant(state, request.ParticipantId);
             CheckParent(state, parent);
             var source = await artifacts.ReadAsync(document, request, null, cancellationToken);
@@ -45,7 +45,14 @@ internal static class SwarmMembership
         if (request is not null)
         {
             request.ChildRequest = "Accepted";
-            state.Grants = [.. state.Grants, new SwarmGrant { SenderId = request.ParticipantId, RecipientId = member.Id }];
+            state.Grants =
+            [
+                .. state.Grants, new SwarmGrant
+                {
+                    SenderId = request.ParticipantId,
+                    RecipientId = member.Id
+                }
+            ];
         }
 
         state.Tasks = [.. state.Tasks, SwarmAssignments.NewTask(member.Id, member.Objective, request is null ? [] : [request.Id])];
@@ -100,14 +107,14 @@ internal static class SwarmMembership
         }
 
         foreach (var message in state.Deliveries.Where(item => removed.Contains(item.RecipientId)
-            || (item.SenderId.HasValue && removed.Contains(item.SenderId.Value))))
+                                                               || (item.SenderId.HasValue && removed.Contains(item.SenderId.Value))))
         {
             message.Revoked = true;
         }
 
         foreach (var subscription in state.Subscriptions.Where(item => removed.Contains(item.RecipientId)
-            || (item.SenderId.HasValue && removed.Contains(item.SenderId.Value))
-            || state.Deliveries.Any(message => message.SubscriptionId == item.Id && message.Revoked)))
+                                                                       || (item.SenderId.HasValue && removed.Contains(item.SenderId.Value))
+                                                                       || state.Deliveries.Any(message => message.SubscriptionId == item.Id && message.Revoked)))
         {
             subscription.Enabled = false;
         }
@@ -179,13 +186,16 @@ internal static class SwarmMembership
 
         try
         {
-            using var json = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 2 });
+            using var json = JsonDocument.Parse(text, new JsonDocumentOptions
+            {
+                MaxDepth = 2
+            });
             var value = json.RootElement;
             if (value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Count() == 2
-                && value.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String && action.ValueEquals("RequestChild")
-                && value.TryGetProperty("objective", out var objective) && objective.ValueKind == JsonValueKind.String
-                && objective.GetString() is { Length: > 0 and <= 1500 } content && !content.Contains('\0', StringComparison.Ordinal)
-                && !string.IsNullOrWhiteSpace(content))
+                                                        && value.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String && action.ValueEquals("RequestChild")
+                                                        && value.TryGetProperty("objective", out var objective) && objective.ValueKind == JsonValueKind.String
+                                                        && objective.GetString() is { Length: > 0 and <= 1500 } content && !content.Contains('\0', StringComparison.Ordinal)
+                                                        && !string.IsNullOrWhiteSpace(content))
             {
                 return content.Trim();
             }

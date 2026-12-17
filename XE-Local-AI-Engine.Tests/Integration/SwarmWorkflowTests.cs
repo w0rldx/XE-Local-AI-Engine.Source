@@ -16,7 +16,7 @@ using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.Testing.Builders;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmWorkflowTests
@@ -110,14 +110,14 @@ public sealed class SwarmWorkflowTests
         AssertEx.Equal(1, list.RootElement.GetProperty("workspaces").GetArrayLength());
 
         await using var connection = new HubConnectionBuilder()
-            .WithUrl("http://localhost" + LocalApiRoutes.Swarms.Hub, options =>
-            {
-                options.HttpMessageHandlerFactory = _ => host.Factory.Server.CreateHandler();
-                options.AccessTokenProvider = () => Task.FromResult<string?>(host.Factory.CreateNodeAccessToken());
-                options.Headers.Add("Origin", "http://localhost");
-            })
-            .WithNodeJsonProtocol()
-            .Build();
+                                     .WithUrl("http://localhost" + LocalApiRoutes.Swarms.Hub, options =>
+                                     {
+                                         options.HttpMessageHandlerFactory = _ => host.Factory.Server.CreateHandler();
+                                         options.AccessTokenProvider = () => Task.FromResult<string?>(host.Factory.CreateNodeAccessToken());
+                                         options.Headers.Add("Origin", "http://localhost");
+                                     })
+                                     .WithNodeJsonProtocol()
+                                     .Build();
         await connection.StartAsync(Token);
         var live = new TaskCompletionSource<SwarmUpdateEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var listener = connection.On<SwarmUpdateEventArgs>("SwarmChanged", update =>
@@ -131,7 +131,10 @@ public sealed class SwarmWorkflowTests
         _ = await AssertEx.ThrowsAsync<HubException>(() => connection.InvokeAsync<SwarmSubscription>("SubscribeWorkspace", id, -1, Token));
         var snapshot = await connection.InvokeAsync<SwarmSubscription>("SubscribeWorkspace", id, 0, Token);
         AssertEx.Equal("Created", snapshot.Events.Single().Kind);
-        var resume = new SwarmCommandRequest { Command = Command("Resume", 1) };
+        var resume = new SwarmCommandRequest
+        {
+            Command = Command("Resume", 1)
+        };
         using var start = await host.SendAsync(client, HttpMethod.Post, $"{Root}/{id}/commands", JsonContent.Create(resume));
         AssertEx.Equal(HttpStatusCode.OK, start.StatusCode, await start.Content.ReadAsStringAsync(Token));
         var frame = await live.Task.WaitAsync(TestBudgets.Contended, Token);
@@ -160,7 +163,10 @@ public sealed class SwarmWorkflowTests
         AssertEx.Equal("A verified draft.", artifact.RootElement.GetProperty("content").GetString());
         using var cross = await host.SendAsync(client, HttpMethod.Get, $"{Root}/{other.WorkspaceId}/revisions/{revision.Id}");
         AssertEx.Equal(HttpStatusCode.NotFound, cross.StatusCode);
-        using var stale = await host.SendAsync(client, HttpMethod.Post, $"{Root}/{id}/commands", JsonContent.Create(new SwarmCommandRequest { Command = Command("Cancel", 1) }));
+        using var stale = await host.SendAsync(client, HttpMethod.Post, $"{Root}/{id}/commands", JsonContent.Create(new SwarmCommandRequest
+        {
+            Command = Command("Cancel", 1)
+        }));
         AssertEx.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
@@ -250,7 +256,13 @@ public sealed class SwarmWorkflowTests
         await using var scope = host.Factory.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<SwarmService>();
         var agent = await AddAgentAsync(scope.ServiceProvider);
-        foreach (var model in new[] { "ext:unknown/model", "rt:vllm/model", Key, "rt:llamacpp/missing" })
+        foreach (var model in new[]
+                 {
+                     "ext:unknown/model",
+                     "rt:vllm/model",
+                     Key,
+                     "rt:llamacpp/missing"
+                 })
         {
             _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CreateAsync(owner, Setup(agent.Id, model), Token));
         }
@@ -259,7 +271,10 @@ public sealed class SwarmWorkflowTests
         _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CreateAsync(owner, Setup(agent.Id, effort: "xhigh"), Token));
         var id = (await service.CreateAsync(owner, Setup(agent.Id), Token)).WorkspaceId;
         var stale = await service.LoadAsync(id, owner, Token);
-        var changed = await scope.ServiceProvider.GetRequiredService<IAgentDefinitionStore>().UpdateAsync(agent.Id, Agent() with { Instructions = "Changed" }, Token);
+        var changed = await scope.ServiceProvider.GetRequiredService<IAgentDefinitionStore>().UpdateAsync(agent.Id, Agent() with
+        {
+            Instructions = "Changed"
+        }, Token);
         AssertEx.True(AssertEx.NotNull(changed).Version > agent.Version);
         _ = await AssertEx.ThrowsAsync<SwarmConflictException>(() => service.CommitAsync(stale, "Started", Token));
         _ = await AssertEx.ThrowsAsync<SwarmValidationException>(() => service.CommandAsync(owner, id, Command("Resume", 1), Token));
@@ -465,12 +480,31 @@ public sealed class SwarmWorkflowTests
         var agent = await AddAgentAsync(scope.ServiceProvider);
         var setup = new SwarmSetup
         {
-            OperationId = Guid.NewGuid(), Assignment = "Compare drafts.", Model = Model, Title = "Independent",
+            OperationId = Guid.NewGuid(),
+            Assignment = "Compare drafts.",
+            Model = Model,
+            Title = "Independent",
             Participants =
             [
-                new SwarmRosterEntry { DefinitionId = agent.Id, Label = "A", Objective = "Draft one." },
-                new SwarmRosterEntry { DefinitionId = agent.Id, Label = "B", Objective = "Draft two." },
-                new SwarmRosterEntry { DefinitionId = agent.Id, Label = "C", Objective = "Compare.", ReadFrom = [0, 1] }
+                new SwarmRosterEntry
+                {
+                    DefinitionId = agent.Id,
+                    Label = "A",
+                    Objective = "Draft one."
+                },
+                new SwarmRosterEntry
+                {
+                    DefinitionId = agent.Id,
+                    Label = "B",
+                    Objective = "Draft two."
+                },
+                new SwarmRosterEntry
+                {
+                    DefinitionId = agent.Id,
+                    Label = "C",
+                    Objective = "Compare.",
+                    ReadFrom = [0, 1]
+                }
             ]
         };
         var id = (await service.CreateAsync(owner, setup, Token)).WorkspaceId;
@@ -485,7 +519,7 @@ public sealed class SwarmWorkflowTests
         AssertEx.Equal(cancel ? "Cancelled" : "Pausing", (await service.GetAsync(owner, id, Token)).State.Status);
         release.TrySetResult();
         await AssertEx.EventuallyAsync(async () => (await service.GetAsync(owner, id, Token)).State.Status != "Pausing"
-            && dispatcher.SlotHolder is null, TestBudgets.Contended);
+                                                   && dispatcher.SlotHolder is null, TestBudgets.Contended);
         var settled = await service.GetAsync(owner, id, Token);
         AssertEx.Equal(cancel ? "Cancelled" : "Paused", settled.State.Status);
         AssertEx.Equal(2, settled.State.Attempts);
@@ -493,8 +527,13 @@ public sealed class SwarmWorkflowTests
         AssertEx.Equal(cancel ? 0 : 2, settled.State.Deliveries.Count);
         if (!cancel)
         {
-            AssertEx.True(settled.State.Tasks.Take(2).Select(task => task.Timing?.Slot).Order().SequenceEqual(new int?[] { 2, 3 }));
+            AssertEx.True(settled.State.Tasks.Take(2).Select(task => task.Timing?.Slot).Order().SequenceEqual(new int?[]
+            {
+                2,
+                3
+            }));
         }
+
         AssertEx.Empty(await service.LiveAttemptsAsync(owner, id, Token));
     }
 }

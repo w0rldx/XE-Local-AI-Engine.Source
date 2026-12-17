@@ -28,6 +28,9 @@ public sealed class ListSwarmEventsEndpoint : Endpoint<SwarmEventsRequest, Swarm
     {
         ArgumentNullException.ThrowIfNull(req);
         var ownerId = SwarmMapper.OwnerId(User);
-        await Send.OkAsync(new SwarmEventsResponse { Events = [.. (await _service.EventsAsync(ownerId, req.WorkspaceId, req.After, ct)).Select(SwarmMapper.ToResponse)] }, ct);
+        await Send.OkAsync(new SwarmEventsResponse
+        {
+            Events = [.. (await _service.EventsAsync(ownerId, req.WorkspaceId, req.After, ct)).Select(SwarmMapper.ToResponse)]
+        }, ct);
     }
 }

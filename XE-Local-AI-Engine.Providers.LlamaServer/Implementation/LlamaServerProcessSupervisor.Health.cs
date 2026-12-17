@@ -19,9 +19,9 @@ public sealed partial class LlamaServerProcessSupervisor
             BaseAddress = spec.BaseAddress,
             ParallelSlots = launch?.Parallel ?? 1,
             VerifiedSwarmPool = key.Role == ModelRole.Chat && placement.Outcome == LlamaServerPlacementOutcome.Full
-                && admitted is { Placement: ProcessPlacementMode.GpuResident } allocation
-                && allocation.ChatSlots == launch?.Parallel && allocation.ProcessContextTokens == effectiveContext
-                && placementSniffer?.MatchesPool(launch, effectiveContext) == true
+                                                           && admitted is { Placement: ProcessPlacementMode.GpuResident } allocation
+                                                           && allocation.ChatSlots == launch?.Parallel && allocation.ProcessContextTokens == effectiveContext
+                                                           && placementSniffer?.MatchesPool(launch, effectiveContext) == true
         };
     }
 

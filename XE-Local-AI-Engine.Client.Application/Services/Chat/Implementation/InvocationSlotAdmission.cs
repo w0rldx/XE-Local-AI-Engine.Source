@@ -44,5 +44,8 @@ internal static class InvocationSlotAdmission
     }
 
     public static Task<IAsyncDisposable> AcquireAsync(IWorkerEventDispatcher dispatcher, RuntimePackage package, CancellationToken cancellationToken) =>
-        dispatcher.ReportInvocationAssignedAsync(package with { ForegroundChat = true }, cancellationToken);
+        dispatcher.ReportInvocationAssignedAsync(package with
+        {
+            ForegroundChat = true
+        }, cancellationToken);
 }

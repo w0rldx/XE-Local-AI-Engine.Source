@@ -732,7 +732,7 @@ public sealed partial class ProcessContextAllocationResolver : IProcessContextAl
         var gpuBudget = estimation.GpuBudget;
 
         var quantizedPool = chatSlots > LlamaServerChatSlots.Count && kvCacheQuant is null
-            && _options.EnableGpuKvCacheQuantization && _options.KvCacheType is LlamaServerKvCacheTypes.Q8_0 or LlamaServerKvCacheTypes.Q4_0;
+                                                                   && _options.EnableGpuKvCacheQuantization && _options.KvCacheType is LlamaServerKvCacheTypes.Q8_0 or LlamaServerKvCacheTypes.Q4_0;
         var estimatedTokens = PoolPricingTokens(contextTokens, chatSlots, quantizedPool);
         var estimate = Estimate(facts, estimatedTokens, estimation.Profile, kvCacheQuant);
         if (useGpu

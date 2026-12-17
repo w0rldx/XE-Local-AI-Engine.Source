@@ -30,8 +30,19 @@ public sealed class ConversationContextBudgeterTests
     public void Budget_PrefersCompactedMemoryToAnOlderOrdinaryTurn()
     {
         var memory = User("remember");
-        memory.AdditionalProperties = new AdditionalPropertiesDictionary { [ContextMessageKinds.Key] = ContextMessageKinds.Compaction };
-        var messages = new[] { memory, User(new string('x', 500)), User("a"), User("b"), User("c"), User("d") };
+        memory.AdditionalProperties = new AdditionalPropertiesDictionary
+        {
+            [ContextMessageKinds.Key] = ContextMessageKinds.Compaction
+        };
+        var messages = new[]
+        {
+            memory,
+            User(new string('x', 500)),
+            User("a"),
+            User("b"),
+            User("c"),
+            User("d")
+        };
         var result = CreateSut(CharCountEstimator()).Budget(messages, CapacityFor(100), 0);
         AssertEx.False(result.ExceedsBudget);
         AssertEx.True(result.Messages.Contains(memory));
@@ -42,9 +53,15 @@ public sealed class ConversationContextBudgeterTests
     public void Budget_WhenTheSummaryHasNoSourceSegments_DropsItWholeWithoutParsingTheRenderedFence()
     {
         var memory = User(new string('m', 500));
-        memory.AdditionalProperties = new AdditionalPropertiesDictionary { [ContextMessageKinds.Key] = ContextMessageKinds.Compaction };
+        memory.AdditionalProperties = new AdditionalPropertiesDictionary
+        {
+            [ContextMessageKinds.Key] = ContextMessageKinds.Compaction
+        };
         var current = User("next");
-        current.AdditionalProperties = new AdditionalPropertiesDictionary { ["custom"] = "value" };
+        current.AdditionalProperties = new AdditionalPropertiesDictionary
+        {
+            ["custom"] = "value"
+        };
 
         var result = CreateSut(CharCountEstimator()).Budget([memory, current], CapacityFor(100), 0);
 
@@ -64,8 +81,15 @@ public sealed class ConversationContextBudgeterTests
             [
                 new ConversationMessageDto
                 {
-                    Id = Guid.NewGuid(), Role = MessageRole.User, Content = summary, SortOrder = -1,
-                    Kind = ConversationContextKind.Compaction, Compaction = new CompactionSegments { Summary = summary }
+                    Id = Guid.NewGuid(),
+                    Role = MessageRole.User,
+                    Content = summary,
+                    SortOrder = -1,
+                    Kind = ConversationContextKind.Compaction,
+                    Compaction = new CompactionSegments
+                    {
+                        Summary = summary
+                    }
                 },
                 .. package.ConversationContext
             ]

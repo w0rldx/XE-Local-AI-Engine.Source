@@ -16,7 +16,16 @@ internal sealed class SwarmWorkspaceConfiguration : IEntityTypeConfiguration<Swa
         builder.Property(entity => entity.IsActive).HasColumnName("is_active");
         builder.Property(entity => entity.UpdatedAtUtc).HasColumnName("updated_at_utc");
         builder.Property(entity => entity.StateJson).HasColumnName("state_json");
-        builder.HasIndex(entity => new { entity.IsActive, entity.UpdatedAtUtc, entity.Id }).HasDatabaseName("ix_swarm_workspaces_ready");
-        builder.HasIndex(entity => new { entity.OwnerId, entity.UpdatedAtUtc }).HasDatabaseName("ix_swarm_workspaces_updated");
+        builder.HasIndex(entity => new
+        {
+            entity.IsActive,
+            entity.UpdatedAtUtc,
+            entity.Id
+        }).HasDatabaseName("ix_swarm_workspaces_ready");
+        builder.HasIndex(entity => new
+        {
+            entity.OwnerId,
+            entity.UpdatedAtUtc
+        }).HasDatabaseName("ix_swarm_workspaces_updated");
     }
 }

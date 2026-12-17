@@ -14,8 +14,10 @@ public sealed class SwarmProposal
     public required Guid TaskId { get; init; }
     public required string Kind { get; init; }
     public required string Target { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ArgumentsJson { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool DisplaySummary { get; init; }
 }

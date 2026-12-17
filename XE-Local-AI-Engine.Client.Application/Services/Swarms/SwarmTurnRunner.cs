@@ -80,8 +80,15 @@ internal sealed class SwarmTurnRunner
             var output = await ExecuteToolAsync(attempt, tool, arguments, cancellationToken);
             return new SwarmAnswer
             {
-                Content = output, InputTokens = null, OutputTokens = null, FirstFragmentMs = null,
-                Timing = new SwarmTiming { Admission = "Tool", ElapsedMs = (long)Stopwatch.GetElapsedTime(arrival).TotalMilliseconds }
+                Content = output,
+                InputTokens = null,
+                OutputTokens = null,
+                FirstFragmentMs = null,
+                Timing = new SwarmTiming
+                {
+                    Admission = "Tool",
+                    ElapsedMs = (long)Stopwatch.GetElapsedTime(arrival).TotalMilliseconds
+                }
             };
         }
 
@@ -117,7 +124,10 @@ internal sealed class SwarmTurnRunner
         }
 
         var wait = Stopwatch.GetElapsedTime(queued).TotalMilliseconds;
-        var timing = new SwarmTiming { PermitWaitMs = (long)wait };
+        var timing = new SwarmTiming
+        {
+            PermitWaitMs = (long)wait
+        };
         Phase("permit");
         var completion = new StrongBox<InvocationState?>(null);
         long version = 0;
@@ -148,8 +158,8 @@ internal sealed class SwarmTurnRunner
             cancellationToken.ThrowIfCancellationRequested();
             var terminal = completion.Value;
             if (terminal is not { Status: InvocationStatus.Completed } || terminal.FinishReason is "length" or "content_filter"
-                || (remote is not null && terminal.FinishReason != ChatFinishReason.Stop.Value)
-                || HasReasoningTag(terminal.StreamedContent))
+                                                                       || (remote is not null && terminal.FinishReason != ChatFinishReason.Stop.Value)
+                                                                       || HasReasoningTag(terminal.StreamedContent))
             {
                 throw new SwarmConflictException("The invocation did not produce a complete answer.");
             }
@@ -191,7 +201,8 @@ internal sealed class SwarmTurnRunner
             Phase("release");
         }
 
-        void Phase(string name) => InvocationEfficiencyTelemetry.SwarmPhase(name, demand?.Endpoint is not null, Stopwatch.GetElapsedTime(arrival).TotalMilliseconds);
+        void Phase(string name) =>
+            InvocationEfficiencyTelemetry.SwarmPhase(name, demand?.Endpoint is not null, Stopwatch.GetElapsedTime(arrival).TotalMilliseconds);
 
         void Observe(object? sender, InvocationStateChangedEventArgs args)
         {
@@ -231,6 +242,7 @@ internal sealed class SwarmTurnRunner
                 firstFragmentMs = (long)_clock.GetElapsedTime(started).TotalMilliseconds;
                 Phase("answer");
             }
+
             _signals.Stream(new SwarmUpdateEventArgs
             {
                 WorkspaceId = attempt.WorkspaceId,
@@ -253,11 +265,22 @@ internal sealed class SwarmTurnRunner
         if (name == ComputeToolDefinition.ToolName)
         {
             using var input = JsonDocument.Parse(arguments);
-            var request = new ComputeRunToolRequest { Code = input.RootElement.GetProperty("code").GetString(), TimeoutSeconds = 15 };
+            var request = new ComputeRunToolRequest
+            {
+                Code = input.RootElement.GetProperty("code").GetString(),
+                TimeoutSeconds = 15
+            };
             var outcome = await _compute.ExecuteDetailedAsync(request, requireResourceLimits: true, cancellationToken);
             if (!outcome.StoppedByOperator && outcome.Result is { Completed: true, LaunchFailed: false } result)
             {
-                return JsonSerializer.Serialize(new { result.ExitCode, result.StandardOutput, result.StandardError, result.StandardOutputTruncated, result.StandardErrorTruncated });
+                return JsonSerializer.Serialize(new
+                {
+                    result.ExitCode,
+                    result.StandardOutput,
+                    result.StandardError,
+                    result.StandardOutputTruncated,
+                    result.StandardErrorTruncated
+                });
             }
         }
         else
@@ -265,7 +288,10 @@ internal sealed class SwarmTurnRunner
             // A graph definition is deliberately absent. The gateway refuses custom actions without one.
             var outcome = await _tools.InvokeAsync(name, arguments, new ToolInvocationContext
             {
-                RunId = attempt.WorkspaceId, NodeRunId = attempt.InvocationId, NodeKey = "swarm", Timeout = TimeSpan.FromSeconds(15)
+                RunId = attempt.WorkspaceId,
+                NodeRunId = attempt.InvocationId,
+                NodeKey = "swarm",
+                Timeout = TimeSpan.FromSeconds(15)
             }, cancellationToken);
             if (outcome is { Kind: ToolInvocationOutcomeKind.Executed, Result: { } result })
             {
@@ -336,7 +362,7 @@ internal sealed class SwarmTurnRunner
             }
 
             var revision = SwarmTopics.Find(state, delivery.RevisionId
-                ?? throw new SwarmConflictException("The delivered revision is no longer available."));
+                                                   ?? throw new SwarmConflictException("The delivered revision is no longer available."));
             // A post, an explicit input and a subscription can all refer to the same immutable bytes.
             if (!included.Add(revision.Id))
             {
@@ -351,7 +377,7 @@ internal sealed class SwarmTurnRunner
         prompt.AppendLine(task.Instruction);
         var consumed = state.Tasks.LastOrDefault(previous => previous.ParticipantId == member.Id && previous.Result is not null)?.ReadThrough ?? 0;
         foreach (var message in state.Deliveries.Where(message => message.RecipientId == member.Id && message.Text is not null && message.SenderId is null && message.SubscriptionId is null
-            && message.Sequence > consumed && message.Sequence <= task.ReadThrough))
+                                                                  && message.Sequence > consumed && message.Sequence <= task.ReadThrough))
         {
             prompt.AppendLine(message.Text);
         }
@@ -373,30 +399,45 @@ internal sealed class SwarmTurnRunner
 
         RuntimePackage Package(string target, string instructions, List<ConversationMessageDto> messages, bool thinking, bool enforceable) =>
             _builder.Build(new LocalChatRuntimePackageRequest
-            {
-                InvocationId = attempt.InvocationId,
-                ConversationId = Guid.NewGuid(),
-                ModelProfile = target,
-                ResolvedSystemPrompt = instructions,
-                AgentDefinitionVersion = member.DefinitionVersion,
-                ConversationContext = messages,
-                AllowedTools = [],
-                IsUnattended = true,
-                AllowAutoModelSwap = false,
-                RequireNodeManagedLlama = RuntimeModelId.TryParse(target, out var runtime, out _) && runtime == RuntimeIds.LlamaCpp,
-                SupportsThinking = thinking,
-                ReasoningBudgetEnforceable = enforceable,
-                ReasoningEffort = member.ReasoningEffort,
-                SamplingOptions = new SamplingOptions { MaxOutputTokens = MaxOutputTokens },
-                Timeouts = new TimeoutSettings { InvocationTimeoutSeconds = Math.Min(settings.MaxMessageRequestTimeoutSeconds, SwarmTurns.TurnSeconds) }
-            }) with { ExcludeFromChatStreaming = true };
+                {
+                    InvocationId = attempt.InvocationId,
+                    ConversationId = Guid.NewGuid(),
+                    ModelProfile = target,
+                    ResolvedSystemPrompt = instructions,
+                    AgentDefinitionVersion = member.DefinitionVersion,
+                    ConversationContext = messages,
+                    AllowedTools = [],
+                    IsUnattended = true,
+                    AllowAutoModelSwap = false,
+                    RequireNodeManagedLlama = RuntimeModelId.TryParse(target, out var runtime, out _) && runtime == RuntimeIds.LlamaCpp,
+                    SupportsThinking = thinking,
+                    ReasoningBudgetEnforceable = enforceable,
+                    ReasoningEffort = member.ReasoningEffort,
+                    SamplingOptions = new SamplingOptions
+                    {
+                        MaxOutputTokens = MaxOutputTokens
+                    },
+                    Timeouts = new TimeoutSettings
+                    {
+                        InvocationTimeoutSeconds = Math.Min(settings.MaxMessageRequestTimeoutSeconds, SwarmTurns.TurnSeconds)
+                    }
+                }) with
+                {
+                    ExcludeFromChatStreaming = true
+                };
     }
 
     private static bool HasReasoningTag(string content) =>
         content.Contains("<think>", StringComparison.OrdinalIgnoreCase) || content.Contains("</think>", StringComparison.OrdinalIgnoreCase);
 
     private static ConversationMessageDto Message(MessageRole role, string content, int index) =>
-        new() { Id = Guid.NewGuid(), Role = role, Content = content, SortOrder = index };
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Role = role,
+            Content = content,
+            SortOrder = index
+        };
 
     private sealed class Admission : IInvocationGenerationAdmissionPolicy, IDisposable
     {
@@ -419,7 +460,8 @@ internal sealed class SwarmTurnRunner
             _arrival = arrival;
         }
 
-        public void Dispose() => Interlocked.Exchange(ref _booking, null)?.Dispose();
+        public void Dispose() =>
+            Interlocked.Exchange(ref _booking, null)?.Dispose();
 
         public async Task<InvocationGenerationAdmissionDecision> EvaluateAsync(InvocationGenerationAdmissionContext context, CancellationToken cancellationToken = default)
         {
@@ -438,7 +480,7 @@ internal sealed class SwarmTurnRunner
             // The warmer has finished. The live hardware reading now includes the process's full footprint.
             Interlocked.Exchange(ref _booking, null)?.Dispose();
             if (_demand is not null && (_demand.Endpoint is not null
-                || await _owner._dispatcher.TryPromoteSwarmAsync(_attempt.InvocationId, _demand, cancellationToken)))
+                                        || await _owner._dispatcher.TryPromoteSwarmAsync(_attempt.InvocationId, _demand, cancellationToken)))
             {
                 _owner._signals.Wake();
             }

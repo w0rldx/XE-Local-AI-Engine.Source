@@ -117,7 +117,10 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
             }
             catch (LlamaCapacityRefusedException)
             {
-                result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.CapacityUnavailable };
+                result = new ConversationCompactionResult
+                {
+                    Outcome = ConversationCompactionOutcome.CapacityUnavailable
+                };
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
@@ -144,12 +147,18 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
                     cancellationToken);
                 if (written == NodeChatGuardedWriteOutcome.ConversationNotFound)
                 {
-                    result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.ConversationNotFound };
+                    result = new ConversationCompactionResult
+                    {
+                        Outcome = ConversationCompactionOutcome.ConversationNotFound
+                    };
                 }
                 else if (written == NodeChatGuardedWriteOutcome.Superseded)
                 {
                     _logger.LogInformation("Compaction of conversation {ConversationId} was superseded by a path change; the synopsis was discarded.", conversationId);
-                    result = new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.Superseded };
+                    result = new ConversationCompactionResult
+                    {
+                        Outcome = ConversationCompactionOutcome.Superseded
+                    };
                 }
                 else
                 {
@@ -419,6 +428,7 @@ internal sealed class ConversationCompactionService : IConversationCompactionSer
                 ConversationToolExchangeMessages.Append(history, exchanges);
                 estimate += _tokenEstimator.EstimateTokens(history, budget.ModelName);
             }
+
             if (keep >= 2 && tokens + estimate > tokenBudget)
             {
                 break;

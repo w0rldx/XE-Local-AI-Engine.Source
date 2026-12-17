@@ -8,7 +8,7 @@ using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Client.Services.WorkSessions;
 using XE_Local_AI_Engine.Tests.Testing;
 using XE_Local_AI_Engine.Tests.WorkSessions;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmArtifactTests
@@ -157,7 +157,14 @@ public sealed class SwarmArtifactTests
     }
 
     private static SwarmCommand RevisionCommand(string action, long version, Guid revisionId, Guid? recipient = null) =>
-        new() { OperationId = Guid.NewGuid(), Action = action, ExpectedVersion = version, RevisionId = revisionId, ParticipantId = recipient };
+        new()
+        {
+            OperationId = Guid.NewGuid(),
+            Action = action,
+            ExpectedVersion = version,
+            RevisionId = revisionId,
+            ParticipantId = recipient
+        };
 
     private static SwarmCommand Copy(string action, long version, SwarmCopy input, string audience, Guid? revisionId = null, string? name = null) =>
         new()
@@ -167,8 +174,12 @@ public sealed class SwarmArtifactTests
             ExpectedVersion = version,
             Copy = new SwarmCopy
             {
-                SessionId = input.SessionId, SessionVersion = input.SessionVersion, SourceId = revisionId ?? input.SourceId,
-                ContentHash = input.ContentHash, Audience = audience, Name = name
+                SessionId = input.SessionId,
+                SessionVersion = input.SessionVersion,
+                SourceId = revisionId ?? input.SourceId,
+                ContentHash = input.ContentHash,
+                Audience = audience,
+                Name = name
             }
         };
 
@@ -181,9 +192,16 @@ public sealed class SwarmArtifactTests
         var result = await blobs.WriteAsync(session.Id, id, bytes, Token);
         var saved = await store.AppendArtifactAsync(new AppendWorkSessionArtifactCommand
         {
-            SessionId = session.Id, ArtifactId = id, ExpectedVersion = session.Version, OperationId = Guid.NewGuid(),
-            Kind = AgentWorkSessionArtifactKind.File, Name = "output", MediaType = mediaType, SizeBytes = result.ByteCount,
-            ContentSha256 = result.ContentHash, ManagedReference = result.OpaqueReference
+            SessionId = session.Id,
+            ArtifactId = id,
+            ExpectedVersion = session.Version,
+            OperationId = Guid.NewGuid(),
+            Kind = AgentWorkSessionArtifactKind.File,
+            Name = "output",
+            MediaType = mediaType,
+            SizeBytes = result.ByteCount,
+            ContentSha256 = result.ContentHash,
+            ManagedReference = result.OpaqueReference
         }, Token);
         if (saved.SupersededArtifactId is { } replaced)
         {
@@ -192,7 +210,11 @@ public sealed class SwarmArtifactTests
 
         return new SwarmCopy
         {
-            SessionId = session.Id, SessionVersion = saved.Version, SourceId = id, ContentHash = result.ContentHash, Audience = "PrivateWorkspace"
+            SessionId = session.Id,
+            SessionVersion = saved.Version,
+            SourceId = id,
+            ContentHash = result.ContentHash,
+            Audience = "PrivateWorkspace"
         };
     }
 }

@@ -39,9 +39,12 @@ public sealed class SwarmKnowledge
             return [];
         }
 
-        return [.. (await _catalog.ListCollectionsAsync(cancellationToken))
-            .Where(item => item.DocumentCount > 0 && ValidCollection(item.CollectionId))
-            .Select(item => item.CollectionId)];
+        return
+        [
+            .. (await _catalog.ListCollectionsAsync(cancellationToken))
+               .Where(item => item.DocumentCount > 0 && ValidCollection(item.CollectionId))
+               .Select(item => item.CollectionId)
+        ];
     }
 
     internal async Task DescribeAsync(SwarmState state, CancellationToken cancellationToken)
@@ -91,10 +94,16 @@ public sealed class SwarmKnowledge
         _ = await ReadAsync(document, request, cancellationToken);
         if (command.Action == "Remember" && prior is null)
         {
-            state.Notes = [.. state.Notes, new SwarmNote
-            {
-                RevisionId = request.RevisionId, Kind = request.Kind, ContentHash = request.ContentHash, CreatedAtUtc = now
-            }];
+            state.Notes =
+            [
+                .. state.Notes, new SwarmNote
+                {
+                    RevisionId = request.RevisionId,
+                    Kind = request.Kind,
+                    ContentHash = request.ContentHash,
+                    CreatedAtUtc = now
+                }
+            ];
             return;
         }
 
@@ -105,15 +114,24 @@ public sealed class SwarmKnowledge
 
         await RequireReleaseAsync(request, cancellationToken);
         if (state.Promotions.Any(item => item.Release.RevisionId == request.RevisionId && item.Release.CollectionId == request.CollectionId
-            && item.Status == "Indeterminate"))
+                                                                                       && item.Status == "Indeterminate"))
         {
             throw new SwarmConflictException("Check the previous publication before another release.");
         }
 
-        state.Promotions = [.. state.Promotions, new SwarmPromotion { Id = Guid.NewGuid(), Release = request, ClaimedAtUtc = now }];
+        state.Promotions =
+        [
+            .. state.Promotions, new SwarmPromotion
+            {
+                Id = Guid.NewGuid(),
+                Release = request,
+                ClaimedAtUtc = now
+            }
+        ];
     }
 
-    private static bool ValidCollection(string? value) => !string.IsNullOrWhiteSpace(value)
+    private static bool ValidCollection(string? value) =>
+        !string.IsNullOrWhiteSpace(value)
         && KnowledgeCollectionScope.TryNormalize(value, out var collection) && collection == value && collection != KnowledgeCollectionScope.DefaultId;
 
     private async Task RequireReleaseAsync(SwarmKnowledgeRequest request, CancellationToken cancellationToken)
@@ -150,9 +168,17 @@ public sealed class SwarmKnowledge
         var bytes = Encoding.UTF8.GetBytes(artifact.Content);
         var result = await _blobs.AddAsync(new KnowledgeDocumentInput
         {
-            DocumentId = promotion.Id, OriginalFileName = $"Publication-{promotion.Id:N}.txt", Extension = ".txt",
-            MimeType = "text/plain", ContentHash = artifact.ContentHash, Content = bytes, SizeBytes = bytes.Length,
-            EmbeddingModel = _embeddingModel, CollectionId = request.CollectionId!, SourceKind = "swarm", SourceId = promotion.Id.ToString("N")
+            DocumentId = promotion.Id,
+            OriginalFileName = $"Publication-{promotion.Id:N}.txt",
+            Extension = ".txt",
+            MimeType = "text/plain",
+            ContentHash = artifact.ContentHash,
+            Content = bytes,
+            SizeBytes = bytes.Length,
+            EmbeddingModel = _embeddingModel,
+            CollectionId = request.CollectionId!,
+            SourceKind = "swarm",
+            SourceId = promotion.Id.ToString("N")
         }, cancellationToken);
         if (result.DocumentId == Guid.Empty)
         {

@@ -372,9 +372,11 @@ public sealed class ProviderCallBudget
         };
     }
 
-    internal StreamEstablishment BeginStreamEstablishment() => new(_establishing);
+    internal StreamEstablishment BeginStreamEstablishment() =>
+        new(_establishing);
 
-    internal bool ShouldChargeStreamRound() => _establishing.Value?.ShouldChargeRound() ?? true;
+    internal bool ShouldChargeStreamRound() =>
+        _establishing.Value?.ShouldChargeRound() ?? true;
 
     /// <summary>Only the first round of a retry can reuse a charge, and only if a previous attempt actually reached the provider hop.</summary>
     internal sealed class StreamEstablishment : IDisposable
@@ -392,11 +394,14 @@ public sealed class ProviderCallBudget
             slot.Value = this;
         }
 
-        internal bool ShouldChargeRound() => Interlocked.Exchange(ref _state, Charged) != Replaying;
+        internal bool ShouldChargeRound() =>
+            Interlocked.Exchange(ref _state, Charged) != Replaying;
 
-        internal void Retry() => Interlocked.CompareExchange(ref _state, Replaying, Charged);
+        internal void Retry() =>
+            Interlocked.CompareExchange(ref _state, Replaying, Charged);
 
-        public void Dispose() => _slot.Value = _prior;
+        public void Dispose() =>
+            _slot.Value = _prior;
     }
 
     /// <summary>Restores the ambient call cap a <see cref="ProviderCallCapScope" /> replaced, on its dispose.</summary>

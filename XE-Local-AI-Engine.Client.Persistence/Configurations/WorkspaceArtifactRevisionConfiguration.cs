@@ -22,8 +22,21 @@ internal sealed class WorkspaceArtifactRevisionConfiguration : IEntityTypeConfig
         builder.Property(entity => entity.SizeBytes).HasColumnName("size_bytes");
         builder.Property(entity => entity.ContentHash).HasColumnName("content_hash");
         builder.HasOne<SwarmWorkspace>().WithMany().HasForeignKey(entity => entity.WorkspaceId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasIndex(entity => new { entity.WorkspaceId, entity.Sequence }).IsUnique().HasDatabaseName("ux_workspace_artifact_revisions_sequence");
-        builder.HasIndex(entity => new { entity.WorkspaceId, entity.ArtifactId, entity.Number }).IsUnique().HasDatabaseName("ux_workspace_artifact_revisions_number");
-        builder.HasIndex(entity => new { entity.WorkspaceId, entity.TaskId }).IsUnique().HasDatabaseName("ux_workspace_artifact_revisions_task");
+        builder.HasIndex(entity => new
+        {
+            entity.WorkspaceId,
+            entity.Sequence
+        }).IsUnique().HasDatabaseName("ux_workspace_artifact_revisions_sequence");
+        builder.HasIndex(entity => new
+        {
+            entity.WorkspaceId,
+            entity.ArtifactId,
+            entity.Number
+        }).IsUnique().HasDatabaseName("ux_workspace_artifact_revisions_number");
+        builder.HasIndex(entity => new
+        {
+            entity.WorkspaceId,
+            entity.TaskId
+        }).IsUnique().HasDatabaseName("ux_workspace_artifact_revisions_task");
     }
 }

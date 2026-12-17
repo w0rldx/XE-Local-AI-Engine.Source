@@ -69,7 +69,10 @@ public sealed class ExternalOpenAiChatClientWireTests
             executions++;
             throw new InvalidOperationException("The grant is no longer active.");
         });
-        var options = new ChatOptions { ModelId = ExternalProviderTestData.ModelId };
+        var options = new ChatOptions
+        {
+            ModelId = ExternalProviderTestData.ModelId
+        };
         AssertEx.Equal(ExternalProviderTestData.ModelId, approval.ModelId);
         _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() => SendAsync("substitution"));
         _ = await AssertEx.ThrowsAsync<ExternalProviderBindingChangedException>(() =>

@@ -29,7 +29,11 @@ public sealed class SwarmSlotAdmissionTests
         using var ledger = new PendingFootprintLedger();
         using var deadline = new CancellationTokenSource(TestBudgets.Contended);
         var scheduler = Scheduler(ledger);
-        var chat = Package() with { ForegroundChat = true, ExcludeFromChatStreaming = false };
+        var chat = Package() with
+        {
+            ForegroundChat = true,
+            ExcludeFromChatStreaming = false
+        };
         var changed = scheduler.SlotChanged;
         var id = (await scheduler.AssignForegroundAsync(chat, deadline.Token)).InvocationId;
         AssertEx.True(changed.IsCompletedSuccessfully);
@@ -86,7 +90,10 @@ public sealed class SwarmSlotAdmissionTests
         AssertEx.True(await dispatcher.TryPromoteSwarmAsync(first.InvocationId, firstScope, CancellationToken.None));
         AssertEx.Equal(2, firstScope.Slot);
 
-        var chat = Package() with { ExcludeFromChatStreaming = false };
+        var chat = Package() with
+        {
+            ExcludeFromChatStreaming = false
+        };
         await using var foreground = await InvocationSlotAdmission.AcquireAsync(dispatcher, chat, CancellationToken.None);
         using var secondScope = new LlamaServerSwarmScope(Model);
         await using var b = await dispatcher.AssignSwarmAsync(Package(), secondScope, CancellationToken.None);
@@ -98,7 +105,10 @@ public sealed class SwarmSlotAdmissionTests
         await foreground.DisposeAsync();
         AssertEx.Equal(first.InvocationId, AssertEx.NotNull(dispatcher.SlotHolder).InvocationId);
         using var cancelled = new CancellationTokenSource();
-        var other = InvocationSlotAdmission.AcquireAsync(dispatcher, chat with { ModelProfile = "other" }, cancelled.Token);
+        var other = InvocationSlotAdmission.AcquireAsync(dispatcher, chat with
+        {
+            ModelProfile = "other"
+        }, cancelled.Token);
         AssertEx.False(other.IsCompleted);
         await cancelled.CancelAsync();
         await AssertEx.ThrowsAsync<OperationCanceledException>(() => other);
@@ -140,7 +150,10 @@ public sealed class SwarmSlotAdmissionTests
     {
         using var ledger = new PendingFootprintLedger();
         var dispatcher = Create(ledger);
-        var chat = Package() with { ExcludeFromChatStreaming = false };
+        var chat = Package() with
+        {
+            ExcludeFromChatStreaming = false
+        };
         await using var foreground = await InvocationSlotAdmission.AcquireAsync(dispatcher, chat, CancellationToken.None);
         AssertEx.True(dispatcher.ReleaseSlotForPark(chat.InvocationId));
         using var first = new LlamaServerSwarmScope(Model);
@@ -190,21 +203,34 @@ public sealed class SwarmSlotAdmissionTests
         AssertEx.Equal(new SwarmSlotUsage(0, 2), dispatcher.SwarmSlots(Model));
         await using var lease = await dispatcher.ReportInvocationAssignedAsync(Package()).WaitAsync(TimeSpan.FromSeconds(5));
 
-        static void Fail(object? sender, InvocationStateChangedEventArgs state) => throw new InvalidOperationException("Observer failed.");
+        static void Fail(object? sender, InvocationStateChangedEventArgs state) =>
+            throw new InvalidOperationException("Observer failed.");
     }
 
     private static RuntimePackage Package() =>
         RuntimePackageBuilder.Valid().WithInvocationId(Guid.NewGuid()).WithConversationId(Guid.NewGuid()).Build() with
         {
-            ModelProfile = RuntimeModelId.Format(RuntimeIds.LlamaCpp, Model), ExcludeFromChatStreaming = true, RequireNodeManagedLlama = true
+            ModelProfile = RuntimeModelId.Format(RuntimeIds.LlamaCpp, Model),
+            ExcludeFromChatStreaming = true,
+            RequireNodeManagedLlama = true
         };
 
-    private static LiveMemorySample Sample(int index) => new()
-    {
-        TotalRamBytes = 32 * GiB,
-        AvailableRamBytes = 16 * GiB,
-        Gpus = [new GpuMemorySample { Index = index, TotalVramBytes = 16 * GiB, AvailableVramBytes = 7 * GiB, UsedVramBytes = 9 * GiB }]
-    };
+    private static LiveMemorySample Sample(int index) =>
+        new()
+        {
+            TotalRamBytes = 32 * GiB,
+            AvailableRamBytes = 16 * GiB,
+            Gpus =
+            [
+                new GpuMemorySample
+                {
+                    Index = index,
+                    TotalVramBytes = 16 * GiB,
+                    AvailableVramBytes = 7 * GiB,
+                    UsedVramBytes = 9 * GiB
+                }
+            ]
+        };
 
     private static InvocationSlotScheduler Scheduler(PendingFootprintLedger ledger)
     {
@@ -239,13 +265,21 @@ public sealed class SwarmSlotAdmissionTests
 
         var endpoint = new LlamaServerEndpoint
         {
-            ModelName = Model, Role = ModelRole.Chat, BaseAddress = new Uri("http://127.0.0.1:8080/v1"), ParallelSlots = 4, VerifiedSwarmPool = true
+            ModelName = Model,
+            Role = ModelRole.Chat,
+            BaseAddress = new Uri("http://127.0.0.1:8080/v1"),
+            ParallelSlots = 4,
+            VerifiedSwarmPool = true
         };
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.FindRunningEndpoint(Model, ModelRole.Chat).Returns(endpoint);
         supervisor.IsGrantedProcessServing(endpoint).Returns(true);
         supervisor.TryAcquireInferenceLease(Model, ModelRole.Chat).Returns(_ =>
-            LlamaServerLeaseAcquisition.Granted(new RecordingInferenceLease(), replace ? endpoint with { } : endpoint));
+            LlamaServerLeaseAcquisition.Granted(new RecordingInferenceLease(), replace
+                ? endpoint with
+                {
+                }
+                : endpoint));
         return new SwarmSlotAdmission(supervisor, sampler, ledger, new LlamaServerLaunchPolicyOptions(), NullLogger<SwarmSlotAdmission>.Instance);
     }
 }

@@ -151,7 +151,10 @@ public sealed class DeferredLlamaServerSlotPinTests
         sniffer.Add("llama_context: n_ctx = 9999999999999");
         AssertEx.True(sniffer.MatchesPool(launch, 65536));
         AssertEx.False(sniffer.MatchesPool(launch, 32768));
-        AssertEx.False(sniffer.MatchesPool(launch with { Parallel = 4 }, 65536));
+        AssertEx.False(sniffer.MatchesPool(launch with
+        {
+            Parallel = 4
+        }, 65536));
         sniffer.Add("llama_context: n_ctx = 73728");
         AssertEx.False(sniffer.MatchesPool(launch, 65536));
     }
@@ -164,7 +167,11 @@ public sealed class DeferredLlamaServerSlotPinTests
         using var server = CapturingServer.Start(CompletionBody, "application/json");
         var endpoint = new LlamaServerEndpoint
         {
-            ModelName = "qwen3:8b", Role = ModelRole.Chat, BaseAddress = server.BaseAddress, ParallelSlots = 4, VerifiedSwarmPool = true
+            ModelName = "qwen3:8b",
+            Role = ModelRole.Chat,
+            BaseAddress = server.BaseAddress,
+            ParallelSlots = 4,
+            VerifiedSwarmPool = true
         };
         using var outer = new RecordingInferenceLease();
         using var inner = new RecordingInferenceLease();
@@ -174,10 +181,14 @@ public sealed class DeferredLlamaServerSlotPinTests
         AssertEx.False(scope.TryBind(granted, 4));
         AssertEx.True(scope.TryBind(granted, 2));
         using var client = new DeferredLlamaServerChatClient(new FakeProcessSupervisor
-            {
-                EnsureEndpoint = server.BaseAddress,
-                LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(inner, replaced ? endpoint with { } : endpoint)
-            }, endpoint.ModelName, TimeSpan.FromSeconds(30));
+        {
+            EnsureEndpoint = server.BaseAddress,
+            LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(inner, replaced
+                ? endpoint with
+                {
+                }
+                : endpoint)
+        }, endpoint.ModelName, TimeSpan.FromSeconds(30));
         if (replaced)
         {
             await AssertEx.ThrowsAsync<LlamaServerModelEjectedException>(() =>
@@ -187,7 +198,9 @@ public sealed class DeferredLlamaServerSlotPinTests
             using var streamClient = new DeferredLlamaServerChatClient(new FakeProcessSupervisor
             {
                 EnsureEndpoint = server.BaseAddress,
-                LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(streamLease, endpoint with { })
+                LeaseAcquisition = LlamaServerLeaseAcquisition.Granted(streamLease, endpoint with
+                {
+                })
             }, endpoint.ModelName, TimeSpan.FromSeconds(30));
             await using var updates = streamClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]).GetAsyncEnumerator();
             await AssertEx.ThrowsAsync<LlamaServerModelEjectedException>(() => updates.MoveNextAsync().AsTask());

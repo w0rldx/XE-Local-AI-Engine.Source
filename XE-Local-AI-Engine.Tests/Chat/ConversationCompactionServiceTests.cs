@@ -35,7 +35,13 @@ public sealed class ConversationCompactionServiceTests
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.ListRunningProcesses().Returns(new List<LlamaServerRunningProcess>
         {
-            new() { ModelName = "main", Role = ModelRole.Chat, LastUsedUtc = DateTimeOffset.UnixEpoch, ActiveLeases = 1 }
+            new()
+            {
+                ModelName = "main",
+                Role = ModelRole.Chat,
+                LastUsedUtc = DateTimeOffset.UnixEpoch,
+                ActiveLeases = 1
+            }
         });
         await using var swap = new CompactionSwap(supervisor, NullLogger.Instance, TimeProvider.System);
         await swap.PrepareAsync("rt:llamacpp/main", "rt:llamacpp/helper", CancellationToken.None);
@@ -48,10 +54,17 @@ public sealed class ConversationCompactionServiceTests
     {
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         var resident = "main";
-        supervisor.ListRunningProcesses().Returns(_ => resident is null ? [] : new List<LlamaServerRunningProcess>
-        {
-            new() { ModelName = resident, Role = ModelRole.Chat, LastUsedUtc = DateTimeOffset.UnixEpoch }
-        });
+        supervisor.ListRunningProcesses().Returns(_ => resident is null
+            ? []
+            : new List<LlamaServerRunningProcess>
+            {
+                new()
+                {
+                    ModelName = resident,
+                    Role = ModelRole.Chat,
+                    LastUsedUtc = DateTimeOffset.UnixEpoch
+                }
+            });
         supervisor.TryEvictIdleAsync(Arg.Any<string>(), ModelRole.Chat, Arg.Any<CancellationToken>()).Returns(call =>
         {
             AssertEx.Equal(resident, call.Arg<string>());
@@ -59,24 +72,39 @@ public sealed class ConversationCompactionServiceTests
             return true;
         });
         supervisor.EnsureRunningAsync(Arg.Any<string>(), ModelRole.Chat, ModelResidencyIntent.Background, Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                if (resident is not null)
-                {
-                    throw new LlamaCapacityRefusedException("full");
-                }
+                  .Returns(call =>
+                  {
+                      if (resident is not null)
+                      {
+                          throw new LlamaCapacityRefusedException("full");
+                      }
 
-                resident = call.Arg<string>();
-                return new LlamaServerEndpoint { ModelName = resident, Role = ModelRole.Chat, BaseAddress = new Uri("http://localhost") };
-            });
+                      resident = call.Arg<string>();
+                      return new LlamaServerEndpoint
+                      {
+                          ModelName = resident,
+                          Role = ModelRole.Chat,
+                          BaseAddress = new Uri("http://localhost")
+                      };
+                  });
         var clock = new ManualTimeProvider();
         var audit = Substitute.For<IRuntimeDeviceAudit>();
         var occupied = new HardwareProfile
         {
-            TotalRamBytes = 32_000_000_000, AvailableRamBytes = 16_000_000_000, VramBytes = 8_000_000_000, AvailableVramBytes = 1_000_000_000,
-            GpuAccelAvailable = true, VramKnown = true, GpuVendor = GpuVendor.Nvidia, CpuCores = 8, FreeDiskBytes = 0
+            TotalRamBytes = 32_000_000_000,
+            AvailableRamBytes = 16_000_000_000,
+            VramBytes = 8_000_000_000,
+            AvailableVramBytes = 1_000_000_000,
+            GpuAccelAvailable = true,
+            VramKnown = true,
+            GpuVendor = GpuVendor.Nvidia,
+            CpuCores = 8,
+            FreeDiskBytes = 0
         };
-        var free = occupied with { AvailableVramBytes = 7_000_000_000 };
+        var free = occupied with
+        {
+            AvailableVramBytes = 7_000_000_000
+        };
         audit.GetEffectiveProfileAsync(false, Arg.Any<CancellationToken>()).Returns(occupied);
         audit.GetEffectiveProfileAsync(true, Arg.Any<CancellationToken>()).Returns(occupied, free, occupied, occupied, free);
         var swap = new CompactionSwap(supervisor, NullLogger.Instance, clock, audit);
@@ -110,26 +138,36 @@ public sealed class ConversationCompactionServiceTests
         var supervisor = Substitute.For<ILlamaServerProcessSupervisor>();
         supervisor.ListRunningProcesses().Returns(new List<LlamaServerRunningProcess>
         {
-            new() { ModelName = "main", Role = ModelRole.Chat, LastUsedUtc = DateTimeOffset.UnixEpoch }
+            new()
+            {
+                ModelName = "main",
+                Role = ModelRole.Chat,
+                LastUsedUtc = DateTimeOffset.UnixEpoch
+            }
         });
         supervisor.TryEvictIdleAsync(Arg.Any<string>(), ModelRole.Chat, Arg.Any<CancellationToken>()).Returns(true);
         var attempts = 0;
         supervisor.EnsureRunningAsync("helper", ModelRole.Chat, ModelResidencyIntent.Background, Arg.Any<CancellationToken>())
-            .Returns(async _ =>
-            {
-                if (++attempts == 1)
-                {
-                    throw new LlamaCapacityRefusedException("full");
-                }
+                  .Returns(async _ =>
+                  {
+                      if (++attempts == 1)
+                      {
+                          throw new LlamaCapacityRefusedException("full");
+                      }
 
-                if (cancelLoad is not null)
-                {
-                    await cancelLoad.CancelAsync();
-                    cancelLoad.Token.ThrowIfCancellationRequested();
-                }
+                      if (cancelLoad is not null)
+                      {
+                          await cancelLoad.CancelAsync();
+                          cancelLoad.Token.ThrowIfCancellationRequested();
+                      }
 
-                return new LlamaServerEndpoint { ModelName = "helper", Role = ModelRole.Chat, BaseAddress = new Uri("http://localhost") };
-            });
+                      return new LlamaServerEndpoint
+                      {
+                          ModelName = "helper",
+                          Role = ModelRole.Chat,
+                          BaseAddress = new Uri("http://localhost")
+                      };
+                  });
         return supervisor;
     }
 
@@ -167,7 +205,7 @@ public sealed class ConversationCompactionServiceTests
         using var shutdown = new CancellationTokenSource();
         var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         supervisor.TryEvictIdleAsync("helper", ModelRole.Chat, Arg.Any<CancellationToken>())
-            .Returns(call => blocked.Task.WaitAsync(call.Arg<CancellationToken>()));
+                  .Returns(call => blocked.Task.WaitAsync(call.Arg<CancellationToken>()));
         var swap = new CompactionSwap(supervisor, NullLogger.Instance, TimeProvider.System, stopping: shutdown.Token);
         await swap.PrepareAsync("rt:llamacpp/main", "rt:llamacpp/helper", CancellationToken.None);
 
@@ -188,11 +226,16 @@ public sealed class ConversationCompactionServiceTests
         var supervisor = RefuseFirstLoad();
         var clock = new ManualTimeProvider();
         supervisor.EnsureRunningAsync("main", ModelRole.Chat, ModelResidencyIntent.Background, Arg.Any<CancellationToken>())
-            .Returns(_ =>
-            {
-                clock.Advance(TimeSpan.FromSeconds(1));
-                return new LlamaServerEndpoint { ModelName = "main", Role = ModelRole.Chat, BaseAddress = new Uri("http://localhost") };
-            });
+                  .Returns(_ =>
+                  {
+                      clock.Advance(TimeSpan.FromSeconds(1));
+                      return new LlamaServerEndpoint
+                      {
+                          ModelName = "main",
+                          Role = ModelRole.Chat,
+                          BaseAddress = new Uri("http://localhost")
+                      };
+                  });
         var service = SelectedCompactor("rt:llamacpp/helper", SynopsisSummarizer(), write, clock, supervisor);
 
         var result = await service.CompactAsync(ConversationId);
@@ -210,11 +253,11 @@ public sealed class ConversationCompactionServiceTests
         var release = new TaskCompletionSource<LlamaServerEndpoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         var supervisor = RefuseFirstLoad();
         supervisor.EnsureRunningAsync("main", ModelRole.Chat, ModelResidencyIntent.Background, Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                restoring.SetResult();
-                return release.Task.WaitAsync(call.Arg<CancellationToken>());
-            });
+                  .Returns(call =>
+                  {
+                      restoring.SetResult();
+                      return release.Task.WaitAsync(call.Arg<CancellationToken>());
+                  });
         var persistence = Substitute.For<INodeChatPersistenceService>();
         var service = SelectedCompactor("rt:llamacpp/helper", SynopsisSummarizer(), NodeChatGuardedWriteOutcome.Written,
             TimeProvider.System, supervisor, persistence);
@@ -223,14 +266,18 @@ public sealed class ConversationCompactionServiceTests
         try
         {
             await restoring.Task.WaitAsync(TestBudgets.Contended);
-            await persistence.Received(1).SetCompactionSummaryAsync(
-                Arg.Is<NodeChatSetCompactionSummaryRequest>(write => write.Summary == "SYNOPSIS"), caller.Token);
+            await persistence.Received(1).SetCompactionSummaryAsync(Arg.Is<NodeChatSetCompactionSummaryRequest>(write => write.Summary == "SYNOPSIS"), caller.Token);
             await caller.CancelAsync();
             await AssertEx.ThrowsAsync<OperationCanceledException>(() => request.WaitAsync(TestBudgets.Contended));
         }
         finally
         {
-            release.SetResult(new LlamaServerEndpoint { ModelName = "main", Role = ModelRole.Chat, BaseAddress = new Uri("http://localhost") });
+            release.SetResult(new LlamaServerEndpoint
+            {
+                ModelName = "main",
+                Role = ModelRole.Chat,
+                BaseAddress = new Uri("http://localhost")
+            });
         }
 
         await persistence.Received(1).SetCompactionSummaryAsync(Arg.Any<NodeChatSetCompactionSummaryRequest>(), Arg.Any<CancellationToken>());
@@ -252,8 +299,18 @@ public sealed class ConversationCompactionServiceTests
         TimeProvider clock, ILlamaServerProcessSupervisor? supervisor, INodeChatPersistenceService? persistence = null)
     {
         var messages = CompletedMessages(12);
-        messages[^1] = messages[^1] with { Model = "rt:llamacpp/main" };
-        var conversation = Conversation(messages) with { SamplingOptions = new SamplingOptions { CompactionModel = selection, AllowCompactionSwap = true } };
+        messages[^1] = messages[^1] with
+        {
+            Model = "rt:llamacpp/main"
+        };
+        var conversation = Conversation(messages) with
+        {
+            SamplingOptions = new SamplingOptions
+            {
+                CompactionModel = selection,
+                AllowCompactionSwap = true
+            }
+        };
         persistence ??= Substitute.For<INodeChatPersistenceService>();
         persistence.GetConversationAsync(ConversationId, Arg.Any<CancellationToken>()).Returns(conversation);
         persistence.SetCompactionSummaryAsync(Arg.Any<NodeChatSetCompactionSummaryRequest>(), Arg.Any<CancellationToken>()).Returns(write);

@@ -642,7 +642,8 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             ? CompactionContextResolver.Recover(selected.FirstOrDefault(message => anchorSequence(message) == cutoffSequence)?.Content,
                 selected, anchorSequence, conversation.CompactionSummaryCoversToSequence)
             : null;
-        if (applyCompaction && CompactionContextResolver.Resolve(conversation, leadingContext.Count, stateAsOfSequence: cutoffSequence, recovered: recovered, includeReferences: recoverReferences) is { } compaction &&
+        if (applyCompaction &&
+            CompactionContextResolver.Resolve(conversation, leadingContext.Count, stateAsOfSequence: cutoffSequence, recovered: recovered, includeReferences: recoverReferences) is { } compaction &&
             compaction.CoveredSequence < cutoffSequence)
         {
             leadingContext.Add(compaction.Summary);

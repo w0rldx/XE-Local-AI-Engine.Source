@@ -771,7 +771,8 @@ public sealed class HardwareProfilerTests
 
         public OsMemoryStatus? OsMemoryStatus { get; init; }
 
-        public OsMemoryStatus? ReadOsMemoryStatus() => OsMemoryStatus;
+        public OsMemoryStatus? ReadOsMemoryStatus() =>
+            OsMemoryStatus;
 
         public long GetFreeDiskBytes(string path)
         {

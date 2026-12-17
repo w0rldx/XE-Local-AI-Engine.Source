@@ -38,7 +38,7 @@ internal sealed class CompactionSwap : IAsyncDisposable
             || !RuntimeModelId.TryParse(model, out var targetRuntime, out var target) || targetRuntime != RuntimeIds.LlamaCpp
             || string.Equals(main, target, StringComparison.OrdinalIgnoreCase) || _supervisor.IsExternallyAttached(main, ModelRole.Chat)
             || !_supervisor.ListRunningProcesses().Any(process => process.Role == ModelRole.Chat && process.ActiveLeases == 0
-                && string.Equals(process.ModelName, main, StringComparison.OrdinalIgnoreCase)))
+                                                                                                 && string.Equals(process.ModelName, main, StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }

@@ -51,11 +51,20 @@ public sealed class SwarmService
         }
 
         var rows = await _store.ListAsync(ownerId, offset, cancellationToken);
-        return [.. rows.Select(row =>
-        {
-            var state = Decode(row);
-            return new SwarmSummary { WorkspaceId = row.WorkspaceId, Title = state.Title, Status = state.Status, UpdatedAtUtc = row.UpdatedAtUtc };
-        })];
+        return
+        [
+            .. rows.Select(row =>
+            {
+                var state = Decode(row);
+                return new SwarmSummary
+                {
+                    WorkspaceId = row.WorkspaceId,
+                    Title = state.Title,
+                    Status = state.Status,
+                    UpdatedAtUtc = row.UpdatedAtUtc
+                };
+            })
+        ];
     }
 
     public async Task<SwarmDetail> GetAsync(Guid ownerId, Guid workspaceId, CancellationToken cancellationToken)
@@ -69,22 +78,32 @@ public sealed class SwarmService
         {
             promotion.Status = "Dispatching";
         }
+
         var running = document.State.Tasks.FirstOrDefault(IsInFlight);
         var selected = running is null ? document.State.Model : SwarmBindings.Model(document.State, SwarmAssignments.Participant(document.State, running.ParticipantId));
         var usage = RuntimeModelId.TryParse(selected, out var runtime, out var model)
-            && string.Equals(runtime, RuntimeIds.LlamaCpp, StringComparison.Ordinal) ? _dispatcher.SwarmSlots(model) : default;
+                    && string.Equals(runtime, RuntimeIds.LlamaCpp, StringComparison.Ordinal)
+            ? _dispatcher.SwarmSlots(model)
+            : default;
         var providers = await _effects.ProviderTargetsAsync(cancellationToken);
         return new SwarmDetail
         {
-            WorkspaceId = workspaceId, Version = document.Version, State = document.State,
-            ActiveSwarmSlots = usage.Active, TotalSwarmSlots = usage.Total, CanRelease = _artifacts.CanRelease,
+            WorkspaceId = workspaceId,
+            Version = document.Version,
+            State = document.State,
+            ActiveSwarmSlots = usage.Active,
+            TotalSwarmSlots = usage.Total,
+            CanRelease = _artifacts.CanRelease,
             CanManageMembers = _privileges.Enabled,
             ProviderTargets = providers.Models,
             SummaryTargets = providers.Summaries,
             ToolOffers = await _effects.Tools.ListAsync(document.State, cancellationToken),
             KnowledgeDestinations = document.State.Notes.Any(item => !item.Withdrawn) ? await _knowledge.DestinationsAsync(cancellationToken) : [],
-            RestrictedRevisions = [.. document.State.Tasks.Where(task => task.Result is not null && !SwarmAssignments.Authorized(document.State, task))
-                .Select(task => task.Result!.Id)]
+            RestrictedRevisions =
+            [
+                .. document.State.Tasks.Where(task => task.Result is not null && !SwarmAssignments.Authorized(document.State, task))
+                           .Select(task => task.Result!.Id)
+            ]
         };
     }
 
@@ -108,8 +127,11 @@ public sealed class SwarmService
     public async Task<IReadOnlyList<SwarmUpdateEventArgs>> LiveAttemptsAsync(Guid ownerId, Guid workspaceId, CancellationToken cancellationToken)
     {
         var document = await LoadAsync(workspaceId, ownerId, cancellationToken);
-        return [.. document.State.Tasks.Where(task => task.Status == "Running" && task.AttemptId.HasValue)
-            .Select(task => _signals.Latest(workspaceId, task.AttemptId!.Value)).OfType<SwarmUpdateEventArgs>()];
+        return
+        [
+            .. document.State.Tasks.Where(task => task.Status == "Running" && task.AttemptId.HasValue)
+                       .Select(task => _signals.Latest(workspaceId, task.AttemptId!.Value)).OfType<SwarmUpdateEventArgs>()
+        ];
     }
 
     public async IAsyncEnumerable<string> WatchSummaryAsync(Guid ownerId, Guid workspaceId, Guid attemptId,
@@ -242,21 +264,26 @@ public sealed class SwarmService
             {
                 await _artifacts.NotifyAsync(transfer, cancellationToken);
             }
+
             return result;
         }
 
         var active = state.Tasks.Where(IsInFlight).ToArray();
         var stop = await ApplyAsync(document, command, active, cancellationToken);
-        var selected = command.Action == "Invite" ? state.Tasks[^1].Id : command.TaskId ?? command.Proposal?.TaskId
+        var selected = command.Action == "Invite"
+            ? state.Tasks[^1].Id
+            : command.TaskId ?? command.Proposal?.TaskId
             ?? state.Effects.SingleOrDefault(effect => effect.Id == command.Decision?.EffectId)?.Request.TaskId;
         var subject = command.ParticipantId is null && active.Length == 1 ? active[0] : null;
         if (selected.HasValue)
         {
             subject = state.Tasks.Single(item => item.Id == selected);
         }
-        Task<SwarmJournalEntry> CommitCommandAsync() => CommitAsync(document, command.Action, cancellationToken, subject,
-            participantId: command.ParticipantId, operationId: command.OperationId, requestHash: hash,
-            revisionId: command.RevisionId ?? command.Knowledge?.RevisionId);
+
+        Task<SwarmJournalEntry> CommitCommandAsync() =>
+            CommitAsync(document, command.Action, cancellationToken, subject,
+                participantId: command.ParticipantId, operationId: command.OperationId, requestHash: hash,
+                revisionId: command.RevisionId ?? command.Knowledge?.RevisionId);
 
         if (command.Action == "Promote")
         {
@@ -270,6 +297,7 @@ public sealed class SwarmService
                 {
                     await PublishKnowledgeAsync(document, promotion, cancellationToken);
                 }
+
                 return claim;
             }
             finally
@@ -301,7 +329,7 @@ public sealed class SwarmService
         if (stop)
         {
             await Task.WhenAll(active.Where(task => !IsInFlight(task) && task.AttemptId.HasValue)
-                .Select(task => _signals.CancelAsync(task.AttemptId!.Value)));
+                                     .Select(task => _signals.CancelAsync(task.AttemptId!.Value)));
         }
 
         return receipt;
@@ -349,7 +377,13 @@ public sealed class SwarmService
     }
 
     internal static SwarmDocument Open(SwarmSnapshot row) =>
-        new() { OwnerId = row.OwnerId, WorkspaceId = row.WorkspaceId, Version = row.Version, State = Decode(row) };
+        new()
+        {
+            OwnerId = row.OwnerId,
+            WorkspaceId = row.WorkspaceId,
+            Version = row.Version,
+            State = Decode(row)
+        };
 
     internal async Task<SwarmJournalEntry> CommitAsync(SwarmDocument document, string kind, CancellationToken cancellationToken,
         SwarmTask? task = null, SwarmPublication? publication = null, Guid? participantId = null, Guid? operationId = null, byte[]? requestHash = null,
@@ -376,8 +410,11 @@ public sealed class SwarmService
             StateJson = bytes,
             IsActive = IsActive(document.State),
             DefinitionVersions = attempt || kind is "Created" or "Resume" or "Invite"
-                ? [.. SwarmBindings.Participants(document.State, bindingTask)
-                    .Select(member => KeyValuePair.Create(member.DefinitionId, member.DefinitionVersion)).Distinct()]
+                ?
+                [
+                    .. SwarmBindings.Participants(document.State, bindingTask)
+                                    .Select(member => KeyValuePair.Create(member.DefinitionId, member.DefinitionVersion)).Distinct()
+                ]
                 : [],
             Kind = kind,
             ParticipantId = participantId ?? task?.ParticipantId,
@@ -393,12 +430,15 @@ public sealed class SwarmService
         {
             _signals.Committed(receipt.WorkspaceId, receipt.Sequence, ready);
         }
+
         return receipt;
     }
 
-    internal static bool IsInFlight(SwarmTask task) => task.Status is "Running" or "Queued";
+    internal static bool IsInFlight(SwarmTask task) =>
+        task.Status is "Running" or "Queued";
 
-    internal static bool IsActive(SwarmState state) => state.Status is "Running" or "Pausing" or "Waiting";
+    internal static bool IsActive(SwarmState state) =>
+        state.Status is "Running" or "Pausing" or "Waiting";
 
     private static void ValidateCommand(SwarmCommand command)
     {
@@ -445,8 +485,8 @@ public sealed class SwarmService
                 return false;
             case "ReconcilePromotion":
                 var item = state.Promotions.SingleOrDefault(value => value.Id == command.PromotionId
-                    && value.Status == "Indeterminate" && !_signals.Publishing.ContainsKey(value.Id))
-                    ?? throw new SwarmConflictException("This release no longer needs reconciliation.");
+                                                                     && value.Status == "Indeterminate" && !_signals.Publishing.ContainsKey(value.Id))
+                           ?? throw new SwarmConflictException("This release no longer needs reconciliation.");
                 item.Status = "Reconciled";
                 return false;
             case "Invite":
@@ -571,7 +611,12 @@ public sealed class SwarmService
             throw new SwarmValidationException("A caller and a unique operation id are required.");
         }
 
-        return SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { ownerId, workspaceId, request }));
+        return SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            ownerId,
+            workspaceId,
+            request
+        }));
     }
 
     private static SwarmState Decode(SwarmSnapshot snapshot)

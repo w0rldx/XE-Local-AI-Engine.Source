@@ -106,7 +106,7 @@ public sealed partial class AgentWorkSessionStore
     {
         var session = await _dbContext.AgentWorkSessions.SingleOrDefaultAsync(row => row.Id == command.SessionId, cancellationToken);
         if (session is null || session.Version != command.ExpectedVersion
-            || session.Status is not (AgentWorkSessionStatus.Draft or AgentWorkSessionStatus.Paused))
+                            || session.Status is not (AgentWorkSessionStatus.Draft or AgentWorkSessionStatus.Paused))
         {
             throw new SwarmConflictException("The selected destination must be an unchanged draft or paused session.");
         }

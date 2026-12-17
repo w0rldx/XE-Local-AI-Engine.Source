@@ -82,7 +82,8 @@ public sealed class SwarmSignals
         }
     }
 
-    internal void Wake() => _ready.Writer.TryWrite(true);
+    internal void Wake() =>
+        _ready.Writer.TryWrite(true);
 
     // A single supervisor selects work. Keep newcomers behind already waiting groups, even if they send updates.
     internal IReadOnlyList<Guid> Order(IReadOnlyCollection<Guid> candidates)
@@ -219,7 +220,11 @@ public sealed class SwarmSignals
 
     internal void Committed(Guid workspaceId, long sequence, bool ready)
     {
-        Updated?.Invoke(this, new SwarmUpdateEventArgs { WorkspaceId = workspaceId, Version = sequence });
+        Updated?.Invoke(this, new SwarmUpdateEventArgs
+        {
+            WorkspaceId = workspaceId,
+            Version = sequence
+        });
         if (ready)
         {
             Wake();

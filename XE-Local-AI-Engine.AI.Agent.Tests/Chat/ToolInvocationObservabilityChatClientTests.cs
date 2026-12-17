@@ -15,10 +15,11 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Unit)]
 public sealed class ToolInvocationObservabilityChatClientTests
 {
-    private static ChatOptions WithTool() => new()
-    {
-        Tools = [AIFunctionFactory.Create(static () => "ok", "approve-job")]
-    };
+    private static ChatOptions WithTool() =>
+        new()
+        {
+            Tools = [AIFunctionFactory.Create(static () => "ok", "approve-job")]
+        };
 
     [Test]
     public async Task AnswerOnly_UnsolicitedCallsAreNotCountedOrLogged()

@@ -15,8 +15,9 @@ using XE_Local_AI_Engine.Client.Services.Tools.Implementation;
 public sealed class SwarmTools
 {
     private const SandboxProviderCapabilities Required = SandboxProviderCapabilities.SupportsFilesystemIsolation
-        | SandboxProviderCapabilities.SupportsNetworkPolicy | SandboxProviderCapabilities.SupportsResourceLimits
-        | SandboxProviderCapabilities.SupportsCommandCancellation | SandboxProviderCapabilities.SupportsKill;
+                                                         | SandboxProviderCapabilities.SupportsNetworkPolicy | SandboxProviderCapabilities.SupportsResourceLimits
+                                                         | SandboxProviderCapabilities.SupportsCommandCancellation | SandboxProviderCapabilities.SupportsKill;
+
     private readonly SwarmPrivileges _privileges;
     private readonly SwarmBindings _bindings;
     private readonly ILocalToolOfferProvider _offers;
@@ -50,7 +51,12 @@ public sealed class SwarmTools
             {
                 foreach (var offer in await OfferedAsync(state, member, false, cancellationToken))
                 {
-                    tools.Add(new SwarmToolOffer { ParticipantId = member.Id, Name = offer.Name, ParameterSchema = offer.ParameterSchema! });
+                    tools.Add(new SwarmToolOffer
+                    {
+                        ParticipantId = member.Id,
+                        Name = offer.Name,
+                        ParameterSchema = offer.ParameterSchema!
+                    });
                 }
             }
             catch (SwarmValidationException)
@@ -67,7 +73,7 @@ public sealed class SwarmTools
         var model = SwarmBindings.Model(state, member);
         var definition = await _bindings.DefinitionAsync(member.DefinitionId, member.DefinitionVersion, model, cancellationToken);
         if (!definition.AllowedToolNames.Any(Supported) || (!dispatch && !_offers.IsToolCapable(model))
-            || (dispatch && !(await _bindings.ModelAsync(model, cancellationToken)).Capabilities.SupportsTools))
+                                                        || (dispatch && !(await _bindings.ModelAsync(model, cancellationToken)).Capabilities.SupportsTools))
         {
             return [];
         }
@@ -96,7 +102,8 @@ public sealed class SwarmTools
             return offer.Category == ToolCategory.ReadLocal && !approval && !definition.ToolApprovals.GetValueOrDefault(offer.Name);
         });
 
-        static bool Supported(string name) => name is "GetCurrentTime" or "Calculate" or ComputeToolDefinition.ToolName;
+        static bool Supported(string name) =>
+            name is "GetCurrentTime" or "Calculate" or ComputeToolDefinition.ToolName;
     }
 
     internal async Task<AllowedToolDto> ValidateAsync(SwarmState state, SwarmParticipant member, string name, string arguments, CancellationToken cancellationToken)
@@ -109,9 +116,9 @@ public sealed class SwarmTools
 
         using var schema = JsonDocument.Parse(tool.ParameterSchema!);
         if (string.IsNullOrWhiteSpace(arguments) || Encoding.UTF8.GetByteCount(arguments) > 4096
-            || !ToolInvocationService.TryParseArguments(arguments, out var bag, out _, uniqueStringsOnly: true)
-            || (name == ComputeToolDefinition.ToolName && !bag.ContainsKey("code"))
-            || !ToolArgumentValidator.CoerceAndValidate(schema.RootElement, bag, rejectUnknownProperties: true).IsValid)
+                                                 || !ToolInvocationService.TryParseArguments(arguments, out var bag, out _, uniqueStringsOnly: true)
+                                                 || (name == ComputeToolDefinition.ToolName && !bag.ContainsKey("code"))
+                                                 || !ToolArgumentValidator.CoerceAndValidate(schema.RootElement, bag, rejectUnknownProperties: true).IsValid)
         {
             throw new SwarmValidationException("Supply one object matching the offered tool schema, up to 4096 bytes.");
         }
@@ -119,7 +126,8 @@ public sealed class SwarmTools
         return tool;
     }
 
-    internal string Destination(string name) => name == ComputeToolDefinition.ToolName ? _sandbox.ProviderName : "Local";
+    internal string Destination(string name) =>
+        name == ComputeToolDefinition.ToolName ? _sandbox.ProviderName : "Local";
 
     internal Task AuditAsync(SwarmEffect effect, bool approved, long now, CancellationToken cancellationToken) =>
         _approvals.RecordPrivateDecisionAsync(effect.Id, effect.Request.Target,

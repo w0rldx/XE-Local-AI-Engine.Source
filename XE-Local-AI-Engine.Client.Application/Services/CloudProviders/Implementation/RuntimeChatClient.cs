@@ -2,8 +2,8 @@ namespace XE_Local_AI_Engine.Client.Services.CloudProviders.Implementation;
 
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.AI;
-using XE_Local_AI_Engine.Providers.Abstractions.External;
 using XE_Local_AI_Engine.Client.Services.ExternalProviders;
+using XE_Local_AI_Engine.Providers.Abstractions.External;
 
 /// <summary>
 ///     The node's registered <see cref="IChatClient" />: a stable wrapper that re-selects cloud-vs-local on
@@ -103,7 +103,7 @@ public sealed class RuntimeChatClient : IChatClient
         if (ExternalProviderCallScope.Current is { } approved)
         {
             if (requestedModelId != approved.ModelId || NodeManagedLlamaRoutingScope.CurrentModel is not null
-                || _activeCloudFactory.IsCloudProviderSelected(requestedModelId))
+                                                     || _activeCloudFactory.IsCloudProviderSelected(requestedModelId))
             {
                 throw new CloudEgressAuthorizationException("The approved request cannot change provider.");
             }

@@ -84,7 +84,10 @@ public sealed class SupervisorStartupCaptureWindowTests
     [Test]
     public async Task EnsureRunning_WhenSafeRetryRunsOutOfMemory_TheSmallerWindowDoesNotDisableKvQuantization()
     {
-        var launcher = new FakeProcessLauncher { StartupLines = [CudaOutOfMemoryLine] };
+        var launcher = new FakeProcessLauncher
+        {
+            StartupLines = [CudaOutOfMemoryLine]
+        };
         var fallback = new FakeLaunchFallbackStore();
         var resolver = new SingleDownTierAllocationResolver(new ProcessContextAllocation
         {

@@ -15,9 +15,12 @@ internal sealed class SwarmHubEventRelay : HubEventRelay<SwarmUpdateEventArgs, S
         _signals = signals;
     }
 
-    protected override void Subscribe() => _signals.Updated += OnUpdated;
+    protected override void Subscribe() =>
+        _signals.Updated += OnUpdated;
 
-    protected override void Unsubscribe() => _signals.Updated -= OnUpdated;
+    protected override void Unsubscribe() =>
+        _signals.Updated -= OnUpdated;
 
-    private void OnUpdated(object? sender, SwarmUpdateEventArgs update) => Enqueue(update);
+    private void OnUpdated(object? sender, SwarmUpdateEventArgs update) =>
+        Enqueue(update);
 }

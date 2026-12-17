@@ -88,8 +88,7 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
         _modelName = modelName;
         _calibrationScheduler = calibrationScheduler ?? new NullTokenEstimatorCalibrationScheduler();
-        _adapters = new LlamaServerAdapterCache<IChatClient>(
-            clientFactory ?? (address => LlamaServerOpenAIAdapterFactory.CreateChatClient(address, modelName, networkTimeout)),
+        _adapters = new LlamaServerAdapterCache<IChatClient>(clientFactory ?? (address => LlamaServerOpenAIAdapterFactory.CreateChatClient(address, modelName, networkTimeout)),
             () => _calibrationScheduler.Invalidate(_modelName));
         _endpointBinding = endpointBinding;
         _residencyIntent = residencyIntent;
@@ -168,8 +167,8 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
             {
                 ScheduleCalibration(resolved);
                 await using var enumerator = resolved.Client
-                    .GetStreamingResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
-                    .GetAsyncEnumerator(cancellationToken);
+                                                     .GetStreamingResponseAsync(messages, ApplySlotPin(options, _residencyIntent, resolved.Endpoint), cancellationToken)
+                                                     .GetAsyncEnumerator(cancellationToken);
                 var reasoningControlAdvertised = false;
                 var stripper = new LeadingThinkTagStripper();
                 var reasoning = new StringBuilder();
@@ -317,7 +316,8 @@ internal sealed class DeferredLlamaServerChatClient : IChatClient
         return null;
     }
 
-    public void Dispose() => _adapters.Dispose();
+    public void Dispose() =>
+        _adapters.Dispose();
 
     /// <summary>
     ///     Returns a clone of <paramref name="options" /> whose request body names the chat process's slot:

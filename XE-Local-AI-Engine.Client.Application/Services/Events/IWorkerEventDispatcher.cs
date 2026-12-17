@@ -107,7 +107,8 @@ public interface IWorkerEventDispatcher
         Task.FromResult(false);
 
     /// <summary>Live count of leased extra sequences and total verified capacity on this model.</summary>
-    SwarmSlotUsage SwarmSlots(string modelName) => default;
+    SwarmSlotUsage SwarmSlots(string modelName) =>
+        default;
 
     Task ReportInvocationStreamChunkAsync(Guid invocationId, string chunk);
 

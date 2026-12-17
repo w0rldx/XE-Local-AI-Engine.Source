@@ -350,7 +350,11 @@ public sealed class LlamaServerLaunchPolicyTests
     [Test]
     public async Task Swarm_OptimizedSlotBookingNeverSurvivesAChangeToFullPrecision()
     {
-        var allocation = Allocation(65536, ProcessPlacementMode.GpuResident) with { ChatSlots = 4, RequiresQuantizedSwarmPool = true };
+        var allocation = Allocation(65536, ProcessPlacementMode.GpuResident) with
+        {
+            ChatSlots = 4,
+            RequiresQuantizedSwarmPool = true
+        };
         var optimized = NewPolicy(new LlamaServerLaunchPolicyOptions());
         var resolved = ResolvedLaunchArguments.Explore();
         var plan = await optimized.ResolveAsync(ModelRole.Chat, GpuVariant.Cuda, resolved, allocation, CancellationToken.None);
@@ -358,7 +362,10 @@ public sealed class LlamaServerLaunchPolicyTests
         var fallback = plan.WithoutKvCacheQuantization();
         AssertEx.Equal(2, fallback.ChatSlots);
         AssertEx.Equal(73728, LlamaServerLaunchProjection.From(GpuVariant.Cuda, resolved, fallback).ContextTokens);
-        var disabled = NewPolicy(new LlamaServerLaunchPolicyOptions { EnableGpuKvCacheQuantization = false });
+        var disabled = NewPolicy(new LlamaServerLaunchPolicyOptions
+        {
+            EnableGpuKvCacheQuantization = false
+        });
         var safe = await disabled.ResolveAsync(ModelRole.Chat, GpuVariant.Cuda, resolved, allocation, CancellationToken.None);
         AssertEx.Equal(2, safe.ChatSlots);
         AssertEx.Equal(65536, safe.RequestedContextTokens);

@@ -92,7 +92,8 @@ public interface ILlamaServerProcessSupervisor
     Task EvictAsync(string modelName, ModelRole role, CancellationToken ct);
 
     /// <summary>Waits out an already registered load and evicts only if idle, without draining or blocking a leased model.</summary>
-    Task<bool> TryEvictIdleAsync(string modelName, ModelRole role, CancellationToken ct) => Task.FromResult(false);
+    Task<bool> TryEvictIdleAsync(string modelName, ModelRole role, CancellationToken ct) =>
+        Task.FromResult(false);
 
     /// <summary>
     ///     Evicts every role-specific process for <paramref name="modelName" />. The role set is derived from

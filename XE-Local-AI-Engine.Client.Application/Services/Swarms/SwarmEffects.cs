@@ -101,9 +101,9 @@ public sealed class SwarmEffects
         var state = document.State;
         var decision = command.Decision ?? throw new SwarmValidationException("Select an action before deciding.");
         var effect = state.Effects.SingleOrDefault(item => item.Id == decision.EffectId && item.Digest == decision.Digest)
-            ?? throw new SwarmConflictException("Refresh the action before deciding.");
+                     ?? throw new SwarmConflictException("Refresh the action before deciding.");
         var task = state.Tasks.SingleOrDefault(item => item.Id == effect.Request.TaskId && item.EffectId == effect.Id)
-            ?? throw new SwarmConflictException("The selected action is no longer current.");
+                   ?? throw new SwarmConflictException("The selected action is no longer current.");
         var active = SwarmService.IsActive(state);
         switch (command.Action)
         {
@@ -124,7 +124,7 @@ public sealed class SwarmEffects
                 effect.Status = "Reconciled";
                 break;
             case "UseLocal" when !active && task.Status == "EffectBlocked"
-                && effect.Status is "Reconciled" or "Denied" or "Revoked" or "Refused" or "Expired":
+                                         && effect.Status is "Reconciled" or "Denied" or "Revoked" or "Refused" or "Expired":
                 task.EffectId = null;
                 task.Status = "Waiting";
                 SwarmAssignments.Refresh(state, document.Version + 1, now);
@@ -224,7 +224,12 @@ public sealed class SwarmEffects
             }
 
             var tool = await Tools.ValidateAsync(state, member, proposal.Target, arguments, cancellationToken);
-            return Prepare(arguments, Tools.Destination(tool.Name), "Private", new { tool, model = SwarmBindings.Model(state, member), member.ModelFingerprint });
+            return Prepare(arguments, Tools.Destination(tool.Name), "Private", new
+            {
+                tool,
+                model = SwarmBindings.Model(state, member),
+                member.ModelFingerprint
+            });
         }
 
         if (member.ReasoningEffort is not (null or "none") || proposal.Target != ExternalModelId.Canonicalize(proposal.Target))
@@ -251,12 +256,18 @@ public sealed class SwarmEffects
         if (binding is null || binding.Registration.ModelId != proposal.Target || !await PermittedAsync(binding.Registration, cancellationToken)
             || proposal.DisplaySummary != (binding.Registration.Model.ApiSurface == ExternalProviderApiSurface.Responses)
             || (transport is not null && (binding.Generation != transport.Generation || transport.Registration.Model != binding.Registration.Model
-                || transport.Registration.Connection != binding.Registration.Connection || transport.BaseAddress != binding.BaseAddress)))
+                                                                                     || transport.Registration.Connection != binding.Registration.Connection ||
+                                                                                     transport.BaseAddress != binding.BaseAddress)))
         {
             throw new SwarmConflictException("The selected provider is unavailable or has changed.");
         }
 
-        return Prepare(text, binding.BaseAddress, binding.Locality.ToString(), new { Instructions, binding.Generation, binding.Registration });
+        return Prepare(text, binding.BaseAddress, binding.Locality.ToString(), new
+        {
+            Instructions,
+            binding.Generation,
+            binding.Registration
+        });
 
         PreparedRequest Prepare(string payload, string destination, string audience, object policy)
         {
@@ -264,13 +275,35 @@ public sealed class SwarmEffects
             var expires = created + 5 * 60 * 1000;
             var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                document.WorkspaceId, document.OwnerId, member.Id, member.DefinitionId, member.DefinitionVersion, proposal, nonce, created, expires,
-                revisions, task.InputTaskIds, task.Instruction, payload, destination, audience, policy, _privileges.BootId
+                document.WorkspaceId,
+                document.OwnerId,
+                member.Id,
+                member.DefinitionId,
+                member.DefinitionVersion,
+                proposal,
+                nonce,
+                created,
+                expires,
+                revisions,
+                task.InputTaskIds,
+                task.Instruction,
+                payload,
+                destination,
+                audience,
+                policy,
+                _privileges.BootId
             }));
             return new PreparedRequest(new SwarmEffect
             {
-                Id = nonce, ParticipantId = member.Id, Request = proposal, Destination = destination, Audience = audience,
-                Digest = Convert.ToHexStringLower(digest), Lineage = revisions, CreatedAtUtc = created, ExpiresAtUtc = expires
+                Id = nonce,
+                ParticipantId = member.Id,
+                Request = proposal,
+                Destination = destination,
+                Audience = audience,
+                Digest = Convert.ToHexStringLower(digest),
+                Lineage = revisions,
+                CreatedAtUtc = created,
+                ExpiresAtUtc = expires
             }, payload);
         }
     }
@@ -293,7 +326,7 @@ public sealed class SwarmEffects
         var outside = connection.Locality == ExternalProviderLocality.Cloud;
         var trust = await _trust.ResolveAsync(model, cancellationToken);
         return trust == (outside ? ModelTrustLocality.Cloud : ModelTrustLocality.Local)
-            && !await CloudLocalDataGate.WithholdsAsync(outside, connection.CloudGrants, _settings, cancellationToken)
-            && !await CloudUnattendedGate.WithholdsAsync(outside, connection.CloudGrants, _settings, cancellationToken);
+               && !await CloudLocalDataGate.WithholdsAsync(outside, connection.CloudGrants, _settings, cancellationToken)
+               && !await CloudUnattendedGate.WithholdsAsync(outside, connection.CloudGrants, _settings, cancellationToken);
     }
 }

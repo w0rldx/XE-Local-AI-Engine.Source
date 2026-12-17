@@ -26,11 +26,19 @@ public sealed class WorkerEventDispatcherLiveInvocationTests
         var registry = new InvocationResumeRegistry(dispatcher, TimeProvider.System, NullLogger<InvocationResumeRegistry>.Instance);
         var id = Guid.NewGuid();
         var channel = Channel.CreateUnbounded<InvocationState>();
-        var correlation = new NodeChatMessageCorrelation { ConversationId = Guid.NewGuid(), MessageId = id, RequestId = id };
+        var correlation = new NodeChatMessageCorrelation
+        {
+            ConversationId = Guid.NewGuid(),
+            MessageId = id,
+            RequestId = id
+        };
         var sequence = new NodeChatStreamSequence();
         var sink = new ChatStreamEventSink(correlation, sequence, new ChatStreamBudgetOptions(), TimeProvider.System);
         using var forwarder = new ChatStreamEventForwarder(dispatcher, correlation, id, channel.Writer, sink, sequence, new NodeChatPartAccumulator(), TimeProvider.System);
-        var package = RuntimePackageBuilder.Valid().WithInvocationId(id).WithConversationId(Guid.NewGuid()).Build() with { ExcludeFromChatStreaming = true };
+        var package = RuntimePackageBuilder.Valid().WithInvocationId(id).WithConversationId(Guid.NewGuid()).Build() with
+        {
+            ExcludeFromChatStreaming = true
+        };
         await using (await dispatcher.ReportInvocationAssignedAsync(package))
         {
             await dispatcher.ReportInvocationStreamChunkAsync(id, "private answer");

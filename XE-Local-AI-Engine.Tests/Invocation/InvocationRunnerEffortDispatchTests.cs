@@ -501,7 +501,7 @@ public sealed class InvocationRunnerEffortDispatchTests
         var runner = CreateRunner(factory, providerResolver: CreateLlamaCppResolver(4096), externalProviderRegistry: registry,
             providerStreamResilience: NoRetryResilience(), reasoningEffortDispatcherFactory: _ => stub);
         var package = RuntimePackageBuilder.Valid().WithModel(original).WithReasoningEffort("auto").AllowingAutoModelSwap()
-            .WithSkills(new ResolvedSkill(SkillId, SkillName, "A skill.", "Skill body.", 1, IsImported: false)).Build();
+                                           .WithSkills(new ResolvedSkill(SkillId, SkillName, "A skill.", "Skill body.", 1, IsImported: false)).Build();
 
         await RunAsync(runner, package);
 

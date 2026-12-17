@@ -6,7 +6,7 @@ using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
 using XE_Local_AI_Engine.Client.Services.Swarms;
 using XE_Local_AI_Engine.Tests.Testing;
-using static XE_Local_AI_Engine.Tests.Integration.SwarmTestSupport;
+using static SwarmTestSupport;
 
 [Category(TestCategories.Integration)]
 public sealed class SwarmGroupTests
@@ -55,6 +55,7 @@ public sealed class SwarmGroupTests
             AssertEx.Equal(2, detail.State.Tasks.Count(task => task.Status == "Completed"));
             AssertEx.Equal("isolated " + id.ToString("N"), (await service.ReadArtifactAsync(owner, id, detail.State.Tasks[1].Result!.Id, Token)).Content);
         }
+
         AssertEx.Null(await scope.ServiceProvider.GetRequiredService<SwarmTurns>().ClaimAsync(Token));
     }
 
@@ -86,7 +87,7 @@ public sealed class SwarmGroupTests
         _ = await service.CommandAsync(second, b, Command("Pause", (await service.GetAsync(second, b, Token)).Version), Token);
         release.SetResult();
         await AssertEx.EventuallyAsync(async () => (await service.GetAsync(second, b, Token)).State.Status == "Paused"
-            && dispatcher.SwarmSlots(Key).Active == 0, TestBudgets.Contended);
+                                                   && dispatcher.SwarmSlots(Key).Active == 0, TestBudgets.Contended);
         var completed = (await service.GetAsync(second, b, Token)).State.Tasks[0].Result!;
         AssertEx.Equal(AssertEx.NotNull(survivor.Text), (await service.ReadArtifactAsync(second, b, completed.Id, Token)).Content);
         _ = await AssertEx.ThrowsAsync<SwarmNotFoundException>(() => service.ReadArtifactAsync(first, a, completed.Id, Token));

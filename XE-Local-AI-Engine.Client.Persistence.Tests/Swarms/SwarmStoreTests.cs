@@ -73,7 +73,11 @@ public sealed class SwarmStoreTests
         }
 
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var candidates = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var candidates = new[]
+        {
+            Guid.NewGuid(),
+            Guid.NewGuid()
+        };
         var writers = candidates.Select(AdmitAsync).ToArray();
         start.SetResult();
         var results = await Task.WhenAll(writers).WaitAsync(TimeSpan.FromSeconds(30), Token);
@@ -171,7 +175,11 @@ public sealed class SwarmStoreTests
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = Revision();
         var second = Revision(first.ArtifactId, first.TaskId);
-        var writers = new[] { PublishAsync(first), PublishAsync(second) };
+        var writers = new[]
+        {
+            PublishAsync(first),
+            PublishAsync(second)
+        };
         start.SetResult();
         var results = await Task.WhenAll(writers).WaitAsync(TimeSpan.FromSeconds(30), Token);
         var winner = results.Single(result => result is not null)!;
@@ -201,30 +209,32 @@ public sealed class SwarmStoreTests
         }
     }
 
-    private static SwarmChange Change(Guid workspaceId, long expected, SwarmPublication? revision = null, bool active = true) => new()
-    {
-        WorkspaceId = workspaceId,
-        OwnerId = workspaceId,
-        ExpectedVersion = expected,
-        OperationId = Guid.NewGuid(),
-        RequestHash = RandomNumberGenerator.GetBytes(32),
-        StateJson = Encoding.UTF8.GetBytes("private mailbox " + workspaceId.ToString("N")),
-        Kind = revision is null ? "Transition" : "ArtifactPublished",
-        ParticipantId = revision?.AuthorId,
-        TaskId = revision?.TaskId,
-        IsActive = active,
-        Publication = revision
-    };
+    private static SwarmChange Change(Guid workspaceId, long expected, SwarmPublication? revision = null, bool active = true) =>
+        new()
+        {
+            WorkspaceId = workspaceId,
+            OwnerId = workspaceId,
+            ExpectedVersion = expected,
+            OperationId = Guid.NewGuid(),
+            RequestHash = RandomNumberGenerator.GetBytes(32),
+            StateJson = Encoding.UTF8.GetBytes("private mailbox " + workspaceId.ToString("N")),
+            Kind = revision is null ? "Transition" : "ArtifactPublished",
+            ParticipantId = revision?.AuthorId,
+            TaskId = revision?.TaskId,
+            IsActive = active,
+            Publication = revision
+        };
 
-    private static SwarmPublication Revision(Guid? artifactId = null, Guid? taskId = null, Guid? parentId = null) => new()
-    {
-        RevisionId = Guid.NewGuid(),
-        ArtifactId = artifactId ?? Guid.NewGuid(),
-        ParentId = parentId,
-        Number = parentId.HasValue ? 2 : 1,
-        AuthorId = Guid.NewGuid(),
-        TaskId = taskId ?? Guid.NewGuid(),
-        ContentHash = Convert.ToHexString(SHA256.HashData("draft"u8)),
-        SizeBytes = 5
-    };
+    private static SwarmPublication Revision(Guid? artifactId = null, Guid? taskId = null, Guid? parentId = null) =>
+        new()
+        {
+            RevisionId = Guid.NewGuid(),
+            ArtifactId = artifactId ?? Guid.NewGuid(),
+            ParentId = parentId,
+            Number = parentId.HasValue ? 2 : 1,
+            AuthorId = Guid.NewGuid(),
+            TaskId = taskId ?? Guid.NewGuid(),
+            ContentHash = Convert.ToHexString(SHA256.HashData("draft"u8)),
+            SizeBytes = 5
+        };
 }

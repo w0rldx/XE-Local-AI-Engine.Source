@@ -67,7 +67,7 @@ internal sealed class SwarmTurns
         NextWakeAtUtc = groups.Values.Select(document => document.State.DeadlineUtc).Where(deadline => deadline > now).Min();
         var occupied = groups.Values.Sum(document => document.State.Tasks.Count(SwarmService.IsInFlight));
         var external = groups.Values.SelectMany(document => document.State.Tasks.Where(SwarmService.IsInFlight)
-            .Select(task => SwarmEffects.For(document.State, task)).OfType<SwarmEffect>()).ToArray();
+                                                                    .Select(task => SwarmEffects.For(document.State, task)).OfType<SwarmEffect>()).ToArray();
         if (groups.Values.Any(document => document.State.Tasks.Any(task => task.Status == "Queued")))
         {
             return null;
@@ -144,6 +144,7 @@ internal sealed class SwarmTurns
                     _ => "NoReadyTask"
                 };
             }
+
             _ = await _service.CommitAsync(document, state.Status, cancellationToken);
             return null;
         }
@@ -161,7 +162,7 @@ internal sealed class SwarmTurns
         if (occupied >= LlamaServerChatSlots.Maximum - LlamaServerChatSlots.Count
             || (effect is null && local > 0 && !CanOverlap(state, task, local))
             || (effect?.Request.Kind == "Inference" && external.Any(item => item.Request.Kind == "Inference"
-                && new Uri(item.Destination).Authority == new Uri(effect.Destination).Authority)))
+                                                                            && new Uri(item.Destination).Authority == new Uri(effect.Destination).Authority)))
         {
             return null;
         }
@@ -173,8 +174,10 @@ internal sealed class SwarmTurns
         task.AttemptId = Guid.NewGuid();
         var tool = effect?.Request.Kind == "Tool" ? effect : null;
         task.InvocationId = tool?.Id ?? Guid.NewGuid();
-        task.ReadThrough = effect is null ? document.Version : state.Tasks.LastOrDefault(item =>
-            item.ParticipantId == task.ParticipantId && item.Result is not null)?.ReadThrough ?? 0;
+        task.ReadThrough = effect is null
+            ? document.Version
+            : state.Tasks.LastOrDefault(item =>
+                item.ParticipantId == task.ParticipantId && item.Result is not null)?.ReadThrough ?? 0;
         task.HistoryTaskIds = effect is null ? SwarmAssignments.History(state, task.ParticipantId) : [];
         task.DeliveryIds = effect is null ? SwarmTopics.Unread(state, task.ParticipantId, task.ReadThrough, now.ToUnixTimeMilliseconds(), task.WaitFor) : [];
         task.QueuedAtUtc = now.ToUnixTimeMilliseconds();
@@ -205,7 +208,7 @@ internal sealed class SwarmTurns
             || task.ExpiresAtUtc != attempt.ExpiresAtUtc || attempt.ExpiresAtUtc <= now
             || SwarmMailbox.Superseded(document.State, task.Route)
             || document.State.Deliveries.Any(message => task.DeliveryIds.Contains(message.Id)
-                && !SwarmMailbox.Matches(document.State, message, task.WaitFor, now))
+                                                        && !SwarmMailbox.Matches(document.State, message, task.WaitFor, now))
             || !SwarmAssignments.Authorized(document.State, task))
         {
             throw new SwarmConflictException("The assignment is no longer authorized for this attempt.");
@@ -231,8 +234,9 @@ internal sealed class SwarmTurns
         var task = document.State.Tasks.Single(item => item.Id == attempt.TaskId);
         var effect = SwarmEffects.For(document.State, task);
         if (effect is not { Status: "Approved", InvocationId: null } || document.State.Status != "Running"
-            || (binding is null ? effect.Request.Kind != "Tool" || attempt.ToolName != effect.Request.Target || attempt.InvocationId != effect.Id
-                : effect.Request.Kind != "Inference"))
+                                                                     || (binding is null
+                                                                         ? effect.Request.Kind != "Tool" || attempt.ToolName != effect.Request.Target || attempt.InvocationId != effect.Id
+                                                                         : effect.Request.Kind != "Inference"))
         {
             throw new SwarmConflictException("No active approval for this request.");
         }
@@ -252,7 +256,7 @@ internal sealed class SwarmTurns
         _ = await _service.CommitAsync(document, "Dispatching", cancellationToken, task);
         var current = await CurrentAsync(attempt, "Running", cancellationToken);
         if (current.State.Status != "Running" || current.State.Effects.Single(item => item.Id == effect.Id).Status != "Dispatching"
-            || effect.ExpiresAtUtc <= _clock.GetUtcNow().ToUnixTimeMilliseconds())
+                                              || effect.ExpiresAtUtc <= _clock.GetUtcNow().ToUnixTimeMilliseconds())
         {
             throw new SwarmConflictException("The approval is no longer active.");
         }
@@ -382,7 +386,8 @@ internal sealed class SwarmTurns
         _ = await _service.CommitAsync(document, document.State.Status, cancellationToken, task);
     }
 
-    private static string InterruptedStatus(string reason) => reason == "DeadlineExceeded" ? "Expired" : "Interrupted";
+    private static string InterruptedStatus(string reason) =>
+        reason == "DeadlineExceeded" ? "Expired" : "Interrupted";
 
     private static bool BudgetExhausted(SwarmState state, SwarmTask task) =>
         state.Attempts >= SwarmAssignments.MaxAttempts ||

@@ -262,7 +262,7 @@ internal static class ConversationContextBuilder
             // Only collapse identical large successful observations within this reply. Keep the protocol pair and file arguments.
             var result = ExcerptResult(part.Result, toolResultExcerptChars);
             if (part.State == NodeChatToolPartStates.Received && result is { Length: > 400 }
-                && !(seen ??= []).Add(new Observation(part.Name, part.Args, part.Result)))
+                                                              && !(seen ??= []).Add(new Observation(part.Name, part.Args, part.Result)))
             {
                 result = "[Identical result already returned for this call in the same reply.]";
             }
