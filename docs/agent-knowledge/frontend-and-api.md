@@ -115,7 +115,7 @@ word. **Authority:** `core/audio/capture/Pcm16DownsamplerWorklet.js`; `core/audi
 
 ### Regenerating the committed OpenAPI document needs the live host
 
-**Rule:** `pnpm run openapi:generate` only re-emits the hey-api client from the `openapi/v1.json` already on disk; it never refreshes `v1.json`. After a DTO or endpoint change run `OPENAPI_LIVE_SCRIPT=openapi scripts/openapi-live-check.sh` (regenerate mode) and commit both the document and the client; the default mode only compares. **Prevents:** a "regenerated" client that still carries the old contract, caught only by `openapi:check` in CI. **Authority:** `scripts/openapi-live-check.sh` header; the `openapi:*` scripts in `XE-Local-AI-Engine.Client.React/package.json`.
+**Rule:** `pnpm run openapi:generate` only re-emits the hey-api client from the `openapi/v1.json` already on disk; it never refreshes `v1.json`. After a DTO or endpoint change run `OPENAPI_LIVE_SCRIPT=openapi scripts/openapi-live-check.sh` (regenerate mode) and commit both the document and the client; the default mode only compares. **Prevents:** a stale contract passing the disk-only check and failing CI’s `openapi:check:live`. **Authority:** `scripts/openapi-live-check.sh` header; the `openapi:*` scripts in `XE-Local-AI-Engine.Client.React/package.json`.
 
 ### `openapi:check` and `licenses:check` diff the working tree against the INDEX
 
@@ -136,8 +136,8 @@ before readiness and it reads as a broken spec. **Authority:** `scripts/openapi-
 hey-api 0.77 `validator: true` runs the zod schema on the request as well, and the zod plugin types `format: binary`
 as `z.string()`, so a multipart `File` body sent through the generated SDK (`uploadConversationFile`,
 `previewSkillImport`) is refused in the browser before any request leaves, with the misleading message "The server
-returned a response in an unexpected shape" and nothing in the network panel. Image, knowledge-base and
-transcription uploads post through `axiosInstance` directly and are not affected. **Prevents:** a regenerate that
+returned a response in an unexpected shape" and nothing in the network panel. Image, knowledge and
+transcription uploads also use generated operations. **Prevents:** a regenerate that
 silently breaks the SDK upload paths while every vitest test (msw never sees the request) stays green.
 **Authority:** `OpenapiTs.config.ts`; `openapi:check` in `XE-Local-AI-Engine.Client.React/package.json`.
 
@@ -158,8 +158,9 @@ FastEndpoints binds a member with no `[QueryParam]` on a bodyless verb from the 
 ### API-boundary traps
 
 **Rule:** beyond wiki 09 (415 body-less POST, `ModelRouteName.Decode`, int64 normalization): multipart DTOs need a
-typed `IFormFile? File` so OpenAPI emits multipart, and the client posts `FormData` directly with multipart headers,
-bypassing the global Axios JSON default. `ApiError` fallback order is `detail -> message -> title -> ""`. Seeds stay
+typed `IFormFile? File` so OpenAPI emits multipart, and the client uses the generated upload operation.
+`addFormDataContentTypeInterceptor` drops the JSON default so the browser sets the multipart boundary.
+`ApiError` fallback order is `detail -> message -> title -> ""`. Seeds stay
 strings (beyond safe integer). Fix the endpoint or spec, never generated Zod. **Authority:** `FetchOpenapi.mjs`.
 [evidence](../agent-knowledge-evidence.md#api-boundary-failures)
 

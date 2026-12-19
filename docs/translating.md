@@ -1,9 +1,7 @@
 # Translating the app to a new language
 
-The React management UI is fully internationalized with
-[`i18next`](https://www.i18next.com/) + `react-i18next`. Every user-facing string is a
-translation key resolved at render time, so adding a language is **data + three small
-wiring edits** — no component changes.
+The React management UI uses [i18next](https://www.i18next.com/) and `react-i18next`.
+A new language needs translations, registration in the app and Model Lab loaders, a menu entry and test coverage.
 
 Today the app ships `en` (English, the source/fallback) and `de` (German). This guide walks
 through adding a third; the same steps apply to any locale.
@@ -12,12 +10,10 @@ All paths below are relative to `XE-Local-AI-Engine.Client.React/`.
 
 ## How i18n is wired
 
-- **`src/locales/en.json`** — the **source of truth**. It is statically bundled and is the
-  `fallbackLng`, so any key missing from another locale renders the English text instead of
-  breaking. It is a deep object of a few thousand leaf strings across a handful of top-level
-  sections (`common`, `chat`, `pages`, `components`, `voice`, `training`, …). Both numbers move
-  with every feature, so count them rather than trusting a figure here — from
-  `XE-Local-AI-Engine.Client.React/`:
+- **`src/locales/en.json`** — the **source of truth**. The app loads this lazy fallback alongside the selected
+  locale. `i18nReady` must resolve before first render. A missing translation falls back to English.
+  If English fails to load, the app shows the startup error screen.
+  Count sections and leaf strings in the current bundle from `XE-Local-AI-Engine.Client.React/`.
 
   ```bash
   # top-level sections
@@ -33,8 +29,7 @@ All paths below are relative to `XE-Local-AI-Engine.Client.React/`.
   registered in `src/i18n.ts` (step 2) — that map is how the loader finds the chunk.
 - **`src/core/locales/models/LanguageMenuData.ts`** — the list that populates the in-app language
   picker. A locale that isn't here is unreachable from the UI even if its JSON exists.
-- The active language persists in `localStorage` under `i18nextLng`; the browser language
-  detector picks the initial one, falling back to `en`.
+- The language detector reads `i18nextLng` from `localStorage` and falls back to English.
 
 ## Steps to add a language
 
@@ -43,8 +38,8 @@ Example: adding Spanish (`es`).
 ### 1. Create the locale file
 
 Copy `src/locales/en.json` to `src/locales/es.json` and translate **every value**, leaving
-**every key unchanged**. Structure must stay byte-for-byte identical in shape — same keys, same
-nesting, same order is nice-to-have but not required (parity is checked by key path, not order).
+**every key unchanged**. Preserve the nesting. The parity tests check paths and lint checks key order.
+Run `pnpm run locales:sort` after editing the app or Model Lab bundles.
 
 Rules that will bite you if ignored:
 
@@ -64,6 +59,7 @@ Add the locale to the `lazyLocales` map so the loader can fetch its chunk:
 ```ts
 const lazyLocales: Record<string, () => Promise<{ default: unknown }>> = {
 	de: () => import("./locales/de.json"),
+	en: () => import("./locales/en.json"),
 	es: () => import("./locales/es.json"), // ← add
 };
 ```
@@ -83,11 +79,15 @@ export const languageData: ILanguageItem[] = [
   `Spanish`).
 - `icon` is an optional flag emoji.
 
-That's the whole wiring. The picker, persistence, lazy fetch, and fallback are all automatic.
+This wires up the app. Register the Model Lab bundle separately below.
 
 ## Strings outside `src/locales`
 
-Model Lab's strings are in `src/features/modelLab/locales/model-lab-<code>.json`, loaded with its route. Add `model-lab-<code>.json` and its entry in `src/features/modelLab/models/ModelLabStrings.ts`; `ModelLabStrings.test.ts` holds it to the same keys as English.
+Model Lab loads `src/features/modelLab/locales/model-lab-<code>.json` with its route. Add the file and
+register it in `bundles` in `src/features/modelLab/models/ModelLabStrings.ts`. Extend `loadModelLabStrings`
+to select the new language by base code and keep English as fallback. Extend `ModelLabStrings.test.ts`
+to check loading and parity. German has extra operation headings under `pages.modelLab.architecture.opLabel`.
+English uses descriptor labels.
 
 ## Keeping locales in sync (key parity)
 

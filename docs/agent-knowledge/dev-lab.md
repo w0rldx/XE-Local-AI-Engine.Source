@@ -36,10 +36,11 @@ a global `llama-server` kill: plain `aspire stop` cleaned later retests, but the
 
 ### `dev-stop.sh` resolves the AppHost of your CURRENT DIRECTORY, and `pgrep -af` matches its own shell
 
-**Rule:** `scripts/dev-stop.sh` acts on the worktree of the shell's cwd: `cd` there first; "no running instance" for a host
-you know is up is a cwd check, not a stop. `pgrep -af llama-server` matches its own command line; use `pgrep -x llama-server`
-or `ps -o pid,args -C llama-server`. **Prevents:** believing a host stopped while it holds the GPU and data dir; chasing a
-phantom llama-server. **Authority:** `scripts/dev-stop.sh`.
+**Rule:** change to the intended checkout and run its `scripts/dev-stop.sh`. The script locates the AppHost
+relative to itself unless `XE_ASPIRE_APPHOST` overrides it. If a known running host appears absent, check the script
+path and override. Use `pgrep -x llama-server` or `ps -o pid,args -C llama-server` because `pgrep -af` can match
+its own command. **Prevents:** overlooking a host holding the GPU and data dir or chasing a phantom process.
+**Authority:** `scripts/dev-aspire-common.sh` (`DEV_APPHOST`) and `scripts/dev-stop.sh`.
 
 ### The node operator secret is seeded by dev-start.sh, not by any tracked file
 
@@ -51,12 +52,15 @@ expose tokens). **Prevents:** destroyed data and leaked tokens. **Authority:** `
 
 ### A dev run provisions models through a worktree-private `HuggingFace__ModelsDirectory`
 
-**Rule:** GGUF import is `IDesktopOnlyEndpoint`; never switch to `XE_LAUNCH_MODE=desktop`, which abandons the isolated DB.
-Aspire dev mode skips `DesktopBootstrap`, so set `HuggingFace__ModelsDirectory` on the `dev-start.sh` invocation (any other
-start falls back to `AppContext.BaseDirectory/models`): symlinks plus an `index.json` keyed `{fileName}:{quant}` with
-`GgufRegistryRevision.ComputeV1`. Never mutate models from two hosts sharing one store at the same time: `index.json` is an
-unlocked read-modify-write. **Prevents:** lost registry writes and a round on the wrong DB. **Authority:**
-`scripts/dev-start.sh`, `AddNodeModelRuntimeExtensions` (models-directory default), `GgufRegistryRevision`.
+**Rule:** share text and image model storage across worktrees. The private directory in this heading applies
+to a lab’s writable index and sidecars. Keep the isolated Aspire DB by staying out of desktop mode
+(GGUF import requires `IDesktopOnlyEndpoint`). `scripts/dev-start.sh` defaults to
+`${XDG_DATA_HOME:-$HOME/.local/share}/XE-Local-AI-Engine/models` and its `images` subdirectory.
+For a custom shared store or scratch data root, set `HuggingFace__ModelsDirectory` and
+`HuggingFaceImageModels__ModelsDirectory` for direct starts. Only one host at a time may install, import or delete models.
+The registry lock is per process.
+**Prevents:** duplicate downloads, lost registry writes and a round on the wrong DB.
+**Authority:** `scripts/dev-start.sh` (`dev_models_root`) and `scripts/lab-up.sh` (`phase_data`).
 
 ### A feature surface answers 404 unless its flag is set at `dev-start` time
 
@@ -68,14 +72,15 @@ Each gate is middleware ahead of `LocalApiSecurityMiddleware`, so a disabled fea
 
 ### A live round in a worktree starts from a FRESH isolated DB, and a scratch host never touches the user data dir
 
-**Rule:** never copy the OPERATOR's DB or keys into a worktree (it answers `auth/setup` with
-`AlreadyInitialized`): use a fresh DB, `POST auth/setup` a throwaway admin and re-login (tokens expire ~15 min); persist
-`defaultModelName` and `maxMessageRequestTimeoutSeconds=1800`. One sanctioned reuse is a snapshot that
-`scripts/lab-up.sh --snapshot` made itself (throwaway admin, lab-owned `node.key` and `dp-keys`), restored only when its
-migration-set key matches. A throwaway host sets `XDG_DATA_HOME` to a scratch dir that MIRRORS `~/.local/share` (symlink
-each child but `XE-Local-AI-Engine`; an empty one makes Aspire exit 7), or a GPU round sources the BYO llama-server
-override. `agent_execution_logs` rows terminalize asynchronously (re-read).
-**Prevents:** voided rounds and a rewritten user-level `installed-runtime.json`. **Authority:** `scripts/lab-up.sh`.
+**Rule:** never copy operator DBs or keys into a worktree (`AlreadyInitialized`). Use a fresh DB, `POST auth/setup`
+with a throwaway admin, sign in again when tokens expire and persist `defaultModelName` and
+`maxMessageRequestTimeoutSeconds=1800`.
+Reuse only a `scripts/lab-up.sh --snapshot` lab snapshot with matching migrations, throwaway admin and lab-owned keys.
+Mirror `~/.local/share` into a scratch `XDG_DATA_HOME` except for `XE-Local-AI-Engine` even with a GPU override.
+An empty mirror can cause Aspire exit 7. Read shared models through `XE_LAB_MODEL_SOURCE_DIR` or its default.
+Keep other node data private. Re-read `agent_execution_logs` for asynchronous completion.
+**Prevents:** voided rounds and rewriting user `installed-runtime.json`.
+**Authority:** `scripts/lab-up.sh` (`phase_data` and `phase_model`).
 
 ### an `XDG_DATA_HOME` override for a scratch host also blinds a per-user tool-version manager
 
@@ -98,11 +103,23 @@ failure read as a stale-AppHost or sandbox bug. **Authority:** `dev_require_runn
 
 ### A lab or scratch models dir holds hard links or copies, never symlinks
 
-**Rule:** when seeding a throwaway models directory (`scripts/lab-up.sh` profile `modelsDir`, any `HuggingFace__ModelsDirectory` a live round points at), hard-link or copy the GGUF, its `.xe-model.json` sidecar and any projector from the user-level store: `ln <src> <dir>/`, never `ln -s`. Every installed-model member is refused when `FileInfo.LinkTarget` is set or the file is a reparse point, so a symlinked model is skipped at startup (`invalid acquisition sidecar` in the host log), `GET models` says `isAvailable=false`, and the lab stops at the model phase (exit 2, no manifest). **Prevents:** a round spending its first hour on a "model not installed" that is only a link. **Authority:** `InstalledGgufSnapshotStore` / `InstalledGgufDeletionStore` member checks, `ValidatedGgufImportSource.OpenNoFollow`; wiki 13 "Lab bootstrap for live rounds".
+**Rule:** keep the lab’s `modelsDir` distinct from the shared model source, on the same filesystem when possible.
+`command_model_link` reuses matching files, hard-links missing weights and projectors, and copies them across
+filesystems. Treat linked weights as read-only. Copy mutable `.xe-model.json` sidecars and merge the lab’s own
+`index.json` by `ModelName`, preserving the `GgufRegistryRevision.ComputeV1` revision. Never symlink members.
+The node rejects links and reparse points (`invalid acquisition sidecar`, `isAvailable=false`).
+**Prevents:** duplicate downloads, shared metadata changes and model phase failure (exit 2, no manifest).
+**Authority:** `scripts/lab-driver.py` (`command_model_link`), `InstalledGgufSnapshotStore`,
+`InstalledGgufDeletionStore` and `ValidatedGgufImportSource.OpenNoFollow`.
 
 ### `lab-up.sh` in a worktree needs the models hard-linked, projector included, and a Debug AppHost built before `--no-build`
 
-**Rule:** before `scripts/lab-up.sh` runs from a worktree, hard-link every installed model file the round needs into that worktree's lab models dir, including the multimodal projector GGUF beside its weights, and build the AppHost once in Debug; only then is `--no-build` valid. **Prevents:** a lab that boots but reports the 27B as not installed (projector missing), or fails on a stale or absent Debug build. **Authority:** the `scripts/lab-up.sh` header; "A lab or scratch models dir holds hard links or copies, never symlinks" above.
+**Rule:** build the Debug AppHost before passing `--no-build`. Let `scripts/lab-up.sh` stage missing weights
+and projectors from `XE_LAB_MODEL_SOURCE_DIR` (default `~/.local/share/XE-Local-AI-Engine/models`).
+Leave `--no-link` and `--download` off for reuse. Both bypass shared staging. Check the shared store before
+fetching a missing model and provision it there once for all worktrees. **Prevents:** repeated downloads,
+missing projectors and stale or absent AppHost builds. **Authority:** `scripts/lab-up.sh` (`phase_model`)
+and `scripts/tests/lab-up.test.sh` (shared model reuse).
 
 ### A CPU trace of a turn driven by `gpu-smoke-driver.py chat` mostly measures the driver
 

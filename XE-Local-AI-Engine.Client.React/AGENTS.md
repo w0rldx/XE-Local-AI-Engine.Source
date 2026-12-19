@@ -1,74 +1,79 @@
 # AGENTS.md — React client
 
-Frontend-only rules. The root [`AGENTS.md`](../AGENTS.md) holds the working rules, the backend gate and the
-runtime commands; the full frontend conventions are in
-[`docs/wiki/16-code-conventions.md`](../docs/wiki/16-code-conventions.md) and
-[`docs/wiki/10-react-client.md`](../docs/wiki/10-react-client.md).
+<!-- bmad:context -->
+<!-- Verified 2026-12-19 against d2c40bac0a009d8c6908dce35dc45daa5ada5dca. Refresh replaces this block. Keep manual additions outside the markers. -->
 
-## Validation
+## React client
 
-Run from this directory; `dotnet tool restore --tool-manifest ../dotnet-tools.json` once first.
+This Vite SPA manages the local node. The [root guide](../AGENTS.md) governs repository policy, runtime,
+backend checks and live runners. See [wiki 10](../docs/wiki/10-react-client.md) for architecture and
+[wiki 16](../docs/wiki/16-code-conventions.md) for conventions and required lint suppressions.
 
-```bash
-pnpm install --frozen-lockfile
-../scripts/run-gate-lane.sh frontend   # acceptance: licenses + OpenAPI breaking-change gate + validate + coverage + tooling tests + production bundle
-```
+## Where things are
 
-- The wrapper runs `pnpm run acceptance` under the build lock (vitest's timing assertions fail when a backend gate
-  runs beside it) and records a lane row in the gate history, which `scripts/squash-guard.sh` requires.
-  Its first step, `node:check` (`scripts/CheckNodeMajor.mjs`, whose header documents the override), fails on a Node
-  major other than CI's `client-react` job. Its second, `licenses:check`, regenerates the license manifest (frontend
-  and backend packages) and fails when it differs from the index, so a package bump anywhere in the repository reds
-  here as it does in CI; it needs the restored dotnet tools. Its third, `openapi:breaking`, runs
-  `python3 ../scripts/openapi-breaking-check.py` and needs `python3` on PATH (a shell with only `py` or `python` fails).
-- `acceptance` needs no network once packages are cached: `licenses:check` restores without the NuGet audit, so it
-  works offline. The vulnerability audit stays outside it because it queries the registry on every run.
-- `pnpm run build` remains a checked standalone build (lint + production bundle). The acceptance gate runs lint
-  once through `validate`; `build:bundle` is its already-validated bundling step, including licenses and size checks.
-- Use `pnpm run validate`, `pnpm run test:coverage:check` and `pnpm run test:tooling` independently while iterating.
-- `pnpm run lint` is the typecheck (`tsc --noEmit` + Biome + Stylelint + the `currentTarget` guard).
-- After a backend contract change: `pnpm run openapi:check` regenerates the hey-api client and fails on drift.
-  Commit the regenerated `openapi/` and `src/core/api/generated/`; never hand-edit them. Against a running
-  desktop backend: `OPENAPI_SPEC_URL=<spec-url> pnpm run openapi:check:live`; the repo-root
-  `scripts/openapi-live-check.sh` starts an isolated host itself and builds it in Release first unless
-  `OPENAPI_LIVE_SKIP_BUILD=1`.
-- After a dependency change: `pnpm audit --prod --audit-level=high` (CI's last `client-react` step; `acceptance`
-  already ran `licenses:check`); on dependency-update branches `pnpm run dependencies:refresh`.
-- Knip and dependency-cruiser are no-growth baselines. Fix the code, do not widen the baseline without saying so.
-- `pnpm run doctor` (react-doctor) and `pnpm run spellCheck` are advisory, not gates.
-- E2E (`scripts/run-e2e-local.sh`, from the repo root) is ask-gated unless the task targets E2E behavior.
+- Put feature code in `src/features/<feature>/` and shared code in `src/core/`.
+- For a new language follow [the translation guide](../docs/translating.md), including the Model Lab bundle.
 
-## Conventions
+## Running and verifying
 
-- Feature folders under `src/features/<feature>/`; shared code under `src/core/`.
-- Data layer is the generated hey-api client only; no hand-written axios calls. Server state lives in TanStack
-  Query and is never mirrored into a store; Zustand holds UI-only state with atomic selectors (no `useShallow`).
-- Push first: live server state arrives over a SignalR hub, the GET hydrates once. A `refetchInterval` is a bounded
-  fallback with a comment naming its reason (sampled value, hub degraded, active job without a hub, or a page-scoped
-  no-hub view at 5 s or slower); beside a live hub at most a floor of 60 s or slower, and app-wide only for a
-  sampled value or a hub's own fallback and floor.
-- Forms are manual: Mantine + `useState` + Zod on submit. No form library.
-- A value whose positions carry different meanings gets a name: an object type or interface with named fields
-  (`{ key, fallback }`, `{ a, b }`), not a positional tuple. What stays allowed is the tuple a library or idiom
-  fixes: `[key, value]` entries fed to `new Map(...)` or `Object.fromEntries`, taking apart a returned tuple
-  (`Object.entries`, `Map` iteration), TanStack Query keys, `as const` literal lists, `it.each` test tables,
-  `useState`-style hook returns, and a fixed-length list of same-kind values (a 3D vector, IPv4 octets).
-- UnoCSS stays on `presetWind3()`, never wind4; the comment in `uno.config.ts` says why.
-- User-facing strings go through react-i18next keys. Adding a language: [`docs/translating.md`](../docs/translating.md).
-- German strings use the formal "Sie" form.
-- A user-tunable parameter ships with a help card: `FieldInfo`/`FieldWithInfo`
-  (`src/core/ui/components/FieldInfo/FieldInfo.tsx`) at the end of its label line, with an en + de text saying what it
-  does, what raising or lowering it changes, a typical value and when to change it.
-- Some lint suppressions are load-bearing (the SignalR hub hooks and chat adapters; listed in wiki 16). Do not "fix" them.
-- An `await import()` inside `it()` counts against `testTimeout`; hoist imports.
-- i18n is initialised suite-wide: `src/i18n.ts` is the first vitest `setupFiles` entry, so every test file — hand-rolled
-  wrapper or not — resolves `t()` against the shipped `en` bundle. Assert the bundle string the operator sees, never the
-  in-code `defaultValue`; `scripts/CheckI18nDefaults.mjs` fails lint on a drifted or missing default, and on a bare
-  string literal passed as the `apiErrorMessage` fallback or as a `toast.<type>` message.
-  The `"New conversation"` literal in `Chat.tsx` stays untranslated (persisted, compared by exact string).
-- `src/locales/*.json` are kept sorted by key (`pnpm run locales:sort`, `scripts/SortLocales.mjs`); its `--check`
-  runs in `lint`, so `acceptance` fails on an unsorted file. On a merge conflict in a locale file, take either side,
-  re-add the missing keys, and re-run the sort; never hand-merge. `../scripts/regen-after-merge.sh` re-runs the sort
-  with the client and license generators and stages their output. Both bundles are lazy chunks: `src/i18n.ts` exports
-  `i18nReady`, `Main.tsx` holds the first render on it and the vitest setup awaits it.
-- Dependency decisions that look like dead weight but are not: `recharts` is a required peer of `@mantine/charts`.
+### Validation
+
+- From this directory first run `dotnet tool restore --tool-manifest ../dotnet-tools.json` once.
+  Follow [root Validation](../AGENTS.md#validation) for frozen install, locked acceptance and contract regeneration.
+  Provide the .NET 8 runtime for license tools and `python3` on PATH for `../scripts/openapi-breaking-check.py`.
+- Keep `pnpm run acceptance` under the build lock. Concurrent backend work can break Vitest timing assertions.
+  The wrapper records the result for the squash guard and refuses `XE_ALLOW_NODE_DRIFT`.
+  The override in `scripts/CheckNodeMajor.mjs` applies to bare acceptance and supplies no CI evidence.
+- Expect `node:check`, `licenses:check` and `openapi:breaking` first. License checks regenerate the frontend and
+  NuGet license manifest and fail on drift, even for backend-only bumps. Cached packages allow offline
+  acceptance because restore skips NuGet audit. Keep the network audit separate.
+- Run `pnpm run validate`, `pnpm run test:coverage:check` and `pnpm run test:tooling` individually while iterating.
+  Acceptance runs these before `build:bundle` (Vite, licenses and size checks).
+- Use `pnpm run lint` for `tsc --noEmit`, Biome, Stylelint and guards including `currentTarget`.
+  `pnpm run build` runs lint then bundles. Acceptance lints once through `validate`.
+- Check a running desktop backend with `OPENAPI_SPEC_URL=<spec-url> pnpm run openapi:check:live`.
+  From root, `scripts/openapi-live-check.sh` builds Release and starts an isolated host for comparison.
+  `OPENAPI_LIVE_SKIP_BUILD=1` reuses existing binaries. Regenerate `openapi/v1.json` and `src/core/api/generated/` together.
+- Run `pnpm audit --prod --audit-level=high` after dependency changes and `pnpm run dependencies:refresh` on
+  dependency-update branches. Keep Knip and dependency-cruiser baselines from growing.
+  Fix the code and disclose any widening.
+  Treat `pnpm run doctor` and `pnpm run spellCheck` as advisory.
+
+## Conventions that differ from defaults
+
+### Conventions
+
+- Use generated hey-api operations for REST, including multipart uploads and blobs. Never add handwritten
+  Axios calls. Leave the two pre-host vault unlock calls in `src/core/auth/api/NodeAuthApi.ts` outside the spec.
+- Never mirror TanStack Query server state into a store. Use Zustand only for UI state with atomic selectors.
+  Never use `useShallow`.
+- Hydrate once by GET and push updates over SignalR. Comment each `refetchInterval` with its reason.
+  Allow sampled values, a degraded hub fallback, active jobs without a hub or a page-only view without a hub
+  (5 seconds or slower for that view). Alongside a live hub allow only a safety poll every 60 seconds or slower.
+  Limit app-wide polling to sampled values or the hub’s own fallback and safety poll.
+- Use controlled Mantine inputs, `useState` and Zod on submit. Keep forms free of form libraries.
+- Give mixed-meaning positions named object or interface fields. Keep tuples for Map and `Object.fromEntries`
+  entries, destructuring returned tuples, TanStack Query keys, `as const` lists, `it.each` tables, hook returns and
+  fixed-length lists of one kind such as vectors or IPv4 octets.
+- Keep UnoCSS on `presetWind3()` per `uno.config.ts`. Never switch to Wind4.
+- Preserve wiki 16’s SignalR hook and chat adapter suppressions.
+- Use react-i18next keys and formal German “Sie”. End each tunable parameter’s label with `FieldInfo` or
+  `FieldWithInfo` from `src/core/ui/components/FieldInfo/FieldInfo.tsx`. Explain purpose, effects of raising
+  and lowering, a typical value and when to change it in English and German.
+
+## Known pitfalls
+
+- Check the Git index when `licenses:check` or `openapi:check` reports drift. Both compare generated files to it.
+- Hoist imports out of `it()` because `await import()` uses the test timeout.
+- Assert the shipped English text, never `defaultValue`. Vitest loads `src/i18n.ts` first and awaits `i18nReady`
+  like `src/Main.tsx`. Keep both language bundles lazy. Leave the persisted `"New conversation"` in `Chat.tsx`
+  untranslated because comparisons use the exact title.
+- Fix missing literal English keys, mismatched supplied defaults and bare strings in `apiErrorMessage` fallbacks
+  or toast messages flagged by `scripts/CheckI18nDefaults.mjs`.
+- Sort `src/locales/*.json` and `src/features/modelLab/locales/*.json` with `pnpm run locales:sort`.
+  Lint checks `scripts/SortLocales.mjs --check`. On conflicts take either side, restore missing keys and sort.
+  Never hand-merge. `../scripts/regen-after-merge.sh` sorts both, regenerates the client and licenses and stages
+  those outputs and app locales only. Use a private index first in shared worktrees.
+- Retain `recharts` as a required peer of `@mantine/charts`.
+
+<!-- /bmad:context -->

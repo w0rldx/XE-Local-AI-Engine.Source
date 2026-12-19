@@ -1,131 +1,128 @@
 # AGENTS.md
 
-XE Local AI Engine: one ASP.NET Core node (`XE-Local-AI-Engine.Client`) serving a React SPA, loopback `/api/local/v1`
-endpoints and SignalR hubs, SQLite with encrypted columns, and supervised `llama-server`/`sd-server`/`whisper-server`
-children. .NET 10 + Aspire, React 19 + Vite + pnpm, Python (uv) for training.
+<!-- bmad:context -->
+<!-- Verified 2026-12-19 against d2c40bac0a009d8c6908dce35dc45daa5ada5dca. Refresh replaces this block. Keep manual additions outside the markers. -->
 
-Instructions, not documentation: each rule has one home, and this file points at it. Before a non-trivial change,
-read `docs/agent-knowledge.md` (§0 and its routing table), then the topic files your change touches, including their
-stale-beliefs tables. Architecture: start at `docs/wiki/Home.md`.
+## XE Local AI Engine
 
-## Working rules
+One ASP.NET Core node (.NET 10) serves the React 19 SPA, loopback `/api/local/v1` API and SignalR hubs.
+It encrypts selected SQLite columns and supervises llama-server, sd-server and whisper-server.
+Use Aspire for dev hosts, Vite and pnpm for the SPA, and uv for training.
+See `docs/wiki/Home.md` for architecture, `docs/adr/` for decisions and `docs/roadmaps/` for status.
 
-- Do not edit files, run mutating commands, or clean up before the operator approves a plan. Read-only
-  investigation, files under gitignored plan folders, and edits the operator asked for directly are exempt.
-- On a failure, stop and report the failing command and its output before attempting a fix.
-- Parallel work goes in git worktrees under `.tmp/worktrees/`; never let two tasks claim the same file.
-- Agents sharing one worktree share one git index: never `git add` there. Commit through a private index:
-  wiki 13, "Committing in a shared worktree".
-- Branch from and target `develop`. Nothing lands on `develop` without the operator's explicit approval: never
-  merge into, reset or "repair" `develop` mid-task; a feature branch absorbs `develop`, never the reverse. Once the
-  operator approves the squash, absorb `develop` into the branch once; on that clean tip run
-  `scripts/run-gate-lane.sh frontend`, `scripts/run-gate-lane.sh openapi` and the backend gate once each, then run
-  `scripts/squash-guard.sh <branch>` from the main checkout and squash only on its `OK` line.
-- Commit messages follow Conventional Commits (`fix(scope): …`), body only: no session-tracking, co-author or
-  AI trailers. Never set git identity (`git -c user.*`, `git config user.*`, `GIT_AUTHOR_*`/`GIT_COMMITTER_*`);
-  a plain `git commit` inherits the repo config.
-- Never commit secrets or runtime state (`node.key`, `*.sqlite`, `.env`, `dp-keys/`, `*.enc`). Never name optional
-  per-user agent or editor tooling in product code, gates, tests or instructions: state what it would enforce as a
-  repo rule (`.gitignore` excepted; shipped installers and MCP client runbooks are product, not tooling).
-  Cite code as file + symbol, never `file:line`. Describe the environment generically, never the host machine.
-  `scripts/docs-inventory-check.py` rejects `file:line` citations, tracked secrets, tool names, host-specific phrasing
-  and plan references.
-- Never hand-edit generated output: the hey-api client under `src/core/api/generated/`, `routeTree.gen.ts`,
-  EF migration designer files. Regenerate and commit the result.
-- Propose a new trap in `docs/agent-knowledge/proposed.md` (format: its index, "Maintenance"); promotion needs
-  operator approval. Never quote a count or timing from a doc as current: the script's own output wins.
+## Policy
 
-## Repository map
+### Working rules
 
-Solution `XE-Local-AI-Engine.slnx`; every project, the workflows and the dependency exceptions:
-`docs/wiki/02-project-layout.md`. Host `XE-Local-AI-Engine.Client` → `Client.Application` (services) →
-`Client.Persistence` (EF Core + SQLite). `XE-Local-AI-Engine.Client.React` is the SPA, with its own `AGENTS.md`.
-Tests: TUnit projects plus opt-in Playwright E2E (wiki 13). `scripts/` holds the dev lifecycle and gates; each
-script's header documents its flags and exit codes. `tools/training/` is the shipped Python training runtime: never
-`uv sync` inside it.
+- Get operator approval for a plan before edits, mutating commands or cleanup. Read-only investigation,
+  files in ignored plan folders and directly requested edits are exempt.
+- On failure, stop and report the command and output before attempting a fix.
+- Put parallel tasks in separate worktrees under `.tmp/worktrees/`. Assign each file to one task.
+- Never `git add` to a shared index. In shared worktrees use a private index per wiki 13, “Committing in a shared worktree”.
+- Branch from and target `develop`. Never merge into, reset or repair it mid-task. Update the feature branch
+  from `develop`. Get explicit operator approval before landing anything on `develop`.
+- After squash approval, absorb `develop` once. On that clean tip run `scripts/run-gate-lane.sh frontend`,
+  `scripts/run-gate-lane.sh openapi` and the backend gate once each. From the main checkout run
+  `scripts/squash-guard.sh <branch>` and squash only on its `OK` line.
+- Use Conventional Commits (`fix(scope): …`), body only. Omit session, co-author and AI trailers.
+  Inherit Git identity. Never set `git -c user.*`, `git config user.*`, `GIT_AUTHOR_*` or `GIT_COMMITTER_*`.
+- Keep secrets and runtime state out of Git (`node.key`, `*.sqlite`, `.env`, `dp-keys/`, `*.enc`).
+  Report vulnerabilities privately per `SECURITY.md`.
+- Keep optional personal agent and editor tools out of product code, gates, tests and instructions.
+  State the rule directly. Exempt `.gitignore`. Treat shipped installers and MCP client runbooks as product.
+- Cite file and symbol, never `file:line`. Describe environments generically. Keep private plan references out
+  of tracked docs. `scripts/docs-inventory-check.py` checks these rules and tracked secrets.
+- Never hand-edit generated files. Regenerate and commit React’s `src/routeTree.gen.ts`, EF migration designers
+  and the agent template seed when affected. Commit the regenerated OpenAPI spec and hey-api client together.
+- Keep one home per rule. Propose traps in `docs/agent-knowledge/proposed.md` per the index’s Maintenance
+  section. Get operator approval for promotion. Quote current counts and timings only from script output.
 
-## Local runtime
+## Where things are
 
-`scripts/dev-start.sh`, `dev-status.sh` (the port changes on every restart) and `dev-stop.sh` (the only sanctioned
-stop path) run an isolated AppHost for THIS checkout: `scripts/README-dev-stop.md`; `.tmp/dev-endpoints.json` holds
-the current loopback URLs while it runs.
+- Before non-trivial changes read `docs/agent-knowledge.md` section 0 and its routing table, then the
+  relevant topics including their stale-beliefs tables.
+- Trace `XE-Local-AI-Engine.Client` through `Client.Application` services to `Client.Persistence` (EF Core).
+  See `XE-Local-AI-Engine.slnx` and `docs/wiki/02-project-layout.md` for projects, workflows and dependency
+  exceptions. Build `tools/AgentTemplateGenerator/` separately.
+- For SPA work read [the React guide](XE-Local-AI-Engine.Client.React/AGENTS.md) even when starting at the root.
+- Edit site content in `docs/`. For `website/` or published pages follow `docs/wiki/reference/13-docs-site.md`
+  and check `website/src/lib/scope.mjs` for what ships.
+- Keep Python dev tooling at the root. `tools/compute/`, `tools/training/` and `tools/vllm/` ship separate
+  environments. Never run `uv sync` inside `tools/training/`.
+- Follow `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md` for PRs.
 
-- Never run `aspire stop --all` or `pkill -f <substring>`: both cross worktree boundaries. Kill by PID, including
-  anything you background: collect the PIDs (or `setsid` a process group), put the kill in a `trap … EXIT`, and
-  confirm with `ps` before ending the turn. Run one instance per data directory.
-- Live rounds: `scripts/lab-up.sh` brings a lab node to the model-ready handoff and `scripts/lab-api.sh` makes the
-  logged calls (wiki 13, "Lab bootstrap for live rounds"); pass `--plan <plan-name>` so the lab's OWNER file names its
-  plan (`dev-status.sh` lists unowned and expired lab data).
-- The app origin serves the SPA bundle that was last **built**. After a frontend change, validate UI on the
-  `client-react` Vite origin or run `pnpm run build` before `dev-start`, and record which origin the evidence came from.
-- A scratch or fresh-DB host must not touch the user-level `~/.local/share/XE-Local-AI-Engine`: point
-  `XDG_DATA_HOME` at a scratch dir, or source the BYO llama-server override before `dev-start.sh` for GPU rounds.
+## Running and verifying
 
-## Validation
+### Validation
 
-A change is done when these pass. Why each rule exists: `docs/wiki/13-testing-and-validation.md`.
+- Use `global.json` (SDK 10.0.405, latest patch) and `mise.toml` (Node 26, pnpm 12.16.1, uv 0.13.6).
+  Read `scripts/` headers for flags and exit codes, `docs/wiki/13-testing-and-validation.md` (wiki 13) for CI.
+  Preserve the required `build-and-test` job in `.github/workflows/build-and-test.yml`.
+- Check `scripts/build-lock-status.sh` and wait for writers to finish before queueing. Never overlap builds
+  and `--no-build` tests. Exit 69 means no lock and no run. Discard and rerun contaminated results (75).
+- Require the backend gate to pass. From root run `dotnet tool restore --tool-manifest dotnet-tools.json`
+  then `scripts/run-backend-tests.sh` for one Release build and all enrolled test projects.
+  Finish with `--configuration Release`. Local Debug usually skips build-time analyzers.
+- For direct `dotnet build` or `dotnet test` only, run `dotnet build-server shutdown` and set
+  `MSBUILDDISABLENODEREUSE=1` and `NUGET_PACKAGES=$HOME/.nuget/packages`. Keep build and test in one
+  `scripts/with-build-lock.sh` call. The gate handles this and honors an existing package path.
+- Use a `--no-incremental` Release build with `0 Error(s)` for reported comparisons or deliberate breaks.
+  Restore break scaffolding in an exit trap.
+- Expect Architecture alongside the long lanes by default. A failure stops them (exit 1).
+  `XE_GATE_FAIL_FAST=0` disables only the separate check. `XE_TEST_PROFILE=low-memory` serializes lanes.
+  With `COVERAGE_DIR`, sibling runs lack contamination detection.
+- Read gate rows in the main checkout’s `.tmp/gate-history.log`. The backend annotates failures listed
+  in `scripts/known-flakes.txt` without skipping or excusing them.
+- Use the built test host’s `--list-tests` per class, then `--treenode-filter '/*/*/(ClassA|ClassB)/*'`.
+  Never pass `--filter` to Microsoft.Testing.Platform. Reject no matches (8) and zero-test runs.
+- Before handoff run each changed test project in full and Architecture alone (`--treenode-filter '/*/*.Architecture/*/*'`).
+  Run all Integration tests for startup, DI or `Program.cs` changes, `SettingsReview_CoversEveryStoredField_ExactlyOnce`
+  for new or renamed stored node settings, and all `Client.Persistence.Tests` for its fixture changes.
+- In `XE-Local-AI-Engine.Client.React/` run `pnpm install --frozen-lockfile` then `../scripts/run-gate-lane.sh frontend`.
+  Require locked acceptance and its history row. `scripts/CheckNodeMajor.mjs` rejects Node major drift first.
+- After backend contract changes run `OPENAPI_LIVE_SCRIPT=openapi scripts/openapi-live-check.sh` from root,
+  then `pnpm run openapi:check` in React against the updated index. The latter reads the on-disk spec.
+- Run `scripts/python-validation.sh --scope changed` for Python (training, scripts, catalog and benchmark harness).
+  Run `scripts/lint-release-scripts.sh` for `publish/**` or `scripts/release/**`.
+- Update the matching wiki with behavior or contract changes. When adding a SignalR hub, `LocalApiRoutes` family,
+  React `features/` directory, wiki page or project, update its inventory and run `python3 scripts/docs-inventory-check.py`.
 
-```bash
-dotnet tool restore --tool-manifest dotnet-tools.json
-scripts/run-backend-tests.sh   # THE backend gate: one Release build, then every enrolled test project
-```
+### Local runtime
 
-- Finish in `--configuration Release`: Debug skips the analyzers. Evidence you report (a deliberate-break proof, a
-  before/after comparison) comes from a `--no-incremental` Release build that reported `0 Error(s)`; restore break
-  scaffolding through a shell trap.
-- `dotnet build-server shutdown`, `MSBUILDDISABLENODEREUSE=1` and `NUGET_PACKAGES=$HOME/.nuget/packages` are only for
-  direct `dotnet build`/`dotnet test` invocations; `scripts/run-backend-tests.sh` does it itself.
-- Never queue a gate on a worktree a writer is still editing; never overlap a build with a `--no-build` test run.
-  Check `scripts/build-lock-status.sh` before queueing. Exit 69 = lock not acquired, nothing ran; 75 =
-  CONTAMINATED, void, re-run (not a red).
-- The backend gate runs the Architecture namespace beside the long lanes after the Release build; red there
-  stops the lanes (`FAIL-FAST`, exit 1); `XE_GATE_FAIL_FAST=0` skips it. Every gate run appends one line to the
-  main checkout's `.tmp/gate-history.log`; a failing test listed in `scripts/known-flakes.txt` is annotated, never skipped.
-  Before hand-off run the Architecture namespace alone (`--treenode-filter '/*/*.Architecture/*/*'`).
-- Scope with `--treenode-filter '/*/*/(ClassA|ClassB)/*'`, never `--filter`; `--list-tests` is authoritative, a
-  no-match filter exits 8, and zero tests is never a pass. Before hand-off run the whole changed test project.
-- Cross-cutting triggers: a startup, DI or `Program.cs` change runs the whole `Integration` namespace; a new or renamed
-  stored node setting runs `SettingsReview_CoversEveryStoredField_ExactlyOnce`; a `Client.Persistence.Tests` fixture
-  change runs that whole project.
+- Use this checkout’s `scripts/dev-start.sh` and `scripts/dev-status.sh`. Read fresh ports from
+  `.tmp/dev-endpoints.json` after each restart. Stop only with `scripts/dev-stop.sh` (see `scripts/README-dev-stop.md`).
+- Run one instance per data directory. Never use `aspire stop --all` or `pkill -f <substring>`.
+  Track background PIDs or a `setsid` group, kill only those in `trap … EXIT` and verify with `ps` before returning.
+- Reuse one shared model store across worktrees. Download missing models there once.
+  Only one host at a time may install, import or delete models in that store.
+- Give scratch and fresh-DB hosts a private `XDG_DATA_HOME` even with a custom GPU server.
+  Keep databases, keys and runtime state private. For direct starts with a different data root,
+  point `HuggingFace__ModelsDirectory` and `HuggingFaceImageModels__ModelsDirectory` at shared storage.
+- For live rounds run `scripts/lab-up.sh --plan <plan-name>` with `XE_LLAMACPP_SERVER_PATH` or `--cpu`
+  (managed runtime). Use `XE_LAB_MODEL_SOURCE_DIR` or the default store. Keep the lab’s `modelsDir` separate
+  on the same filesystem for hard links to weights and projectors. Keep lab indexes and sidecars private.
+  Check the handoff manifest, logged `scripts/lab-api.sh` HTTP status and `dev-status.sh` for large unowned
+  or expired labs by OWNER (wiki 13).
+- Validate UI changes on the `client-react` Vite origin or run `pnpm run build` in React before starting the host.
+  Record the origin. The app serves the last built bundle.
 
-Frontend, from `XE-Local-AI-Engine.Client.React/` (details in its `AGENTS.md`):
+## Conventions that differ from defaults
 
-```bash
-pnpm install --frozen-lockfile
-../scripts/run-gate-lane.sh frontend   # acceptance under the build lock; writes the lane row squash-guard reads
-```
+- Follow `docs/wiki/16-code-conventions.md` and its Release analyzer and Architecture checks.
+- Use TUnit on Microsoft.Testing.Platform for backend tests. Follow `docs/wiki/17-writing-tests.md`.
+  Make each test independent and self-validating. Skip visibly with a reason. Never return silently or sleep
+  to await or exclude an event.
+- Prefer the real thing, then a repo fake, `Substitute.For<T>()` or `vi.fn()`, then a handwritten fake.
+  Never mock the gate, cipher or migration under test.
 
-- `acceptance` first runs `XE-Local-AI-Engine.Client.React/scripts/CheckNodeMajor.mjs`, which fails on a Node major
-  other than CI's. After a backend contract change run `pnpm run openapi:check` and commit the regenerated client.
+## Known pitfalls
 
-Other gates:
+- Ask before live runs unless the task targets the check. The operator selects tester RC runs (wiki 13).
+  In `scripts/` these are `run-e2e-local.sh` (Playwright), `run-gpu-smoke-local.sh`, `run-tool-grammar-smoke-local.sh`,
+  `run-retrieval-eval-local.sh`, `run-docker-smoke-local.sh` and `run-model-matrix-local.sh`.
+- Accept only GPU smoke with utilization and VRAM checks as proof of GPU work.
+- After tool schema or llama.cpp pin changes run grammar smoke and require its failing negative control.
+- Run the slow model matrix once, last, only for inference, thinking, tool offering, window budgeting or model fit.
+  Never run it during iteration.
 
-- Python (`tools/training`, `scripts/**`): `scripts/python-validation.sh --scope changed`.
-- After adding a SignalR hub, `LocalApiRoutes` family, React `features/` dir, wiki page or project: run
-  `python3 scripts/docs-inventory-check.py` and name it in the wiki page that enumerates it.
-- `publish/**`, `scripts/release/**`: `scripts/lint-release-scripts.sh`.
-- CI: `.github/workflows/build-and-test.yml`; its `build-and-test` job is the required check (shape: wiki 13).
-
-Opt-in live runners in `scripts/`: `run-e2e-local.sh`, `run-gpu-smoke-local.sh`, `run-tool-grammar-smoke-local.sh`,
-`run-retrieval-eval-local.sh`, `run-docker-smoke-local.sh`, `run-model-matrix-local.sh`. Nothing invokes them. Ask
-before running one unless the task targets what it checks; the operator decides which run before a tester RC (wiki
-13, "RC evidence requirements").
-
-- The GPU smoke is the only gate proving the GPU did the work.
-- Run the tool-grammar smoke after a tool-schema or llama.cpp-pin change; without its failing negative control the
-  run proved nothing.
-- The model matrix is slow: run it once, last, only for inference, thinking, tool offering, window budgeting or
-  model-fit changes; never while iterating.
-
-## Conventions that bite
-
-- Backend tests are TUnit on Microsoft.Testing.Platform, not xUnit. Every test is independent and self-validating
-  (skip visibly with a reason, never a silent `return`); never sleep to wait for or rule out an event; mock in the
-  order real thing, repo fake seam, `Substitute.For<T>()`/`vi.fn()`, hand-written fake, and never mock the gate,
-  cipher or migration under test. Rules and style: `docs/wiki/17-writing-tests.md`.
-- Code conventions: `docs/wiki/16-code-conventions.md`; Release analyzers and Architecture tests enforce most of them.
-
-## Where to look
-
-- `docs/wiki/` — architecture; `docs/adr/` — decisions; `docs/roadmaps/` — status records.
-- `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md` — what a PR must state.
+<!-- /bmad:context -->
