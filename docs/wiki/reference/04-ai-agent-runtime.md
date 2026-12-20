@@ -70,54 +70,37 @@ node.
 
 ### Tool-relevance narrowing
 
-`ToolRelevanceChatClient` sits between FICC and the budgeter. Above the configured threshold the model is shown an always-on core plus a relevance-ranked fill, and
-recovers the rest by calling `list_tools`. Filtering **here** rather than in the offer projection is
-what makes the byte-identical default structural: the offer, the runtime package, its config hash, the
-tighten-only approval wrap and the `AllowedToolNames` intersection are literally unchanged code paths,
-and only the options instance handed downstream is narrowed.
+Between FICC and the budgeter, `ToolRelevanceChatClient` narrows only the options sent to the provider.
+Above the configured threshold it shows the core tools plus a ranked selection. The original offer, package,
+config hash, `AllowedToolNames` intersection and approval wrappers stay intact. If the model calls an authorized
+hidden tool, dispatch still applies the same checks. Unknown names produce a tool error.
 
-**Hidden is not forbidden.** The filter is a context-budget optimisation, never an authorisation
-boundary. A hidden tool is one the model was not shown; if the model names it anyway it executes under
-exactly today's rules — same wrapper, same policy — and an unresolvable name simply yields a not-found
-result and the loop continues. Hiding never widens the authorised set and never waives an approval.
+**Fitting the offer to the window.** When a single-agent first round fits only without tools,
+`InvocationRunner.FitFirstRoundToWindow` opens a nested `ToolRelevanceScope` with a `FittedToolOffer`.
+This overrides the node relevance setting and core pins. Orchestrations and packages with
+`DisableToolRelevanceFilter` skip fitting. The fitted offer pins `list_tools`, `ask_user` and skill tools.
+Each ranked schema costs the tokens measured from its own definition. The hop tries each in rank order,
+skipping any that exceed remaining room. Unranked tools follow input order, including for a blank query.
+Attachments are sized against the most expensive combination within the budget. If even the cheapest ranked
+tool cannot fit beside the pinned set and the turn would fit without tools, the error identifies the tool offer.
+Otherwise an irreducible turn gets the general context-window error.
 
-**Fitting the offer to the window.** When a single-agent turn's first round does not fit the launched
-window and would fit without the tool offer, `InvocationRunner.FitFirstRoundToWindow` narrows the offer through this hop
-even with the node setting off: it opens a nested `ToolRelevanceScope` with a `FittedToolOffer`, the estimated tokens
-the ranked tools may use beside the pinned `list_tools` (and `ask_user`), and each other tool's cost measured from its own
-definition. With it set the hop pins only `list_tools`, `ask_user` and the skill tools, so the node core cannot overflow the
-window, ranks the whole array, and offers ranked tools in rank order while they fit the budget: a tool that does not fit
-is skipped and the next one tried (input order where the selector did not rank). The budget holds for the whole turn,
-`list_tools` included: under a fitted offer it reveals only the held-back tools that fit the budget together, in rank
-order, and lists the rest as not callable in this turn; the next round sends the pinned tools, the revealed ones, and the
-earlier ranked tools in rank order while budget is left, so a revealed tool displaces the lowest-ranked ones instead of
-restoring the offer that did not fit. The attachment is sized against the costliest offer the hop could send in any rank
-order, the largest total cost within the budget, not the largest definitions first. The count-based fit it replaced sized the
-offer on the largest definitions with a six-slot floor and never ran a turn at 4,096 (V4). The budget keeps room for one
-tool round-trip, a call with 128 characters of arguments and a 512-character result measured by the same budgeter
-(`FittedRoundTripArgumentCharacters`, `FittedRoundTripResultCharacters`): filled to the edge, the 4B's second round
-overflowed after one Calculate call (C2). With the real Default Assistant offer at 4,096 that reserve is about 170
-tokens, roughly one ranked tool, and leaves a budget of about 1,050 tokens. A turn whose full offer fits pays nothing; a
-larger tool result is left to the per-round trimming. This deliberately overrides the
-operator's tool-relevance switch and the node core pins: the alternative is a turn that cannot run at all. The budget is a
-cap on every path, including a query with no rankable word or no user text, where the selectors otherwise offer the whole
-array. When not even the pinned tools plus the cheapest ranked tool fit, the turn
-fails with "The tools offered with this message do not fit this model's context window", never with advice to compact,
-but only when the turn would fit with no tools at all; otherwise the generic context-window message applies. The same
-tool message replaces the generic one whenever the hard stop would have passed without the tools. A package with
-`DisableToolRelevanceFilter` is not narrowed. The orchestration path is not fitted.
+The same ranked budget applies each round. After discovery, the hop fits an exact request first, then
+the revealed tools and finally the initially offered tools in rank order. The selected schemas displace
+other tools as needed. Both fitted and count-filtered offers keep the full listing when the round fits.
+On overflow, either budgeter can use the compact array paired with that generated result. It preserves
+every name, availability and list order. Complete-context requests keep the original. Neither budgeter
+slices discovery JSON. Both pair results with calls in order within each ID, including blank IDs and IDs
+shared by several calls in a batch or reused across turns. If the protected input still exceeds the limit,
+the round fails before submission.
 
-**Known limit at a 4,096 window.** The input room is 2,457 tokens (the window less the estimate margin and the
-1,024-token output reserve), and the reserve covers one short tool round-trip. Tool definitions are counted in the
-single-line form the chat template renders, plus the model's measured tool-template preamble, or
-`TokenEstimatorCalibrationStore.DefaultToolTemplatePreambleTokens` until it is measured, so a calibrated and an
-uncalibrated node fit the same offer. Measured live at 4,096 (Qwen3.5-0.8B, Qwen3.5-4B, Granite 4.1-3B, three runs
-per cell, calibrated and not, 2026-10-05): a turn with one tool call and a turn with two chained tool calls complete
-on all three; `list_tools` followed by a discovered tool completes on Granite and ends with the context-window error
-on both Qwen models, whose round after the tool list is 41 to 65 estimated tokens over the room. The estimate ran
-about 370 tokens above the real prompt there. A rule that kept half the free room for tool rounds was tried and reverted: the two pinned tools alone
-exceeded that half, so nearly every agent turn was refused at the fit (2026-10-04). From 8,192
-the full Default Assistant offer is sent and multi-round turns run. Tool discovery needs a window of 8,192 or more.
+**Small windows.** The fit reserves one short round-trip with 128 argument characters and a 512-character
+result (`FittedRoundTripArgumentCharacters`, `FittedRoundTripResultCharacters`). Larger results and additional
+calls may still exhaust the window. A 4,096-token window with the default margin and output reservation
+leaves 2,457 input tokens. Schema estimates include the rendered definition and the measured template
+preamble or `TokenEstimatorCalibrationStore.DefaultToolTemplatePreambleTokens`. Before compact discovery,
+the round after listing exceeded this allowance by 41 to 65 estimated tokens on two Qwen models in the
+2026-10-05 measurements. The larger 8,192-token control accommodated the full Default Assistant offer.
 
 Rules the hop holds:
 
@@ -201,7 +184,7 @@ skills-heavy agent whose core alone approaches the threshold still gets a meanin
 offered array may therefore exceed the threshold: the threshold *triggers* filtering, and `core + rankedSlots`
 caps it.
 
-`ListToolsFunction` is the escape hatch — an argument-free, approval-free listing of the tools the turn held
+`ListToolsFunction` is the escape hatch — an approval-free listing of the tools the turn held
 back, which also **reveals** them so the very next round of the same turn can call one. Three properties are
 load-bearing:
 
@@ -218,10 +201,13 @@ load-bearing:
   allowed-tool list it does not feed the turn's `approvalPossible` flag. That is deliberate for an in-process
   listing of names the agent is already authorised for.
 
-It is argument-free by design: an empty object schema keeps the compiled GBNF grammar's cost at zero, and a
-function with no parameters is what rules out an ambient "current array" argument ever coming back. Each
-listed description is clipped to `MaxDescriptionLength`, because a listing is a menu, not a second copy of the
-schema.
+With no arguments, `list_tools` repeats the original hidden list and restores its deterministic selection.
+Descriptions are capped at `MaxDescriptionLength`. Compact entries use `next` for selected schemas, `request` for
+tools that fit alone, `too_large` for schemas above the ranked budget and `unknown_cost` for missing costs.
+An optional exact, case-sensitive `name` gives one ranked tool priority within that budget, including a tool
+displaced from the first offer. The last successful request wins. Missing, unauthorized and unavailable names
+receive the same error. Selection never executes a tool or removes approval checks. Each additional round
+still has to fit the conversation, listing and selected schemas alongside the output reservation.
 
 #### The per-turn relevance scope
 
@@ -241,7 +227,7 @@ concatenation. Equality compares the hash and then the names, so two arrays that
 keys with two distinct decisions rather than one silently shared one: a collision costs one extra decision,
 never a wrong answer. The `list_tools` instance is bound to the **decision object**, not to a key, so a
 reveal always lands on the array the model was actually looking at, and revealing is a lock-free idempotent
-union — calling `list_tools` twice reveals the same set.
+union for ordinary discovery. A fitted exact-name request takes precedence over that union.
 
 Each array's decision is computed **exactly once per turn** under a shared
 `Lazy<Task<…>>(LazyThreadSafetyMode.ExecutionAndPublication)`, so a tool-calling loop pays one selection
@@ -371,8 +357,10 @@ list MAF hands the raw `IChatClient` after appending inner tool results. Its pol
    messages"). When the set is over the window without dropping it, the round fails with the
    context-window error.
 2. Over the window, first **excerpt** oversized tool results anywhere, oldest first, including a recent
-   or pending one: excerpting is the primary size backstop and it keeps the pending tool result
-   *bounded* rather than dropped.
+   or pending one. Both budgeters count the omission marker and require token savings for each rewritten
+   part and for the message as a whole. The provider reducer preserves raw provider data. It has no signal that
+   a shorter emergency excerpt would be safe, even for string results that look like prose. If normal
+   reductions leave the round too large, it rejects the request without rerunning the tool.
 3. Then **drop** the oldest droppable messages whole, in atomic tool-call/result **units**. A tool-call
    message and every message carrying one of its results (matched by `CallId`) form one unit dropped
    all-or-nothing: dropping only the call would orphan its result, and dropping only the result would
@@ -607,7 +595,7 @@ to nothing for as long as the program runs, and the handle is released only afte
 The service refuses `detach` with a non-zero `timeoutSeconds`, because nothing waits for it.
 
 The node setting `ToolRelevanceEnabled` (default `false`, read live per turn) narrows a large tool offer to an
-always-on core plus a relevance-ranked fill, and the model recovers anything held back by calling `list_tools`; the
+always-on core plus a relevance-ranked fill, and the model can request other tools that fit by calling `list_tools`; the
 per-agent `DisableToolRelevanceFilter` opts a single agent out even when the node switch is on. It is a context
 budget, never an authorisation boundary: hiding a tool neither widens nor narrows what an agent may call.
 

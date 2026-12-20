@@ -63,7 +63,7 @@ public sealed record NodeChatContextWindowDto
     /// <summary>The tools actually sent in the round (or offered, pre-send), names and estimated tokens only; capped at <see cref="MaxToolEntries" />.</summary>
     public IReadOnlyList<NodeChatContextWindowTool> Tools { get; init; } = [];
 
-    /// <summary>Tools the relevance filter withheld from the round (still reachable through <c>list_tools</c>); zero pre-send.</summary>
+    /// <summary>Tools the relevance filter withheld from the round; zero pre-send.</summary>
     public int ToolsWithheldCount { get; init; }
 
     /// <summary>What the per-round budgeter cut to fit; <see langword="null" /> pre-send.</summary>

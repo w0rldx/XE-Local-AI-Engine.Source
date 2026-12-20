@@ -4,7 +4,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
+using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
+using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Services.Chat;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
@@ -188,7 +190,10 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
     private BudgetState Measure(IReadOnlyList<ChatMessage> messages, int divisor, int estimatedBefore, int effectiveBudget, out int maxTurn)
     {
         var count = messages.Count;
-        var state = new BudgetState(count, divisor, estimatedBefore, effectiveBudget);
+        var state = new BudgetState(count, divisor, estimatedBefore, effectiveBudget)
+        {
+            DiscoveryResults = ListToolsFunction.DiscoveryResults(messages)
+        };
         var turn = 0;
         var sawUser = false;
         for (var i = 0; i < count; i++)
@@ -225,7 +230,7 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
                 continue;
             }
 
-            if (!TryTruncateToolResult(state.Working[i], out var truncated, out var omitted))
+            if (!TryTruncateToolResult(state, i, out var truncated, out var omitted))
             {
                 continue;
             }
@@ -332,7 +337,7 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
                 continue;
             }
 
-            if (!TryTruncateToolResult(state.Working[i], out var excerpted, out var omitted))
+            if (!TryTruncateToolResult(state, i, out var excerpted, out var omitted))
             {
                 continue;
             }
@@ -656,72 +661,11 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
         return FixedOverheadFramingCache.GetValue(text, static value => new ChatMessage(ChatRole.System, value));
     }
 
-    /// <summary>
-    ///     Rewrites a message whose tool-result content exceeds the excerpt budget, replacing each oversized result
-    ///     with a leading excerpt plus an explicit omitted-count marker.
-    /// </summary>
-    /// <remarks>
-    ///     Truncates <see cref="FunctionResultContent" /> anywhere and, for a <see cref="ChatRole.Tool" /> message, its
-    ///     plain <see cref="TextContent" /> — history arriving as a tool-role text message rather than a structured
-    ///     result. Returns false when nothing was oversized. Shared by Pass 1 and Pass 5 so both produce byte-identical
-    ///     excerpt markers, and the rewrite is clone-preserving (<see cref="CloneWithContents" />).
-    /// </remarks>
-    private bool TryTruncateToolResult(ChatMessage message, [NotNullWhen(true)] out ChatMessage? truncated, out int charsOmitted)
+    private bool TryTruncateToolResult(BudgetState state, int index, out ChatMessage truncated, out int charsOmitted)
     {
-        truncated = null;
-        charsOmitted = 0;
-
-        var excerptChars = Math.Max(0, _options.HistoricalToolResultExcerptChars);
-        var isToolMessage = message.Role == ChatRole.Tool;
-        List<AIContent>? rewritten = null;
-
-        for (var i = 0; i < message.Contents.Count; i++)
-        {
-            var content = message.Contents[i];
-            AIContent? replacement = null;
-
-            switch (content)
-            {
-                case FunctionResultContent result:
-                    var resultText = result.Result?.ToString();
-                    if (resultText is not null && resultText.Length > excerptChars)
-                    {
-                        var omitted = resultText.Length - excerptChars;
-                        replacement = new FunctionResultContent(result.CallId, Excerpt(resultText, excerptChars, omitted))
-                        {
-                            Exception = result.Exception
-                        };
-                        charsOmitted += omitted;
-                    }
-
-                    break;
-
-                case TextContent text when isToolMessage:
-                    var value = text.Text;
-                    if (value is not null && value.Length > excerptChars)
-                    {
-                        var omitted = value.Length - excerptChars;
-                        replacement = new TextContent(Excerpt(value, excerptChars, omitted));
-                        charsOmitted += omitted;
-                    }
-
-                    break;
-            }
-
-            if (replacement is not null)
-            {
-                rewritten ??= [.. message.Contents];
-                rewritten[i] = replacement;
-            }
-        }
-
-        if (rewritten is null)
-        {
-            return false;
-        }
-
-        truncated = CloneWithContents(message, rewritten);
-        return true;
+        return ProviderCallBudgeter.TryExcerptToolResult(state.Working[index], Math.Max(0, _options.HistoricalToolResultExcerptChars),
+                   state.DiscoveryResults, state.Divisor, _estimator.EstimateTokensWithDivisor, out truncated, out charsOmitted)
+               && _estimator.EstimateTokensWithDivisor(truncated, state.Divisor) < state.Tokens[index];
     }
 
     /// <summary>Removes every <see cref="TextReasoningContent" /> part from a message (Pass 4).</summary>
@@ -813,6 +757,8 @@ public sealed class ConversationContextBudgeter : IConversationContextBudgeter
             Estimate = estimate;
             Budget = budget;
         }
+
+        internal required HashSet<FunctionResultContent> DiscoveryResults { get; init; }
 
         internal ChatMessage[] Working { get; }
 

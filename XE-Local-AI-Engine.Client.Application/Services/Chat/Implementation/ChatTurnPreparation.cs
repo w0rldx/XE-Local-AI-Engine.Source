@@ -73,10 +73,9 @@ internal sealed class ChatTurnPreparation
     }
 
     public async Task<PreparedTurnOffer> PrepareTurnOfferAsync(NodeChatStreamRequest request,
-        NodeChatConversationDto conversation,
+        IReadOnlyList<NodeChatPersistedMessageDto> history,
         ChatTurnResolution resolution,
         Guid requestId,
-        bool isRegeneratedTurn,
         CancellationToken cancellationToken)
     {
         var toolOffer = await ChatToolOfferResolver.ResolveAsync(request.UseLocalTools, resolution, _runtimeSettings, _localToolOfferProvider, _toolApprovalPolicy, cancellationToken);
@@ -85,9 +84,7 @@ internal sealed class ChatTurnPreparation
         await WorkSessionSlotHolderNotice.ReportIfQueuedBehindAsync(_eventDispatcher, _persistence, request.ConversationId, requestId, cancellationToken);
         await GpuWorkHolderNotice.ReportIfQueuedBehindBenchmarkAsync(_gpuWorkGate, _eventDispatcher, _persistence, request.ConversationId, requestId, cancellationToken);
 
-        // Only a new send replays historical tool results.
-        if (!isRegeneratedTurn && !attachmentsAllowed &&
-            conversation.Messages.Any(static message => message.Parts?.Any(static part => string.Equals(part.Kind, NodeChatMessagePartKinds.Tool, StringComparison.Ordinal)) == true))
+        if (!attachmentsAllowed && history.Any(ConversationContextBuilder.HasCompletedToolPart))
         {
             await ReportToolHistoryWithheldAsync(resolution.EffectiveModel, requestId, cancellationToken);
         }

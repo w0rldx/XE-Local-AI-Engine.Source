@@ -70,8 +70,7 @@ public enum TurnNoticeKind
     OrchestrationDegraded = 5,
 
     /// <summary>
-    ///     Some of the agent's tools were held back from the model this turn to save context, and the model can list
-    ///     and use them by calling <c>list_tools</c>.
+    ///     Some tools were held back to save context. The model can request tools that fit via <c>list_tools</c>.
     /// </summary>
     /// <remarks>
     ///     Counts only — the notice never names a tool. Hiding a tool is a context-budget optimization and never an

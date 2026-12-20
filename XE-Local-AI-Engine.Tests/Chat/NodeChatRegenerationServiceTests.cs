@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Tests.Chat;
 
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -23,6 +24,7 @@ using XE_Local_AI_Engine.Client.Services.Coder.Tools;
 using XE_Local_AI_Engine.Client.Services.DocumentIngestion;
 using XE_Local_AI_Engine.Client.Services.Events;
 using XE_Local_AI_Engine.Client.Services.Invocation;
+using XE_Local_AI_Engine.Client.Services.Invocation.Implementation;
 using XE_Local_AI_Engine.Client.Services.Knowledge;
 using XE_Local_AI_Engine.Client.Services.Memory;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
@@ -772,13 +774,15 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         // The KB egress gate mirrors the send path: a Codex cloud effective model must NOT receive KB context without the
         // operator opt-in. The rerun runs without KB context and the user gets a KnowledgeWithheld notice.
         var events = new List<ChatStreamEvent>();
-        var context = await RegenerateWithKnowledgeAsync("regeneration-kb-cloud.sqlite", "gpt-5.6-sol", trustResolver: null, events);
+        var context = await RegenerateWithKnowledgeAsync("regeneration-kb-cloud.sqlite", "gpt-5.6-sol", trustResolver: null, events, expectToolHistory: false);
 
         AssertEx.False(context.Any(message => message.Content.Contains(KnowledgeChatContextComposer.Preamble, StringComparison.Ordinal)),
             "the KB context block must not be composed for a cloud model without opt-in.");
         AssertEx.False(context.Any(message => message.Content.Contains("secret runbook body", StringComparison.Ordinal)),
             "a cloud model must not receive KB content without opt-in.");
         AssertEx.False(context.Any(message => message.Content.Contains("file receipt", StringComparison.Ordinal)));
+        AssertEx.True(context.All(message => message.ToolExchanges is null));
+        AssertEx.ContainsSingle(events, item => item.NoticeKind == nameof(TurnNoticeKind.ToolHistoryWithheld));
         AssertEx.Contains(events, item => item.NoticeKind == nameof(TurnNoticeKind.AttachmentsWithheld));
         AssertEx.Contains(events, streamEvent => streamEvent.Type == ChatStreamEventTypes.AssistantNotice
                                                  && streamEvent.NoticeKind == nameof(TurnNoticeKind.KnowledgeWithheld));
@@ -798,8 +802,10 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             });
 
         var events = new List<ChatStreamEvent>();
-        var context = await RegenerateWithKnowledgeAsync("regeneration-kb-granted.sqlite", "ext:gateway/qwen3", trustResolver, events);
+        var context = await RegenerateWithKnowledgeAsync("regeneration-kb-granted.sqlite", "ext:gateway/qwen3", trustResolver, events, expectToolHistory: true);
 
+        AssertEx.Equal("private result", context.SelectMany(message => message.ToolExchanges ?? []).Single().Result);
+        AssertEx.False(events.Any(item => item.NoticeKind == nameof(TurnNoticeKind.ToolHistoryWithheld)));
         AssertEx.Contains(context, message => message.Content.Contains("secret runbook body", StringComparison.Ordinal));
         AssertEx.Contains(context, message => message.Content.Contains("file receipt", StringComparison.Ordinal));
         AssertEx.False(events.Any(item => item.NoticeKind == nameof(TurnNoticeKind.AttachmentsWithheld)));
@@ -811,7 +817,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
     private async Task<IReadOnlyList<ConversationMessageDto>> RegenerateWithKnowledgeAsync(string databaseName,
         string cloudModel,
         FakeModelTrustResolver? trustResolver,
-        List<ChatStreamEvent> events)
+        List<ChatStreamEvent> events,
+        bool expectToolHistory)
     {
         await using var provider = await BuildProviderAsync(databaseName);
         var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
@@ -822,6 +829,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             UserId = "node",
             CreatedAtUtc = 10
         });
+        _ = await SeedUserTurnAsync(persistence, conversation.ConversationId, "check", 10);
+        _ = await SeedAssistantTurnAsync(persistence, conversation.ConversationId, "checked", 10, "private result");
         await persistence.PersistUserMessageAsync(new NodeChatPersistUserMessageRequest
         {
             ConversationId = conversation.ConversationId,
@@ -859,13 +868,17 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         var files = new FakeConversationUploadedFileStore();
         files.Add(conversation.ConversationId, "receipt.md", "file receipt");
         var file = (await files.ListAsync(conversation.ConversationId, CancellationToken.None)).Single();
-        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, scopeFactory, allowCloudModelAccess: false, trustResolver, files);
+        var maintenance = Substitute.For<IConversationMaintenanceDispatcher>();
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, scopeFactory, allowCloudModelAccess: false, trustResolver, files, maintenance: maintenance);
 
         await foreach (var streamEvent in service.RegenerateAsync(conversation.ConversationId, originalId, useKnowledgeBase: true, attachmentFileIds: [file.FileId]))
         {
             events.Add(streamEvent);
         }
 
+        maintenance.Received(1).Dispatch(Arg.Is<ConversationMaintenanceJob>(job => job.Kind == ConversationMaintenanceKind.Compact
+                                                                                  && job.ConversationId == conversation.ConversationId
+                                                                                  && job.IncludeToolHistory == expectToolHistory));
         return AssertEx.NotNull(runner.LastContext);
     }
 
@@ -1461,36 +1474,10 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreatedAtUtc = 10,
             AgentDefinitionId = agentDefinitionId
         });
-        await persistence.PersistUserMessageAsync(new NodeChatPersistUserMessageRequest
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = Guid.NewGuid(),
-            Content = "what is 2+2?",
-            CreatedAtUtc = 11
-        });
-        var originalId = Guid.NewGuid();
-        var originalCorrelation = new NodeChatMessageCorrelation
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = originalId,
-            RequestId = Guid.NewGuid()
-        };
-        await persistence.CreateAssistantPlaceholderAsync(new NodeChatCreateAssistantPlaceholderRequest
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = originalId,
-            RequestId = originalCorrelation.RequestId,
-            CreatedAtUtc = 12,
-            Model = "rt:llamacpp/model-x"
-        });
-        await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
-        {
-            Correlation = originalCorrelation,
-            Status = NodeChatMessageStatusValues.Completed,
-            UpdatedAtUtc = 13,
-            Content = "four",
-            Model = "rt:llamacpp/model-x"
-        });
+        _ = await SeedUserTurnAsync(persistence, conversation.ConversationId, "check", 10);
+        _ = await SeedAssistantTurnAsync(persistence, conversation.ConversationId, "checked", 10, "private result");
+        _ = await SeedUserTurnAsync(persistence, conversation.ConversationId, "what is 2+2?", 11);
+        var originalId = await SeedAssistantTurnAsync(persistence, conversation.ConversationId, "four", 12);
 
         var dispatcher = new RecordingWorkerEventDispatcher();
         var runner = new RegenContextCapturingRunner(dispatcher);
@@ -1514,7 +1501,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
                              {
                                  Spec = CreateSampleSpec(),
                                  ResolvedSystemPrompt = "Orchestrator prompt.",
-                                 ModelProfile = "qwen3:8b",
+                                 ModelProfile = "rt:llamacpp/model-x",
                                  ReasoningEffort = null,
                                  AgentDefinitionVersion = 4,
                                  AnyParticipantNeedsCloudDataSwitch = true,
@@ -1537,7 +1524,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             runner,
             dispatcher,
             Options.Create(new LocalChatAgentOptions()),
-            StubNodeRuntimeSettings.Create().Build(),
+            StubNodeRuntimeSettings.Create().WithAllowCloudModelAccess(false).Build(),
             new NodeChatStreamCancellationRegistry(),
             CreateOfferProvider(),
             CreateDefaultAgentProvider(),
@@ -1561,6 +1548,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         }
 
         AssertEx.NotNull(runner.LastOrchestrationSpec);
+        AssertEx.True(AssertEx.NotNull(runner.LastContext).All(message => message.ToolExchanges is null));
+        AssertEx.ContainsSingle(events, item => item.NoticeKind == nameof(TurnNoticeKind.ToolHistoryWithheld));
         // One entry per notice, so this pins both "exactly one" and its Detail.
         var noticeDetails = events.Where(static streamEvent => streamEvent.Type == ChatStreamEventTypes.AssistantNotice
                                                                && streamEvent.NoticeKind == nameof(TurnNoticeKind.CloudToolsWithheld))
@@ -2765,19 +2754,18 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
 
         // U1 A1 U2 A2 U3 A3.
         var userOneId = await SeedUserTurnAsync(persistence, conversationId, "u-one", createdAtUtc: 11);
-        var answerOneId = await SeedAssistantTurnAsync(persistence, conversationId, "a-one", createdAtUtc: 12);
+        var answerOneId = await SeedAssistantTurnAsync(persistence, conversationId, "a-one", createdAtUtc: 12, "deselected");
         var userTwoId = await SeedUserTurnAsync(persistence, conversationId, "u-two", createdAtUtc: 13);
         var answerTwoId = await SeedAssistantTurnAsync(persistence, conversationId, "a-two", createdAtUtc: 14);
         var userThreeId = await SeedUserTurnAsync(persistence, conversationId, "u-three", createdAtUtc: 15);
         var answerThreeId = await SeedAssistantTurnAsync(persistence, conversationId, "a-three", createdAtUtc: 16);
 
         var dispatcher = new RecordingWorkerEventDispatcher();
-        var capturingRunner = new RegenContextCapturingRunner(dispatcher);
-        var service = CreateService(persistence, dispatcher, capturingRunner);
+        var firstService = CreateService(persistence, dispatcher, new RegenToolEmittingRunner(dispatcher));
 
         // Regenerate the FIRST answer: the sibling is minted with the next free sequence, i.e. past every later turn.
         ChatStreamEvent? completed = null;
-        await foreach (var streamEvent in service.RegenerateAsync(conversationId, answerOneId))
+        await foreach (var streamEvent in firstService.RegenerateAsync(conversationId, answerOneId))
         {
             if (streamEvent.Type == ChatStreamEventTypes.AssistantCompleted)
             {
@@ -2806,6 +2794,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             UpdatedAtUtc = 20
         });
 
+        var capturingRunner = new RegenContextCapturingRunner(dispatcher);
+        var service = CreateService(persistence, dispatcher, capturingRunner);
         var drained = 0;
         await foreach (var _ in service.RegenerateAsync(conversationId, answerThreeId))
         {
@@ -2817,12 +2807,124 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         var context = AssertEx.NotNull(capturingRunner.LastContext);
         AssertEx.Equal(expected: 5, context.Count);
         AssertEx.Equal(userOneId, context[0].Id);
+        var exchange = AssertEx.NotNull(context[1].ToolExchanges).Single();
+        AssertEx.Equal("weather", exchange.Name);
+        AssertEx.Equal("sunny", exchange.Result);
+        AssertEx.Equal(1, context.Sum(message => message.ToolExchanges?.Count ?? 0));
         AssertEx.Equal(lateSiblingId, context[1].Id, "The selected late sibling must sit at its group's EARLY position, right after the question it answers.");
         AssertEx.Equal(userTwoId, context[2].Id);
         AssertEx.Equal(answerTwoId, context[3].Id);
         AssertEx.Equal(userThreeId, context[4].Id);
         AssertEx.True(context.All(message => message.Id != answerOneId && message.Id != answerThreeId),
             "Neither the deselected sibling nor the answer being replaced may appear.");
+    }
+
+    [Test]
+    public async Task RegenerateAsync_ReplaysOnlyTheCappedAncestorPairWithNewCallsDisabled()
+    {
+        await using var provider = await BuildProviderAsync("regeneration-history.sqlite");
+        var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
+        var conversation = await persistence.CreateConversationAsync(new NodeChatCreateConversationRequest { Title = "History", UserId = "node", CreatedAtUtc = 10 });
+        var id = conversation.ConversationId;
+        _ = await SeedUserTurnAsync(persistence, id, "old", 11);
+        var old = await SeedAssistantTurnAsync(persistence, id, "saved", 12, "covered");
+        _ = await SeedUserTurnAsync(persistence, id, "clock", 13);
+        var clock = await SeedAssistantTurnAsync(persistence, id, string.Empty, 14, "12:34:56 UTC" + new string('x', 3000));
+        var question = await SeedUserTurnAsync(persistence, id, "copy the timestamp", 15);
+        var target = await SeedAssistantTurnAsync(persistence, id, "replaced answer", 16, "target");
+        _ = await SeedUserTurnAsync(persistence, id, "later", 17);
+        _ = await SeedAssistantTurnAsync(persistence, id, "later answer", 18, "future");
+        var stored = AssertEx.NotNull(await persistence.GetConversationAsync(id));
+        await persistence.SetCompactionSummaryAsync(new NodeChatSetCompactionSummaryRequest
+        {
+            ConversationId = id,
+            Summary = "old synopsis",
+            CoversToSequence = stored.Messages.Single(message => message.MessageId == old).Sequence,
+            UpdatedAtUtc = 19
+        });
+
+        var dispatcher = new RecordingWorkerEventDispatcher();
+        var runner = new RegenContextCapturingRunner(dispatcher);
+        var service = CreateService(persistence, dispatcher, runner);
+        await foreach (var item in service.RegenerateAsync(id, target, useLocalTools: false))
+        {
+            AssertEx.False(item.NoticeKind == nameof(TurnNoticeKind.ToolHistoryWithheld));
+            AssertEx.False(item.Type == ChatStreamEventTypes.ToolCallRequested);
+        }
+
+        var context = AssertEx.NotNull(runner.LastContext);
+        AssertEx.Equal(question, context[^1].Id);
+        AssertEx.Equal(clock, context[^2].Id);
+        AssertEx.Empty(runner.LastAllowedTools);
+        var sent = ConversationContextBuilder.Build(stored with { Messages = [.. stored.Messages.Where(message => message.MessageId == clock)] },
+            stored.Messages.Single(message => message.MessageId == question), selectedPath: null, attachmentContext: null, includeToolHistory: true);
+        var expected = AssertEx.NotNull(AssertEx.NotNull(sent[0].ToolExchanges).Single().Result);
+        var messages = InvocationRunner.BuildChatMessages(AssertEx.NotNull(runner.LastPackage));
+        var parts = messages.SelectMany(message => message.Contents).ToList();
+        var call = parts.OfType<FunctionCallContent>().Single();
+        var result = parts.OfType<FunctionResultContent>().Single();
+        AssertEx.Equal("GetCurrentTime", call.Name);
+        AssertEx.Equal(clock.ToString(), call.CallId);
+        AssertEx.Equal(call.CallId, result.CallId);
+        AssertEx.Equal(expected, result.Result as string);
+        AssertEx.Contains(expected, "12:34:56 UTC");
+        AssertEx.Contains(expected, "[truncated:");
+        AssertEx.False(messages.Any(message => message.Text.Contains("replaced answer", StringComparison.Ordinal)));
+    }
+
+    [Test]
+    [Arguments(NodeChatMessageStatusValues.Failed, true)]
+    [Arguments(NodeChatMessageStatusValues.Failed, false)]
+    [Arguments(NodeChatMessageStatusValues.Cancelled, true)]
+    [Arguments(NodeChatMessageStatusValues.Cancelled, false)]
+    public async Task RegenerateAsync_WhenAnEarlierAnswerStopped_ReplaysOnlyPermittedCompletedExchanges(string status, bool allowed)
+    {
+        await using var provider = await BuildProviderAsync("regeneration-stopped.sqlite");
+        var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
+        var conversation = await persistence.CreateConversationAsync(new NodeChatCreateConversationRequest
+        {
+            Title = "Regen",
+            UserId = "node",
+            CreatedAtUtc = 10
+        });
+        var id = conversation.ConversationId;
+        var failed = status == NodeChatMessageStatusValues.Failed;
+        var prompt = await SeedUserTurnAsync(persistence, id, "clock", 11);
+        var answer = await SeedAssistantTurnAsync(persistence, id, failed ? "partial" : string.Empty, 12, "completed", status);
+        var question = await SeedUserTurnAsync(persistence, id, "follow up", 13);
+        var target = await SeedAssistantTurnAsync(persistence, id, "reply", 14, model: allowed ? "rt:llamacpp/model-x" : "gpt-5.6-sol");
+
+        var dispatcher = new RecordingWorkerEventDispatcher();
+        var runner = new RegenContextCapturingRunner(dispatcher);
+        var service = CreateServiceWithScopeFactory(persistence, runner, dispatcher, CreateScopeFactory(), allowCloudModelAccess: false);
+        var withheld = 0;
+        await foreach (var item in service.RegenerateAsync(id, target))
+        {
+            if (item.NoticeKind == nameof(TurnNoticeKind.ToolHistoryWithheld))
+            {
+                withheld++;
+            }
+        }
+
+        AssertEx.Equal(allowed ? 0 : 1, withheld);
+        var context = AssertEx.NotNull(runner.LastContext);
+        AssertEx.Equal(question, context[^1].Id);
+        AssertEx.Equal(failed || allowed, context.Any(message => message.Id == prompt));
+        if (failed)
+        {
+            AssertEx.Equal($"clock\n\n{ConversationContextBuilder.UnansweredNotice}", context[0].Content);
+        }
+
+        if (allowed)
+        {
+            var replay = context.Single(message => message.Id == answer);
+            AssertEx.Equal(string.Empty, replay.Content);
+            AssertEx.Equal("completed", AssertEx.NotNull(replay.ToolExchanges).Single().Result);
+        }
+        else
+        {
+            AssertEx.True(context.All(message => message.Id != answer && message.ToolExchanges is null));
+        }
     }
 
     private static async Task<Guid> SeedUserTurnAsync(NodeChatPersistenceService persistence, Guid conversationId, string content, long createdAtUtc)
@@ -2838,7 +2940,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         return messageId;
     }
 
-    private static async Task<Guid> SeedAssistantTurnAsync(NodeChatPersistenceService persistence, Guid conversationId, string content, long createdAtUtc)
+    private static async Task<Guid> SeedAssistantTurnAsync(NodeChatPersistenceService persistence, Guid conversationId, string content, long createdAtUtc, string? toolResult = null,
+        string status = NodeChatMessageStatusValues.Completed, string model = "rt:llamacpp/model-x")
     {
         var messageId = Guid.NewGuid();
         var correlation = new NodeChatMessageCorrelation
@@ -2853,15 +2956,20 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             MessageId = messageId,
             RequestId = correlation.RequestId,
             CreatedAtUtc = createdAtUtc,
-            Model = "rt:llamacpp/model-x"
+            Model = model
         });
         await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
         {
             Correlation = correlation,
-            Status = NodeChatMessageStatusValues.Completed,
+            Status = status,
             UpdatedAtUtc = createdAtUtc,
             Content = content,
-            Model = "rt:llamacpp/model-x"
+            Parts = toolResult is null ? null :
+            [
+                new NodeChatMessagePart(NodeChatMessagePartKinds.Tool, Sequence: 0, ToolCallId: messageId.ToString(),
+                    Name: "GetCurrentTime", State: NodeChatToolPartStates.Received, Args: "{}", Result: toolResult)
+            ],
+            Model = model
         });
         return messageId;
     }
@@ -3293,7 +3401,9 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
     }
 
     [Test]
-    public async Task RegenerateAsync_WhenTheSynopsisCoversTheAnsweredUserTurn_KeepsTheVerbatimHistory()
+    [Arguments("rt:llamacpp/model-x")]
+    [Arguments("gpt-5.6-sol")]
+    public async Task RegenerateAsync_WhenTheSynopsisCoversTheAnsweredUserTurn_KeepsTheVerbatimHistory(string model)
     {
         // Guard on the splice: a synopsis that reaches the very user turn the rerun is answering would leave the model
         // with a summary and no question, so that case keeps the pre-cutoff history verbatim and sends no synopsis.
@@ -3306,37 +3416,10 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             UserId = "node",
             CreatedAtUtc = 10
         });
-        var userMessageId = Guid.NewGuid();
-        await persistence.PersistUserMessageAsync(new NodeChatPersistUserMessageRequest
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = userMessageId,
-            Content = "what is 2+2?",
-            CreatedAtUtc = 11
-        });
-        var originalId = Guid.NewGuid();
-        var originalCorrelation = new NodeChatMessageCorrelation
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = originalId,
-            RequestId = Guid.NewGuid()
-        };
-        await persistence.CreateAssistantPlaceholderAsync(new NodeChatCreateAssistantPlaceholderRequest
-        {
-            ConversationId = conversation.ConversationId,
-            MessageId = originalId,
-            RequestId = originalCorrelation.RequestId,
-            CreatedAtUtc = 12,
-            Model = "rt:llamacpp/model-x"
-        });
-        await persistence.TerminalizeAssistantMessageAsync(new NodeChatTerminalizeMessageRequest
-        {
-            Correlation = originalCorrelation,
-            Status = NodeChatMessageStatusValues.Completed,
-            UpdatedAtUtc = 13,
-            Content = "four",
-            Model = "rt:llamacpp/model-x"
-        });
+        _ = await SeedUserTurnAsync(persistence, conversation.ConversationId, "check", 10);
+        var ancestorId = await SeedAssistantTurnAsync(persistence, conversation.ConversationId, "checked", 10, "covered result");
+        var userMessageId = await SeedUserTurnAsync(persistence, conversation.ConversationId, "what is 2+2?", 11);
+        var originalId = await SeedAssistantTurnAsync(persistence, conversation.ConversationId, "four", 12, model: model);
 
         var seeded = AssertEx.NotNull(await persistence.GetConversationAsync(conversation.ConversationId));
         var userSequence = seeded.Messages.Single(message => message.MessageId == userMessageId).Sequence;
@@ -3350,18 +3433,21 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
 
         var dispatcher = new RecordingWorkerEventDispatcher();
         var capturingRunner = new RegenContextCapturingRunner(dispatcher);
-        var service = CreateService(persistence, dispatcher, capturingRunner);
+        var service = CreateServiceWithScopeFactory(persistence, capturingRunner, dispatcher, CreateScopeFactory(), allowCloudModelAccess: false);
 
         var drained = 0;
-        await foreach (var _ in service.RegenerateAsync(conversation.ConversationId, originalId))
+        await foreach (var item in service.RegenerateAsync(conversation.ConversationId, originalId))
         {
+            AssertEx.False(item.NoticeKind == nameof(TurnNoticeKind.ToolHistoryWithheld));
             drained++;
         }
 
         AssertEx.True(drained > 0, "Expected the regenerate to stream events.");
         var context = AssertEx.NotNull(capturingRunner.LastContext);
-        AssertEx.Equal(expected: 1, context.Count);
-        AssertEx.Equal(userMessageId, context[0].Id);
+        AssertEx.Equal(expected: 3, context.Count);
+        AssertEx.Equal(ancestorId, context[1].Id);
+        AssertEx.Equal(userMessageId, context[2].Id);
+        AssertEx.True(context.All(message => message.ToolExchanges is null));
         AssertEx.False(context.Any(message => message.Content.Contains("covers everything", StringComparison.Ordinal)),
             "A synopsis reaching the answered user turn must not replace it.");
     }
@@ -3977,7 +4063,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         FakeModelTrustResolver? trustResolver = null,
         IConversationUploadedFileStore? files = null,
         IConversationSandboxStager? stager = null,
-        bool vision = false)
+        bool vision = false,
+        IConversationMaintenanceDispatcher? maintenance = null)
     {
         return new NodeChatRegenerationService(persistence,
             new ChatInvocationStatePump(ChatPumpTestFactory.Create(persistence), TimeProvider.System),
@@ -3997,7 +4084,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             CreateNodeSettingsStore(),
             CreateLocalDefaultChatModelResolver(),
             CreateMemoryExtractionDispatcher(),
-            Substitute.For<IConversationMaintenanceDispatcher>(),
+            maintenance ?? Substitute.For<IConversationMaintenanceDispatcher>(),
             CreateTurnContextBuilder(files, scopeFactory: scopeFactory),
             stager ?? Substitute.For<IConversationSandboxStager>(),
             Options.Create(new ChatStreamBudgetOptions()),
@@ -4094,6 +4181,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         // The conversation context handed to the most recent invocation; the test asserts the variant
         // regenerate never includes a sibling assistant answer.
         public IReadOnlyList<ConversationMessageDto>? LastContext { get; private set; }
+        public RuntimePackage? LastPackage { get; private set; }
 
         // The reasoning effort carried on the runtime package; the test asserts the regenerate honors the
         // current reasoning selection threaded from the hub.
@@ -4137,6 +4225,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
 
             PinnedCollectionInRun = TurnKnowledgeSourceCollector.PinnedCollectionId;
             LastAutoAcceptWebContent = context.Package.AutoAcceptWebContent;
+            LastPackage = context.Package;
             LastContext = context.Package.ConversationContext;
             LastReasoningEffort = context.Package.ReasoningEffort;
             LastAllowedTools = context.Package.AllowedTools;
@@ -4146,6 +4235,7 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             LastOrchestrationSpec = context.Package.OrchestrationSpec;
             LastTimeouts = context.Package.Timeouts;
             LastSamplingOptions = context.Package.SamplingOptions;
+            await _dispatcher.ReportTurnContextWindowAsync(context.Package.InvocationId, contextCapacityTokens: 8192, reservedOutputTokens: 1024);
             await _dispatcher.ReportInvocationStreamChunkAsync(context.Package.InvocationId, "regenerated answer");
             await _dispatcher.ReportInvocationCompletedAsync(context.Package.InvocationId, inputTokens: 5, outputTokens: 2, totalTokens: 7, reasoningTokens: 0);
         }

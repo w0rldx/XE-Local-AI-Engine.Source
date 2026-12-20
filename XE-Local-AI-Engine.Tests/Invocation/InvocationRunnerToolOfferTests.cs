@@ -104,7 +104,7 @@ public sealed class InvocationRunnerToolOfferTests
         await dispatcher.Received(1).ReportTurnNoticeAsync(Arg.Is<TurnNoticePayload>(payload =>
             payload.InvocationId == package.InvocationId
             && payload.Kind == TurnNoticeKind.ToolsFiltered
-            && payload.Message == "5 of 12 tools were held back from this turn to save context; the assistant can list and use them by calling list_tools."));
+            && payload.Message == "5 of 12 tools were held back to save context. The assistant can use list_tools to request tools that fit."));
         AssertEx.True(chunksReportedWhenTheNoticeFired >= 1, "The notice must follow the first assistant text, never precede it.");
     }
 

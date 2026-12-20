@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.AI.Agent.Tests.Chat;
 
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -357,12 +358,63 @@ public sealed class ToolRelevanceChatClientTests
             _ = await sut.GetResponseAsync(Conversation("zzzz"), OptionsFor(tools));
 
             AssertEx.Contains(listing, "\"name\":\"tool_3\",\"description\":\"The tool_3 tool.\"");
-            AssertEx.Contains(listing, $"\"name\":\"huge_tool\",\"description\":\"{ListToolsFunction.DoesNotFitDescription}\"");
+            using var json = JsonDocument.Parse(listing);
+            AssertEx.Equal("huge_tool", json.RootElement[1].GetProperty("name").GetString());
+            AssertEx.Equal(ListToolsFunction.DoesNotFitDescription, json.RootElement[1].GetProperty("description").GetString());
         }
 
         AssertEx.Equal(string.Join(",", ListToolsFunction.ToolName, AskUserTool.ToolName, "tool_0", "tool_1", "tool_2"), string.Join(",", NamesOf(inner.ReceivedOptions[0])));
         AssertEx.Equal(string.Join(",", ListToolsFunction.ToolName, AskUserTool.ToolName, "tool_0", "tool_1", "tool_3"), string.Join(",", NamesOf(inner.ReceivedOptions[1])),
             "the revealed tool_3 displaces tool_2 within the budget of 30; huge_tool is never sent");
+    }
+
+    [Test]
+    [Arguments("B", "C")]
+    [Arguments("C", "B")]
+    public async Task FittedDiscovery_CanPrioritizeAnAffordableToolAndRestoreADisplacedOne(string first, string deferred)
+    {
+        var (tools, list) = BuildArray([AskUserTool.ToolName, "A", first, deferred, "D", "unknown_cost"]);
+        var fitted = new FittedToolOffer
+        {
+            RankedTokenBudget = 100,
+            TokenCosts = new Dictionary<string, int>(StringComparer.Ordinal) { ["A"] = 60, ["B"] = 60, ["C"] = 60, ["D"] = 101 }
+        };
+        using var inner = new CapturingChatClient();
+        using var sut = BuildSut(inner);
+        using var scope = ToolRelevanceScope.BeginScope(active: true, Core(), fitted);
+
+        async Task CheckRoundAsync(string expected)
+        {
+            _ = await sut.GetResponseAsync(Conversation("zzzz"), OptionsFor(tools));
+            AssertEx.Equal($"list_tools,ask_user,{expected}", string.Join(",", NamesOf(inner.ReceivedOptions[^1])));
+        }
+
+        await CheckRoundAsync("A");
+        var listing = AssertEx.NotNull(await list.InvokeAsync(new AIFunctionArguments()) as string);
+        using var json = JsonDocument.Parse(listing);
+        var descriptions = json.RootElement.EnumerateArray().ToDictionary(entry => entry.GetProperty("name").GetString()!,
+            entry => entry.GetProperty("description").GetString(), StringComparer.Ordinal);
+        AssertEx.Equal($"The {first} tool.", descriptions[first]);
+        AssertEx.Equal(ListToolsFunction.DeferredDescription, descriptions[deferred]);
+        AssertEx.Equal(ListToolsFunction.DoesNotFitDescription, descriptions["D"]);
+        AssertEx.Equal(ListToolsFunction.UnknownCostDescription, descriptions["unknown_cost"]);
+        AssertEx.Contains(AssertEx.NotNull(ListToolsFunction.CompactListing(listing)), $"\"name\":\"{deferred}\",\"status\":\"request\"");
+        await CheckRoundAsync(first);
+        AssertEx.Equal(listing, await list.InvokeAsync(new AIFunctionArguments()) as string);
+        await CheckRoundAsync(first);
+        _ = await list.InvokeAsync(new AIFunctionArguments { ["name"] = deferred });
+        await CheckRoundAsync(deferred);
+        foreach (var rejected in new[] { "D", "unknown_cost", "unauthorized", "a" })
+        {
+            AssertEx.Equal("""{"error":"Tool unavailable. Do not retry this name. Use an offered tool or an exact name from the list."}""",
+                await list.InvokeAsync(new AIFunctionArguments { ["name"] = rejected }) as string);
+            await CheckRoundAsync(deferred);
+        }
+
+        _ = await list.InvokeAsync(new AIFunctionArguments { ["name"] = "A" });
+        await CheckRoundAsync("A");
+        AssertEx.Equal(listing, await list.InvokeAsync(new AIFunctionArguments()) as string);
+        await CheckRoundAsync(first);
     }
 
     [Test]

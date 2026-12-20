@@ -346,6 +346,11 @@ public sealed class LlamaGrammarToolSchemaCompatibilityTests
 
         // Sanity: the offer really did reach the wire, so the assertion above is not passing over an empty array.
         var names = tools.EnumerateArray().Select(static tool => tool.GetProperty("function").GetProperty("name").GetString() ?? string.Empty).ToList();
+        var discovery = tools.EnumerateArray().Select(tool => tool.GetProperty("function"))
+                             .Single(function => function.GetProperty("name").GetString() == ListToolsFunction.ToolName);
+        var parameters = discovery.GetProperty("parameters");
+        AssertEx.Equal("string", parameters.GetProperty("properties").GetProperty("name").GetProperty("type").GetString());
+        AssertEx.False(parameters.TryGetProperty("required", out var required) && required.GetArrayLength() > 0);
         AssertEx.Contains(names, "run_in_agent_home");
         AssertEx.Contains(names, WebFetchToolDefinition.ToolName);
         AssertEx.Contains(names, WebSearchToolDefinition.ToolName);

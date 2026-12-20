@@ -240,7 +240,8 @@ public sealed class InvocationRunnerContextBudgetTests
         // and the provider-round budgeter, which throws when the request does not fit the window.
         List<AITool> tools =
             [.. offer.Select(static tool => new MetadataToolFunction(tool.Name, tool.Description, MetadataToolFunction.ParseSchema(tool.ParameterSchema!), static (_, _) => Task.FromResult("ok")))];
-        tools.Add(new ListToolsFunction(tools));
+        var discovery = new ListToolsFunction(tools);
+        tools.Add(discovery);
         ChatOptions? sent = null;
         var provider = Substitute.For<IChatClient>();
         provider.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Do<ChatOptions?>(options => sent = options), Arg.Any<CancellationToken>())
@@ -269,6 +270,16 @@ public sealed class InvocationRunnerContextBudgetTests
                 List<ChatMessage> round = [new ChatMessage(ChatRole.System, systemPrompt), new ChatMessage(ChatRole.User, Question)];
                 _ = await hop.GetResponseAsync(round, options);
                 sentNames = [.. AssertEx.NotNull(sent).Tools!.Select(static tool => tool.Name)];
+
+                var listing = await discovery.InvokeAsync(new AIFunctionArguments());
+                var answer = await hop.GetResponseAsync([.. round,
+                    new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("discover", ListToolsFunction.ToolName)]),
+                    new ChatMessage(ChatRole.Tool, [new FunctionResultContent("discover", listing)])
+                ], options);
+                AssertEx.Equal("Jupiter", answer.Text);
+                var revealed = AssertEx.NotNull(discovery.BoundDecision).RevealableNames();
+                AssertEx.True(revealed.Count > 0);
+                AssertEx.True(revealed.All(name => sent!.Tools!.Any(tool => tool.Name == name)));
 
                 // The next provider round, after the call and its result, for this query's selection and the costliest one.
                 round.AddRange(toolRoundTrip);

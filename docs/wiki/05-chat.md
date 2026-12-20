@@ -264,15 +264,16 @@ A bound agent definition narrows this offer to its allowed set (`resolved?.Allow
 
 ### Tool history on follow-up turns
 
-A follow-up turn sees what earlier turns' tools returned. `NodeChatStreamService` builds the context with
-`ConversationContextBuilder.Build(includeToolHistory: true)`, so each earlier assistant turn carries its completed
-tool calls as `ToolExchanges`, each result cut to an excerpt of
-`ConversationContextBudgetOptions.DefaultHistoricalToolResultExcerptChars` (2,000 characters). Image parts are
-render-only and never replayed. The send reads the conversation through the turn-scoped read (below), which omits
-`metadata_json` for compaction-covered rows, so exchanges the synopsis covers are not replayed. Earlier tool results
-are node-local data, so they ride the same `KnowledgeBase:AllowCloudModelAccess` gate as attachments: when the turn
-reaches a cloud model without that opt-in, the history is withheld and a `ToolHistoryWithheld` turn notice says so;
-the turn still runs.
+Send and regenerate use `ConversationContextBuilder.ProjectMessage` to replay completed tool exchanges from
+selected earlier replies, even tool-only answers. Each result is capped at
+`ConversationContextBudgetOptions.DefaultHistoricalToolResultExcerptChars` (2,000 characters). Images stay
+render-only. Reading history never executes a tool and works with new calls disabled.
+
+Both paths check the current attachment policy, including connection grants and cloud participants.
+They pass that decision to compaction so its size estimate includes tool history only when replay is allowed.
+If access is denied, the turn continues without exchanges and emits `ToolHistoryWithheld` when applicable.
+Send omits covered metadata during the turn read. Regeneration excludes covered exchanges on the full read,
+along with the replaced answer, sibling variants and later messages.
 
 When the client asks for tools and the node tool engine is on, but the effective model does not declare tool support,
 the turn runs without tools and a `ToolsWithheld` turn notice names the model, on send and on regenerate alike
@@ -608,9 +609,9 @@ Two rules are load-bearing:
   (`ConversationContextBuilder.Build` on the send path, `NodeChatRegenerationService.BuildRegenerationContext`).
   Without the shared resolver a regenerate would re-send the verbatim messages the synopsis already replaced.
 
-Two deliberate exceptions: regenerate keeps the verbatim pre-cutoff history when the synopsis already covers the
-user turn being re-answered (otherwise the rerun would have no question left), and the memory-extraction pass
-runs with `applyCompaction: false` because it mines *real* user turns and must never mine the synthetic synopsis.
+When the synopsis covers the user turn being answered again, regeneration keeps the original pre-cutoff text
+so the question survives. Covered tool exchanges remain excluded. Memory extraction reads completed user
+turns directly from the selected history before the synopsis and unanswered notices are added.
 
 `ConversationCompactionOptions` (`Agent:ConversationCompaction`) keeps the latest messages verbatim
 (`RecentMessagesToKeepVerbatim`, default 8, minimum 2) and limits the synopsis to `MaxSummaryChars` (default 4000).
@@ -812,8 +813,8 @@ the budget hop can attribute tokens without reading content. An untagged message
 
 **Tools are the ones sent.** The list is read after `ToolRelevanceChatClient` narrowed the offer, in offer order and
 capped at `NodeChatContextWindowDto.MaxToolEntries`. The relevance hop records how many tools it withheld from the
-round on `ToolRelevanceScope.LastRoundWithheldCount`; the snapshot carries it as `ToolsWithheldCount` (the withheld
-tools stay reachable through `list_tools`), and the popover shows one "withheld" line.
+round on `ToolRelevanceScope.LastRoundWithheldCount`; the snapshot carries it as `ToolsWithheldCount` (the model can
+request withheld tools that fit via `list_tools`), and the popover shows one "withheld" line.
 
 **Carrier.** The runner reads `ProviderCallBudget.LastRoundContext` after the turn and reports it through the
 worker event dispatcher into `InvocationState.ContextSnapshot`. `NodeChatInvocationPump.MapContextWindow` maps it,

@@ -2,6 +2,8 @@ namespace XE_Local_AI_Engine.AI.Agent.Tests.Tools;
 
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using XE_Local_AI_Engine.AI.Agent.Chat;
+using XE_Local_AI_Engine.AI.Agent.Configuration;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
 using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -18,7 +20,7 @@ public sealed class ListToolsFunctionTests
     {
         var function = new ListToolsFunction([]);
 
-        AssertEx.Equal($"list_tools\n{function.Description}\n{{\"type\": \"object\", \"properties\": {{}}, \"additionalProperties\": false}}",
+        AssertEx.Equal($"list_tools\n{function.Description}\n{{\"type\": \"object\", \"properties\": {{\"name\": {{\"type\": \"string\"}}}}, \"additionalProperties\": false}}",
             ListToolsFunction.BudgetDefinition);
     }
 
@@ -48,6 +50,68 @@ public sealed class ListToolsFunctionTests
 
         AssertEx.Equal(ListToolsFunction.MaxDescriptionLength, listed[0].Description.Length, "A listing is a menu, not a second copy of the schema.");
         AssertEx.False(listed[0].Description.Contains('\n', StringComparison.Ordinal), "One line each, so a menu does not become a wall of text.");
+    }
+
+    [Test]
+    public async Task FittedListing_CompactsOnlyOnOverflow_AndNeverSlicesJson()
+    {
+        string[] names = ["GetCurrentTime", "Calculate", "read_file", "search_text", "read_document"];
+        var function = new ListToolsFunction([.. names.Select(name => AIFunctionFactory.Create(() => "ok", name, new string('"', 180)))]);
+        var costs = names.ToDictionary(name => name, _ => 10, StringComparer.Ordinal);
+        costs["read_document"] = 101;
+        var decision = new ArrayDecision
+        {
+            OfferedNames = [ListToolsFunction.ToolName],
+            HiddenNames = names,
+            RankOrder = names,
+            FittedOffer = new FittedToolOffer { TokenCosts = costs, RankedTokenBudget = 100 }
+        };
+        function.Bind(decision);
+        var full = AssertEx.NotNull(await function.InvokeAsync(new AIFunctionArguments()) as string);
+        ChatMessage[] messages =
+        [
+            new(ChatRole.User, "List tools"),
+            new(ChatRole.Assistant, [new FunctionCallContent("id", ListToolsFunction.ToolName)]),
+            new(ChatRole.Tool, [new FunctionResultContent("id", full)])
+        ];
+
+        ProviderBudgetResult Budget(int window) => ProviderCallBudgeter.Budget(messages, 2100, window, new ProviderCallBudgetOptions());
+
+        AssertEx.True(ReferenceEquals(messages, Budget(8192).Messages));
+        var complete = ProviderCallBudgeter.Budget(messages, 2100, 2457, new ProviderCallBudgetOptions { OversizedToolResultExcerptChars = int.MaxValue });
+        AssertEx.True(complete.ExceedsWindow);
+        AssertEx.True(ReferenceEquals(messages, complete.Messages));
+        var reduced = Budget(2457);
+        AssertEx.False(reduced.ExceedsWindow);
+        AssertEx.True(reduced.EstimatedTokensBefore > 2457);
+        var result = (FunctionResultContent)reduced.Messages[^1].Contents.Single();
+        using var json = JsonDocument.Parse(AssertEx.NotNull(result.Result as string));
+        AssertEx.Equal(names.Length, json.RootElement.GetArrayLength());
+        for (var index = 0; index < names.Length; index++)
+        {
+            var entry = json.RootElement[index];
+            AssertEx.Equal(names[index], entry.GetProperty("name").GetString());
+            AssertEx.Equal(decision.SentNames().Contains(names[index]) ? "next" : "too_large", entry.GetProperty("status").GetString());
+        }
+
+        AssertEx.True(Budget(reduced.EstimatedTokensAfter - 1).ExceedsWindow);
+        AssertEx.Equal(full, ((FunctionResultContent)messages[^1].Contents.Single()).Result as string);
+    }
+
+    [Test]
+    public async Task CountFilteredSelection_AcceptsOfferedOrHiddenNamesOnlyFromTheBoundArray()
+    {
+        var function = new ListToolsFunction([.. new[] { "shown", "hidden", "outside" }.Select(name => AIFunctionFactory.Create(() => "ok", name))]);
+        var decision = Decision(["shown"], ["hidden"]);
+        function.Bind(decision);
+
+        AssertEx.Equal("""{"selected":true}""", await function.InvokeAsync(new AIFunctionArguments { ["name"] = "shown" }) as string);
+        AssertEx.False(decision.SentNames().Contains("hidden"));
+        var rejected = await function.InvokeAsync(new AIFunctionArguments { ["name"] = "outside" }) as string;
+        AssertEx.Contains(AssertEx.NotNull(rejected), "Tool unavailable");
+        AssertEx.False(decision.SentNames().Contains("outside"));
+        AssertEx.Equal("""{"selected":true}""", await function.InvokeAsync(new AIFunctionArguments { ["name"] = "hidden" }) as string);
+        AssertEx.True(decision.SentNames().SetEquals(["shown", "hidden"]));
     }
 
     [Test]
@@ -84,15 +148,14 @@ public sealed class ListToolsFunctionTests
     }
 
     [Test]
-    public void InvokeAsync_TakesNoArguments_AndReadsNoAmbientKey()
+    public void InvokeAsync_AcceptsOnlyAnOptionalName_AndReadsNoAmbientKey()
     {
-        // A signature assertion, deliberately: zero declared parameters is what rules out an ambient current-array
-        // argument — the shape whose race the object binding exists to remove.
         var function = new ListToolsFunction(Tools(("read_file", "Reads a file.")));
 
         var properties = function.JsonSchema.GetProperty("properties");
 
-        AssertEx.Equal(expected: 0, properties.EnumerateObject().Count());
+        AssertEx.Equal("name", properties.EnumerateObject().Single().Name);
+        AssertEx.False(function.JsonSchema.TryGetProperty("required", out _));
         AssertEx.Equal("list_tools", function.Name);
         AssertEx.Equal("list_tools", ListToolsFunction.ToolName);
     }

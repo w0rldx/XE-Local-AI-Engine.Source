@@ -6,8 +6,7 @@ namespace XE_Local_AI_Engine.AI.Agent.Invocation;
 /// </summary>
 /// <remarks>
 ///     The relevance hop offers the pinned tools, then ranked tools in rank order while they fit the budget; a tool that
-///     does not fit is skipped and the next one tried. A tool without a cost is never offered (<c>list_tools</c> can
-///     still reveal it).
+///     does not fit is skipped and the next one tried. A tool without a cost is listed as unavailable.
 /// </remarks>
 public sealed class FittedToolOffer
 {

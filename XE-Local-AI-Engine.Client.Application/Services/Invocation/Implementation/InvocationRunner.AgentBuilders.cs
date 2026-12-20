@@ -212,7 +212,7 @@ public sealed partial class InvocationRunner
     /// </summary>
     private static string BuildToolsFilteredNoticeMessage(int hiddenCount, int totalCount)
     {
-        return $"{hiddenCount} of {totalCount} tools were held back from this turn to save context; the assistant can list and use them by calling list_tools.";
+        return $"{hiddenCount} of {totalCount} tools were held back to save context. The assistant can use list_tools to request tools that fit.";
     }
 
     /// <summary>Sanitized, user-facing text for a <see cref="TurnNoticeKind.ToolDisabled" /> notice.</summary>
@@ -701,7 +701,7 @@ public sealed partial class InvocationRunner
         foreach (var message in package.ConversationContext.OrderBy(static message => message.SortOrder))
         {
             // Replayed tool history first, so the model reads call -> result -> the turn's own text in the order it
-            // happened. Only the integration coordinator attaches these, and only for a caller-managed session.
+            // happened. These are historical pairs and never go through tool dispatch.
             if (message.ToolExchanges is { Count: > 0 } exchanges)
             {
                 ConversationToolExchangeMessages.Append(messages, exchanges);

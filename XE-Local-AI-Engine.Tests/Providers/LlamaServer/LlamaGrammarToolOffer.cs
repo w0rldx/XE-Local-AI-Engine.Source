@@ -61,7 +61,9 @@ internal static class LlamaGrammarToolOffer
             .. WebAccessToolCatalog.Descriptors.Select(static descriptor => BuildTool(descriptor.Name, descriptor.ParameterSchema!)),
             // A work-session step is offered the state tools on top of its agent's pool, so complete_work_session's
             // output map compiles into the same grammar as everything above.
-            .. WorkSessionToolCatalog.Descriptors.Select(static descriptor => BuildTool(descriptor.Name, descriptor.ParameterSchema!))
+            .. WorkSessionToolCatalog.Descriptors.Select(static descriptor => BuildTool(descriptor.Name, descriptor.ParameterSchema!)),
+            // Appended by the single-agent factory after catalog resolution.
+            new ListToolsFunction([])
         ];
     }
 

@@ -205,7 +205,7 @@ public sealed class NodeChatStreamService : INodeChatStreamService
         // covers every pre-ownership exit, so a staging or package-construction failure cannot leak handlers.
         using var eventSubscription = new ChatStreamEventForwarder(_eventDispatcher, correlation, requestId, stateChannel.Writer, eventSink, sequence, parts, _timeProvider);
 
-        var offer = await _preparation.PrepareTurnOfferAsync(request, turn.Conversation, resolution, requestId, isRegeneratedTurn: false, cancellationToken);
+        var offer = await _preparation.PrepareTurnOfferAsync(request, turn.Conversation.Messages, resolution, requestId, cancellationToken);
         var staging = await _preparation.StageConversationAttachmentsAsync(request.ConversationId, offer, runCancellation.Token);
         await using var sandboxPreparationLease = staging?.Preparation;
         if (staging?.Error is { } sandboxPreparationError)

@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.AI.Agent.Chat;
 
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Configuration;
+using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
 
 /// <summary>
 ///     Deterministic, LLM-free reducer that fits a SINGLE raw provider round's message set into the effective context
@@ -59,6 +60,7 @@ internal static class ProviderCallBudgeter
         var excerptChars = Math.Max(0, options.OversizedToolResultExcerptChars);
 
         var currentEstimate = estimatedBefore;
+        var discoveryResults = ListToolsFunction.DiscoveryResults(messages);
 
         // Pass 1: excerpt oversized tool results anywhere (oldest first), including a recent/pending one — excerpting is
         // the primary size backstop and keeps the pending tool result bounded rather than dropping it.
@@ -66,13 +68,19 @@ internal static class ProviderCallBudgeter
         var charsTruncated = 0;
         for (var i = 0; i < count && currentEstimate > window; i++)
         {
-            if (!TryExcerptToolResult(working[i], excerptChars, out var truncated, out var omitted))
+            if (working[i].RawRepresentation is not null ||
+                !TryExcerptToolResult(working[i], excerptChars, discoveryResults, charsPerToken, ProviderMessageTokenEstimator.EstimateTokens, out var truncated, out var omitted))
+            {
+                continue;
+            }
+
+            var newTokens = ProviderMessageTokenEstimator.EstimateTokens(truncated, charsPerToken);
+            if (newTokens >= perMessageTokens[i])
             {
                 continue;
             }
 
             working[i] = truncated;
-            var newTokens = ProviderMessageTokenEstimator.EstimateTokens(truncated, charsPerToken);
             currentEstimate += newTokens - perMessageTokens[i];
             perMessageTokens[i] = newTokens;
             toolResultsTruncated++;
@@ -279,10 +287,21 @@ internal static class ProviderCallBudgeter
         return message.Role != ChatRole.System && index < recentFrom && index != count - 1 && index != currentUser;
     }
 
-    private static bool TryExcerptToolResult(ChatMessage message, int excerptChars, out ChatMessage truncated, out int charsOmitted)
+    internal static bool TryExcerptToolResult(ChatMessage message,
+        int excerptChars,
+        HashSet<FunctionResultContent> discoveryResults,
+        int charsPerToken,
+        Func<ChatMessage, int, int> estimateTokens,
+        out ChatMessage truncated,
+        out int charsOmitted)
     {
         truncated = message;
         charsOmitted = 0;
+
+        if (excerptChars == int.MaxValue)
+        {
+            return false;
+        }
 
         var isToolMessage = message.Role == ChatRole.Tool;
         List<AIContent>? rewritten = null;
@@ -290,20 +309,38 @@ internal static class ProviderCallBudgeter
         for (var i = 0; i < message.Contents.Count; i++)
         {
             var content = message.Contents[i];
+            if (content.RawRepresentation is not null)
+            {
+                continue;
+            }
+
             AIContent? replacement = null;
+            var omitted = 0;
 
             switch (content)
             {
+                // A discovery result is an atomic JSON menu. Only substitute the exact listing from this offer.
+                case FunctionResultContent result when discoveryResults.Contains(result):
+                    if (result.Exception is null && result.Result is string full && ListToolsFunction.CompactListing(full) is { } compact && compact.Length < full.Length)
+                    {
+                        replacement = new FunctionResultContent(result.CallId, compact)
+                        {
+                            AdditionalProperties = result.AdditionalProperties
+                        };
+                        omitted = full.Length - compact.Length;
+                    }
+
+                    break;
+
                 case FunctionResultContent result:
                     var resultText = result.Result?.ToString();
                     if (resultText is not null && resultText.Length > excerptChars)
                     {
-                        var omitted = resultText.Length - excerptChars;
-                        replacement = new FunctionResultContent(result.CallId, Excerpt(resultText, excerptChars, omitted))
+                        replacement = new FunctionResultContent(result.CallId, Excerpt(resultText, excerptChars, out omitted))
                         {
+                            AdditionalProperties = result.AdditionalProperties,
                             Exception = result.Exception
                         };
-                        charsOmitted += omitted;
                     }
 
                     break;
@@ -312,16 +349,20 @@ internal static class ProviderCallBudgeter
                     var value = text.Text;
                     if (value is not null && value.Length > excerptChars)
                     {
-                        var omitted = value.Length - excerptChars;
-                        replacement = new TextContent(Excerpt(value, excerptChars, omitted));
-                        charsOmitted += omitted;
+                        replacement = new TextContent(Excerpt(value, excerptChars, out omitted))
+                        {
+                            AdditionalProperties = text.AdditionalProperties
+                        };
                     }
 
                     break;
             }
 
-            if (replacement is not null)
+            // The whole-message check alone lets one large saving hide a lossy rewrite of a smaller sibling.
+            if (replacement is not null && (message.Contents.Count == 1 ||
+                estimateTokens(new ChatMessage(message.Role, [replacement]), charsPerToken) < estimateTokens(new ChatMessage(message.Role, [content]), charsPerToken)))
             {
+                charsOmitted += omitted;
                 rewritten ??= [.. message.Contents];
                 rewritten[i] = replacement;
             }
@@ -375,8 +416,14 @@ internal static class ProviderCallBudgeter
         };
     }
 
-    private static string Excerpt(string value, int excerptChars, int omitted)
+    private static string Excerpt(string value, int excerptChars, out int omitted)
     {
+        if (excerptChars > 0 && char.IsHighSurrogate(value[excerptChars - 1]))
+        {
+            excerptChars--;
+        }
+
+        omitted = value.Length - excerptChars;
         var marker = $"[truncated: {omitted} chars omitted]";
         return excerptChars > 0 ? $"{value[..excerptChars]}\n{marker}" : marker;
     }

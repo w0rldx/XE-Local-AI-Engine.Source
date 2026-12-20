@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.AI.Agent.Tests.DependencyInjection;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -425,6 +426,83 @@ public sealed class AgentToolPipelinePolicyTests
         AssertEx.Contains(inner.ReceivedToolNames[1], HiddenToolName, "list_tools must reveal the hidden authorized tool on the next round");
         AssertEx.True(inner.ReceivedToolNames.SelectMany(static names => names).All(name => tools.Any(tool => string.Equals(tool.Name, name, StringComparison.Ordinal))),
             "relevance recovery must never add a tool outside the authorized input array");
+    }
+
+    [Test]
+    [Arguments(4096, true, true)]
+    [Arguments(8192, true, false)]
+    [Arguments(4096, false, true)]
+    [Arguments(8192, false, false)]
+    public async Task Discovery_ListsFiveAndExecutesOneWithinTheProviderWindow(int window, bool fitted, bool compact)
+    {
+        string[] names = ["GetCurrentTime", "Calculate", "read_file", "search_text", "read_document"];
+        var executions = 0;
+        List<AITool> tools =
+        [
+            AIFunctionFactory.Create(() => "ok", "initial"),
+            .. names.Select(name => AIFunctionFactory.Create(() => ++executions, name, new string('"', 180)))
+        ];
+        tools.Add(new ListToolsFunction(tools));
+        var costs = names.ToDictionary(name => name, _ => 20, StringComparer.Ordinal);
+        costs["initial"] = 100;
+        using var inner = new ScriptedChatClient((call, _, _) => call switch
+        {
+            1 => FunctionCall(ListToolsFunction.ToolName, call),
+            2 => FunctionCall("Calculate", call),
+            _ => FinalAnswer()
+        });
+        var selector = new LexicalToolRelevanceSelector(Microsoft.Extensions.Options.Options.Create(new ToolRelevanceOptions { MinimumRankedSlots = 1 }));
+        using var provider = BuildProvider(inner, selector: selector, toolRelevanceThreshold: 2);
+        using var budget = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { DefaultContextTokens = window });
+        using var scope = ToolRelevanceScope.BeginScope(active: true, new HashSet<string>(StringComparer.Ordinal),
+            fitted ? new FittedToolOffer { TokenCosts = costs, RankedTokenBudget = 100 } : null);
+        var response = await SendAsync(provider.GetRequiredService<IChatClient>(), new ChatOptions
+        {
+            Tools = tools,
+            Instructions = new string('x', 5200)
+        }, streaming: true);
+
+        AssertEx.Equal("done", response.Text);
+        AssertEx.Equal(expected: 1, executions);
+        AssertEx.Equal(expected: 3, inner.CallCount);
+        AssertEx.Contains(inner.ReceivedToolNames[0], "initial");
+        var result = inner.ReceivedMessages[1].SelectMany(message => message.Contents).OfType<FunctionResultContent>().Single();
+        using var listing = JsonDocument.Parse(AssertEx.NotNull(result.Result as string));
+        AssertEx.Equal(names.Length, listing.RootElement.GetArrayLength());
+        foreach (var entry in listing.RootElement.EnumerateArray())
+        {
+            AssertEx.Contains(inner.ReceivedToolNames[1], AssertEx.NotNull(entry.GetProperty("name").GetString()));
+            AssertEx.Equal(compact, entry.TryGetProperty("status", out _));
+            AssertEx.Equal(!compact, entry.TryGetProperty("description", out _));
+        }
+    }
+
+    [Test]
+    public async Task FittedDiscovery_ExactNamePreservesTheApprovalGate()
+    {
+        var executions = 0;
+        var guarded = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => ++executions, "guarded"));
+        List<AITool> tools = [AIFunctionFactory.Create(() => "ok", "initial"), guarded];
+        tools.Add(new ListToolsFunction(tools));
+        using var inner = new ScriptedChatClient((call, _, _) => call switch
+        {
+            1 => new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent("id", ListToolsFunction.ToolName, new Dictionary<string, object?>(StringComparer.Ordinal) { ["name"] = "guarded" })])),
+            2 => FunctionCall("guarded", call),
+            _ => FinalAnswer()
+        });
+        using var provider = BuildProvider(inner, selector: new LexicalToolRelevanceSelector());
+        using var scope = ToolRelevanceScope.BeginScope(active: true, new HashSet<string>(StringComparer.Ordinal), new FittedToolOffer
+        {
+            RankedTokenBudget = 100,
+            TokenCosts = new Dictionary<string, int>(StringComparer.Ordinal) { ["initial"] = 60, ["guarded"] = 60 }
+        });
+        var response = await SendAsync(provider.GetRequiredService<IChatClient>(), new ChatOptions { Tools = tools }, streaming: false);
+
+        AssertEx.Contains(inner.ReceivedToolNames[0], "initial");
+        AssertEx.Contains(inner.ReceivedToolNames[1], "guarded");
+        AssertEx.Equal(expected: 1, response.Messages.SelectMany(message => message.Contents).OfType<ToolApprovalRequestContent>().Count());
+        AssertEx.Equal(expected: 0, executions);
     }
 
     /// <summary>

@@ -716,6 +716,38 @@ public sealed class ProviderCallBudgetChatClientTests
     }
 
     [Test]
+    public async Task GetResponseAsync_WithoutExplicitEligibility_RejectsRatherThanTakingAShorterExcerpt()
+    {
+        using var inner = new FailIfCalledChatClient();
+        using var sut = new ProviderCallBudgetChatClient(inner, NullLogger<ProviderCallBudgetChatClient>.Instance);
+        var json = JsonSerializer.Serialize(new { text = new string('x', 1500), decision = "deny" });
+        using var document = JsonDocument.Parse(json);
+        FunctionResultContent[] results =
+        [
+            new("id", new string('x', 1500)),
+            new("id", json),
+            new("id", document.RootElement),
+            new("id", new string('x', 4000)) { RawRepresentation = new object() }
+        ];
+        using var scope = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { DefaultContextTokens = 4096 });
+        var options = new ChatOptions { Instructions = new string('x', 8384) };
+        foreach (var result in results)
+        {
+            ChatMessage[] messages =
+            [
+                new(ChatRole.User, "Find the first match."),
+                new(ChatRole.Assistant, [new FunctionCallContent("id", "search")]),
+                new(ChatRole.Tool, [result])
+            ];
+            var failure = await AssertEx.ThrowsAsync<ProviderContextWindowExceededException>(async () => await sut.GetResponseAsync(messages, options));
+            AssertEx.Equal(expected: 2457, failure.WindowTokens);
+            AssertEx.Equal(2100 + ProviderMessageTokenEstimator.EstimateTokens(messages), failure.EstimatedTokens);
+        }
+
+        AssertEx.False(inner.WasCalled);
+    }
+
+    [Test]
     public async Task GetResponseAsync_WhenRoundIrreduciblyExceedsWindow_ThrowsAndNeverCallsInner()
     {
         using var inner = new FailIfCalledChatClient();

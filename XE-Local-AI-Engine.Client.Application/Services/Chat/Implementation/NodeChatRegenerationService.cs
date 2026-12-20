@@ -35,7 +35,6 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     // Mirrors the send path (NodeChatStreamService.PreRunCancelledMessage): a cancel that lands while the turn is still
     // waiting for the shared collision-queue lease, before the invocation — and therefore its own timeout — ever starts.
     private const string PreRunCancelledMessage = "Stopped before the response started (cancelled while queued).";
-    private const string AssistantRole = "assistant";
     private const string UserRole = "user";
     private readonly INodeChatPersistenceService _persistence;
     private readonly ChatInvocationStatePump _invocationStatePump;
@@ -244,7 +243,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             AttachmentFileIds: attachmentFileIds,
             UseKnowledgeBase: useKnowledgeBase,
             KnowledgeCollectionId: knowledgeCollectionId);
-        var offer = await _preparation.PrepareTurnOfferAsync(request, conversation, resolution, requestId, isRegeneratedTurn: true, cancellationToken);
+        var offer = await _preparation.PrepareTurnOfferAsync(request, turn.History, resolution, requestId, cancellationToken);
         using var fileScope = AgentRunConversationContext.BeginAttachmentScope(conversationId, offer.AttachmentsAllowed ? attachmentFileIds : null);
         var staging = await _preparation.StageConversationAttachmentsAsync(conversationId, offer, runCancellation.Token);
         await using var sandbox = staging?.Preparation;
@@ -273,13 +272,13 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             var package = await BuildRegenerationPackageAsync(turn,
                 correlation,
                 resolution,
-                offer.Tools.AllowedTools,
+                offer,
                 context,
                 runtimeNodeSettings.MaxMessageRequestTimeoutSeconds,
                 reasoningEffort,
                 samplingOptions,
                 autoAcceptWebContent);
-            var onTerminal = BuildTerminalHook(turn, resolution, package);
+            var onTerminal = BuildTerminalHook(turn, resolution, package, offer.AttachmentsAllowed);
 
             // Seeded before both tasks start, so the run's search-tool hits reach the pump's terminal row as sources and the
             // knowledge-base tools see the rerun's hard-picked collection, exactly as on a send.
@@ -338,7 +337,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     private async Task<RuntimePackage> BuildRegenerationPackageAsync(RegenerationTurnLoad turn,
         NodeChatMessageCorrelation correlation,
         ChatTurnResolution resolution,
-        IReadOnlyList<AllowedToolDto>? allowedTools,
+        ChatTurnPreparation.PreparedTurnOffer offer,
         ChatTurnPreparation.ChatTurnContext context,
         int invocationTimeoutSeconds,
         string? reasoningEffort,
@@ -357,12 +356,12 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
                 ? conversation.PlainSystemPrompt ?? string.Empty
                 : resolved?.ResolvedSystemPrompt ?? await LocalChatDefaultPrompt.LoadAsync(_localChatOptions.Value),
             OmitSystemPrompt = resolution.IsPlain && conversation.PlainSystemPrompt is null,
-            ConversationContext = BuildRegenerationContext(conversation, turn.Original, turn.SelectedPath, context,
+            ConversationContext = BuildRegenerationContext(turn, context, offer.AttachmentsAllowed,
                 recoverReferences: resolution.EffectiveModel?.StartsWith("rt:llamacpp/", StringComparison.Ordinal) == true),
             ModelProfile = resolution.EffectiveModel,
             AgentDefinitionVersion = resolved?.AgentDefinitionVersion ?? AgentDefinitionVersion,
             ClientNodeId = LocalChatLoopbackDefaults.ClientNodeId,
-            AllowedTools = allowedTools,
+            AllowedTools = offer.Tools.AllowedTools,
             Timeouts = new TimeoutSettings
             {
                 InvocationTimeoutSeconds = invocationTimeoutSeconds
@@ -384,7 +383,10 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         });
     }
 
-    private Action<InvocationState, NodeChatPumpTerminalResult> BuildTerminalHook(RegenerationTurnLoad turn, ChatTurnResolution resolution, RuntimePackage package)
+    private Action<InvocationState, NodeChatPumpTerminalResult> BuildTerminalHook(RegenerationTurnLoad turn,
+        ChatTurnResolution resolution,
+        RuntimePackage package,
+        bool includeToolHistory)
     {
         var conversation = turn.Conversation;
 
@@ -397,12 +399,12 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
                 conversation.MemoryExcluded,
                 package,
                 resolution.EffectiveModel,
-                () => CollectUserTurns(conversation, turn.Original, turn.SelectedPath))
+                () => CollectUserTurns(turn.History))
             : null;
 
         return ChatCompactionTriggerHook.Compose(_logger,
             memoryHook,
-            ChatCompactionTriggerHook.Build(_conversationMaintenanceDispatcher, conversation.ConversationId));
+            ChatCompactionTriggerHook.Build(_conversationMaintenanceDispatcher, conversation.ConversationId, includeToolHistory));
     }
 
     /// <summary>
@@ -441,10 +443,22 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
 
         // Same precedence as the send path: a request-supplied selection is persisted and used; otherwise the
         // already-persisted conversation selection drives the pre-cutoff context.
+        var anchor = SelectedPathResolver.CreateAnchorResolver(conversation.Messages);
+        var cutoff = ResolvePrecedingUserTurnCutoff(conversation, original, anchor);
+        var selected = SelectedPathResolver.Resolve(conversation.Messages, persistedSelectedPath ?? conversation.SelectedPath);
+        // The full read includes tool metadata the send path omits, even when the synopsis is too recent to splice.
+        var history = selected.Where(message => anchor(message) <= cutoff)
+                              .OrderBy(anchor)
+                              .Select(message => anchor(message) <= conversation.CompactionSummaryCoversToSequence
+                                  ? message with { Parts = null }
+                                  : message)
+                              .ToList();
         return new RegenerationTurnLoad
         {
             Conversation = conversation,
-            SelectedPath = persistedSelectedPath ?? conversation.SelectedPath,
+            History = history,
+            Anchor = anchor,
+            Cutoff = cutoff,
             Original = original
         };
     }
@@ -602,39 +616,20 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     ///     group, so every member of that group sorts at or after it and is excluded. With no preceding user turn,
     ///     the context is everything strictly before the earliest group member.
     /// </remarks>
-    /// <param name="applyCompaction">
-    ///     False only for memory extraction, which mines REAL user turns: no synopsis, no prompt-only unanswered notice.
-    /// </param>
-    private static IReadOnlyList<ConversationMessageDto> BuildRegenerationContext(NodeChatConversationDto conversation,
-        NodeChatPersistedMessageDto original,
-        IReadOnlyDictionary<Guid, Guid>? selectedPath,
-        ChatTurnPreparation.ChatTurnContext? context,
-        bool applyCompaction = true, bool recoverReferences = false)
+    private static IReadOnlyList<ConversationMessageDto> BuildRegenerationContext(RegenerationTurnLoad turn,
+        ChatTurnPreparation.ChatTurnContext context,
+        bool includeToolHistory,
+        bool recoverReferences)
     {
-        // The cutoff, the compaction splice and the ordering all run in ANCHOR space (each group's earliest member
-        // sequence), never on a sibling's own sequence, or a late-regenerated early turn would drop out of context.
-        var anchorSequence = SelectedPathResolver.CreateAnchorResolver(conversation.Messages);
-        var cutoffSequence = ResolvePrecedingUserTurnCutoff(conversation, original, anchorSequence);
-
-        // A prior turn before the cutoff may itself have variants, collapsed here to the selected path. The group
-        // being regenerated already sorts at or after the cutoff, so the sequence filter excludes it either way.
-        var selected = SelectedPathResolver.Resolve(conversation.Messages, selectedPath);
+        var conversation = turn.Conversation;
+        var anchorSequence = turn.Anchor;
+        var cutoffSequence = turn.Cutoff;
+        var selected = turn.History;
         // Earlier failed requests are marked like the send path marks them. The turn at the cutoff is the one this
         // rerun answers, so it never is, even when the answer being replaced is the one that failed.
-        var unanswered = applyCompaction
-            ? ConversationContextBuilder.FindUnansweredUserTurns(selected.Where(message => anchorSequence(message) < cutoffSequence), anchorSequence)
-            : [];
-        // A prompt the user Stopped before any answer is left out, as the send path leaves it out. Read up to AND
-        // including the cutoff turn, which is last there and so never counts as abandoned.
-        if (applyCompaction)
-        {
-            var abandoned = ConversationContextBuilder.FindAbandonedUserTurns(selected.Where(message => anchorSequence(message) <= cutoffSequence),
-                anchorSequence,
-                includeToolHistory: false);
-            selected = [.. selected.Where(message => !abandoned.Contains(message.MessageId))];
-        }
-
-        var leadingContext = ConversationContextBuilder.CreateLeadingContext(context?.Attachment, context?.Image, context?.Knowledge?.Message);
+        var unanswered = ConversationContextBuilder.FindUnansweredUserTurns(selected.Where(message => anchorSequence(message) < cutoffSequence), anchorSequence);
+        var abandoned = ConversationContextBuilder.FindAbandonedUserTurns(selected, anchorSequence, includeToolHistory);
+        var leadingContext = ConversationContextBuilder.CreateLeadingContext(context.Attachment, context.Image, context.Knowledge?.Message);
 
         // Non-destructive compaction: the synopsis replaces the messages it covers, but only while the covered sequence
         // sits BELOW the cutoff; the state is rendered as of the cutoff too, or the answer being replaced would steer its rerun.
@@ -642,8 +637,7 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
             ? CompactionContextResolver.Recover(selected.FirstOrDefault(message => anchorSequence(message) == cutoffSequence)?.Content,
                 selected, anchorSequence, conversation.CompactionSummaryCoversToSequence)
             : null;
-        if (applyCompaction &&
-            CompactionContextResolver.Resolve(conversation, leadingContext.Count, stateAsOfSequence: cutoffSequence, recovered: recovered, includeReferences: recoverReferences) is { } compaction &&
+        if (CompactionContextResolver.Resolve(conversation, leadingContext.Count, stateAsOfSequence: cutoffSequence, recovered: recovered, includeReferences: recoverReferences) is { } compaction &&
             compaction.CoveredSequence < cutoffSequence)
         {
             leadingContext.Add(compaction.Summary);
@@ -651,19 +645,10 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         }
 
         var messages = selected
-                       .Where(message => anchorSequence(message) <= cutoffSequence
-                                         && !string.IsNullOrWhiteSpace(message.Content)
-                                         && string.Equals(message.Status, NodeChatMessageStatusValues.Completed, StringComparison.Ordinal))
-                       .OrderBy(anchorSequence)
-                       .Select((message, index) => new ConversationMessageDto
-                       {
-                           Id = message.MessageId,
-                           Role = string.Equals(message.Role, AssistantRole, StringComparison.OrdinalIgnoreCase) ? MessageRole.Assistant : MessageRole.User,
-                           Content = ConversationContextBuilder.WithUnansweredNotice(message, unanswered),
-                           Thinking = message.Reasoning,
-                           ModelUsed = message.Model,
-                           SortOrder = index + leadingContext.Count
-                       })
+                       .Where(message => !abandoned.Contains(message.MessageId)
+                                         && (ConversationContextBuilder.IsSendable(message)
+                                             || (includeToolHistory && ConversationContextBuilder.HasCompletedToolPart(message))))
+                       .Select((message, index) => ConversationContextBuilder.ProjectMessage(message, index + leadingContext.Count, unanswered, includeToolHistory))
                        .ToList();
 
         return leadingContext.Count == 0 ? messages : [.. leadingContext, .. messages];
@@ -716,12 +701,10 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     ///     The agent's regenerated answer is supplied separately as the run's <c>AssistantResponse</c>. Content is
     ///     held only for the in-scope model call and dedup, never persisted here.
     /// </remarks>
-    private static IReadOnlyList<MemoryExtractionTurn> CollectUserTurns(NodeChatConversationDto conversation,
-        NodeChatPersistedMessageDto original,
-        IReadOnlyDictionary<Guid, Guid>? selectedPath)
+    private static IReadOnlyList<MemoryExtractionTurn> CollectUserTurns(IReadOnlyList<NodeChatPersistedMessageDto> history)
     {
-        return BuildRegenerationContext(conversation, original, selectedPath, context: null, applyCompaction: false)
-               .Where(static message => message.Role == MessageRole.User && !string.IsNullOrWhiteSpace(message.Content))
+        return history.Where(static message => string.Equals(message.Role, UserRole, StringComparison.OrdinalIgnoreCase)
+                                               && ConversationContextBuilder.IsSendable(message))
                .Select(static message => new MemoryExtractionTurn
                {
                    Content = message.Content
@@ -810,7 +793,11 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     {
         public required NodeChatConversationDto Conversation { get; init; }
 
-        public required IReadOnlyDictionary<Guid, Guid>? SelectedPath { get; init; }
+        public required IReadOnlyList<NodeChatPersistedMessageDto> History { get; init; }
+
+        public required Func<NodeChatPersistedMessageDto, int> Anchor { get; init; }
+
+        public required int Cutoff { get; init; }
 
         public required NodeChatPersistedMessageDto Original { get; init; }
     }

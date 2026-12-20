@@ -153,6 +153,8 @@ internal sealed class ArrayDecision
 {
     private readonly ConcurrentDictionary<string, byte> _revealed = new(StringComparer.Ordinal);
 
+    private string? _requestedName;
+
     public required IReadOnlyList<string> OfferedNames { get; init; }
 
     public required IReadOnlyList<string> HiddenNames { get; init; }
@@ -162,6 +164,29 @@ internal sealed class ArrayDecision
 
     /// <summary>With <see cref="FittedOffer" />: every rankable name, offered or hidden, in rank order.</summary>
     public IReadOnlyList<string> RankOrder { get; init; } = [];
+
+    public bool TrySelect(string name)
+    {
+        if (FittedOffer is not { } fitted)
+        {
+            if (!HiddenNames.Contains(name, StringComparer.Ordinal) && !OfferedNames.Contains(name, StringComparer.Ordinal))
+            {
+                return false;
+            }
+
+            Reveal([name]);
+            return true;
+        }
+
+        if (!RankOrder.Contains(name, StringComparer.Ordinal) || !fitted.TokenCosts.TryGetValue(name, out var cost)
+            || cost < 0 || cost > fitted.RankedTokenBudget)
+        {
+            return false;
+        }
+
+        Volatile.Write(ref _requestedName, name);
+        return true;
+    }
 
     /// <summary>
     ///     The hidden names <c>list_tools</c> may reveal: all of them, or under a fitted offer those that fit its budget
@@ -178,7 +203,7 @@ internal sealed class ArrayDecision
         var revealable = new List<string>();
         foreach (var name in RankOrder.Where(name => HiddenNames.Contains(name, StringComparer.Ordinal)))
         {
-            if (fitted.TokenCosts.TryGetValue(name, out var cost) && cost <= room)
+            if (fitted.TokenCosts.TryGetValue(name, out var cost) && cost >= 0 && cost <= room)
             {
                 room -= cost;
                 revealable.Add(name);
@@ -201,7 +226,8 @@ internal sealed class ArrayDecision
             return sent;
         }
 
-        if (_revealed.IsEmpty)
+        var requested = Volatile.Read(ref _requestedName);
+        if (_revealed.IsEmpty && requested is null)
         {
             return sent;
         }
@@ -209,9 +235,15 @@ internal sealed class ArrayDecision
         // The pinned tools carry no cost; every ranked tool competes for the budget again, the ones the model asked for first.
         sent.ExceptWith(fitted.TokenCosts.Keys);
         var room = fitted.RankedTokenBudget;
+        if (requested is not null)
+        {
+            _ = sent.Add(requested);
+            room -= fitted.TokenCosts[requested];
+        }
+
         foreach (var name in RankOrder.Where(IsRevealed).Concat(RankOrder.Where(name => OfferedNames.Contains(name, StringComparer.Ordinal))))
         {
-            if (!sent.Contains(name) && fitted.TokenCosts.TryGetValue(name, out var cost) && cost <= room)
+            if (!sent.Contains(name) && fitted.TokenCosts.TryGetValue(name, out var cost) && cost >= 0 && cost <= room)
             {
                 room -= cost;
                 _ = sent.Add(name);
@@ -225,6 +257,7 @@ internal sealed class ArrayDecision
     public void Reveal(IEnumerable<string> names)
     {
         ArgumentNullException.ThrowIfNull(names);
+        Volatile.Write(ref _requestedName, null);
 
         foreach (var name in names)
         {

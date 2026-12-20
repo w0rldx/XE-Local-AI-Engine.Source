@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.AI.Agent.Invocation;
+using XE_Local_AI_Engine.AI.Agent.Tools.Implementation;
 using XE_Local_AI_Engine.Client.Models;
 using XE_Local_AI_Engine.Client.Models.Enums;
 using XE_Local_AI_Engine.Client.Services.Invocation.Context;
@@ -978,6 +979,113 @@ public sealed class ConversationContextBudgeterTests
         AssertEx.Contains(FindToolResultText(result.Messages, "call-1"), "[truncated: 250 chars omitted]");
         AssertEx.Equal(new string('y', 300), FindToolResultText(result.Messages, "call-2"), "excerpting stops the moment the round fits");
         AssertEx.Contains(ResultCallIds(result.Messages), "call-1", "excerpting must preserve the call id the validator matches on");
+    }
+
+    [Test]
+    public async Task Budget_CountFilteredListing_CompactsOnlyOnOverflow()
+    {
+        var function = new ListToolsFunction([AIFunctionFactory.Create(() => "ok", "search", new string('x', 200))]);
+        function.Bind(new ArrayDecision { OfferedNames = [ListToolsFunction.ToolName], HiddenNames = ["search"] });
+        var listing = AssertEx.NotNull(await function.InvokeAsync(new AIFunctionArguments()) as string);
+        ChatMessage[] messages =
+        [
+            User("list"),
+            new(ChatRole.Assistant, [new FunctionCallContent("id", ListToolsFunction.ToolName)]),
+            ToolResult("id", listing),
+            User("continue")
+        ];
+        var sut = CreateSut(CharCountEstimator(), excerptProtectedToolResults: true);
+        var roomy = sut.Budget(messages, CapacityFor(500), reservedOutputTokens: 0);
+        AssertEx.True(ReferenceEquals(messages, roomy.Messages));
+        var tight = sut.Budget(messages, CapacityFor(100), reservedOutputTokens: 0);
+        AssertEx.False(tight.ExceedsBudget);
+        AssertEx.Equal("""[{"name":"search","status":"next"}]""", FindToolResultText(tight.Messages, "id"));
+    }
+
+    [Test]
+    public void Budget_Pass5_PreservesDiscoveryJsonAndSkipsExcerptsThatGrow()
+    {
+        var listing = JsonSerializer.Serialize(new[] { new { name = "tool", description = new string('x', 100) } });
+        ChatMessage[] messages =
+        [
+            User("list"),
+            new(ChatRole.Assistant, [new FunctionCallContent("id", "list_tools")]),
+            ToolResult("id", listing),
+            ToolResult("next", new string('x', 51)),
+            User("continue")
+        ];
+        var sut = CreateSut(CharCountEstimator(), historicalToolResultExcerptChars: 50, excerptProtectedToolResults: true);
+        var result = sut.Budget(messages, CapacityFor(100), reservedOutputTokens: 0);
+        AssertEx.True(result.ExceedsBudget);
+        AssertEx.Equal(expected: 0, result.ProtectedResultsExcerptedCount);
+        AssertEx.Equal(listing, FindToolResultText(result.Messages, "id"));
+        AssertEx.Equal(result.EstimatedTokensBefore, result.EstimatedTokensAfter);
+    }
+
+    [Test]
+    public void Budget_Pass5_WhenACallIdIsReused_ExcerptsOnlyTheOrdinaryResult()
+    {
+        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        ChatMessage[] messages =
+        [
+            User("list"),
+            new(ChatRole.Assistant, [new FunctionCallContent("id", "list_tools")]),
+            ToolResult("id", listing),
+            new(ChatRole.Assistant, [new FunctionCallContent("id", "search")]),
+            ToolResult("id", new string('x', 1000)),
+            User("continue")
+        ];
+        var sut = CreateSut(CharCountEstimator(), historicalToolResultExcerptChars: 50, excerptProtectedToolResults: true);
+        var result = sut.Budget(messages, CapacityFor(400), reservedOutputTokens: 0);
+
+        AssertEx.False(result.ExceedsBudget);
+        AssertEx.Equal(expected: 1, result.ProtectedResultsExcerptedCount);
+        AssertEx.Equal(listing, FindToolResultText([result.Messages[2]], "id"));
+        AssertEx.Contains(FindToolResultText([result.Messages[4]], "id"), "[truncated: 950 chars omitted]");
+    }
+
+    [Test]
+    [Arguments("", true)]
+    [Arguments("", false)]
+    [Arguments("shared", true)]
+    [Arguments("shared", false)]
+    public void Budget_MatchesBatchedDiscoveryResultsInCallOrder(string id, bool discoveryFirst)
+    {
+        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        var discovery = new FunctionCallContent(id, "list_tools");
+        var search = new FunctionCallContent(id, "search");
+        var menu = new FunctionResultContent(id, listing);
+        var ordinary = new FunctionResultContent(id, new string('x', 1000));
+        ChatMessage[] messages =
+        [
+            User("find"),
+            new(ChatRole.Assistant, discoveryFirst ? [discovery, search] : [search, discovery]),
+            new(ChatRole.Tool, discoveryFirst ? [menu, ordinary] : [ordinary, menu]),
+            User("continue")
+        ];
+
+        var sut = CreateSut(CharCountEstimator(), historicalToolResultExcerptChars: 50, excerptProtectedToolResults: true);
+        var result = sut.Budget(messages, CapacityFor(400), reservedOutputTokens: 0);
+        AssertEx.False(result.ExceedsBudget);
+        var results = result.Messages[2].Contents;
+        AssertEx.True(ReferenceEquals(menu, results[discoveryFirst ? 0 : 1]));
+        var excerpt = (FunctionResultContent)results[discoveryFirst ? 1 : 0];
+        AssertEx.Contains(AssertEx.NotNull(excerpt.Result as string), "[truncated: 950 chars omitted]");
+    }
+
+    [Test]
+    public void Budget_ChargesTheMarkerForEachPartBeforeReplacingIt()
+    {
+        var small = new FunctionResultContent("a", new string('a', 2001));
+        var large = new FunctionResultContent("b", new string('b', 5000));
+        ChatMessage[] messages = [User("find"), new(ChatRole.Tool, [small, large]), User("continue")];
+
+        var sut = CreateSut(CharCountEstimator(), excerptProtectedToolResults: true);
+        var result = sut.Budget(messages, CapacityFor(4500), reservedOutputTokens: 0);
+        AssertEx.False(result.ExceedsBudget);
+        AssertEx.Equal(expected: 3000, result.CharsTruncated);
+        AssertEx.True(ReferenceEquals(small, result.Messages[1].Contents[0]));
+        AssertEx.Contains(FindToolResultText(result.Messages, "b"), "[truncated: 3000 chars omitted]");
     }
 
     [Test]

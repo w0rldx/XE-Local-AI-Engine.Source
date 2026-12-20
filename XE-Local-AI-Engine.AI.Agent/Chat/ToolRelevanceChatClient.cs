@@ -231,7 +231,7 @@ internal sealed class ToolRelevanceChatClient : DelegatingChatClient
                 }
 
                 rankOrder.Add(name);
-                if (fitted.TokenCosts.TryGetValue(name, out var cost) && cost <= room)
+                if (fitted.TokenCosts.TryGetValue(name, out var cost) && cost >= 0 && cost <= room)
                 {
                     room -= cost;
                     _ = kept.Add(index);

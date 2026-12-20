@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.AI.Agent.Tests.Chat;
 
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using XE_Local_AI_Engine.AI.Agent.Chat;
 using XE_Local_AI_Engine.AI.Agent.Configuration;
@@ -45,6 +46,123 @@ public sealed class ProviderCallBudgeterTests
         var pending = FindToolResultText(result.Messages, "c1");
         AssertEx.Contains(pending, "[truncated:");
         AssertEx.Contains(pending, "chars omitted]");
+    }
+
+    [Test]
+    [Arguments(512, 2246, false)]
+    [Arguments(1350, 2455, false)]
+    [Arguments(1500, 2493, true)]
+    [Arguments(2000, 2618, true)]
+    [Arguments(2001, 2618, true)]
+    [Arguments(4200, 3168, true)]
+    public void Budget_ChargesTheMarkerAndKeepsTheOriginalWhenAnExcerptCannotSaveTokens(int length, int before, bool exceeds)
+    {
+        ChatMessage[] messages = [User("Find the first match."), AssistantToolCall("id", "search"), ToolResult("id", new string('x', length))];
+        var result = ProviderCallBudgeter.Budget(messages, 2100, 2457, Options());
+        AssertEx.Equal(before, result.EstimatedTokensBefore);
+        AssertEx.Equal(exceeds, result.ExceedsWindow);
+        AssertEx.Equal(length > 2001 ? 2626 : before, result.EstimatedTokensAfter);
+        AssertEx.Equal(length > 2001 ? 1 : 0, result.ToolResultsTruncated);
+        AssertEx.Equal(length <= 2001, ReferenceEquals(messages, result.Messages));
+        AssertEx.True(ContainsCall(result.Messages, "id") && ContainsResult(result.Messages, "id"));
+
+        var control = ProviderCallBudgeter.Budget(messages, 2100, 2457, Options(excerptChars: 1024));
+        AssertEx.False(control.ExceedsWindow);
+        AssertEx.True(control.EstimatedTokensAfter <= control.EstimatedTokensBefore);
+    }
+
+    [Test]
+    [Arguments("id")]
+    [Arguments("")]
+    public void Budget_ReusedIdProtectsOnlyTheDiscoveryResult(string id)
+    {
+        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        ChatMessage[] messages =
+        [
+            User("find"),
+            AssistantToolCall(id, "list_tools"),
+            ToolResult(id, listing),
+            AssistantToolCall(id, "search"),
+            ToolResult(id, new string('x', 1000))
+        ];
+
+        var result = ProviderCallBudgeter.Budget(messages, 0, 100, Options(excerptChars: 50));
+
+        AssertEx.False(result.ExceedsWindow);
+        AssertEx.Equal(expected: 1, result.ToolResultsTruncated);
+        AssertEx.Equal(listing, FindToolResultText([result.Messages[2]], id));
+        AssertEx.Contains(FindToolResultText([result.Messages[^1]], id), "[truncated: 950 chars omitted]");
+    }
+
+    [Test]
+    [Arguments("", true)]
+    [Arguments("", false)]
+    [Arguments("shared", true)]
+    [Arguments("shared", false)]
+    public void Budget_MatchesBatchedDiscoveryResultsInCallOrder(string id, bool discoveryFirst)
+    {
+        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        var discovery = new FunctionCallContent(id, "list_tools");
+        var search = new FunctionCallContent(id, "search");
+        var menu = new FunctionResultContent(id, listing);
+        var ordinary = new FunctionResultContent(id, new string('x', 1000));
+        ChatMessage[] messages =
+        [
+            User("find"),
+            new(ChatRole.Assistant, discoveryFirst ? [discovery, search] : [search, discovery]),
+            new(ChatRole.Tool, discoveryFirst ? [menu, ordinary] : [ordinary, menu]),
+            User("continue")
+        ];
+
+        var result = ProviderCallBudgeter.Budget(messages, 0, 100, Options(excerptChars: 50));
+        AssertEx.False(result.ExceedsWindow);
+        var results = result.Messages[2].Contents;
+        AssertEx.True(ReferenceEquals(menu, results[discoveryFirst ? 0 : 1]));
+        var excerpt = (FunctionResultContent)results[discoveryFirst ? 1 : 0];
+        AssertEx.Contains(AssertEx.NotNull(excerpt.Result as string), "[truncated: 950 chars omitted]");
+    }
+
+    [Test]
+    public void Budget_ChargesTheMarkerForEachPartBeforeReplacingIt()
+    {
+        var small = new FunctionResultContent("a", new string('a', 2001));
+        var large = new FunctionResultContent("b", new string('b', 5000));
+        ChatMessage[] messages = [User("find"), new(ChatRole.Tool, [small, large]), User("continue")];
+
+        var result = ProviderCallBudgeter.Budget(messages, 0, 1100, Options());
+        AssertEx.False(result.ExceedsWindow);
+        AssertEx.Equal(expected: 3000, result.CharsTruncated);
+        AssertEx.True(ReferenceEquals(small, result.Messages[1].Contents[0]));
+        AssertEx.Contains(FindToolResultText(result.Messages, "b"), "[truncated: 3000 chars omitted]");
+    }
+
+    [Test]
+    public void Budget_EqualTokenCostDoesNotCountAsASaving()
+    {
+        ChatMessage[] messages = [new(ChatRole.Tool, new string('x', 2031))];
+        var result = ProviderCallBudgeter.Budget(messages, 0, 1, Options());
+        AssertEx.True(result.ExceedsWindow);
+        AssertEx.True(ReferenceEquals(messages, result.Messages));
+        AssertEx.Equal(expected: 0, result.CharsTruncated);
+    }
+
+    [Test]
+    public void Budget_ExcerptPreservesUnicodeAndMetadataAndUsesTheRoundDivisor()
+    {
+        var properties = new AdditionalPropertiesDictionary { ["key"] = "value" };
+        var original = new FunctionResultContent("id", "漢字😀" + new string('x', 500)) { AdditionalProperties = properties };
+        ChatMessage[] messages = [User("find"), AssistantToolCall("id", "search"), new(ChatRole.Tool, [original])];
+        var result = ProviderCallBudgeter.Budget(messages, 10, 100, Options(excerptChars: 3), charsPerToken: 3);
+        var part = (FunctionResultContent)result.Messages[^1].Contents.Single();
+        AssertEx.Equal("漢字\n[truncated: 502 chars omitted]", part.Result as string);
+        AssertEx.True(ReferenceEquals(properties, part.AdditionalProperties));
+        AssertEx.Equal("id", part.CallId);
+        AssertEx.Equal(10 + ProviderMessageTokenEstimator.EstimateTokens(result.Messages, 3), result.EstimatedTokensAfter);
+        AssertEx.False(result.ExceedsWindow);
+
+        var complete = ProviderCallBudgeter.Budget(messages, 10, 100, Options(excerptChars: int.MaxValue), charsPerToken: 3);
+        AssertEx.True(complete.ExceedsWindow);
+        AssertEx.True(ReferenceEquals(messages, complete.Messages));
     }
 
     [Test]

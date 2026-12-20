@@ -101,24 +101,32 @@ internal static class ConversationContextBuilder
                       .Where(message => IsSendable(message) || (includeToolHistory && HasCompletedToolPart(message)))
                       .Concat([userMessage])
                       .OrderBy(anchorSequence)
-                      .Select((message, index) =>
-                      {
-                          var isAssistant = string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase);
-                          // A failed turn kept for its tool exchanges carries none of its partial text.
-                          var exchangeOnly = exchangeOnlySurvivors?.Contains(message.MessageId) == true || (isAssistant && IsFailedAnswer(message));
-                          return new ConversationMessageDto
-                          {
-                              Id = message.MessageId,
-                              Role = isAssistant ? MessageRole.Assistant : MessageRole.User,
-                              Content = exchangeOnly ? string.Empty : WithUnansweredNotice(message, unanswered),
-                              Thinking = exchangeOnly ? null : message.Reasoning,
-                              ModelUsed = message.Model,
-                              SortOrder = index + leadingContext.Count,
-                              ToolExchanges = includeToolHistory && isAssistant ? ProjectToolExchanges(message, toolResultExcerptChars) : null
-                          };
-                      });
+                      .Select((message, index) => ProjectMessage(message, index + leadingContext.Count, unanswered,
+                          includeToolHistory, toolResultExcerptChars, exchangeOnlySurvivors?.Contains(message.MessageId) == true));
 
         return leadingContext.Count == 0 ? history.ToList() : leadingContext.Concat(history).ToList();
+    }
+
+    internal static ConversationMessageDto ProjectMessage(NodeChatPersistedMessageDto message,
+        int sortOrder,
+        HashSet<Guid> unanswered,
+        bool includeToolHistory,
+        int toolResultExcerptChars = ConversationContextBudgetOptions.DefaultHistoricalToolResultExcerptChars,
+        bool exchangeOnly = false)
+    {
+        var isAssistant = IsAssistant(message);
+        // A failed turn kept for its tool exchanges carries none of its partial text.
+        exchangeOnly |= isAssistant && IsFailedAnswer(message);
+        return new ConversationMessageDto
+        {
+            Id = message.MessageId,
+            Role = isAssistant ? MessageRole.Assistant : MessageRole.User,
+            Content = exchangeOnly ? string.Empty : WithUnansweredNotice(message, unanswered),
+            Thinking = exchangeOnly ? null : message.Reasoning,
+            ModelUsed = message.Model,
+            SortOrder = sortOrder,
+            ToolExchanges = includeToolHistory && isAssistant ? ProjectToolExchanges(message, toolResultExcerptChars) : null
+        };
     }
 
     /// <summary>
@@ -200,7 +208,7 @@ internal static class ConversationContextBuilder
     ///     The send filter: a completed, content-bearing turn. It is its own predicate so the tool-history branch
     ///     reads as an ADDITION rather than a rewrite, and with that flag off the two are the original expression.
     /// </summary>
-    private static bool IsSendable(NodeChatPersistedMessageDto message) =>
+    internal static bool IsSendable(NodeChatPersistedMessageDto message) =>
         !string.IsNullOrWhiteSpace(message.Content)
         && string.Equals(message.Status, NodeChatMessageStatusValues.Completed, StringComparison.Ordinal);
 
@@ -220,7 +228,7 @@ internal static class ConversationContextBuilder
     ///     Whether an ASSISTANT turn carries at least one completed tool part, which keeps it even when it failed or
     ///     its text is blank: a run that called a tool and then died left a real side effect.
     /// </summary>
-    private static bool HasCompletedToolPart(NodeChatPersistedMessageDto message) =>
+    internal static bool HasCompletedToolPart(NodeChatPersistedMessageDto message) =>
         string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
         && message.Parts is { Count: > 0 } parts
         && parts.Any(IsCompletedToolPart);
