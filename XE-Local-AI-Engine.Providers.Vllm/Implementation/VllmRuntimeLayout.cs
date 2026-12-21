@@ -62,9 +62,29 @@ internal sealed class VllmRuntimeLayout
 
     public string ShippedLockfilePath => Path.Combine(ScriptsDirectory, LockfileName);
 
-    /// <summary>One redirected cache (<c>vllm</c>, <c>torchinductor</c>, <c>triton</c>, <c>flashinfer</c>, <c>cuda</c>, <c>hf</c>, <c>xdg</c>).</summary>
-    public string Cache(string name)
+    /// <summary>Digest directories, separate from the bundled environment.</summary>
+    public string VersionsDirectory => Path.Combine(Root, "versions");
+
+    public string Project(string? versionId)
     {
+        if (versionId is null)
+        {
+            return VenvDirectory;
+        }
+
+        return VllmProfile.IsDigest(versionId)
+            ? Path.Combine(VersionsDirectory, versionId)
+            : throw new InvalidDataException("Invalid vLLM installation identity.");
+    }
+
+    public string Cache(string name, string? interpreter = null)
+    {
+        var project = interpreter is null ? null : Directory.GetParent(interpreter)?.Parent?.Parent;
+        if (project?.Parent?.FullName == VersionsDirectory && VllmProfile.IsDigest(project.Name))
+        {
+            return Path.Combine(CacheDirectory, project.Name, name);
+        }
+
         return Path.Combine(CacheDirectory, name);
     }
 

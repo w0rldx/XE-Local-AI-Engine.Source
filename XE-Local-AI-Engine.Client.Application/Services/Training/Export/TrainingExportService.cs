@@ -566,6 +566,7 @@ public sealed class TrainingExportService : ITrainingExportService
     {
         var variant = await _variantSelector.SelectVariantAsync(cancellationToken);
         var binary = await _binaryManager.EnsureBinaryAsync(variant, cancellationToken);
+        using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, cancellationToken);
         if (binary.QuantizerExecutablePath is not { } quantizer)
         {
             // Named precisely because the fix is specific: every upstream prebuilt archive omits llama-quantize, so

@@ -413,7 +413,7 @@ public sealed class LlamaCppSourceBuildServiceTests
 
         AssertEx.Equal(LlamaCppSourceBuildPhase.Cancelled, service.GetStatus().Phase);
         AssertEx.True(File.Exists(previousServer));
-        AssertEx.Equal(previousState, await store.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(previousState, await store.ReadAsync(CancellationToken.None), generation: 1);
 
         var repeated = await service.StartAsync(new LlamaCppSourceBuildRequest
         {
@@ -576,7 +576,7 @@ public sealed class LlamaCppSourceBuildServiceTests
             AssertEx.Equal(LlamaCppSourceBuildPhase.Failed, service.GetStatus().Phase);
             AssertEx.True(File.Exists(previousServer), "The live runtime must survive a rename that never moved it.");
             AssertEx.Equal(before, HashTree(active));
-            AssertEx.Equal(previousState, await store.ReadAsync(CancellationToken.None));
+            InstalledRuntimeAssertions.WithoutReceipts(previousState, await store.ReadAsync(CancellationToken.None), generation: 1);
             AssertEx.Equal(GpuVariant.Cpu, signal.ActiveVariant!.Value);
             var failure = logger.Entries.Last(static entry => entry.Exception is not null).Exception;
             AssertEx.True(failure is IOException and not DirectoryNotFoundException, $"The rename's own failure is what must surface, not {failure}.");
@@ -626,7 +626,7 @@ public sealed class LlamaCppSourceBuildServiceTests
         AssertEx.Equal(before, HashTree(Path.Combine(sourceBuildRoot, "active")));
         AssertEx.False(Directory.Exists(Path.Combine(sourceBuildRoot, ".backup")), "The parked runtime went back, so nothing stays parked.");
         AssertEx.False(Directory.Exists(Path.Combine(sourceBuildRoot, ".staging")));
-        AssertEx.Equal(previousState, await store.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(previousState, await store.ReadAsync(CancellationToken.None), generation: 1);
     }
 
     [Test]

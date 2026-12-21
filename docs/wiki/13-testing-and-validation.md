@@ -364,6 +364,9 @@ comparison: it runs an incremental Release build of the host under the build loc
 and runs `openapi:check:live`. `OPENAPI_LIVE_SKIP_BUILD=1` skips the build with a warning, and the host then runs
 whatever Release binaries are already there.
 
+Run [version and rollback checks](reference/03-runtime-binaries-and-tuning.md#validate-a-runtime-version-change)
+with disposable runtime state. The live install test removes its own runtime tree.
+
 ### Committing in a shared worktree
 
 Agents that share one worktree share one git index, so `git add` there stages for everyone, and a path-scoped

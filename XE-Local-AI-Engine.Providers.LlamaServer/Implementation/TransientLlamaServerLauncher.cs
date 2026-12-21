@@ -58,6 +58,7 @@ internal sealed class TransientLlamaServerLauncher : ITransientLlamaServerLaunch
 
         var variant = await _variantSelector.SelectVariantAsync(ct).ConfigureAwait(false);
         var binary = await _binaryManager.EnsureBinaryAsync(variant, ct).ConfigureAwait(false);
+        using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, ct).ConfigureAwait(false);
 
         // The serve can hand back a build of a different variant than was asked for (a recorded source build outranks a request made against an unseeded signal),
         // and the spec below gates every GPU argument on the variant. Follow the binary being launched, as the supervisor does.

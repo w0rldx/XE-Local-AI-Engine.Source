@@ -449,6 +449,50 @@ public sealed class LlamaCppRuntimeAdministrationServiceTests
     }
 
     [Test]
+    public async Task LocalReconciliation_DoesNotThrottleTheFirstExplicitReleaseCheck()
+    {
+        var store = Substitute.For<IInstalledRuntimeStore>();
+        store.ReadAsync(Arg.Any<CancellationToken>()).Returns(new InstalledRuntimeState("b1", "asset", "sha", GpuVariant.Cuda, DateTimeOffset.UtcNow));
+        var catalog = Substitute.For<ILlamaCppReleaseCatalog>();
+        catalog.ResolveRecommendedAsync("b1", Arg.Any<CancellationToken>()).Returns(LlamaCppReleaseResult.ForTag("b1"));
+        catalog.ResolveUpstreamLatestAsync(Arg.Any<CancellationToken>()).Returns(LlamaCppReleaseResult.ForTag("b2"));
+        var service = CreateService(Substitute.For<ILlamaCppBinaryManager>(), Substitute.For<ILlamaServerProcessSupervisor>(), store, releaseCatalog: catalog);
+
+        AssertEx.Null((await service.GetStatusAsync()).CheckedAtUtc);
+        AssertEx.Equal("b2", (await service.GetStatusAsync(refresh: true)).UpstreamLatestTag);
+        AssertEx.Equal("b2", (await service.GetStatusAsync(refresh: true)).UpstreamLatestTag);
+        _ = await catalog.Received(1).ResolveUpstreamLatestAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Versions_OfferRepairForAChangedInstallationEvenWithAReceipt(bool unchanged)
+    {
+        var binary = Substitute.For<ILlamaCppBinaryManager>();
+        var store = Substitute.For<IInstalledRuntimeStore>();
+        var digest = new string('a', 64);
+        var build = new LlamaCppBuildReceipt
+        {
+            Tag = "b1", Asset = "asset", Sha256 = digest, TreeSha256 = digest, Bytes = 256, Variant = GpuVariant.Cpu
+        };
+        var installed = new InstalledRuntimeState(build.Tag, build.Asset, digest, build.Variant, DateTimeOffset.UtcNow)
+        {
+            Generation = 7, Builds = [build]
+        };
+        store.ReadAsync(Arg.Any<CancellationToken>()).Returns(installed);
+        store.ReadInventoryAsync(Arg.Any<CancellationToken>()).Returns(installed);
+        binary.IsBuildUnchangedAsync(build, Arg.Any<CancellationToken>()).Returns(unchanged);
+        var service = CreateService(binary, Substitute.For<ILlamaServerProcessSupervisor>(), store);
+
+        var list = await service.ListVersionsAsync(CancellationToken.None);
+        var active = list.Choices.Single(choice => choice.Id == list.ActiveId);
+        AssertEx.Equal(7L, list.Generation);
+        AssertEx.True(active.Installed);
+        AssertEx.Equal(unchanged, active.InstallationVerified);
+    }
+
+    [Test]
     public async Task GetStatusAsync_ReportsTheSelectedVariantAndTheOperatorPin()
     {
         var installedStore = Substitute.For<IInstalledRuntimeStore>();

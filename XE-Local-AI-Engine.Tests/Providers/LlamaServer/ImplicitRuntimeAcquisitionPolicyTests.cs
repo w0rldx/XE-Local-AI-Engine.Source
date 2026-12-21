@@ -106,7 +106,7 @@ public sealed class ImplicitRuntimeAcquisitionPolicyTests
         Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
         await File.WriteAllTextAsync(serverPath, "fake-llama-server");
         var store = Substitute.For<IInstalledRuntimeStore>();
-        store.ReadAsync(Arg.Any<CancellationToken>())
+        store.ReadInventoryAsync(Arg.Any<CancellationToken>())
              .Returns(new InstalledRuntimeState(olderTag, pin.AssetName, new string('a', 64), GpuVariant.Cpu, DateTimeOffset.UnixEpoch));
         var catalog = Substitute.For<ILlamaCppReleaseCatalog>();
         using var handler = NewCountingHandler();
@@ -123,7 +123,7 @@ public sealed class ImplicitRuntimeAcquisitionPolicyTests
     }
 
     /// <summary>
-    ///     A cached Windows-CUDA server missing its companion DLLs is served as it is when the policy refuses: the repair download is not attempted, and
+    ///     A legacy Windows-CUDA server missing its companion DLLs is served as it is when the policy refuses: the repair download is not attempted, and
     ///     the banner says why the runtime runs without CUDA.
     /// </summary>
     [Test]
@@ -144,6 +144,33 @@ public sealed class ImplicitRuntimeAcquisitionPolicyTests
         var reason = AssertEx.NotNull(registry.Current.SanitizedError);
         AssertEx.True(reason.StartsWith(CudaRepairFailurePrefix, StringComparison.Ordinal), reason);
         AssertEx.Contains(reason, "external access profile does not download them automatically", StringComparison.Ordinal);
+    }
+
+    [Test]
+    public async Task EnsureBinary_OfflineWithARecordedIncompleteCudaBuild_RefusesUseAndKeepsTheRepairReason()
+    {
+        using var cache = new TempDirectory();
+        using var store = new InstalledRuntimeStore(cache.Path);
+        _ = await WriteCachedWindowsCudaServerAsync(cache.Path);
+        var pin = AssertEx.NotNull(LlamaCppReleasePins.ResolveExactOrNull(OSPlatform.Windows, Architecture.X64, GpuVariant.Cuda));
+        var receipt = new LlamaCppBuildReceipt
+        {
+            Tag = LlamaCppReleasePins.PinnedTag, Variant = GpuVariant.Cuda, Asset = pin.AssetName, Sha256 = pin.Sha256,
+            CompanionSha256 = pin.CudartSha256, TreeSha256 = new string('a', 64), Bytes = 1000
+        };
+        await store.WriteAsync(new InstalledRuntimeState(receipt.Tag, pin.AssetName, pin.Sha256, receipt.Variant, DateTimeOffset.UnixEpoch)
+        {
+            Builds = [receipt]
+        }, CancellationToken.None);
+        using var handler = NewCountingHandler();
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var registry = new RuntimeAcquisitionStatusRegistry(new NullRuntimeAcquisitionEventPublisher(), NullLogger<RuntimeAcquisitionStatusRegistry>.Instance, TimeProvider.System);
+        var manager = CreateWindowsManager(http, cache.Path, registry, store);
+
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => manager.EnsureBinaryAsync(GpuVariant.Cuda, CancellationToken.None));
+        AssertEx.Equal(0, handler.CallCount);
+        AssertEx.Contains(registry.Current.SanitizedError, CudaRepairFailurePrefix);
+        AssertEx.Contains(registry.Current.SanitizedError, "external access profile does not download them automatically");
     }
 
     [Test]
@@ -217,8 +244,9 @@ public sealed class ImplicitRuntimeAcquisitionPolicyTests
 
     private const string CudaRepairFailurePrefix = "The CUDA runtime libraries of the installed llama.cpp runtime are incomplete and could not be repaired";
 
-    private static LlamaCppBinaryManager CreateWindowsManager(HttpClient http, string cacheRoot, RuntimeAcquisitionStatusRegistry registry) =>
-        new(http, cacheRoot, LlamaCppReleasePins.PinnedTag, OSPlatform.Windows, Architecture.X64, TimeProvider.System, acquisitionStatus: registry,
+    private static LlamaCppBinaryManager CreateWindowsManager(HttpClient http, string cacheRoot, RuntimeAcquisitionStatusRegistry registry,
+        IInstalledRuntimeStore? store = null) =>
+        new(http, cacheRoot, LlamaCppReleasePins.PinnedTag, OSPlatform.Windows, Architecture.X64, TimeProvider.System, installedRuntimeStore: store, acquisitionStatus: registry,
             implicitAcquisitionPolicy: new RefusingPolicy());
 
     /// <summary>A published pinned Windows-CUDA server with ggml-cuda but none of the companion DLLs.</summary>

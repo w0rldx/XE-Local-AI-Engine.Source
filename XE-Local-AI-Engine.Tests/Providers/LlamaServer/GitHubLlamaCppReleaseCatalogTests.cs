@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -23,8 +25,7 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
     public async Task ResolveAsset_WhenLiveApiReturnsRelease_ParsesAssetNameUrlDigestSize()
     {
         var digest = new string('a', 64);
-        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag,
-            (AssetName(GpuVariant.Cpu, OSPlatform.Linux), $"sha256:{digest}", 123L)));
+        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, AssetName(GpuVariant.Cpu, OSPlatform.Linux), $"sha256:{digest}", 123L));
         using var http = new HttpClient(handler, disposeHandler: false);
         var catalog = new GitHubLlamaCppReleaseCatalog(http, TimeProvider.System);
 
@@ -52,7 +53,7 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
             }
 
             bodyCalls++;
-            var response = ReleaseResponse(Tag, (AssetName(GpuVariant.Cpu, OSPlatform.Linux), $"sha256:{digest}", 1L));
+            var response = ReleaseResponse(Tag, AssetName(GpuVariant.Cpu, OSPlatform.Linux), $"sha256:{digest}", 1L);
             response.Headers.ETag = new EntityTagHeaderValue("\"etag-1\"");
             return response;
         });
@@ -102,6 +103,8 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
         AssertEx.True(result.IsRateLimited);
         AssertEx.True(result.HasNoLiveData);
         AssertEx.True(catalog.RateLimitResetUtc.HasValue);
+        AssertEx.True((await catalog.ResolveUpstreamLatestAsync(CancellationToken.None)).IsRateLimited);
+        AssertEx.Equal(1, handler.CallCount);
     }
 
     [Test]
@@ -123,7 +126,7 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
         var expectedName = AssetName(variant, os, arch);
         var digest = new string('c', 64);
 
-        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, (expectedName, $"sha256:{digest}", 9L)));
+        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, expectedName, $"sha256:{digest}", 9L));
         using var http = new HttpClient(handler, disposeHandler: false);
         var catalog = new GitHubLlamaCppReleaseCatalog(http, TimeProvider.System);
 
@@ -138,7 +141,7 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
         // The pin scheme names win-cuda-12.4; upstream may publish cuda-13.3 for a newer tag. Token match must find it.
         const string driftedName = $"llama-{Tag}-bin-win-cuda-13.3-x64.zip";
         var digest = new string('d', 64);
-        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, (driftedName, $"sha256:{digest}", 5L)));
+        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, driftedName, $"sha256:{digest}", 5L));
         using var http = new HttpClient(handler, disposeHandler: false);
         var catalog = new GitHubLlamaCppReleaseCatalog(http, TimeProvider.System);
 
@@ -196,7 +199,7 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
         // be returned for download — defense-in-depth against path/URL injection from the live API.
         const string tamperedName = $"llama-{Tag}-bin-ubuntu-x64-/.tar.gz";
         var digest = new string('e', 64);
-        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, (tamperedName, $"sha256:{digest}", 5L)));
+        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, tamperedName, $"sha256:{digest}", 5L));
         using var http = new HttpClient(handler, disposeHandler: false);
         var catalog = new GitHubLlamaCppReleaseCatalog(http, TimeProvider.System);
 
@@ -209,8 +212,7 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
     public async Task ResolveAsset_WhenDigestMissing_FallsThroughNotResolvable()
     {
         // An asset without a digest field is not safely installable → no asset returned (fall to next tier).
-        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag,
-            (AssetName(GpuVariant.Cpu, OSPlatform.Linux), Digest: (string?)null, 1L)));
+        using var handler = new ScriptedHandler(_ => ReleaseResponse(Tag, AssetName(GpuVariant.Cpu, OSPlatform.Linux), null, 1L));
         using var http = new HttpClient(handler, disposeHandler: false);
         var catalog = new GitHubLlamaCppReleaseCatalog(http, TimeProvider.System);
 
@@ -219,21 +221,55 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
         AssertEx.Null(result.Asset);
     }
 
+    [Test]
+    [Arguments("ok", true)]
+    [Arguments("bad-digest", false)]
+    [Arguments("extra-line", false)]
+    [Arguments("mismatch", false)]
+    [Arguments("oversize", false)]
+    [Arguments("ambiguous", false)]
+    public async Task StablePointer_RequiresOneBoundedVerifiedBuildAtTheSameCommit(string scenario, bool accepted)
+    {
+        const string stable = "v1.2.0";
+        var text = Tag + (scenario == "extra-line" ? "\n\n" : "\n");
+        var digest = scenario == "bad-digest" ? new string('0', 64) : Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(text)));
+        var size = scenario == "oversize" ? 33 : text.Length;
+        var sha = new string('a', 40);
+        var other = scenario == "mismatch" ? new string('b', 40) : sha;
+        using var handler = new ScriptedHandler(request => request.RequestUri?.AbsolutePath switch
+        {
+            "/repos/ggml-org/llama.cpp/releases/latest" => ReleaseResponse(stable, "nightly-tag.txt", digest, size, duplicate: scenario == "ambiguous"),
+            "/ggml-org/llama.cpp/releases/download/" + stable + "/nightly-tag.txt" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text) },
+            "/repos/ggml-org/llama.cpp/releases/tags/" + Tag => ReleaseResponse(Tag, AssetName(GpuVariant.Cpu, OSPlatform.Linux), digest, 1),
+            "/repos/ggml-org/llama.cpp/commits/" + stable => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"sha":"{{sha}}"}""") },
+            "/repos/ggml-org/llama.cpp/commits/" + Tag => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"sha":"{{other}}"}""") },
+            _ => throw new InvalidOperationException("Unexpected release URL.")
+        });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var result = await new GitHubLlamaCppReleaseCatalog(http, TimeProvider.System).ResolveUpstreamLatestAsync(CancellationToken.None);
+        if (accepted)
+        {
+            AssertEx.Equal(Tag, result.Tag);
+        }
+        else
+        {
+            AssertEx.Null(result.Tag);
+        }
+    }
+
     private static string AssetName(GpuVariant variant, OSPlatform os, Architecture arch = Architecture.X64)
     {
         var pin = LlamaCppReleasePins.Resolve(os, arch, variant);
         return AssertEx.NotNull(pin).AssetName;
     }
 
-    private static HttpResponseMessage ReleaseResponse(string tag, params (string Name, string? Digest, long Size)[] assets)
+    private static HttpResponseMessage ReleaseResponse(string tag, string name, string? digest, long size, bool duplicate = false)
     {
-        var assetJson = string.Join(",", assets.Select(a =>
-        {
-            var url = $"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{a.Name}";
-            var digestField = a.Digest is null ? "null" : $"\"{a.Digest}\"";
-            return $$"""{"name":"{{a.Name}}","browser_download_url":"{{url}}","digest":{{digestField}},"size":{{a.Size}}}""";
-        }));
-        var json = $$"""{"tag_name":"{{tag}}","assets":[{{assetJson}}]}""";
+        var url = $"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}";
+        var digestField = digest is null ? "null" : $"\"{digest}\"";
+        var asset = $$"""{"name":"{{name}}","browser_download_url":"{{url}}","digest":{{digestField}},"size":{{size}}}""";
+        var assets = duplicate ? $"{asset},{asset}" : asset;
+        var json = $$"""{"tag_name":"{{tag}}","assets":[{{assets}}]}""";
         return new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(json)

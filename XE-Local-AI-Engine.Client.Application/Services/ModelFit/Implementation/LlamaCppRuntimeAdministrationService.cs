@@ -10,7 +10,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 
-internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdministrationService
+internal sealed partial class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdministrationService
 {
     private const string SourceBuildInstalledMessage =
         "Remove the installed source-built llama.cpp runtime before installing a prebuilt runtime.";
@@ -193,7 +193,11 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
 
     public async Task<LlamaCppRuntimeMutationResult> InstallAsync(string tag,
         GpuVariant? variant = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        await InstallCoreAsync(tag, variant, null, allowDownload: true, cancellationToken);
+
+    private async Task<LlamaCppRuntimeMutationResult> InstallCoreAsync(string tag, GpuVariant? variant, long? expectedGeneration, bool allowDownload,
+        CancellationToken cancellationToken)
     {
         if (_overrideOptions.IsActive)
         {
@@ -213,6 +217,25 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
             };
         }
 
+        InstalledRuntimeState? inventory;
+        try
+        {
+            inventory = await _installedRuntimeStore.ReadInventoryAsync(cancellationToken);
+        }
+        catch (LlamaRuntimeException exception)
+        {
+            return new LlamaCppRuntimeMutationResult.Rejected
+            {
+                Failure = LlamaCppRuntimeAdministrationFailure.RuntimeFailure,
+                DisplayMessage = exception.Message
+            };
+        }
+        var generation = inventory?.Generation ?? 0;
+        if (expectedGeneration is not null && generation != expectedGeneration)
+        {
+            return new LlamaCppRuntimeMutationResult.Rejected { Failure = LlamaCppRuntimeAdministrationFailure.Busy, DisplayMessage = RefreshVersions };
+        }
+
         var canonicalTag = tag.Trim();
         if (await _nodeRuntimeSettings.GetKeepModelWarmEnabledAsync(cancellationToken))
         {
@@ -224,9 +247,12 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
             };
         }
 
-        var selectedVariant = variant ?? await _variantSelector.SelectVariantAsync(cancellationToken);
+        var currentVariant = variant is null || expectedGeneration is not null
+            ? await _variantSelector.SelectVariantAsync(cancellationToken)
+            : variant.Value;
+        var selectedVariant = variant ?? currentVariant;
         var os = CurrentOsPlatform();
-        var arch = RuntimeInformation.OSArchitecture;
+        var arch = RuntimeInformation.ProcessArchitecture;
 
         // An installed source build refuses every prebuilt install, so its 409 must win over the missing-prebuilt answer below.
         if ((await _installedRuntimeStore.ReadAsync(cancellationToken))?.SourceBuildPath is { Length: > 0 })
@@ -251,17 +277,18 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
 
         try
         {
-            var asset = await _releaseCatalog.ResolveAssetAsync(canonicalTag,
-                os,
-                arch,
-                selectedVariant,
-                cancellationToken);
-            if (asset.Asset is null)
+            var cached = inventory?.Builds.FirstOrDefault(b => b.Tag == canonicalTag && b.Variant == selectedVariant);
+            var asset = cached is null && allowDownload
+                ? (await _releaseCatalog.ResolveAssetAsync(canonicalTag, os, arch, selectedVariant, cancellationToken)).Asset
+                : null;
+            if (asset is null && cached is null)
             {
                 return new LlamaCppRuntimeMutationResult.Rejected
                 {
                     Failure = LlamaCppRuntimeAdministrationFailure.InvalidRequest,
-                    DisplayMessage = "The llama.cpp runtime catalog is unavailable or has no matching asset for the requested tag."
+                    DisplayMessage = allowDownload
+                        ? "The llama.cpp runtime catalog is unavailable or has no matching asset for the requested tag."
+                        : "Confirm a download to install the selected llama.cpp version."
                 };
             }
 
@@ -277,17 +304,26 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
                 };
             }
 
-            var binary = await _binaryManager.InstallTagAsync(canonicalTag,
-                asset.Asset.Name,
-                asset.Asset.Digest,
-                asset.Asset.Size,
-                selectedVariant,
-                pinVariant: variant is not null,
-                lease,
-                cancellationToken);
+            if (_overrideOptions.IsActive || await _nodeRuntimeSettings.GetKeepModelWarmEnabledAsync(cancellationToken))
+            {
+                return new LlamaCppRuntimeMutationResult.Rejected { Failure = LlamaCppRuntimeAdministrationFailure.Busy, DisplayMessage = RefreshVersions };
+            }
+
+            var binary = await _binaryManager.SelectBuildAsync(new LlamaCppBuildRequest
+            {
+                Tag = canonicalTag,
+                Asset = cached?.Asset ?? asset!.Name,
+                Sha256 = cached?.Sha256 ?? asset!.Digest,
+                DownloadBytes = asset?.Size ?? 0,
+                Variant = selectedVariant,
+                // A version chosen for the current automatic backend should leave hardware selection automatic.
+                PinVariant = expectedGeneration is null ? variant is not null : selectedVariant != currentVariant,
+                ExpectedGeneration = generation,
+                AllowDownload = allowDownload
+            }, lease, cancellationToken);
             _localChatClientCacheInvalidator.ClearClientCache(EngineRuntimeModelProvider.LlamaCppIdPrefix);
-            await RefreshSnapshotAsync(canonicalTag, cancellationToken);
-            var recommendedTag = await _nodeRuntimeSettings.GetRecommendedLlamaCppTagAsync(cancellationToken);
+            await RefreshSnapshotAsync(canonicalTag, CancellationToken.None);
+            var recommendedTag = await _nodeRuntimeSettings.GetRecommendedLlamaCppTagAsync(CancellationToken.None);
             return new LlamaCppRuntimeMutationResult.Succeeded
             {
                 Binary = ToView(binary),
@@ -478,16 +514,7 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
     {
         var recommendedResult = await _releaseCatalog.ResolveRecommendedAsync(recommendedTag, cancellationToken);
         var upstreamResult = await _releaseCatalog.ResolveUpstreamLatestAsync(cancellationToken);
-        var resolvedRecommended = recommendedResult.Tag;
-        var snapshot = new LlamaCppUpdateSnapshot
-        {
-            InstalledTag = installedTag,
-            RecommendedTag = resolvedRecommended ?? recommendedTag,
-            UpstreamLatestTag = upstreamResult.Tag,
-            UpdateAvailable = LlamaCppRuntimeTag.IsUpdateAvailable(installedTag, resolvedRecommended),
-            IsOffline = recommendedResult.IsOffline || recommendedResult.IsRateLimited,
-            CheckedAtUtc = _timeProvider.GetUtcNow()
-        };
+        var snapshot = _updateState.Current.Refresh(installedTag, recommendedTag, recommendedResult, upstreamResult, _timeProvider.GetUtcNow());
         _updateState.Store(snapshot);
         return snapshot;
     }
@@ -508,9 +535,12 @@ internal sealed class LlamaCppRuntimeAdministrationService : ILlamaCppRuntimeAdm
             InstalledTag = installedTag,
             RecommendedTag = recommendedTag,
             UpstreamLatestTag = previous.UpstreamLatestTag,
+            UpstreamObservedAtUtc = previous.UpstreamObservedAtUtc,
+            UpstreamWarning = previous.UpstreamWarning,
             UpdateAvailable = LlamaCppRuntimeTag.IsUpdateAvailable(installedTag, recommendedTag),
             IsOffline = isOffline,
-            CheckedAtUtc = _timeProvider.GetUtcNow()
+            // Reconciliation does not contact GitHub or consume a manual refresh.
+            CheckedAtUtc = previous.CheckedAtUtc
         };
         _updateState.Store(snapshot);
         return snapshot;

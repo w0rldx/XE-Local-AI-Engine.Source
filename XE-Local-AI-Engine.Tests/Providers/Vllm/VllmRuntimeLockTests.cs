@@ -1,8 +1,10 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
+using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
 using OS = TUnit.Core.Enums.OS;
 
@@ -23,7 +25,7 @@ public sealed class VllmRuntimeLockTests
         using var harness = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
         _ = await harness.InstallToCompletionAsync();
 
-        using var holder = StartSharedHolder(harness.Layout.LockPath);
+        using var holder = StartHolder(harness.Layout.LockPath);
         try
         {
             AssertEx.Equal("locked", await holder.StandardOutput.ReadLineAsync().WaitAsync(ChildBound));
@@ -81,13 +83,69 @@ public sealed class VllmRuntimeLockTests
         AssertEx.NotNull(use);
     }
 
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task IsolatedPreparation_ExcludesOtherWritersButAllowsReaders_AndIsReleasedOnDeath()
+    {
+        SkipWithoutFlock();
+        using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        _ = await root.InstallToCompletionAsync();
+        var path = root.Layout.LockPath + ".install";
+        using var holder = StartHolder(path, exclusive: true);
+        try
+        {
+            AssertEx.Equal("locked", await holder.StandardOutput.ReadLineAsync().WaitAsync(ChildBound));
+            AssertEx.Equal(VllmRuntimeInstallOutcome.InUse, (await root.Service.InstallAsync(CancellationToken.None)).Outcome);
+            AssertEx.Equal(VllmRuntimeRemoveOutcome.InUse, await root.Service.RemoveAsync(CancellationToken.None));
+            using var lease = AssertEx.NotNull(root.Service.AcquireUseLockOrNull());
+            AssertEx.Equal(root.Layout.InterpreterPath, root.Service.ResolveInterpreterPath());
+            holder.Kill(entireProcessTree: true);
+            await holder.WaitForExitAsync().WaitAsync(ChildBound);
+        }
+        finally
+        {
+            await ReleaseAsync(holder);
+        }
+
+        AssertEx.Equal(0, await TryLockAsync(path, "-x"));
+        AssertEx.Equal(VllmRuntimeRemoveOutcome.Removed, await root.Service.RemoveAsync(CancellationToken.None));
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    [SupportedOSPlatform("linux")]
+    public async Task RecreatedUseLock_CannotOverrideTheLiveProcessRecord()
+    {
+        SkipWithoutFlock();
+        using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        _ = await root.InstallToCompletionAsync();
+        var path = root.Layout.LockPath;
+        using var holder = StartHolder(path);
+        try
+        {
+            AssertEx.Equal("locked", await holder.StandardOutput.ReadLineAsync().WaitAsync(ChildBound));
+            _ = VllmServerGroups.Publish(VllmServerGroups.Reserve(root.Layout, VllmRuntimeHarness.GpuUuid), holder.Id);
+            File.Delete(path);
+            AssertEx.Equal(0, await TryLockAsync(path, "-x"), "The recreated inode must be independently lockable for this test.");
+            AssertEx.Equal(VllmRuntimeRemoveOutcome.InUse, await root.Service.RemoveAsync(CancellationToken.None));
+            AssertEx.True(File.Exists(root.Layout.InterpreterPath));
+        }
+        finally
+        {
+            await ReleaseAsync(holder);
+        }
+
+        AssertEx.Equal(VllmRuntimeRemoveOutcome.Removed, await root.Service.RemoveAsync(CancellationToken.None));
+        AssertEx.Empty(Directory.GetFiles(VllmServerGroups.DirectoryPath(root.Layout)));
+    }
+
     private static void SkipWithoutFlock()
     {
         Skip.Unless(File.Exists("/usr/bin/flock") || File.Exists("/bin/flock"), "util-linux flock(1) is not installed; the second process cannot take the lock.");
     }
 
-    // Prints "locked" once it holds LOCK_SH, then holds it until its stdin closes.
-    private static Process StartSharedHolder(string lockPath)
+    // Prints "locked" once it holds the requested lock, then holds it until its stdin closes.
+    private static Process StartHolder(string lockPath, bool exclusive = false)
     {
         var start = new ProcessStartInfo("flock")
         {
@@ -97,7 +155,7 @@ public sealed class VllmRuntimeLockTests
         };
         foreach (var argument in new[]
                  {
-                     "-s",
+                     exclusive ? "-x" : "-s",
                      lockPath,
                      "-c",
                      "echo locked; exec cat"

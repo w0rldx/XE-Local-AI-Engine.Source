@@ -20658,6 +20658,243 @@
         ]
       }
     },
+    "/api/local/v1/runtimes/{runtimeId}/versions": {
+      "get": {
+        "tags": [
+          "Runtimes"
+        ],
+        "operationId": "listRuntimeVersions",
+        "parameters": [
+          {
+            "name": "runtimeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/runtimes/{runtimeId}/versions/import": {
+      "post": {
+        "tags": [
+          "Runtimes"
+        ],
+        "operationId": "importRuntimeVersions",
+        "parameters": [
+          {
+            "name": "runtimeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "ImportRuntimeVersionsRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1ImportRuntimeVersionsRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicrosoftAspNetCoreMvcProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/local/v1/runtimes/{runtimeId}/versions/select": {
+      "post": {
+        "tags": [
+          "Runtimes"
+        ],
+        "operationId": "selectRuntimeVersion",
+        "parameters": [
+          {
+            "name": "runtimeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "SelectRuntimeVersionRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1SelectRuntimeVersionRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastEndpointsProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XE_Local_AI_EngineClientCommonProblemDetailModelsConflictProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWTBearerAuth": []
+          },
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/local/v1/runtimes/{runtimeId}/{action}": {
       "post": {
         "tags": [
@@ -49190,6 +49427,20 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientEndpointsRuntimesV1ImportRuntimeVersionsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "document"
+        ],
+        "properties": {
+          "document": {
+            "type": "string",
+            "minLength": 1,
+            "nullable": false
+          }
+        }
+      },
       "XE_Local_AI_EngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -49293,6 +49544,10 @@
             "nullable": true
           }
         }
+      },
+      "XE_Local_AI_EngineClientEndpointsRuntimesV1ListRuntimeVersionsRequest": {
+        "type": "object",
+        "additionalProperties": false
       },
       "XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeActionRequest": {
         "type": "object",
@@ -49880,6 +50135,9 @@
           "canManage": {
             "type": "boolean"
           },
+          "hasVersions": {
+            "type": "boolean"
+          },
           "setup": {
             "nullable": true,
             "oneOf": [
@@ -50194,6 +50452,133 @@
           "lastFailure": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeVersionChoiceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "source",
+          "installed",
+          "components"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "installationVerified": {
+            "type": "boolean"
+          },
+          "blockedReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "downloadBytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "requiredFreeBytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "installedBytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeComponentResponse"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeVersionListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generation",
+          "canImport",
+          "retainedBytes",
+          "choices"
+        ],
+        "properties": {
+          "generation": {
+            "type": "integer"
+          },
+          "activeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "previousId": {
+            "type": "string",
+            "nullable": true
+          },
+          "recommendedId": {
+            "type": "string",
+            "nullable": true
+          },
+          "latestStable": {
+            "type": "string",
+            "nullable": true
+          },
+          "observedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "notice": {
+            "type": "string",
+            "nullable": true
+          },
+          "canImport": {
+            "type": "boolean"
+          },
+          "retainedBytes": {
+            "type": "integer"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeVersionChoiceResponse"
+            }
+          }
+        }
+      },
+      "XE_Local_AI_EngineClientEndpointsRuntimesV1SelectRuntimeVersionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "versionId",
+          "expectedGeneration"
+        ],
+        "properties": {
+          "versionId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 0,
+            "pattern": "\\A[a-zA-Z0-9._+-]+\\z",
+            "nullable": false
+          },
+          "expectedGeneration": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": false
+          },
+          "allowDownload": {
+            "type": "boolean"
           }
         }
       },

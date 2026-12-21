@@ -5198,6 +5198,10 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1EstimateRuntimeFitRequest 
 	contextTokens: z.int().gt(0).max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }).nullish(),
 });
 
+export const zXeLocalAiEngineClientEndpointsRuntimesV1ImportRuntimeVersionsRequest = z.object({
+	document: z.string().min(1),
+});
+
 export const zXeLocalAiEngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest = z.object({
 	runtimeId: z.string().min(1),
 	repo: z.string().min(0).max(200),
@@ -5215,6 +5219,8 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto = z.o
 	choices: z.array(z.string()).nullish(),
 	boolean: z.boolean().nullish(),
 });
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1ListRuntimeVersionsRequest = z.record(z.string(), z.never());
 
 export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeActionRequest = z.record(z.string(), z.never());
 
@@ -5311,6 +5317,42 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationRespons
 	running: z.boolean(),
 	budgetSupported: z.boolean(),
 	lastFailure: z.string().nullish(),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionChoiceResponse = z.object({
+	id: z.string(),
+	version: z.string(),
+	source: z.string(),
+	installed: z.boolean(),
+	installationVerified: z.boolean().optional(),
+	blockedReason: z.string().nullish(),
+	downloadBytes: z.int().nullish(),
+	requiredFreeBytes: z.int().nullish(),
+	installedBytes: z.int().nullish(),
+	components: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeComponentResponse),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse = z.object({
+	generation: z.int(),
+	activeId: z.string().nullish(),
+	previousId: z.string().nullish(),
+	recommendedId: z.string().nullish(),
+	latestStable: z.string().nullish(),
+	observedAtUtc: z.iso.datetime({ offset: true }).nullish(),
+	notice: z.string().nullish(),
+	canImport: z.boolean(),
+	retainedBytes: z.int(),
+	choices: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionChoiceResponse),
+});
+
+export const zXeLocalAiEngineClientEndpointsRuntimesV1SelectRuntimeVersionRequest = z.object({
+	versionId: z
+		.string()
+		.min(0)
+		.max(128)
+		.regex(/\A[a-zA-Z0-9._+-]+\z/),
+	expectedGeneration: z.int().gte(0),
+	allowDownload: z.boolean().optional(),
 });
 
 export const zXeLocalAiEngineClientEndpointsRuntimesV1SetRuntimeModelOptionsRequest = z.object({
@@ -11804,6 +11846,7 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse = z.object
 	requiresTurnLease: z.boolean(),
 	verification: zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeVerificationPolicy,
 	canManage: z.boolean(),
+	hasVersions: z.boolean().optional(),
 	setup: zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse.nullish(),
 });
 
@@ -15027,6 +15070,37 @@ export const zSearchRuntimesQuery = z.object({
  * Success
  */
 export const zSearchRuntimesResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchResponse;
+
+export const zListRuntimeVersionsPath = z.object({
+	runtimeId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zListRuntimeVersionsResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse;
+
+export const zImportRuntimeVersionsBody = zXeLocalAiEngineClientEndpointsRuntimesV1ImportRuntimeVersionsRequest;
+
+export const zImportRuntimeVersionsPath = z.object({
+	runtimeId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zImportRuntimeVersionsResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse;
+
+export const zSelectRuntimeVersionBody = zXeLocalAiEngineClientEndpointsRuntimesV1SelectRuntimeVersionRequest;
+
+export const zSelectRuntimeVersionPath = z.object({
+	runtimeId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zSelectRuntimeVersionResponse = zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse;
 
 export const zRunRuntimeActionPath = z.object({
 	runtimeId: z.string(),

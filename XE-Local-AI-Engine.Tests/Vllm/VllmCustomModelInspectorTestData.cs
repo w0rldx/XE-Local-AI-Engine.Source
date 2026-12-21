@@ -35,11 +35,28 @@ internal static class VllmCustomModelInspectorTestData
     }
 
     public static VllmCustomModelInspector Inspector(SafetensorsHubFake hub, string? token = null, string capability = "12.0", long memoryMiB = GpuMiB,
-        HuggingFaceOptions? options = null, TimeProvider? time = null)
+        HuggingFaceOptions? options = null, TimeProvider? time = null, IVllmRuntimeService? runtime = null)
     {
         var tokens = SafetensorsHubFake.Tokens(token);
         time ??= TimeProvider.System;
-        return new VllmCustomModelInspector(hub.Discovery(tokens, options, time), hub.CheckpointStore(options), tokens, Gpu(capability, memoryMiB), time);
+        if (runtime is null)
+        {
+            runtime = Substitute.For<IVllmRuntimeService>();
+            runtime.GetStatus().Returns(new VllmRuntimeStatus
+            {
+                Phase = VllmRuntimePhase.Idle,
+                IsRunning = false,
+                Installed = null,
+                InterpreterPresent = false,
+                Mismatches = [],
+                SanitizedError = null,
+                LogLines = [],
+                StartedAtUtc = null,
+                CompletedAtUtc = null
+            });
+        }
+
+        return new VllmCustomModelInspector(hub.Discovery(tokens, options, time), hub.CheckpointStore(options), tokens, Gpu(capability, memoryMiB), time, runtime);
     }
 
     /// <summary>A probe that reports one supported GPU, or none when <paramref name="capability" /> is <see langword="null" />.</summary>

@@ -143,6 +143,12 @@ The newer families (inference profiles, runtime acquisition, custom tools, uploa
 
 See [the reference page](reference/09-endpoint-inventory.md#design-notes-on-the-newer-endpoint-families) for the notes.
 
+#### Select a runtime version
+
+The [runtime version API](reference/03-runtime-binaries-and-tuning.md#runtime-version-api) covers the operator's
+inventory, signed catalog import, selection and rollback. Changes name the displayed generation and require
+explicit permission to download missing files.
+
 ### Notable non-typed routes
 
 **No endpoint on this surface authors SSE.** The former `models/pull` / `models/pull/stream` pair (`PullStreamLocalModelEndpoint`) is gone — model acquisition is now GGUF download under `model-fit/*` with progress pushed over `GgufDownloadHub`, and chat streaming is a SignalR streaming hub method (§2). A grep for `text/event-stream` under `XE-Local-AI-Engine.Client/` returns nothing. The one place a stream still crosses this boundary is the hand-mapped model proxy: `LocalModelProxyForwarder` reverse-proxies the caller's request (with the two body edits listed above) to the resolved `llama-server` child and relays that child's response body (SSE included, with its upstream content type) back, bounded by an upstream-idle timeout — it neither parses nor reorders the event stream; it authors exactly one frame, the surface's terminal error event when the child dies mid-stream.

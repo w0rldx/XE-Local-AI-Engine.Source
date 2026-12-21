@@ -31,6 +31,22 @@ public sealed class InstalledRuntimeStoreTests
     }
 
     [Test]
+    public async Task InvalidInventory_BlocksWritesAndKeepsTheOriginalFile()
+    {
+        using var cache = new TempDirectory("xe-state-damaged");
+        using var store = new InstalledRuntimeStore(cache.Path);
+        var state = new InstalledRuntimeState("b100", "test", "abc", GpuVariant.Cpu, DateTimeOffset.UtcNow);
+        var file = cache.FilePath("installed-runtime.json");
+        foreach (var invalid in new[] { "{", "null", "{\"builds\":null}", "{\"tag\":\"b1\",\"tag\":\"b2\"}", "{\"exactVersion\":true}" })
+        {
+            await File.WriteAllTextAsync(file, invalid);
+            _ = await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => store.ReadInventoryAsync(CancellationToken.None));
+            _ = await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => store.WriteAsync(state, CancellationToken.None));
+            AssertEx.Equal(invalid, await File.ReadAllTextAsync(file));
+        }
+    }
+
+    [Test]
     public async Task ReadAsync_WhenFileAbsent_ReturnsNull()
     {
         using var cache = new TempDirectory("xe-runtime-state");

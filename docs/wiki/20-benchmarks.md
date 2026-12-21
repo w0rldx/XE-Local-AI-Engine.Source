@@ -367,7 +367,7 @@ Live: a 7-leaf project (one authored prompt + six cases) froze 7 runs into **one
 
 ## 6. Quant fidelity — perplexity and KL divergence (display only)
 
-`BenchmarkFidelityExecutor` runs `llama-perplexity` against the run's **own frozen placement** (`--n-gpu-layers`, `--tensor-split`, `--override-tensor`, `--cache-type-k/-v`, `--flash-attn`) but at a **pinned 512-token window** (`BenchmarkFidelityPolicy.ContextTokens`). The window is pinned because perplexity is only comparable at a fixed window and every published llama.cpp/Unsloth/bartowski number uses 512; the placement knobs are replayed because they are exactly what differs between the runs being compared.
+`BenchmarkFidelityExecutor` holds a runtime use lease as it runs `llama-perplexity` against the run's **own frozen placement** (`--n-gpu-layers`, `--tensor-split`, `--override-tensor`, `--cache-type-k/-v`, `--flash-attn`) but at a **pinned 512-token window** (`BenchmarkFidelityPolicy.ContextTokens`). The window is pinned because perplexity is only comparable at a fixed window and every published llama.cpp/Unsloth/bartowski number uses 512; the placement knobs are replayed because they are exactly what differs between the runs being compared.
 
 Chunks: `DefaultChunks = 200`, range `50..655`. In one local run, 200 chunks of the shipped wikitext-2 corpus separated `Qwen3.8-27B` Q4_K_M (**6.7977 ± 0.07405**) from UD-Q3_K_XL (**6.9497 ± 0.07550**) with non-overlapping bands; at the 50-chunk floor the errors roughly double and the two overlap.
 

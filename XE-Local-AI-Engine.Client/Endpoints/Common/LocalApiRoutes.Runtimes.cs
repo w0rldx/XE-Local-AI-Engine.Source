@@ -11,6 +11,10 @@ public static partial class LocalApiRoutes
         /// <summary>A management action on one runtime: <c>install</c>, <c>remove</c>, <c>cancel</c> or <c>stop</c> (<c>?force=true</c> interrupts a turn).</summary>
         public const string Action = "runtimes/{runtimeId}/{action}";
 
+        public const string Versions = "runtimes/{runtimeId}/versions";
+        public const string VersionImport = Versions + "/import";
+        public const string VersionSelect = Versions + "/select";
+
         /// <summary>One search across every runtime, one section each, with the curated catalog merged per model.</summary>
         public const string Search = "runtimes/search";
 

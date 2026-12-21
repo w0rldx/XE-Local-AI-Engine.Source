@@ -213,6 +213,7 @@ public sealed class BinaryManagerSelectedServerPathTests
     {
         var store = Substitute.For<IInstalledRuntimeStore>();
         store.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<InstalledRuntimeState?>(installed));
+        store.ReadInventoryAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<InstalledRuntimeState?>(installed));
         // No catalog: the selection read makes no request.
         return new LlamaCppBinaryManager(http,
             cacheRoot,

@@ -577,3 +577,34 @@ record that it replaces.
 
 §2, §3, §5, §6 and §7 are unchanged: the node-private socket, the locked environment, one supervised server, the GPU
 device-tenant class and the security posture stand.
+
+## Amendment 2026-12-20. Retain complete vLLM environments
+
+Section 3 still governs the shipped environment and its recovery. The [runtime selection contract](0027-unified-model-runtimes.md)
+also permits exact, signed environment profiles. Replacing only the vLLM wheel would leave torch, CUDA, FlashInfer,
+the generated support data and the serving contract out of sync.
+
+- Import bounded metadata offline. The release owner signs the catalog. Only a public verifier already trusted by the
+  host can authorize it. A production host without keys continues to offer the bundled lock and refuses imports.
+  Never accept a key from the document or a request. Keep the highest sequence and cumulative revocations outside
+  the removable environment directory. A binary rollback must preserve that policy.
+- Derive a local frozen project from the exact signed wheel set. Check the managed interpreter and uv, approved
+  origins, wheel hashes, expansion limits and target platform. Resolve no dependencies at launch. Validate the installed
+  distributions, imports and GPU before publishing. Retain verified wheels for offline repair and account for their
+  disk use. The operator instructions cover [profile qualification and trust](../../tools/vllm/README.md).
+- Each imported digest owns its own virtual environment at the final path. Moving it can break interpreter references.
+  Keep a separate installer lock during preparation. Require exclusive use for activation and removal. Writers take
+  installer, runtime and catalog locks in that order. Catalog import needs only its own lock. Check the current
+  generation, profile eligibility and revocations under that lock before replacing the active record.
+- Store the original signed evidence beside each verified environment. Expiry or omission from a newer catalog
+  prevents new installations from that evidence. Existing verified installations remain usable unless revoked.
+  Revocation blocks new grants and stops an affected server on the importing node. Other nodes reread policy at
+  admission and every ten seconds while idle. They allow in-flight leases to finish before draining. An interrupted
+  replacement cannot use the old receipt while its installation marker exists. Offline nodes learn revocations only
+  when the operator imports them.
+- Full content checks protect installation and switching. Linux metadata stamps reduce repeated checks on cold
+  starts. Rehash changed files as a complete environment before use. A local attacker who can rewrite the host,
+  receipts and policy together is outside this boundary.
+
+The one-GPU rule, private serving socket, model store and operator-initiated downloads still apply. The adapter
+supports only the declared wheel formats, GPU targets and managed toolchain. A new ABI can require an XE update.

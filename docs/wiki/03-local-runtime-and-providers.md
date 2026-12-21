@@ -359,9 +359,20 @@ See [the reference page](reference/03-satellite-and-cloud-providers.md#the-conne
 
 See [the reference page](reference/03-satellite-and-cloud-providers.md#the-model-catalogs-four-sources) for the rest of this section.
 
+### Choose a runtime version
+
+Open **Runtime versions** on **Models** or use the version manager in **Node Settings**. Stop running models,
+check the selected build and compare it with the recommended version. A stable announcement can still be
+pending qualification. Use **Use local files only** for offline changes. Select **Roll back** to return to a
+verified predecessor. A change affects every XE host sharing the cache. Downloaded models stay in place.
+
+See [version selection and recovery](reference/03-runtime-binaries-and-tuning.md#choose-a-runtime-version)
+for the operator steps, API, shared cache rules and validation. The shipping host disables signed catalog import
+until a release owner provisions a public verification key.
+
 ### Managed vLLM runtime
 
-`Providers.Vllm` and `Client.Application/Services/Vllm/` run an opt-in vLLM server for safetensors models llama.cpp cannot run, on Linux x64 with exactly one NVIDIA GPU; any other node reports it unsupported ([ADR 0025](../adr/0025-managed-vllm-runtime.md)). The operator installs the locked `tools/vllm` environment from its runtime card, adds a model on `/models` and verifies it with a load test on this node. The engine offers only a verified model, as `rt:vllm/<record id>`, and the coordinator grants a serving lease only while the launch key equals the stored verification ([ADR 0027](../adr/0027-unified-model-runtimes.md) §6). The server's API listens on a Unix socket in a verified 0700 directory, with no port and no key; its engine core also holds torch gloo listeners, pinned to `127.0.0.1` by `GLOO_SOCKET_IFNAME=lo` (ADR 0025 §7); a turn leases it from before generation to turn end, and it shares the GPU as a device tenant (table above).
+`Providers.Vllm` and `Client.Application/Services/Vllm/` run an opt-in vLLM server for safetensors models llama.cpp cannot run, on Linux x64 with exactly one NVIDIA GPU; any other node reports it unsupported ([ADR 0025](../adr/0025-managed-vllm-runtime.md)). The operator selects a verified environment or installs the bundled `tools/vllm` lock from its runtime card, adds a model on `/models` and verifies it with a load test on this node. The engine offers only a verified model, as `rt:vllm/<record id>`, and the coordinator grants a serving lease only while the launch key equals the stored verification ([ADR 0027](../adr/0027-unified-model-runtimes.md) §6). The server's API listens on a Unix socket in a verified 0700 directory, with no port and no key; its engine core also holds torch gloo listeners, pinned to `127.0.0.1` by `GLOO_SOCKET_IFNAME=lo` (ADR 0025 §7); a turn leases it from before generation to turn end, and it shares the GPU as a device tenant (table above).
 
 `/models` also adds a public Hugging Face safetensors repo found by search ([ADR 0026](../adr/0026-operator-added-vllm-models.md)): a pre-check that reads no weight byte, then Add, whose button names the exact download size, plus a confirmation tick for an unverified publisher. An added model downloads, verifies and deletes like a catalog one and is offered only after its load test passes.
 

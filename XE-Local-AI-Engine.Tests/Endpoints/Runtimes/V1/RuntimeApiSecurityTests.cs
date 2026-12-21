@@ -28,6 +28,37 @@ public sealed class RuntimeApiSecurityTests
 {
     private const string Repo = "Qwen/Qwen3-4B-AWQ";
 
+    [Test]
+    public async Task VersionImports_AreBoundedJsonAndCannotBindFromQueryStrings()
+    {
+        const string route = RuntimeApiHost.ApiPrefix + "runtimes/fake/versions/import";
+        const string marker = "sensitive-document-marker";
+        var runtime = new FakeRuntimeFacets("fake");
+        await using var factory = RuntimeApiHost.Factory(runtime);
+        using var client = factory.CreateClient();
+        using var text = await PostAsync("text/plain", marker);
+        AssertEx.True(text.StatusCode is HttpStatusCode.UnsupportedMediaType or HttpStatusCode.BadRequest);
+        using var query = await PostAsync("application/json", "{}", "?document=" + marker);
+        AssertEx.Equal(HttpStatusCode.BadRequest, query.StatusCode);
+        using var large = await PostAsync("application/json", "{\"document\":\"" + marker + new string('é', 1024 * 1024) + "\"}");
+        AssertEx.Equal(HttpStatusCode.BadRequest, large.StatusCode);
+        AssertEx.False((await large.Content.ReadAsStringAsync()).Contains(marker, StringComparison.Ordinal));
+        using var oversized = await PostAsync("application/json", "{\"document\":\"" + new string('x', 3 * 1024 * 1024) + "\"}");
+        AssertEx.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
+        await runtime.Versions.DidNotReceiveWithAnyArgs().ImportAsync(string.Empty, default);
+
+        async Task<HttpResponseMessage> PostAsync(string contentType, string content, string suffix = "")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, route + suffix)
+            {
+                Content = new StringContent(content, Encoding.UTF8, contentType)
+            };
+            request.Headers.Add("Origin", "http://localhost");
+            factory.AddNodeBearerToken(request);
+            return await client.SendAsync(request);
+        }
+    }
+
     /// <summary>A browser-supplied inspect result is never trusted: the server inspects again, and a changed binding is refused before any weight byte moves.</summary>
     [Test]
     [Arguments("other-revision")]

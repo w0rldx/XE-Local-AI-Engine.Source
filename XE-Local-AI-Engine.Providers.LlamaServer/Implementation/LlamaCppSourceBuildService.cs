@@ -42,6 +42,7 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
     private readonly ILogger<LlamaCppSourceBuildService> _logger;
     private readonly ILlamaCppSourceBuildPrerequisiteProbe _prerequisiteProbe;
     private readonly LlamaCppSourceBuildReconciler _reconciler;
+    private readonly IInstalledRuntimeStore _installedRuntimeStore;
     private readonly ILlamaCppSourceBuildEventPublisher _publisher;
     private readonly ILlamaServerProcessSupervisor _supervisor;
     private readonly Lock _publishLock = new();
@@ -111,6 +112,7 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
         _homeDirectory = Environment.GetEnvironmentVariable("HOME") ?? string.Empty;
         ArgumentNullException.ThrowIfNull(installedRuntimeStore);
         ArgumentNullException.ThrowIfNull(activeSignal);
+        _installedRuntimeStore = installedRuntimeStore;
         _reconciler = new LlamaCppSourceBuildReconciler(installedRuntimeStore,
             activeSignal,
             SourceBuildRoot,
@@ -158,6 +160,7 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
 
         await _startGate.WaitAsync(ct).ConfigureAwait(false);
         TaskCompletionSource? startSignal = null;
+        IDisposable? preparation = null;
         try
         {
             var normalized = LlamaCppSourceBuildRequestValidation.Normalize(request);
@@ -193,7 +196,16 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
 
             // Recovery, prerequisite validation, and slot claim are one serialized start transaction. A losing caller must
             // not delete the winning build's .work tree or repeat expensive prerequisite probes.
-            await RecoverAsync(ct).ConfigureAwait(false);
+#pragma warning disable CA2000 // Before handoff the finally owns this lease. The detached build disposes it after handoff.
+            preparation = ReservePreparationOrNull();
+#pragma warning restore CA2000
+            if (preparation is null)
+            {
+                return new LlamaCppSourceBuildStartResult { Outcome = LlamaCppSourceBuildStartOutcome.RuntimeBusy };
+            }
+
+            await RecoverUnderLockAsync(ct).ConfigureAwait(false);
+            var expectedGeneration = (await _installedRuntimeStore.ReadInventoryAsync(ct).ConfigureAwait(false))?.Generation ?? 0;
             if (_scratchCleanupFailed)
             {
                 throw new LlamaRuntimeException(ScratchCleanupFailedMessage);
@@ -243,16 +255,19 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
                 {
                     var buildCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
                     startSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var reserved = preparation;
                     var buildTask = Task.Run(async () =>
                     {
+                        using var owner = reserved;
                         await startSignal.Task.ConfigureAwait(false);
                         // StartAsync rejects non-Linux callers before probing or reserving activity. This local guard also
                         // carries that invariant into the detached lambda for the platform analyzer.
                         if (OperatingSystem.IsLinux())
                         {
-                            await RunBuildAsync(descriptor, buildCts.Token).ConfigureAwait(false);
+                            await RunBuildAsync(descriptor, expectedGeneration, buildCts.Token).ConfigureAwait(false);
                         }
                     }, CancellationToken.None);
+                    preparation = null;
                     lock (_stateLock)
                     {
                         _isRunning = true;
@@ -278,6 +293,8 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
         }
         finally
         {
+            preparation?.Dispose();
+
             _startGate.Release();
         }
 
@@ -376,105 +393,8 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
         }
     }
 
-    /// <inheritdoc />
-    public async Task RecoverAsync(CancellationToken ct)
-    {
-        RecordInterruptedBuild();
-
-        // Scratch trees hold no state, so an undeletable one must not block host start; it only refuses new builds until a
-        // later recovery removes it. Both are attempted so one failure does not leave the other behind.
-        var workDeleted = TryDeleteScratchDirectory(WorkDirectory);
-        var stagingDeleted = TryDeleteScratchDirectory(Path.Combine(SourceBuildRoot, ".staging"));
-        _scratchCleanupFailed = !workDeleted || !stagingDeleted;
-
-        SweepStalePrebuiltStaging();
-        await _reconciler.ReconcileAsync(ct).ConfigureAwait(false);
-    }
-
-    // The marker outlives only a build the process never finished: every terminal path deletes the work tree. Without this
-    // the next host answered a plain Idle and the operator was never told the build had died.
-    private void RecordInterruptedBuild()
-    {
-        var shutdownRecord = File.Exists(InterruptedRecordPath);
-        if (!shutdownRecord && !File.Exists(MarkerPath))
-        {
-            return;
-        }
-
-        if (shutdownRecord)
-        {
-            try
-            {
-                File.Delete(InterruptedRecordPath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(exception, "The interrupted source-build record could not be removed; the next start reports the build again.");
-            }
-        }
-
-        lock (_stateLock)
-        {
-            _phase = LlamaCppSourceBuildPhase.Failed;
-            _sanitizedError = InterruptedBuildMessage;
-            _completedAtUtc = _timeProvider.GetUtcNow();
-        }
-
-        _logger.LogWarning("A llama.cpp source build was interrupted by a node restart; it is reported as failed.");
-    }
-
-    private async Task RecordShutdownInterruptionAsync()
-    {
-        try
-        {
-            Directory.CreateDirectory(SourceBuildRoot);
-            // Not the build's token: it is the one the shutdown just cancelled.
-            await File.WriteAllTextAsync(InterruptedRecordPath, _timeProvider.GetUtcNow().ToString("O"), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(exception, "The source build stopped by the node shutdown could not be recorded; the next start shows it as idle.");
-        }
-    }
-
-    // Prebuilt acquisitions killed mid-extract or mid-publish leave {variant}.{guid}.tmp trees nothing else removes. No
-    // record lock: acquisitions do not hold it while staging, so only the age bound protects another node's live tree.
-    private void SweepStalePrebuiltStaging()
-    {
-        try
-        {
-            var swept = LlamaCppBinaryManager.SweepStaleStagingDirectories(_cacheRoot, _timeProvider.GetUtcNow() - StaleStagingAge);
-            if (swept > 0)
-            {
-                _logger.LogInformation("Removed {Count} stale llama.cpp runtime staging directories left by an interrupted acquisition.", swept);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(exception, "Sweeping stale llama.cpp runtime staging directories failed; they are retried on the next start.");
-        }
-    }
-
-    private bool TryDeleteScratchDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(exception, "The source-build scratch directory {Path} could not be removed; new source builds are refused until it can be.", path);
-            return false;
-        }
-    }
-
     [SupportedOSPlatform("linux")]
-    private async Task RunBuildAsync(LlamaCppSourceBuildDescriptor descriptor, CancellationToken ct)
+    private async Task RunBuildAsync(LlamaCppSourceBuildDescriptor descriptor, long expectedGeneration, CancellationToken ct)
     {
         var sourceCudaRoot = SourceBuildRoot;
         var workDir = WorkDirectory;
@@ -515,6 +435,12 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
             // the adoption and the Completed status.
             await using var mutationLease = await _supervisor.AcquireRuntimeMutationLeaseOrNullAsync(ct).ConfigureAwait(false)
                                             ?? throw new LlamaRuntimeException("A llama-server process started while the build was running; stop it before adopting the new runtime.");
+            using var exclusive = _installedRuntimeStore.AcquireUsage(exclusive: true);
+            if (((await _installedRuntimeStore.ReadInventoryAsync(ct).ConfigureAwait(false))?.Generation ?? 0) != expectedGeneration)
+            {
+                throw new LlamaRuntimeException("The selected runtime changed during the build. Refresh versions and retry.");
+            }
+
             await SwapIntoPlaceAsync(descriptor, stagingTagDir, finalTagDir, backupTagDir, ct).ConfigureAwait(false);
 
             // Success: drop the backup + work dir (the placed tree is the only artifact kept).

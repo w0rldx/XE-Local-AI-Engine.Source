@@ -71,7 +71,7 @@ public sealed class VllmArtifacts : IRuntimeArtifacts
             License = report.License,
             IsGated = report.IsGated,
             IsTrustedPublisher = report.IsTrustedPublisher,
-            ManifestDigest = definition?.ManifestDigest,
+            ManifestDigest = report.ConfirmationDigest,
             Variants = definition is null
                 ? []
                 :

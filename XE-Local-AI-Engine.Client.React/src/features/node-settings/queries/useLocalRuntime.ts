@@ -66,21 +66,7 @@ export function useLlamaCppRuntimeStatus(enabled = true) {
 	});
 }
 
-// Manual recheck of the llama.cpp runtime status. The mount query (`useLlamaCppRuntimeStatus`) intentionally omits
-// `refresh` so the page load stays cheap; this hook fetches the `?refresh=true` variant (which re-resolves recommended
-// + upstream-latest against the GitHub release API, behind the backend's 60s rate-limit guard) and writes the fresh
-// result into the mount query's cache so every subscriber reflects it without a second mount-key network read.
-export function useRefreshLlamaCppRuntime() {
-	const queryClient = useQueryClient();
-
-	return async (): Promise<void> => {
-		const refreshOptions = getLlamaCppRuntimeOptions({ query: { refresh: true } });
-		const fresh = await queryClient.fetchQuery(refreshOptions);
-		// Seed the mount-key cache (no `query`) so the panel + banner — which subscribe to the cheap mount read — update
-		// in place. The mount query key is the no-param variant; the refresh fetch lives under a distinct key.
-		queryClient.setQueryData(getLlamaCppRuntimeOptions().queryKey, fresh);
-	};
-}
+export { useRefreshLlamaCppRuntime } from "@/core/runtimes/queries/useRefreshLlamaCppRuntime";
 
 // Installs/updates the llama.cpp runtime to the chosen tag (recommended by default; upstream-latest only under
 // developer mode). Adapts the domain variables to the generated `{ body }` envelope and invalidates the runtime-status

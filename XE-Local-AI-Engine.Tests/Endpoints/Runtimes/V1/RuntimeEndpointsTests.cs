@@ -36,6 +36,7 @@ public sealed class RuntimeEndpointsTests
         var item = document.RootElement.GetProperty("runtimes").EnumerateArray().Single();
         AssertEx.Equal(Fake, item.GetProperty("runtimeId").GetString());
         AssertEx.True(item.GetProperty("canManage").GetBoolean());
+        AssertEx.True(item.GetProperty("hasVersions").GetBoolean());
         AssertEx.Equal("Gguf", item.GetProperty("formats")[0].GetString());
         var setup = item.GetProperty("setup");
         AssertEx.Equal("Ready", setup.GetProperty("state").GetString());
@@ -46,6 +47,43 @@ public sealed class RuntimeEndpointsTests
         AssertEx.Equal("core", setup.GetProperty("installedComponents")[0].GetProperty("name").GetString());
         AssertEx.Equal("rt:fake/served", setup.GetProperty("server").GetProperty("routingModelId").GetString());
         AssertEx.Equal(1, setup.GetProperty("server").GetProperty("leases").GetInt32());
+    }
+
+    [Test]
+    public async Task Versions_UsesRouteIdentity_RequiresGeneration_AndNeverDownloadsImplicitly()
+    {
+        var runtime = new FakeRuntimeFacets(Fake);
+        runtime.Versions.ListVersionsAsync(Arg.Any<CancellationToken>()).Returns(new RuntimeVersionList
+        {
+            Generation = 7,
+            ActiveId = "build-1",
+            CanImport = false,
+            RetainedBytes = 32,
+            Choices =
+            [
+                new RuntimeVersionChoice { Id = "build-1", Version = "1", Source = "XE", Installed = true, Components = [] }
+            ]
+        });
+        runtime.Versions.ImportAsync("unsigned", Arg.Any<CancellationToken>()).Returns(Result(RuntimeActionOutcome.Unsupported));
+        runtime.Versions.SelectAsync("build-1", 6, false, Arg.Any<CancellationToken>()).Returns(Result(RuntimeActionOutcome.Refused, "Refresh."));
+        runtime.Versions.SelectAsync("build-1", 7, false, Arg.Any<CancellationToken>()).Returns(Result(RuntimeActionOutcome.Completed));
+        await using var factory = RuntimeApiHost.Factory(runtime);
+        const string route = "runtimes/fake/versions";
+        using var list = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Get, route, null, HttpStatusCode.OK);
+        AssertEx.Equal("build-1", list.RootElement.GetProperty("choices")[0].GetProperty("id").GetString());
+        using var import = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/import", new { document = "unsigned" }, HttpStatusCode.Conflict);
+        AssertEx.Equal("Unsupported", import.RootElement.GetProperty("outcome").GetString());
+        using var invalid = await RuntimeApiHost.SendAsync(factory, HttpMethod.Post, route + "/select", new { versionId = "build-1" });
+        AssertEx.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var escape = await RuntimeApiHost.SendAsync(factory, HttpMethod.Post, route + "/select", new { versionId = "../x", expectedGeneration = 7 });
+        AssertEx.Equal(HttpStatusCode.BadRequest, escape.StatusCode);
+        using var stale = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/select",
+            new { versionId = "build-1", expectedGeneration = 6 }, HttpStatusCode.Conflict);
+        AssertEx.Equal("Refused", stale.RootElement.GetProperty("outcome").GetString());
+        using var selected = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/select?allowDownload=true&versionId=other&expectedGeneration=9",
+            new { runtimeId = "other", versionId = "build-1", expectedGeneration = 7 }, HttpStatusCode.OK);
+        AssertEx.Equal(7, selected.RootElement.GetProperty("generation").GetInt64());
+        await runtime.Versions.ReceivedWithAnyArgs(2).SelectAsync(default!, default, default, default);
     }
 
     /// <summary>A stop while a turn holds the server is a 409 <c>Busy</c> until the operator confirms with <c>force</c>.</summary>

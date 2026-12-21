@@ -172,6 +172,7 @@ public sealed class BenchmarkFidelityExecutor
         var environment = await _environmentFacts.CaptureAsync(snapshot.PrimaryRuntime.Variant, token);
 
         var binary = await _binaries.EnsureBinaryAsync(snapshot.PrimaryRuntime.Variant, token);
+        using var runtimeUse = await _binaries.AcquireUseAsync(binary, token);
         if (binary.PerplexityExecutablePath is not { } executable)
         {
             throw new BenchmarkExecutionException(PerplexityUnavailableMessage);

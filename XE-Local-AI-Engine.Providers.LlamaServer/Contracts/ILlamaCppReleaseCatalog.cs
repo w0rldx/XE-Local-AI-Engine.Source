@@ -120,6 +120,9 @@ public sealed class LlamaCppReleaseResult
 /// </remarks>
 public interface ILlamaCppReleaseCatalog
 {
+    /// <summary>Returns the last known download cost including the CUDA companion. Never performs I/O.</summary>
+    long? CachedBytes(string tag, OSPlatform os, Architecture arch, GpuVariant variant) => null;
+
     /// <summary>
     ///     Resolves the recommended tag, validating it against <c>^b\d+$</c> and confirming it exists upstream. Returns a
     ///     tag-only result on success, or a no-live-data result when the API is unreachable/rate-limited or the tag is

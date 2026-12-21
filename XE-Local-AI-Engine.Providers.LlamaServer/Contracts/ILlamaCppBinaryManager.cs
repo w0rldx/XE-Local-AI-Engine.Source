@@ -77,6 +77,9 @@ public interface ILlamaCppBinaryManager
     /// <exception cref="LlamaRuntimeException">A configured bring-your-own override failed validation.</exception>
     Task<LlamaBinary?> FindInstalledBinaryAsync(GpuVariant variant, CancellationToken ct);
 
+    /// <summary>Inventory hint only. Selection must still check the retained files by content before activation.</summary>
+    Task<bool> IsBuildUnchangedAsync(LlamaCppBuildReceipt receipt, CancellationToken ct) => Task.FromResult(false);
+
     /// <summary>
     ///     The executable a serve of <paramref name="variant" /> would select now, spelled as the serve returns it: the override's
     ///     full path, a recorded source build's executable, or the cached prebuilt's server (preferred relative path first).
@@ -164,6 +167,16 @@ public interface ILlamaCppBinaryManager
         return InstallTagAsync(tag, assetName, digestSha256, expectedSize, variant, mutationLease, ct);
     }
 
+    /// <summary>Exact selection. A local receipt can be revalidated without contacting GitHub.</summary>
+    Task<LlamaBinary> SelectBuildAsync(LlamaCppBuildRequest request, ILlamaServerRuntimeMutationLease mutationLease, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return InstallTagAsync(request.Tag, request.Asset, request.Sha256, request.DownloadBytes, request.Variant, request.PinVariant, mutationLease, ct);
+    }
+
+    /// <summary>Checks the selection again under the shared cache lease before starting a process.</summary>
+    Task<IDisposable?> AcquireUseAsync(LlamaBinary binary, CancellationToken ct) => Task.FromResult<IDisposable?>(null);
+
     /// <summary>
     ///     Adopts an in-app source-built CUDA runtime: validates the freshly-built <c>llama-server</c> under
     ///     <paramref name="buildBinDir" />, records it with its computed SHA256 and marks the managed-CUDA cached
@@ -219,4 +232,16 @@ public interface ILlamaCppBinaryManager
     ///     record is cleared regardless, so no caller reports success while stale source state stays active.
     /// </remarks>
     Task RemoveSourceBuildAsync(CancellationToken ct);
+}
+
+public sealed class LlamaCppBuildRequest
+{
+    public required string Tag { get; init; }
+    public required GpuVariant Variant { get; init; }
+    public required bool PinVariant { get; init; }
+    public required string Asset { get; init; }
+    public required string Sha256 { get; init; }
+    public required long DownloadBytes { get; init; }
+    public required long ExpectedGeneration { get; init; }
+    public required bool AllowDownload { get; init; }
 }

@@ -5,16 +5,9 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
 
 /// <summary>
-///     Applies the OS-aware variant-selection rule over a detected GPU vendor. Pure decision logic — no store I/O on the
-///     hot path — so it is fully unit-testable by faking <see cref="IGpuVendorProbe" /> and the cached signal.
+///     Selects a configured override first, then a source build or operator pin from the shared installation, then
+///     the host vendor rule. The binary manager validates the selected build at launch.
 /// </summary>
-/// <remarks>
-///     The rule: a signaled source build or operator pin (<see cref="ICudaManagedBuildSignal" />) wins; otherwise NVIDIA to
-///     CUDA where <see cref="LlamaCppReleasePins.HasPin" /> finds a CUDA prebuilt for the host and Vulkan elsewhere; AMD and
-///     Intel to Vulkan; none or unknown to CPU. An active operator override short-circuits the vendor probe entirely, and
-///     the override path is never validated here — that is the binary manager's single responsibility, as is
-///     re-validating the cached signal this reads instead of the installed-runtime store.
-/// </remarks>
 public sealed class GpuVariantSelector : IGpuVariantSelector
 {
     private readonly Architecture _arch;
@@ -22,7 +15,8 @@ public sealed class GpuVariantSelector : IGpuVariantSelector
     private readonly ICudaManagedBuildSignal _managedCudaSignal;
     private readonly OSPlatform _os;
     private readonly LlamaServerRuntimeOverrideOptions _overrideOptions;
-    private readonly Lazy<Task> _seedFromRecord;
+    private readonly Lock _refresh = new();
+    private long _observedGeneration = -1;
     private readonly IGpuVendorProbe _vendorProbe;
 
     /// <summary>Creates a selector over the supplied vendor probe + override options + managed-CUDA signal, defaulting OS detection to the live host.</summary>
@@ -52,7 +46,6 @@ public sealed class GpuVariantSelector : IGpuVariantSelector
         _overrideOptions = overrideOptions ?? new LlamaServerRuntimeOverrideOptions();
         _managedCudaSignal = managedCudaSignal ?? new CudaManagedBuildSignal();
         _installedRuntimeStore = installedRuntimeStore;
-        _seedFromRecord = new Lazy<Task>(SeedFromRecordAsync);
     }
 
     /// <inheritdoc />
@@ -65,9 +58,9 @@ public sealed class GpuVariantSelector : IGpuVariantSelector
             return _overrideOptions.Variant;
         }
 
-        if (_managedCudaSignal.ActiveVariant is null && _installedRuntimeStore is not null)
+        if (_installedRuntimeStore is not null)
         {
-            await _seedFromRecord.Value.WaitAsync(ct).ConfigureAwait(false);
+            await RefreshAsync(_installedRuntimeStore, ct).ConfigureAwait(false);
         }
 
         if (_managedCudaSignal.ActiveVariant is { } activeVariant)
@@ -77,36 +70,51 @@ public sealed class GpuVariantSelector : IGpuVariantSelector
 
         var vendor = await _vendorProbe.DetectVendorAsync(ct).ConfigureAwait(false);
 
-        // A source build or an operator pin was answered above from the cached signal (no per-call store read).
         return SelectForVendor(vendor, _os, _arch);
     }
 
-    /// <summary>
-    ///     Seeds the unset signal once from the installed-runtime record, so a caller that runs before
-    ///     <see cref="CudaBuildStartupService" /> is not admitted on Vulkan and then spawned on CUDA.
-    /// </summary>
-    /// <remarks>
-    ///     Uncancellable, so a cancelled first caller cannot leave the others unseeded. A signal write that lands during
-    ///     the read is newer than the record and wins; an unreadable record leaves the signal to the serve-time validator.
-    /// </remarks>
-    private async Task SeedFromRecordAsync()
+    // A cached signal alone misses another node's switch or pin clear. A local write during the read wins.
+    private async Task RefreshAsync(IInstalledRuntimeStore store, CancellationToken ct)
     {
-        var versionBefore = _managedCudaSignal.Version;
-        InstalledRuntimeState? installed;
+        var before = _managedCudaSignal.Version;
+        InstalledRuntimeState? state;
         try
         {
-            installed = await _installedRuntimeStore!.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+            state = await store.ReadInventoryAsync(ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Advisory seed, cached once: a faulted task would fail every later selection. The serve-time validator is the gate.
+            // Status remains readable. Launch and mutation perform the strict inventory check.
             return;
         }
 
-        if (CudaBuildStartupService.RecordedPinnedVariant(installed) is { } recorded
-            && _managedCudaSignal.Version == versionBefore)
+        if (state is null)
         {
-            _managedCudaSignal.SetActive(recorded);
+            return;
+        }
+
+        lock (_refresh)
+        {
+            if (_managedCudaSignal.Version != before || state.Generation <= _observedGeneration)
+            {
+                return;
+            }
+
+            var recorded = state.Removed ? null : CudaBuildStartupService.RecordedPinnedVariant(state);
+            if (recorded is { } variant && _managedCudaSignal.ActiveVariant != variant)
+            {
+                _managedCudaSignal.SetActive(variant);
+            }
+            else if (recorded is null && (_observedGeneration >= 0 || state.Removed) && _managedCudaSignal.ActiveVariant is not null)
+            {
+                _managedCudaSignal.Clear();
+            }
+            else if (_observedGeneration >= 0)
+            {
+                _managedCudaSignal.NotifyBinaryChanged();
+            }
+
+            _observedGeneration = state.Generation;
         }
     }
 

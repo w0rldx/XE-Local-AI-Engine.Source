@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.ModelFit;
 
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.LlamaServer;
 
 public enum LlamaCppRuntimeAdministrationFailure
@@ -130,6 +131,10 @@ public sealed class LlamaCppRuntimeAcquisitionStatus
 /// <summary>Transport-neutral application boundary for managed llama.cpp runtime administration.</summary>
 public interface ILlamaCppRuntimeAdministrationService
 {
+    Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct);
+
+    Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct);
+
     Task<LlamaCppRuntimeStatus> GetStatusAsync(bool refresh = false, CancellationToken cancellationToken = default);
 
     LlamaCppRuntimeAcquisitionStatus GetAcquisitionStatus();

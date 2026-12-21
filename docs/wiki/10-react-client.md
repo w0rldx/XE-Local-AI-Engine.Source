@@ -252,7 +252,10 @@ explicit exception: it awaits its own refetch and reseeds the draft from that re
 `uiMode` and the two voice fields (`voiceFeatureEnabled`, `defaultVoiceProfile`) are ordinary draft fields that save
 through this one bar. Per-browser preferences — developer mode, and the voice
 feature's own local playback prefs — are `NodeSettingsBrowserOnlyBadge`-marked and stay instant, because they are
-never sent to the server at all. The non-form action panels (the runtime cards from `GET runtimes`, the llama.cpp updater, the source-build cards,
+never sent to the server at all. Models and Node Settings share `RuntimeVersionsButton` for [runtime selection](03-local-runtime-and-providers.md#choose-a-runtime-version).
+`useRuntimeVersions` refreshes the inventory and model lists.
+
+The non-form action panels (the runtime cards from `GET runtimes`, the llama.cpp updater, the source-build cards,
 Managed Python, the Hugging Face token panel, the MCP/local-proxy key panels) render inside their section but keep
 their own mutations against their own endpoints — the save bar has no opinion on them.
 

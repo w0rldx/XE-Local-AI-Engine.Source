@@ -308,7 +308,8 @@ public static class LlamaServerServiceCollectionExtensions
             "llama-server",
             logExecutablePath: true,
             sp.GetRequiredService<ILogger<StaleProcessReaper>>(),
-            SpawnReceipts(sp)));
+            SpawnReceipts(sp),
+            () => sp.GetRequiredService<IInstalledRuntimeStore>().AcquireUsage(exclusive: true)));
 
         // Startup notice: an active bring-your-own override is logged once at Warning, so it is obvious that an unverified operator-supplied binary is in use and
         // integrity hash verification is skipped. Nothing is logged when the override is unset, so a normal deploy is byte-behavior-unchanged.

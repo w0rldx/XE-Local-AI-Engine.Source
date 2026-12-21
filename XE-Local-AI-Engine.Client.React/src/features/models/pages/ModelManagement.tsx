@@ -22,6 +22,7 @@ import {
 import { useUiMode } from "@/core/layout/hooks/useUiMode";
 import { DownloadProgressPanel } from "@/core/model-downloads/components/DownloadProgressPanel/DownloadProgressPanel";
 import { useTestedCatalogModels } from "@/core/model-downloads/queries/useGgufDownload";
+import { RuntimeVersionsButton } from "@/core/runtimes/components/RuntimeVersionsButton";
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { runtimeAvailability } from "@/core/runtimes/models/RuntimeAvailability";
 import { useRuntimeModels, useRuntimes } from "@/core/runtimes/queries/useRuntimes";
@@ -214,6 +215,7 @@ export function ModelManagement() {
 				data-tour="models-overview"
 				actions={
 					<>
+						<RuntimeVersionsButton runtimes={runtimes} />
 						{acquisition.importCapability.data?.available ? (
 							<Button variant="light" leftSection={<IconFileImport size={16} />} onClick={acquisition.openImportModal}>
 								{t("pages.models.gguf.import.action", "Import model")}

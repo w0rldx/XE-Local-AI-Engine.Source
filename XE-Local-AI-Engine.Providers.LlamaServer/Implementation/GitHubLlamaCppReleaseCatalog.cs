@@ -4,6 +4,8 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -48,6 +50,25 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
     public DateTimeOffset? RateLimitResetUtc { get; private set; }
 
     /// <inheritdoc />
+    public long? CachedBytes(string tag, OSPlatform os, Architecture arch, GpuVariant variant)
+    {
+        if (!_cache.TryGetValue($"{ApiBase}/repos/{Owner}/{Repo}/releases/tags/{tag}", out var cached)
+            || cached.Release is not { Assets: { } assets } release || release.TagName != tag || release.Draft
+            || MatchAsset(assets, tag, os, arch, variant) is not { } main)
+        {
+            return null;
+        }
+
+        if (variant != GpuVariant.Cuda)
+        {
+            return main.Size;
+        }
+
+        var name = LlamaCppReleasePins.DeriveCudartAssetName(main.Name);
+        var companion = assets.Where(asset => asset.Name == name && NormalizeDigest(asset.Digest) is not null).Take(2).ToArray();
+        return companion is [{ Size: > 0 and <= LlamaCppArchiveDownloader.MaxDownloadBytes }] ? main.Size + companion[0].Size : null;
+    }
+
     public async Task<LlamaCppReleaseResult> ResolveRecommendedAsync(string recommendedTag, CancellationToken ct)
     {
         if (!IsValidTag(recommendedTag))
@@ -61,8 +82,8 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
             return signal;
         }
 
-        return release?.TagName is { Length: > 0 } tag
-            ? LlamaCppReleaseResult.ForTag(tag)
+        return string.Equals(release?.TagName, recommendedTag, StringComparison.Ordinal)
+            ? LlamaCppReleaseResult.ForTag(recommendedTag)
             : LlamaCppReleaseResult.NotFound();
     }
 
@@ -76,9 +97,81 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
             return signal;
         }
 
-        return release?.TagName is { Length: > 0 } tag && IsValidTag(tag)
-            ? LlamaCppReleaseResult.ForTag(tag)
-            : LlamaCppReleaseResult.NotFound();
+        if (release is not { Draft: false, Prerelease: false, TagName: { } tag })
+        {
+            return LlamaCppReleaseResult.NotFound();
+        }
+
+        if (IsValidTag(tag))
+        {
+            return LlamaCppReleaseResult.ForTag(tag);
+        }
+
+        if (!StableTagRegex().IsMatch(tag)
+            || release.Assets is not [{ Name: "nightly-tag.txt", Size: > 0 and <= 32 } pointer]
+            || NormalizeDigest(pointer.Digest) is not { } digest
+            || pointer.BrowserDownloadUrl != $"https://github.com/{Owner}/{Repo}/releases/download/{tag}/nightly-tag.txt")
+        {
+            return LlamaCppReleaseResult.NotFound();
+        }
+
+        return await ResolveStablePointerAsync(tag, pointer, digest, ct).ConfigureAwait(false);
+    }
+
+    private async Task<LlamaCppReleaseResult> ResolveStablePointerAsync(string stable, GitHubAsset pointer, string digest, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, pointer.BrowserDownloadUrl);
+            request.Headers.UserAgent.ParseAdd(UserAgent);
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (IsRateLimited(response))
+            {
+                return BackOff(response);
+            }
+
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(pointer.Size, ct).ConfigureAwait(false);
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            var tag = Encoding.ASCII.GetString(bytes);
+            if (tag.EndsWith('\n'))
+            {
+                tag = tag[..^1];
+            }
+
+            if (bytes.Length != pointer.Size || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), digest, StringComparison.OrdinalIgnoreCase)
+                || !IsValidTag(tag))
+            {
+                return LlamaCppReleaseResult.NotFound();
+            }
+
+            // The releases API's target_commitish can be a branch. Resolve both immutable commit ids instead.
+            var (release, failure) = await GetReleaseByTagAsync(tag, ct).ConfigureAwait(false);
+            if (failure is not null || release is not { Assets.Count: > 0 } || release.TagName != tag)
+            {
+                return failure ?? LlamaCppReleaseResult.NotFound();
+            }
+
+            var (first, error) = await GetReleaseAsync($"{ApiBase}/repos/{Owner}/{Repo}/commits/{stable}", ct).ConfigureAwait(false);
+            if (error is not null || first?.Sha is not { Length: 40 } sha || !sha.All(Uri.IsHexDigit))
+            {
+                return error ?? LlamaCppReleaseResult.NotFound();
+            }
+
+            var (second, signal) = await GetReleaseAsync($"{ApiBase}/repos/{Owner}/{Repo}/commits/{tag}", ct).ConfigureAwait(false);
+            return signal ?? (second?.Sha == sha ? LlamaCppReleaseResult.ForTag(tag) : LlamaCppReleaseResult.NotFound());
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException || exception is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return LlamaCppReleaseResult.Offline();
+        }
+    }
+
+    private LlamaCppReleaseResult BackOff(HttpResponseMessage response)
+    {
+        var now = _timeProvider.GetUtcNow();
+        RateLimitResetUtc = ReadRateLimitReset(response, now) ?? now.AddMinutes(1);
+        return LlamaCppReleaseResult.RateLimited();
     }
 
     /// <inheritdoc />
@@ -95,7 +188,7 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
             return signal;
         }
 
-        if (release?.Assets is not { Count: > 0 } assets)
+        if (release?.Assets is not { Count: > 0 } assets || release.TagName != tag || release.Draft)
         {
             return LlamaCppReleaseResult.NotFound();
         }
@@ -123,20 +216,22 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
             return signal;
         }
 
-        if (release?.Assets is not { Count: > 0 } assets)
+        if (release?.Assets is not { Count: > 0 } assets || release.TagName != tag || release.Draft)
         {
             return LlamaCppReleaseResult.NotFound();
         }
 
         // Exact name match only — a companion archive has a known, derived name (no token/version fuzzing).
-        var chosen = assets.FirstOrDefault(asset => string.Equals(asset.Name, assetName, StringComparison.OrdinalIgnoreCase));
+        var matches = assets.Where(asset => string.Equals(asset.Name, assetName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        var chosen = matches.Length == 1 ? matches[0] : null;
         if (chosen is null || !IsValidAssetName(chosen.Name))
         {
             return LlamaCppReleaseResult.NotFound();
         }
 
         var digest = NormalizeDigest(chosen.Digest);
-        if (digest is null || string.IsNullOrWhiteSpace(chosen.BrowserDownloadUrl)
+        if (digest is null || chosen.Size is <= 0 or > LlamaCppArchiveDownloader.MaxDownloadBytes
+                           || chosen.BrowserDownloadUrl != $"https://github.com/{Owner}/{Repo}/releases/download/{tag}/{chosen.Name}"
                            || !Uri.TryCreate(chosen.BrowserDownloadUrl, UriKind.Absolute, out var downloadUrl))
         {
             // No usable digest → not safely installable; fall through so the caller fails clearly rather than installing blind.
@@ -173,8 +268,13 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
         // Re-template the pinned asset name onto the requested tag (pin tag substring → requested tag).
         var expectedName = pin.AssetName.Replace(LlamaCppReleasePins.PinnedTag, tag, StringComparison.Ordinal);
 
-        var exact = assets.FirstOrDefault(asset => string.Equals(asset.Name, expectedName, StringComparison.OrdinalIgnoreCase));
-        var chosen = exact ?? assets.FirstOrDefault(asset => MatchesByTokens(asset.Name, expectedName));
+        var matches = assets.Where(asset => string.Equals(asset.Name, expectedName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (matches.Length == 0)
+        {
+            matches = assets.Where(asset => IsValidAssetName(asset.Name) && MatchesByTokens(asset.Name, expectedName)).Take(2).ToArray();
+        }
+
+        var chosen = matches.Length == 1 ? matches[0] : null;
         if (chosen is null)
         {
             return null;
@@ -188,7 +288,8 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
         }
 
         var digest = NormalizeDigest(chosen.Digest);
-        if (digest is null || string.IsNullOrWhiteSpace(chosen.BrowserDownloadUrl)
+        if (digest is null || chosen.Size is <= 0 or > LlamaCppArchiveDownloader.MaxDownloadBytes
+                           || chosen.BrowserDownloadUrl != $"https://github.com/{Owner}/{Repo}/releases/download/{tag}/{chosen.Name}"
                            || !Uri.TryCreate(chosen.BrowserDownloadUrl, UriKind.Absolute, out var downloadUrl))
         {
             // An asset whose digest field is absent/unparseable is not safely installable — fall through a tier.
@@ -297,6 +398,11 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
     /// </remarks>
     private async Task<ReleaseLookup> GetReleaseAsync(string requestUrl, CancellationToken ct)
     {
+        if (RateLimitResetUtc > _timeProvider.GetUtcNow())
+        {
+            return new ReleaseLookup(null, LlamaCppReleaseResult.RateLimited());
+        }
+
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
@@ -307,7 +413,7 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
                 request.Headers.IfNoneMatch.ParseAdd(cached.ETag);
             }
 
-            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
             if (response.StatusCode == HttpStatusCode.NotModified && cached is not null)
             {
@@ -316,8 +422,7 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
 
             if (IsRateLimited(response))
             {
-                RateLimitResetUtc = ReadRateLimitReset(response, _timeProvider.GetUtcNow());
-                return new ReleaseLookup(Release: null, LlamaCppReleaseResult.RateLimited());
+                return new ReleaseLookup(Release: null, BackOff(response));
             }
 
             if (response.StatusCode == HttpStatusCode.NotFound)
@@ -331,6 +436,7 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
                 return new ReleaseLookup(Release: null, LlamaCppReleaseResult.Offline());
             }
 
+            await response.Content.LoadIntoBufferAsync(2 * 1024 * 1024, ct).ConfigureAwait(false);
             var payload = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             var release = JsonSerializer.Deserialize<GitHubRelease>(payload, JsonOptions);
             if (release is null)
@@ -400,7 +506,7 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
         }
 
         if (response.Headers.TryGetValues("x-ratelimit-reset", out var resetValues)
-            && long.TryParse(resetValues.FirstOrDefault(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epochSeconds))
+            && long.TryParse(resetValues.FirstOrDefault(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epochSeconds) && epochSeconds is >= 0 and <= 253402300799)
         {
             return DateTimeOffset.FromUnixTimeSeconds(epochSeconds);
         }
@@ -425,7 +531,10 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
                && AssetNameRegex().IsMatch(assetName);
     }
 
-    [GeneratedRegex(@"^b[0-9]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
+    [GeneratedRegex(@"\Av[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex StableTagRegex();
+
+    [GeneratedRegex(@"\Ab[0-9]{1,16}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
     private static partial Regex TagRegex();
 
     [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
@@ -442,7 +551,10 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
 
     private sealed record GitHubRelease(
         [property: JsonPropertyName("tag_name")] string? TagName,
-        [property: JsonPropertyName("assets")] IReadOnlyList<GitHubAsset>? Assets);
+        [property: JsonPropertyName("assets")] IReadOnlyList<GitHubAsset>? Assets,
+        bool Prerelease,
+        bool Draft,
+        string? Sha);
 
     private sealed record GitHubAsset(
         [property: JsonPropertyName("name")] string Name,

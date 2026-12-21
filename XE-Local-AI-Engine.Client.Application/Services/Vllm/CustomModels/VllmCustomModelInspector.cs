@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 using System.Text.Json;
 using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
 using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
+using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
@@ -57,16 +58,20 @@ public sealed class VllmCustomModelInspector
     private readonly IBaseCheckpointStore _checkpoints;
     private readonly ISafetensorsRepoDiscovery _discovery;
     private readonly IVllmRuntimePrerequisiteProbe _probe;
+    private readonly IVllmRuntimeService _runtime;
     private readonly TimeProvider _time;
     private readonly IHfTokenStore _tokens;
 
-    public VllmCustomModelInspector(ISafetensorsRepoDiscovery discovery, IBaseCheckpointStore checkpoints, IHfTokenStore tokens, IVllmRuntimePrerequisiteProbe probe, TimeProvider time)
+    public VllmCustomModelInspector(ISafetensorsRepoDiscovery discovery, IBaseCheckpointStore checkpoints, IHfTokenStore tokens, IVllmRuntimePrerequisiteProbe probe,
+        TimeProvider time, IVllmRuntimeService runtime)
     {
         ArgumentNullException.ThrowIfNull(discovery);
         ArgumentNullException.ThrowIfNull(checkpoints);
         ArgumentNullException.ThrowIfNull(tokens);
         ArgumentNullException.ThrowIfNull(probe);
         ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(runtime);
+        _runtime = runtime;
         _discovery = discovery;
         _checkpoints = checkpoints;
         _tokens = tokens;
@@ -104,6 +109,7 @@ public sealed class VllmCustomModelInspector
 
     private async Task<VllmCustomModelReport> InspectCoreAsync(Inspection state, string? revision, CancellationToken ct)
     {
+        var runtime = _runtime.GetStatus();
         if (!VllmCustomModelDefinition.IsValidRepo(state.RepoId))
         {
             throw Stop(IssueCode.InvalidRepo, "The repo id must be a Hugging Face org/name without '--'.");
@@ -140,7 +146,7 @@ public sealed class VllmCustomModelInspector
 
         var kept = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var files = await ReadNonWeightFilesAsync(state, manifest, kept, ct);
-        var facts = Refusing(IssueCode.UnsupportedConfig, () => VllmModelConfigReader.Read(kept, VllmSupportSnapshot.Current));
+        var facts = Refusing(IssueCode.UnsupportedConfig, () => VllmModelConfigReader.Read(kept, VllmSupportSnapshot.For(runtime)));
         if (!VllmModelConfigReader.HasTokenizer(manifest.Files.Select(static file => file.FileName).ToList()))
         {
             throw Stop(IssueCode.NoTokenizer, "The repo ships no tokenizer (tokenizer.json, tokenizer.model, or vocab.json with merges.txt).");
@@ -188,6 +194,17 @@ public sealed class VllmCustomModelInspector
             throw Stop(IssueCode.InvalidDefinition, problem);
         }
 
+        var current = _runtime.GetStatus();
+        if ((current.BlockedReason ?? current.Target?.Blocked(gpu) ?? VllmSupportSnapshot.For(current).Refusal(definition.ToEntry())) is { } refusal)
+        {
+            throw Stop(IssueCode.UnsupportedConfig, refusal);
+        }
+
+        if (VllmLaunchIdentity.ExecutionIdentity(runtime, gpu) != VllmLaunchIdentity.ExecutionIdentity(current, gpu))
+        {
+            throw Stop(IssueCode.UnsupportedConfig, "The selected vLLM profile changed. Inspect the repo again.");
+        }
+
         var trusted = GgufPublisherTrust.IsTrustedPublisher(state.RepoId);
         return new VllmCustomModelReport
         {
@@ -197,6 +214,7 @@ public sealed class VllmCustomModelInspector
             IsGated = state.IsGated,
             IsTrustedPublisher = trusted,
             Warnings = Warnings(state, trusted),
+            ConfirmationDigest = VllmLaunchIdentity.ConfirmationDigest(definition.ManifestDigest, runtime, gpu),
             Definition = definition,
             GpuTotalMiB = gpu.MemoryTotalMiB
         };

@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
 using XE_Local_AI_Engine.Client.Services.Vllm.ModelConfig;
+using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Tests.Providers.Vllm;
 using XE_Local_AI_Engine.Tests.Testing;
 
 /// <summary>The committed support snapshot: bound to the locked vLLM and transformers versions, and covering every name the engine emits.</summary>
@@ -18,6 +20,24 @@ public sealed partial class VllmSupportSnapshotTests
 
         AssertEx.Equal(LockedVersion(lockText, "vllm"), snapshot.VllmVersion, "regenerate VllmSupportSnapshot.json after a vLLM bump");
         AssertEx.Equal(LockedVersion(lockText, "transformers"), snapshot.TransformersVersion, "regenerate VllmSupportSnapshot.json after a transformers bump");
+    }
+
+    [Test]
+    public async Task BeforeInstall_TheBundledChoiceMatchesTheShippedLock()
+    {
+        using var harness = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        var path = RepositoryPaths.Combine("tools", "vllm", "uv.lock");
+        File.Copy(path, harness.Layout.ShippedLockfilePath, overwrite: true);
+        var lockText = await File.ReadAllTextAsync(path);
+
+        var choice = (await harness.Service.ListVersionsAsync(CancellationToken.None)).Choices.Single();
+        var components = choice.Components.ToDictionary(static c => c.Name, static c => c.Version, StringComparer.Ordinal);
+
+        AssertEx.Equal("xe-" + await FileSha256.ComputeAsync(path, CancellationToken.None), choice.Id);
+        AssertEx.Equal(LockedVersion(lockText, "vllm"), choice.Version);
+        AssertEx.Equal(LockedVersion(lockText, "torch"), components["torch"]);
+        AssertEx.Equal(LockedVersion(lockText, "flashinfer-python"), components["FlashInfer"]);
+        AssertEx.Contains(components["torch"], "+cu" + components["CUDA"].Replace(".", string.Empty, StringComparison.Ordinal));
     }
 
     [Test]

@@ -7,6 +7,8 @@ import type {
 import {
 	listLocalModelsQueryKey,
 	listRuntimeModelsOptions,
+	listRuntimeModelsQueryKey,
+	listRuntimeVersionsQueryKey,
 	listRuntimesOptions,
 } from "@/core/api/generated/@tanstack/react-query.gen";
 
@@ -30,8 +32,33 @@ function runtimesPollInterval(list: RuntimeList | undefined): number {
 
 /** The node's inference runtimes with their setup state. The read never installs or starts anything. */
 export function useRuntimes() {
+	const queryClient = useQueryClient();
+	const options = listRuntimesOptions();
 	return useQuery({
-		...listRuntimesOptions(),
+		...options,
+		networkMode: "always",
+		queryFn: async (context) => {
+			const previous = queryClient.getQueryData<RuntimeList>(options.queryKey);
+			const next = await options.queryFn!(context);
+			// An install can finish after the Versions dialog closes. Recheck offers even for same-version repairs.
+			for (const runtime of next.runtimes) {
+				const prior = previous?.runtimes.find((row) => row.runtimeId === runtime.runtimeId)?.setup;
+				if (
+					prior &&
+					!runtime.setup?.install.isRunning &&
+					(prior.install.isRunning ||
+						prior.installedVersion !== runtime.setup?.installedVersion ||
+						prior.state !== runtime.setup?.state)
+				) {
+					queryClient
+						.invalidateQueries({ queryKey: listRuntimeVersionsQueryKey({ path: { runtimeId: runtime.runtimeId } }) })
+						.catch(() => undefined);
+					queryClient.invalidateQueries({ queryKey: listRuntimeModelsQueryKey() }).catch(() => undefined);
+					queryClient.invalidateQueries({ queryKey: listLocalModelsQueryKey() }).catch(() => undefined);
+				}
+			}
+			return next;
+		},
 		refetchInterval: (query) => runtimesPollInterval(query.state.data),
 	});
 }

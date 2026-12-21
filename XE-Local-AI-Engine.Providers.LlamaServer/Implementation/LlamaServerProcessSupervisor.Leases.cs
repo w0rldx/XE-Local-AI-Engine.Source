@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 using XE_Local_AI_Engine.Providers.LlamaServer.Options;
+using XE_Local_AI_Engine.Providers.ProcessSupervision.Contracts;
 
 /// <summary>
 ///     Lease and eviction half of <see cref="LlamaServerProcessSupervisor" />: the inference-lease counter that keeps a
@@ -513,6 +514,44 @@ public sealed partial class LlamaServerProcessSupervisor
             {
                 _gate.ExitShared();
                 _gate.EndOperation();
+            }
+        }
+    }
+
+    private async Task<IProcessTreeHandle> RetainRuntimeAsync(IProcessTreeHandle handle, LlamaBinary binary, CancellationToken ct)
+    {
+        var lease = await _binaryManager.AcquireUseAsync(binary, ct).ConfigureAwait(false);
+        return lease is null ? handle : new LeasedHandle(handle, lease);
+    }
+
+    // The node's admission gate ends at readiness. Other hosts must still see the child until teardown.
+    private sealed class LeasedHandle : IProcessTreeHandle
+    {
+        private readonly IProcessTreeHandle _inner;
+        private readonly IDisposable _lease;
+
+        public LeasedHandle(IProcessTreeHandle inner, IDisposable lease)
+        {
+            _inner = inner;
+            _lease = lease;
+        }
+
+        public int ProcessId => _inner.ProcessId;
+        public bool HasExited => _inner.HasExited;
+        public int? ExitCode => _inner.ExitCode;
+        public string? StderrTail => _inner.StderrTail;
+        public Task<bool> WaitForExitAsync(TimeSpan timeout, CancellationToken ct) => _inner.WaitForExitAsync(timeout, ct);
+        public void TreeKill() => _inner.TreeKill();
+
+        public void Dispose()
+        {
+            try
+            {
+                _inner.Dispose();
+            }
+            finally
+            {
+                _lease.Dispose();
             }
         }
     }

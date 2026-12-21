@@ -201,6 +201,8 @@ public sealed partial record VllmCustomModelDefinition
         return new VllmCatalogEntry
         {
             Id = Id,
+            Architecture = Architecture,
+            ModelType = ModelType,
             DisplayName = Repo,
             Repo = Repo,
             Revision = Revision,

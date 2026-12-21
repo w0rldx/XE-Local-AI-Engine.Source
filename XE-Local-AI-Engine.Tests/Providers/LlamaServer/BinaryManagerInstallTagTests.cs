@@ -26,6 +26,191 @@ public sealed class BinaryManagerInstallTagTests
     private const string AssetName = "llama-b9799-bin-ubuntu-x64.tar.gz";
 
     [Test]
+    [RunOn(OS.Linux)]
+    public async Task ExactBuild_SurvivesTheFloorAndRestart_AndRollbackRechecksAllFilesAndOtherUsers()
+    {
+        using var cache = new TempDirectory("xe-versions");
+        var archive = BuildExecutableTarGz();
+        var digest = Sha256Hex(archive);
+        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var store = new InstalledRuntimeStore(cache.Path);
+        var manager = new LlamaCppBinaryManager(http, cache.Path, LlamaCppReleasePins.PinnedTag,
+            OSPlatform.Linux, Architecture.X64, TimeProvider.System, new ResolvesPinnedFloorCatalog(), store);
+        var first = await manager.InstallTagAsync(Tag, AssetName, digest, archive.Length, GpuVariant.Cpu, CancellationToken.None);
+        using var secondStore = new InstalledRuntimeStore(cache.Path);
+        var other = new LlamaCppBinaryManager(http, cache.Path, LlamaCppReleasePins.PinnedTag,
+            OSPlatform.Linux, Architecture.X64, TimeProvider.System, new ResolvesPinnedFloorCatalog(), secondStore);
+        AssertEx.Equal(Tag, (await other.EnsureBinaryAsync(GpuVariant.Cpu, CancellationToken.None)).Version);
+        AssertEx.Equal(first.ServerExecutablePath, await other.FindSelectedServerPathAsync(GpuVariant.Cpu, CancellationToken.None));
+
+        const string next = "b9800";
+        await other.InstallTagAsync(next, AssetName.Replace(Tag, next, StringComparison.Ordinal), digest, archive.Length, GpuVariant.Cpu, CancellationToken.None);
+        var state = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
+        AssertEx.Equal(LlamaCppBuildReceipt.Key(Tag, GpuVariant.Cpu), state.PreviousId);
+        AssertEx.Equal(2L, state.Generation);
+        var lease = Substitute.For<ILlamaServerRuntimeMutationLease>();
+        Task<LlamaBinary> Select(long generation) => manager.SelectBuildAsync(new LlamaCppBuildRequest
+        {
+            ExpectedGeneration = generation, AllowDownload = false, PinVariant = false, Tag = Tag,
+            Asset = AssetName, Sha256 = digest, Variant = GpuVariant.Cpu, DownloadBytes = 0
+        }, lease, CancellationToken.None);
+
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => Select(1));
+        using (secondStore.AcquireUsage(exclusive: false))
+        {
+            await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => Select(2));
+        }
+
+        // Changing only the timestamp needs one full content check, then the new stamp can be reused.
+        var receipt = state.Builds.Single(static b => b.Tag == Tag);
+        var oldStamp = AssertEx.NotNull(receipt.TreeStamp);
+        AssertEx.True(await manager.IsBuildUnchangedAsync(receipt, CancellationToken.None));
+        File.SetLastWriteTimeUtc(first.ServerExecutablePath, DateTime.UnixEpoch);
+        AssertEx.False(await manager.IsBuildUnchangedAsync(receipt, CancellationToken.None));
+        AssertEx.Equal(Tag, (await Select(2)).Version);
+        var rolledBack = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
+        var refreshed = rolledBack.Builds.Single(static b => b.Tag == Tag);
+        AssertEx.NotEqual(oldStamp, AssertEx.NotNull(refreshed.TreeStamp));
+        AssertEx.True(await other.IsBuildUnchangedAsync(refreshed, CancellationToken.None));
+        AssertEx.Equal(next, (await other.InstallTagAsync(next, AssetName.Replace(Tag, next, StringComparison.Ordinal),
+            digest, archive.Length, GpuVariant.Cpu, CancellationToken.None)).Version);
+        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(first.ServerExecutablePath)!, "extra.so"), "tampered");
+        AssertEx.False(await other.IsBuildUnchangedAsync(refreshed, CancellationToken.None));
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => Select(4));
+        AssertEx.Equal(next, AssertEx.NotNull(await store.ReadAsync(CancellationToken.None)).Tag);
+        AssertEx.Equal(2, handler.CallCount);
+
+        var repaired = await manager.InstallTagAsync(Tag, AssetName, digest, archive.Length, GpuVariant.Cpu, CancellationToken.None);
+        AssertEx.Equal(3, handler.CallCount);
+        AssertEx.False(File.Exists(Path.Combine(Path.GetDirectoryName(repaired.ServerExecutablePath)!, "extra.so")));
+        AssertEx.NotNull(await other.FindInstalledBinaryAsync(GpuVariant.Cpu, CancellationToken.None));
+        await File.AppendAllTextAsync(repaired.ServerExecutablePath, "# changed");
+        AssertEx.Null(await other.FindInstalledBinaryAsync(GpuVariant.Cpu, CancellationToken.None));
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => other.EnsureBinaryAsync(GpuVariant.Cpu, CancellationToken.None));
+        await store.DeleteAsync(CancellationToken.None);
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => other.AcquireUseAsync(repaired, CancellationToken.None));
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task SelectBuild_CancelAtExtraction_KeepsTheWorkingBuildAndCanRetryTheSameGeneration()
+    {
+        using var cache = new TempDirectory("xe-cancel-extract");
+        var archive = BuildExecutableTarGz();
+        var digest = Sha256Hex(archive);
+        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var store = new InstalledRuntimeStore(cache.Path);
+        var progress = Substitute.For<IRuntimeAcquisitionStatusRegistry>();
+        var manager = new LlamaCppBinaryManager(http, cache.Path, LlamaCppReleasePins.PinnedTag,
+            OSPlatform.Linux, Architecture.X64, TimeProvider.System, new ResolvesPinnedFloorCatalog(), store, acquisitionStatus: progress);
+        var previous = await manager.InstallTagAsync(Tag, AssetName, digest, archive.Length, GpuVariant.Cpu, CancellationToken.None);
+        var lease = Substitute.For<ILlamaServerRuntimeMutationLease>();
+        var next = new LlamaCppBuildRequest
+        {
+            ExpectedGeneration = 1, AllowDownload = true, PinVariant = false, Tag = "b9800", Variant = GpuVariant.Cpu,
+            Asset = "llama-b9800-bin-ubuntu-x64.tar.gz", Sha256 = digest, DownloadBytes = archive.Length
+        };
+        using var cancellation = new CancellationTokenSource();
+        progress.When(r => r.Report(Arg.Is<RuntimeAcquisitionUpdate>(u => u.Phase == RuntimeAcquisitionPhase.Extracting)))
+            .Do(_ => cancellation.Cancel());
+
+        await AssertEx.ThrowsAsync<OperationCanceledException>(() => manager.SelectBuildAsync(next, lease, cancellation.Token));
+
+        progress.Received(1).Report(Arg.Is<RuntimeAcquisitionUpdate>(u => u.Phase == RuntimeAcquisitionPhase.Idle && u.Tag == next.Tag));
+        AssertEx.Equal(2, handler.CallCount);
+        AssertEx.Empty(Directory.EnumerateDirectories(cache.Path, "*.tmp", SearchOption.AllDirectories));
+        var state = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
+        AssertEx.Equal(1L, state.Generation);
+        AssertEx.Equal(Tag, state.Builds.Single().Tag);
+        AssertEx.Equal(previous.ServerExecutablePath, (await manager.EnsureBinaryAsync(GpuVariant.Cpu, CancellationToken.None)).ServerExecutablePath);
+        AssertEx.Equal(next.Tag, (await manager.SelectBuildAsync(next, lease, CancellationToken.None)).Version);
+        AssertEx.Equal(3, handler.CallCount);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task AutomaticAcquisition_ChecksTheReceiptAtResolutionAndAgainAtTheUseLease()
+    {
+        using var cache = new TempDirectory("xe-automatic-receipt");
+        var archive = BuildExecutableTarGz();
+        var pin = new LlamaCppAssetPin
+        {
+            AssetName = AssetName.Replace(Tag, LlamaCppReleasePins.PinnedTag, StringComparison.Ordinal),
+            Sha256 = Sha256Hex(archive),
+            ServerRelativePath = "build/bin/llama-server"
+        };
+        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var store = new InstalledRuntimeStore(cache.Path);
+        var manager = new LlamaCppBinaryManager(http, cache.Path, LlamaCppReleasePins.PinnedTag,
+            OSPlatform.Linux, Architecture.X64, TimeProvider.System, new ResolvesPinnedFloorCatalog(), store, pinResolver: (_, _, _) => pin);
+        var binary = await manager.EnsureBinaryAsync(GpuVariant.Cpu, CancellationToken.None);
+        var installed = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
+        AssertEx.False(installed.ExactVersion);
+        var receipt = installed.Builds.Single();
+        AssertEx.Equal(binary.Version, receipt.Tag);
+        File.SetLastWriteTimeUtc(binary.ServerExecutablePath, DateTime.UnixEpoch);
+        AssertEx.False(await manager.IsBuildUnchangedAsync(receipt, CancellationToken.None));
+        AssertEx.NotNull(await manager.FindInstalledBinaryAsync(GpuVariant.Cpu, CancellationToken.None));
+        AssertEx.True(await manager.IsBuildUnchangedAsync(receipt, CancellationToken.None));
+        AssertEx.Equal(installed.Generation, AssertEx.NotNull(await store.ReadAsync(CancellationToken.None)).Generation);
+        using (var lease = await manager.AcquireUseAsync(binary, CancellationToken.None))
+        {
+            AssertEx.NotNull(lease);
+        }
+
+        await File.AppendAllTextAsync(binary.ServerExecutablePath, "# changed");
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => manager.AcquireUseAsync(binary, CancellationToken.None));
+        AssertEx.Null(await manager.FindInstalledBinaryAsync(GpuVariant.Cpu, CancellationToken.None));
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => manager.EnsureBinaryAsync(GpuVariant.Cpu, CancellationToken.None));
+        AssertEx.Equal(1, handler.CallCount);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task VersionSelection_WinsOverAStaleLegacyInstallTransferringInAnotherNode()
+    {
+        using var cache = new TempDirectory("xe-versions");
+        var archive = BuildExecutableTarGz();
+        var digest = Sha256Hex(archive);
+        using var held = new GatedHandler(archive);
+        using var ready = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var slow = new HttpClient(held, disposeHandler: false);
+        using var fast = new HttpClient(ready, disposeHandler: false);
+        using var first = new InstalledRuntimeStore(cache.Path);
+        using var second = new InstalledRuntimeStore(cache.Path);
+        var legacy = new LlamaCppBinaryManager(slow, cache.Path, LlamaCppReleasePins.PinnedTag,
+            OSPlatform.Linux, Architecture.X64, TimeProvider.System, catalog: null, installedRuntimeStore: first);
+        var current = new LlamaCppBinaryManager(fast, cache.Path, LlamaCppReleasePins.PinnedTag,
+            OSPlatform.Linux, Architecture.X64, TimeProvider.System, catalog: null, installedRuntimeStore: second);
+        const string next = "b9800";
+        var transfer = legacy.InstallTagAsync(Tag, AssetName, digest, archive.Length, GpuVariant.Cpu, CancellationToken.None);
+        try
+        {
+            await held.Entered.WaitAsync(TestBudgets.Contended);
+            _ = await current.SelectBuildAsync(new LlamaCppBuildRequest
+            {
+                ExpectedGeneration = 0, AllowDownload = true, PinVariant = false, Tag = next,
+                Asset = AssetName.Replace(Tag, next, StringComparison.Ordinal), Sha256 = digest, Variant = GpuVariant.Cpu, DownloadBytes = archive.Length
+            }, Substitute.For<ILlamaServerRuntimeMutationLease>(), CancellationToken.None).WaitAsync(TestBudgets.Contended);
+        }
+        finally
+        {
+            held.Release();
+        }
+
+        var stale = await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => transfer.WaitAsync(TestBudgets.Contended));
+        AssertEx.Contains(stale.Message, "selection changed");
+        var state = AssertEx.NotNull(await first.ReadInventoryAsync(CancellationToken.None));
+        AssertEx.Equal(next, state.Tag);
+        AssertEx.Equal(next, state.Builds.Single().Tag);
+        AssertEx.Equal(1L, state.Generation);
+        AssertEx.Null(state.PreviousId);
+    }
+
+    [Test]
     public async Task InstallTag_WhenSourceRuntimeRecorded_FailsBeforeDownloadAndPreservesRecord()
     {
         using var cache = new TempDirectory("xe-installtag");
@@ -50,13 +235,15 @@ public sealed class BinaryManagerInstallTagTests
             CancellationToken.None));
 
         AssertEx.Equal(expected: 0, handler.CallCount);
-        AssertEx.Equal(source, await store.ReadAsync(CancellationToken.None));
+        var saved = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
+        AssertEx.Empty(saved.Builds);
+        AssertEx.Equal(source with { Generation = 1, Builds = saved.Builds }, saved);
     }
 
     [Test]
     [ExcludeOn(OS.Windows)]
     [UnsupportedOSPlatform("windows")]
-    public async Task InstallTag_AndSourceAdoption_SerializeRecordMutationWithSourceWinningLast()
+    public async Task InstallTag_SourceAdoptionDuringTransfer_WinsAndRefusesStalePublish()
     {
         using var cache = new TempDirectory("xe-installtag");
         var archive = BuildExecutableTarGz();
@@ -84,13 +271,21 @@ public sealed class BinaryManagerInstallTagTests
             requestedCommit: null,
             CancellationToken.None);
 
-        await AssertEx.StaysIncompleteAsync(adopt, "The adopt must wait for the in-flight install to release the record lock.");
-        handler.Release();
-        await install;
-        await adopt;
+        // A download must not hold the record lock. Wait for the new selection before allowing publication.
+        try
+        {
+            await adopt.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            handler.Release();
+        }
 
+        await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => install);
         var installed = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
         AssertEx.Equal(sourceBin, installed.SourceBuildPath);
+        AssertEx.Equal(1L, installed.Generation);
+        AssertEx.Empty(installed.Builds);
     }
 
     /// <summary>
@@ -126,7 +321,9 @@ public sealed class BinaryManagerInstallTagTests
         handler.Release();
 
         await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => install);
-        AssertEx.Equal(source, await store.ReadAsync(CancellationToken.None));
+        var saved = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
+        AssertEx.Empty(saved.Builds);
+        AssertEx.Equal(source with { Generation = 1, Builds = saved.Builds }, saved);
     }
 
     /// <summary>

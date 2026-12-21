@@ -48,7 +48,7 @@ internal static partial class VllmServerArgumentBuilder
 
         List<string> arguments =
         [
-            "-I", "-m", CliModule, "serve", request.ModelDirectory,
+            "-I", "-B", "-m", CliModule, "serve", request.ModelDirectory,
             "--uds", socketPath,
             "--served-model-name", request.ServedModelName,
             "--max-model-len", request.MaxModelLength.ToString(CultureInfo.InvariantCulture),

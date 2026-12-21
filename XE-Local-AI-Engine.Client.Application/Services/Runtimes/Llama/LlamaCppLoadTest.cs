@@ -319,6 +319,7 @@ public sealed class LlamaCppLoadTest : IDisposable
         var binary = acquireRuntime
             ? await _binaryManager.EnsureBinaryAsync(selected, ct)
             : await _binaryManager.FindInstalledBinaryAsync(selected, ct) ?? throw new LlamaRuntimeNotInstalledException(RuntimeNotInstalled);
+        using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, ct);
         var executableSha256 = await _fileHashes.GetSha256Async(binary.ServerExecutablePath, ct);
         var resolved = await _profileResolver.ResolveForVerificationAsync(artifactKey, role, binary.Variant, ct);
         var exploreKvCacheType = binary.Variant != GpuVariant.Cpu && resolved.ExploreMode

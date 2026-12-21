@@ -9,6 +9,8 @@ using static VllmActionRefusal;
 // Operator-added models: the add under the candidate's own path lock, and the edit of their launch settings.
 public sealed partial class VllmModelStore
 {
+    internal IDisposable? AcquireForConfirmation() => _runtime.AcquireUseLockOrNull();
+
     private const string AlreadyAdded = "This model is already added; use its row.";
 
     private const string InCatalog = "This model is in the catalog; use its row.";

@@ -99,7 +99,7 @@ public sealed class CudaManagedRuntimeTests
             CancellationToken.None));
         var binary = await manager.EnsureBinaryAsync(GpuVariant.Cuda, CancellationToken.None);
 
-        AssertEx.Equal(recorded, await store.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(recorded, await store.ReadAsync(CancellationToken.None), generation: 1);
         AssertEx.Equal(serverPath, binary.ServerExecutablePath);
         AssertEx.Equal(GpuVariant.Cuda, binary.Variant);
     }
@@ -396,10 +396,10 @@ public sealed class CudaManagedRuntimeTests
     public async Task Selector_WhenTheRecordReadThrows_FallsBackToTheVendorRuleOnEveryCall()
     {
         var store = Substitute.For<IInstalledRuntimeStore>();
-        store.ReadAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException("store gone"));
+        store.ReadInventoryAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException("store gone"));
         var selector = new GpuVariantSelector(new StubVendorProbe(DetectedGpuVendor.Nvidia), OSPlatform.Linux, Architecture.Arm64, overrideOptions: null, new CudaManagedBuildSignal(), store);
 
-        // The seed is cached once: a faulted seed must not turn every later selection into a throw.
+        // A failed refresh must leave vendor selection usable on every call.
         AssertEx.Equal(GpuVariant.Vulkan, await selector.SelectVariantAsync(CancellationToken.None));
         AssertEx.Equal(GpuVariant.Vulkan, await selector.SelectVariantAsync(CancellationToken.None));
     }

@@ -53,6 +53,9 @@ public enum VllmModelCapabilities
 /// <summary>One pinned model the managed vLLM runtime can serve. Every value is a catalog constant, never operator input.</summary>
 public sealed record VllmCatalogEntry
 {
+    public string? Architecture { get; init; }
+    public string? ModelType { get; init; }
+
     /// <summary>The wire id (<c>--served-model-name</c>) and the route segment; also the projected external wire id.</summary>
     public required string Id { get; init; }
 

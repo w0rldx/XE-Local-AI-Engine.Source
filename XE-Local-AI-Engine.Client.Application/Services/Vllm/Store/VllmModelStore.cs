@@ -162,6 +162,7 @@ public sealed partial class VllmModelStore : IVllmRuntimePrerequisiteProbe, IHos
     {
         try
         {
+            await _runtime.RecoverInterruptedAsync(cancellationToken);
             await ReconcileAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -246,10 +247,7 @@ public sealed partial class VllmModelStore : IVllmRuntimePrerequisiteProbe, IHos
         var report = await _probe.ProbeAsync(ct);
         lock (_state)
         {
-            if (!report.GpuQueryFailed)
-            {
-                _gpu = report.Gpu;
-            }
+            _gpu = report.Supported && !report.GpuQueryFailed ? report.Gpu : null;
         }
 
         return report;
@@ -575,9 +573,10 @@ public sealed partial class VllmModelStore : IVllmRuntimePrerequisiteProbe, IHos
             : throw new InvalidOperationException("The model's files changed since they were downloaded. Delete and download it again, then verify.");
     }
 
-    /// <summary>Ready with this build's lockfile and an interpreter, and no install or remove running: the only runtime a model is offered or started on.</summary>
+    /// <summary>Only isolated preparation of a different version can coexist with use of an installed runtime.</summary>
     internal static bool IsRuntimeReady(VllmRuntimeStatus runtime) =>
-        runtime is { Installed: not null, InterpreterPresent: true, IsRunning: false, Mismatches.Count: 0 }
+        runtime is { Installed: not null, BlockedReason: null, InterpreterPresent: true, Mismatches.Count: 0 }
+        && (!runtime.IsRunning || runtime.PreparingVersion)
         && runtime.Phase != VllmRuntimePhase.Removing;
 
     private static ExternalProviderModelDescriptor ToDescriptor(VllmCatalogEntry entry, VllmModelVerificationRecord verification)
@@ -763,10 +762,18 @@ public sealed partial class VllmModelStore : IVllmRuntimePrerequisiteProbe, IHos
     /// <summary>Why this build cannot serve the custom model <paramref name="modelId" /> (its row is invalid), or <see langword="null" />.</summary>
     internal string? InvalidReasonOrNull(string modelId)
     {
+        VllmGpu? gpu;
         lock (_state)
         {
-            return _invalid.GetValueOrDefault(modelId);
+            if (_invalid.TryGetValue(modelId, out var invalid))
+            {
+                return invalid;
+            }
+
+            gpu = _gpu;
         }
+
+        return FindEntry(modelId) is { } entry ? ProfileRefusal(entry, _runtime.GetStatus(), gpu) : null;
     }
 
     /// <summary>The stored verification when it matches the key computed now, else <see langword="null" />.</summary>

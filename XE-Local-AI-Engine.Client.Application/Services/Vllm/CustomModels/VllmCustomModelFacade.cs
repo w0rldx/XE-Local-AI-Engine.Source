@@ -83,15 +83,21 @@ public sealed class VllmCustomModelFacade
     public async Task<VllmActionResult> AddAsync(VllmCustomModelAddition addition, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(addition);
+        using var use = _models.AcquireForConfirmation();
+        if (use is null)
+        {
+            return Refused(VllmActionOutcome.Busy, "The vLLM runtime is changing or blocked. Check the selected version.");
+        }
+
         var report = await _inspector.InspectAsync(addition.RepoId, addition.Revision, ct);
         if (report.Refusals.Count > 0)
         {
             return Refused(VllmActionOutcome.Refused, report.Refusals[0].Message);
         }
 
-        if (report.Definition is not { } definition || !string.Equals(definition.ManifestDigest, addition.ManifestDigest, StringComparison.Ordinal))
+        if (report.Definition is not { } definition || !string.Equals(report.ConfirmationDigest, addition.ManifestDigest, StringComparison.Ordinal))
         {
-            return Refused(VllmActionOutcome.Refused, "The repo's files are not the ones you confirmed. Inspect it again.");
+            return Refused(VllmActionOutcome.Refused, "The repository, GPU or vLLM profile changed. Inspect it again.");
         }
 
         if (report.DownloadBytes != addition.ConfirmedDownloadBytes)

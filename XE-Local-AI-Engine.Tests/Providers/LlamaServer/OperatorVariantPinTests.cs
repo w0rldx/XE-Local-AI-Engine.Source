@@ -55,6 +55,23 @@ public sealed class OperatorVariantPinTests
     }
 
     [Test]
+    public async Task Selector_SeesAnotherNodesPinAndClear_WithoutRestarting()
+    {
+        using var root = new TempDirectory("xe-shared-pin");
+        using var writer = new InstalledRuntimeStore(root.Path);
+        using var reader = new InstalledRuntimeStore(root.Path);
+        var selector = new GpuVariantSelector(new FixedVendorProbe(DetectedGpuVendor.Nvidia), OSPlatform.Linux,
+            Architecture.X64, installedRuntimeStore: reader);
+        var auto = PrebuiltRecord(GpuVariant.Cuda, operatorSelected: false);
+        await writer.WriteAsync(auto, CancellationToken.None);
+        AssertEx.Equal(GpuVariant.Cuda, await selector.SelectVariantAsync(CancellationToken.None));
+        await writer.WriteAsync(PrebuiltRecord(GpuVariant.Vulkan, operatorSelected: true), CancellationToken.None);
+        AssertEx.Equal(GpuVariant.Vulkan, await selector.SelectVariantAsync(CancellationToken.None));
+        await writer.WriteAsync(auto, CancellationToken.None);
+        AssertEx.Equal(GpuVariant.Cuda, await selector.SelectVariantAsync(CancellationToken.None));
+    }
+
+    [Test]
     public async Task Selector_WithAnActiveOverride_IgnoresThePin()
     {
         var store = StoreReturning(PrebuiltRecord(GpuVariant.Vulkan, operatorSelected: true));
@@ -132,10 +149,10 @@ public sealed class OperatorVariantPinTests
 
         await manager.AcquireBinaryAsync(GpuVariant.Vulkan, CancellationToken.None);
 
-        AssertEx.Equal(implicitRecord with
+        InstalledRuntimeAssertions.WithoutReceipts(implicitRecord with
         {
             OperatorSelected = true
-        }, await store.ReadAsync(CancellationToken.None));
+        }, await store.ReadAsync(CancellationToken.None), generation: 2);
     }
 
     [Test]
@@ -176,7 +193,7 @@ public sealed class OperatorVariantPinTests
         // The pinned variant's own re-serve keeps the pin, and an implicit ensure of another variant must not replace it.
         await manager.EnsureBinaryAsync(ensured, CancellationToken.None);
 
-        AssertEx.Equal(pinned, await store.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(pinned, await store.ReadAsync(CancellationToken.None), generation: 1);
     }
 
     [Test]
@@ -195,10 +212,10 @@ public sealed class OperatorVariantPinTests
 
         await manager.ClearVariantPinAsync(CancellationToken.None);
 
-        AssertEx.Equal(pinned with
+        InstalledRuntimeAssertions.WithoutReceipts(pinned with
         {
             OperatorSelected = false
-        }, await store.ReadAsync(CancellationToken.None));
+        }, await store.ReadAsync(CancellationToken.None), generation: 2);
         AssertEx.Null(signal.ActiveVariant);
         AssertEx.True(signal.Version > before, "the cleared pin must invalidate memos keyed to the signal stamp");
     }
@@ -219,7 +236,7 @@ public sealed class OperatorVariantPinTests
         await manager.ClearVariantPinAsync(CancellationToken.None);
 
         AssertEx.Null(signal.ActiveVariant);
-        AssertEx.Equal(otherVariant, await store.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(otherVariant, await store.ReadAsync(CancellationToken.None), generation: 1);
     }
 
     [Test]
@@ -241,7 +258,7 @@ public sealed class OperatorVariantPinTests
 
         await manager.ClearVariantPinAsync(CancellationToken.None);
 
-        AssertEx.Equal(sourceBuild, await store.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(sourceBuild, await store.ReadAsync(CancellationToken.None), generation: 1);
         AssertEx.Equal(GpuVariant.Cuda, signal.ActiveVariant);
         AssertEx.Equal(before, signal.Version);
     }
@@ -274,6 +291,7 @@ public sealed class OperatorVariantPinTests
     {
         var store = Substitute.For<IInstalledRuntimeStore>();
         store.ReadAsync(Arg.Any<CancellationToken>()).Returns(state);
+        store.ReadInventoryAsync(Arg.Any<CancellationToken>()).Returns(state);
         return store;
     }
 

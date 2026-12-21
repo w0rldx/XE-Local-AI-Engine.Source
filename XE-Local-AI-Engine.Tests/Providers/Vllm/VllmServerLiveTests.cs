@@ -10,6 +10,8 @@ using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
+using XE_Local_AI_Engine.Client.Services.Vllm.Store;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
@@ -47,8 +49,12 @@ public sealed class VllmServerLiveTests
         runtime.ResolveInterpreterPath().Returns(python);
         var receipts = new ProcessSpawnReceiptStore(node, VllmServerSupervisor.ServerName, NullLogger.Instance);
         var socketDirectory = VllmSocketDirectory.ForNode(node);
-        await using var supervisor = new VllmServerSupervisor(runtime, new VllmRuntimeLayout(cacheRoot, scratch.FilePath("scripts")), socketDirectory,
+        var layout = new VllmRuntimeLayout(cacheRoot, scratch.FilePath("scripts"));
+        await using var supervisor = new VllmServerSupervisor(runtime, layout, socketDirectory,
             receipts, TimeProvider.System, NullLogger<VllmServerSupervisor>.Instance);
+        var directory = new DirectoryInfo(model);
+        var relative = $"{directory.Parent?.Name}/{directory.Name}";
+        var entry = VllmCatalog.Entries.SingleOrDefault(e => VllmModelLayout.RelativeModelDirectory(e.Repo, e.Revision) == relative);
         var request = new VllmServerStartRequest
         {
             Generation = 1,
@@ -57,7 +63,7 @@ public sealed class VllmServerLiveTests
             GpuUuid = gpu.Uuid,
             MaxModelLength = 2048,
             MaxNumSeqs = 4,
-            GpuMemoryGiB = 6,
+            GpuMemoryGiB = entry?.GpuMemoryGiB ?? 6,
             GpuMemoryTotalMiB = gpu.TotalMiB,
             EnableAutoToolChoice = false
         };
@@ -65,17 +71,21 @@ public sealed class VllmServerLiveTests
         var clock = Stopwatch.StartNew();
         var started = await supervisor.StartAsync(request, static _ => { }, CancellationToken.None);
         var readySeconds = clock.Elapsed.TotalSeconds;
+        var groupPattern = string.Create(CultureInfo.InvariantCulture, $"*.*.{started.ProcessId}.*");
+        var reservation = Directory.EnumerateFiles(VllmServerGroups.DirectoryPath(layout), groupPattern).Single();
         var reply = await ChatAsync(started.SocketPath);
         var listeners = TcpListenersOfGroup(started.ProcessId);
         var stopped = await supervisor.StopAsync(started.Generation, CancellationToken.None);
 
-        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"vllm-live-start: ready after {readySeconds:0} s, pid {started.ProcessId}, reply {reply.Length} chars"));
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"vllm-live-start: ready after {readySeconds:0} s, {request.GpuMemoryGiB:0.0} GiB, pid {started.ProcessId}, reply {reply.Length} chars"));
         Console.WriteLine($"vllm-live-start: TCP listeners of the group: [{string.Join(", ", listeners)}]");
         AssertEx.Contains(reply, "\"choices\"");
         // torch's gloo CPU groups always listen over TCP (its only transports); the serve env pins them to 127.0.0.1 (ADR 0025 §7).
         AssertEx.Empty(listeners.Where(static endpoint => !endpoint.Address.Equals(IPAddress.Loopback) && !endpoint.Address.Equals(IPAddress.IPv6Loopback)),
             "no TCP listener of the server's process group is bound anywhere but 127.0.0.1 or ::1");
         AssertEx.True(stopped, "the stop verified the process group gone");
+        AssertEx.False(File.Exists(reservation), "the process group reservation was removed");
+        AssertEx.False(File.Exists(started.SocketPath), "the socket was removed");
         var receiptDirectory = Path.Combine(node, "runtime", VllmServerSupervisor.ServerName);
         AssertEx.Empty(Directory.Exists(receiptDirectory) ? Directory.EnumerateFiles(receiptDirectory) : [], "the receipt was removed");
     }

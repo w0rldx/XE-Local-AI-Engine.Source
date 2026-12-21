@@ -45,7 +45,8 @@ public sealed class VllmServerEnvironmentTests
                      "HF_HUB_DISABLE_TELEMETRY",
                      "VLLM_NO_USAGE_STATS",
                      "DO_NOT_TRACK",
-                     "PYTHONNOUSERSITE"
+                     "PYTHONNOUSERSITE",
+                     "PYTHONDONTWRITEBYTECODE"
                  })
         {
             AssertEx.Equal("1", environment[flag]);

@@ -175,6 +175,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
 
             if (current is { OperatorSelected: true })
             {
+                using var exclusive = AcquireChange();
                 await _installedRuntimeStore.WriteAsync(current with
                 {
                     OperatorSelected = false
@@ -201,9 +202,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
 
         // A recorded installed tag on disk and not older than the pin wins; else a live-resolvable recommended runtime picks what to acquire; the pinned floor is the offline
         // last-resort and the asset-name template source. A catalog or state-store absence (test seam) collapses straight to the pinned floor.
-        var installed = _installedRuntimeStore is null
-            ? null
-            : await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
+        var inventory = await CurrentInventoryAsync(ct).ConfigureAwait(false);
+        var installed = inventory is { Removed: true } ? null : inventory;
 
         // A recorded source build is AUTHORITATIVE and re-validated on EVERY serve (path-chain perms plus a recorded-SHA256 recompare), reusing the already-read record.
         // It catches an adopt-restart-serve TOCTOU or a deep-tree swap; never fall through to a prebuilt while one is recorded, or a race silently replaces the runtime.
@@ -227,6 +227,19 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
 
         // A launch may download only when the policy (the Offline profile) allows it; an explicit operator install skips the question. A refused
         // launch serves a runtime already on disk, installed tag first, and never consults the live catalog: an Offline node makes no request.
+        if (installed is { ExactVersion: true })
+        {
+            if (installed.Variant != variant)
+            {
+                return await ChangeExactVariantAsync(installed, variant, operatorRequested, pinVariant, ct).ConfigureAwait(false);
+            }
+
+            if (InstalledTagServedFirst(variant, installed) is null)
+            {
+                throw new LlamaRuntimeException(DamagedSelection);
+            }
+        }
+
         var (refusal, tagOnDisk) = operatorRequested
             ? default
             : await ReadImplicitAcquisitionAsync(variant, installed, ct).ConfigureAwait(false);
@@ -253,7 +266,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         await acquisitionLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var binary = await EnsureVariantDirAsync(variant, resolvedTag, pin, isPinnedFallback, variantDir, reporter, refusal, pinVariant, ct).ConfigureAwait(false);
+            var binary = await EnsureVariantDirAsync(variant, resolvedTag, pin, isPinnedFallback, variantDir, reporter, refusal, pinVariant, inventory, ct).ConfigureAwait(false);
             RememberServedTag(variant, installed, refusal, resolvedTag);
             return binary;
         }
@@ -272,9 +285,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             return null;
         }
 
-        var installed = _installedRuntimeStore is null
-            ? null
-            : await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
+        var inventory = await CurrentInventoryAsync(ct).ConfigureAwait(false);
+        var installed = inventory is { Removed: true } ? null : inventory;
         if (installed?.SourceBuildPath is { Length: > 0 })
         {
             return null;
@@ -306,20 +318,32 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     <paramref name="pinVariant" /> records the variant as the operator's pin.
     /// </summary>
     private async Task<LlamaBinary> EnsureVariantDirAsync(GpuVariant variant, string resolvedTag, LlamaCppAssetPin pin, bool isPinnedFallback, string variantDir,
-        AcquisitionReporter reporter, string? refusal, bool pinVariant, CancellationToken ct)
+        AcquisitionReporter reporter, string? refusal, bool pinVariant, InstalledRuntimeState? inventory, CancellationToken ct)
     {
+        var generation = inventory?.Generation ?? 0;
         try
         {
             // Offline / already-cached path: reuse a present binary without re-download.
             var cachedServer = ResolveServerPath(variantDir, pin);
             if (cachedServer is not null)
             {
-                // A published CUDA dir missing part of its companion set is repaired best-effort; a failed, impossible or refused repair serves it as it is.
-                var repairFailed = IsIncompleteCudaDir(variant, cachedServer)
+                // Only legacy and automatic installations attempt implicit CUDA companion repair.
+                var repairFailed = inventory is not { ExactVersion: true } && IsIncompleteCudaDir(variant, cachedServer)
                                    && (refusal is not null
                                        ? RefuseCudaCompanionRepair(resolvedTag, reporter)
-                                       : !await TryRepairCudaCompanionSetAsync(resolvedTag, pin, isPinnedFallback, cachedServer, reporter, ct).ConfigureAwait(false));
-                await RecordResolvedRuntimeAsync(resolvedTag, pin, variant, pinVariant, ct).ConfigureAwait(false);
+                                       : !await TryRepairCudaCompanionSetAsync(resolvedTag, pin, isPinnedFallback, cachedServer, reporter, generation, ct).ConfigureAwait(false));
+                if (!await CanReuseBuildAsync(inventory, resolvedTag, variant, ct).ConfigureAwait(false))
+                {
+                    var reason = DamagedSelection;
+                    if (repairFailed)
+                    {
+                        reason = $"{CudaRepairFailurePrefix} {(refusal is null ? DamagedSelection : CudaRepairRefusedReason)}";
+                    }
+
+                    throw new LlamaRuntimeException(reason);
+                }
+
+                await RecordResolvedRuntimeAsync(resolvedTag, pin, variant, pinVariant, generation, null, ct).ConfigureAwait(false);
 
                 // Silent on a pure cache hit — this runs on every model spawn, so a Completed here would flood the hub. A failed repair keeps its Failed; a set
                 // confirmed complete clears only the Failed an earlier repair of this same runtime wrote (completed elsewhere, e.g. by another node).
@@ -338,6 +362,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
                     ServerExecutablePath = cachedServer,
                     Version = resolvedTag,
                     Variant = variant,
+                    ResolvedGeneration = generation,
                     IsPinnedFallback = isPinnedFallback
                 };
             }
@@ -346,6 +371,13 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             if (refusal is not null)
             {
                 throw new LlamaRuntimeNotInstalledException(refusal);
+            }
+
+            var initial = _installedRuntimeStore is null ? null : await _installedRuntimeStore.ReadInventoryAsync(ct).ConfigureAwait(false);
+            CheckGeneration(initial, generation);
+            if (initial is { ExactVersion: true } || initial?.SourceBuildPath is not null)
+            {
+                throw new LlamaRuntimeException(StaleSelection);
             }
 
             var acquisitionStarted = _timeProvider.GetTimestamp();
@@ -364,8 +396,14 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             {
                 var stagedServer = ResolveServerPath(stagingDir, pin)
                                    ?? throw new LlamaRuntimeException("The downloaded llama.cpp runtime did not contain the expected server executable.");
-                await EnsureCudartRuntimeAsync(resolvedTag, pin, cudartAsset: null, variant, stagingDir, stagedServer, reporter, ct).ConfigureAwait(false);
-                await StagedDirectoryPublish.PublishAsync(stagingDir, variantDir, _logger, ct).ConfigureAwait(false);
+                var companion = await EnsureCudartRuntimeAsync(resolvedTag, pin, cudartAsset: null, variant, stagingDir, stagedServer, reporter, ct).ConfigureAwait(false);
+                var build = await MeasureAsync(stagingDir, resolvedTag, variant, pin.AssetName, pin.Sha256, companion, ct).ConfigureAwait(false);
+                if (_installedRuntimeStore is not null)
+                {
+                    await CheckServerAsync(stagedServer, variant, ct).ConfigureAwait(false);
+                }
+
+                await RecordResolvedRuntimeAsync(resolvedTag, pin, variant, pinVariant, generation, new PendingBuild { Build = build, Staging = stagingDir, Destination = variantDir }, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -375,7 +413,6 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             var serverPath = ResolveServerPath(variantDir, pin)
                              ?? throw new LlamaRuntimeException("The downloaded llama.cpp runtime did not contain the expected server executable.");
 
-            await RecordResolvedRuntimeAsync(resolvedTag, pin, variant, pinVariant, ct).ConfigureAwait(false);
             _logger.LogInformation("Acquired llama.cpp {Tag} ({Variant}) into {VariantDir} in {ElapsedMs} ms.",
                 resolvedTag,
                 variant,
@@ -391,6 +428,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
                 ServerExecutablePath = serverPath,
                 Version = resolvedTag,
                 Variant = variant,
+                ResolvedGeneration = generation,
                 IsPinnedFallback = isPinnedFallback
             };
         }
@@ -435,9 +473,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             return await ResolveOverrideBinaryAsync(_overrideOptions, ct).ConfigureAwait(false);
         }
 
-        var installed = _installedRuntimeStore is null
-            ? null
-            : await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
+        var inventory = await CurrentInventoryAsync(ct).ConfigureAwait(false);
+        var installed = inventory is { Removed: true } ? null : inventory;
 
         if (installed?.SourceBuildPath is { Length: > 0 })
         {
@@ -447,12 +484,18 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         }
 
         // What the last ensure served from this record first, so a Verify's closing capture names the executable its ensure served.
-        var resolvedTag = LastServedTag(variant, installed) ?? ResolveInstalledTag(installed);
+        if (installed is { ExactVersion: true } && installed.Variant != variant)
+        {
+            return null;
+        }
+
+        var resolvedTag = installed is { ExactVersion: true } ? installed.Tag : LastServedTag(variant, installed) ?? ResolveInstalledTag(installed);
         var cachedServer = ResolvePrebuiltServer(resolvedTag, variant);
 
         // Filesystem probes only, nothing created. A CUDA dir missing any companion library family is NOT topped up (that downloads) and reads as NOT installed: it enumerates
         // no GPU, and the device probe would cache that against an exe mtime the later top-up never changes. The next ensure repairs a pinned-tag dir.
-        if (cachedServer is not null && IsIncompleteCudaDir(variant, cachedServer))
+        if (cachedServer is not null && (IsIncompleteCudaDir(variant, cachedServer)
+            || !await CanReuseBuildAsync(inventory, resolvedTag, variant, ct).ConfigureAwait(false)))
         {
             return null;
         }
@@ -464,6 +507,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
                 ServerExecutablePath = cachedServer,
                 Version = resolvedTag,
                 Variant = variant,
+                ResolvedGeneration = inventory?.Generation ?? 0,
                 IsPinnedFallback = string.Equals(resolvedTag, LlamaCppReleasePins.PinnedTag, StringComparison.Ordinal)
             };
     }
@@ -476,9 +520,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             return false;
         }
 
-        var installed = _installedRuntimeStore is null
-            ? null
-            : await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
+        var inventory = await CurrentInventoryAsync(ct).ConfigureAwait(false);
+        var installed = inventory is { Removed: true } ? null : inventory;
         if (installed?.SourceBuildPath is { Length: > 0 })
         {
             return false;
@@ -519,97 +562,11 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         _pinResolver(_os, _arch, variant)
         ?? throw new LlamaRuntimeException(LlamaCppReleasePins.MissingPrebuiltMessage(_os, _arch, variant));
 
-    /// <summary>
-    ///     Records the runtime <see cref="EnsureBinaryAsync(GpuVariant, CancellationToken)" /> actually resolved on disk into
-    ///     <see cref="IInstalledRuntimeStore" />, so a pin-bootstrapped or cached binary surfaces as "Installed" on
-    ///     first load without ever having gone through an explicit <see cref="InstallTagAsync(string, string, string, long, GpuVariant, CancellationToken)" />.
-    /// </summary>
-    /// <remarks>
-    ///     <b>Record-integrity invariant:</b> the asset name and SHA256 written here come from <paramref name="pin" />,
-    ///     resolved purely by OS, arch and <paramref name="variant" />, so they carry the PINNED-floor asset and digest
-    ///     and are truthful ONLY when the resolve landed on that floor — hence the write happens exclusively for the
-    ///     pinned tag, the one bootstrap case where the binary is on disk yet no <see cref="InstallTagAsync(string, string, string, long, GpuVariant, CancellationToken)" /> ever ran.
-    ///     A non-pinned tag came from an existing install record, the only writer of one, whose values the pin would corrupt.
-    /// </remarks>
-    private async Task RecordResolvedRuntimeAsync(string resolvedTag, LlamaCppAssetPin pin, GpuVariant variant, bool pinVariant, CancellationToken ct)
-    {
-        if (_installedRuntimeStore is null)
-        {
-            return;
-        }
-
-        await _sourceMutationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            // The gate above only orders THIS process, and installed-runtime.json sits under the shared user-level cache root: the read below and the write at the end
-            // of this method are one cross-process critical section too, or a second node adopting a source build between them lands under this prebuilt write.
-            using var recordLock = await _installedRuntimeStore.AcquireAsync(ct).ConfigureAwait(false);
-
-            var current = await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
-            if (current?.SourceBuildPath is { Length: > 0 })
-            {
-                throw new LlamaRuntimeException(ManagedSourceBuildUnavailableMessage);
-            }
-
-            if (pinVariant)
-            {
-                await RecordOperatorPinAsync(current, resolvedTag, pin, variant, ct).ConfigureAwait(false);
-                return;
-            }
-
-            // Only the pinned floor carries a tag whose asset/digest match the pin we are about to record. A non-pinned
-            // resolvedTag came from an existing InstallTagAsync record (already correct) — never overwrite it with pin data.
-            if (!string.Equals(resolvedTag, LlamaCppReleasePins.PinnedTag, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            // Kept: an operator-selected record, and a same-variant record of the same tag (steady state) or a newer one (an explicit install the floor
-            // must not downgrade). Replaced: a same-variant record OLDER than the pin (pre pin bump): this ensure just served the pinned tag, and status reads the record.
-            if (current is { } existing
-                && (existing.OperatorSelected
-                    || (existing.Variant == variant && !LlamaCppRuntimeTag.IsUpdateAvailable(existing.Tag, resolvedTag))))
-            {
-                return;
-            }
-
-            var state = new InstalledRuntimeState(resolvedTag, pin.AssetName, pin.Sha256, variant, _timeProvider.GetUtcNow());
-            await _installedRuntimeStore.WriteAsync(state, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _sourceMutationGate.Release();
-        }
-    }
-
-    // Caller holds the record lock. A non-pinned tag whose record names another variant has no truthful asset or digest to record, so only this process's signal
-    // carries that pin, until restart.
-    private async Task RecordOperatorPinAsync(InstalledRuntimeState? current, string resolvedTag, LlamaCppAssetPin pin, GpuVariant variant, CancellationToken ct)
-    {
-        if (current is { } existing && existing.Variant == variant && string.Equals(existing.Tag, resolvedTag, StringComparison.Ordinal))
-        {
-            if (!existing.OperatorSelected)
-            {
-                await _installedRuntimeStore!.WriteAsync(existing with
-                {
-                    OperatorSelected = true
-                }, ct).ConfigureAwait(false);
-            }
-        }
-        else if (string.Equals(resolvedTag, LlamaCppReleasePins.PinnedTag, StringComparison.Ordinal))
-        {
-            var state = new InstalledRuntimeState(resolvedTag, pin.AssetName, pin.Sha256, variant, _timeProvider.GetUtcNow(), OperatorSelected: true);
-            await _installedRuntimeStore!.WriteAsync(state, ct).ConfigureAwait(false);
-        }
-
-        _managedCudaSignal?.SetActive(variant);
-    }
-
     // The installed tag, then the pinned floor, whichever has a server on disk for the variant; null when neither does.
     private string? ResolveTagOnDisk(GpuVariant variant, InstalledRuntimeState? installed)
     {
         var pin = ResolveAcquirablePin(variant);
-        string?[] candidates = [installed?.Tag, _activeTag];
+        string?[] candidates = installed is { ExactVersion: true } ? [installed.Tag] : [installed?.Tag, _activeTag];
         return candidates.FirstOrDefault(tag => tag is { Length: > 0 } && IsValidTag(tag)
                                                                        && ResolveServerPath(Path.Combine(_cacheRoot, "llama.cpp", tag, VariantSlug(variant)), pin) is not null);
     }
@@ -650,7 +607,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
 
     // Tier 1: a recorded installed tag not older than the floor, whose variant directory still holds a server binary.
     private string? InstalledTagServedFirst(GpuVariant variant, InstalledRuntimeState? installed) =>
-        installed is { Tag.Length: > 0 } && IsValidTag(installed.Tag) && !LlamaCppRuntimeTag.IsUpdateAvailable(installed.Tag, _activeTag)
+        installed is { Tag.Length: > 0 } && IsValidTag(installed.Tag) && (installed.ExactVersion || !LlamaCppRuntimeTag.IsUpdateAvailable(installed.Tag, _activeTag))
         && _pinResolver(_os, _arch, variant) is { } installedPin
         && ResolveServerPath(Path.Combine(_cacheRoot, "llama.cpp", installed.Tag, VariantSlug(variant)), installedPin) is not null
             ? installed.Tag
@@ -659,11 +616,11 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     /// <inheritdoc />
     public Task<LlamaBinary> InstallTagAsync(string tag, string assetName, string digestSha256, long expectedSize, GpuVariant variant, CancellationToken ct)
     {
-        return InstallTagCoreLockedAsync(tag, assetName, digestSha256, expectedSize, variant, pinVariant: false, ct);
+        return InstallTagCoreLockedAsync(tag, assetName, digestSha256, expectedSize, variant, pinVariant: false, null, ct);
     }
 
     private async Task<LlamaBinary> InstallTagCoreLockedAsync(string tag, string assetName, string digestSha256, long expectedSize, GpuVariant variant, bool pinVariant,
-        CancellationToken ct)
+        LlamaCppBuildRequest? request, CancellationToken ct)
     {
         // The tag becomes a path segment of the lock key, so it is checked before the directory is composed.
         if (!IsValidTag(tag))
@@ -671,27 +628,20 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             throw new LlamaRuntimeException("The requested llama.cpp runtime version is not in a recognized format.");
         }
 
-        // The same per-directory lock an ensure takes, and in the same order (before _sourceMutationGate), so an install of the tag an ensure resolves
-        // cannot publish into the directory that ensure is downloading into or serving from.
+        // Serialize preparation per target. The store writer and usage lock protect publication against source changes.
+        var inventory = await CurrentInventoryAsync(ct).ConfigureAwait(false);
+        var generation = request?.ExpectedGeneration ?? inventory?.Generation ?? 0;
+        CheckGeneration(inventory, generation);
         var acquisitionLock = AcquisitionLockFor(Path.Combine(_cacheRoot, "llama.cpp", tag, VariantSlug(variant)));
         await acquisitionLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await _sourceMutationGate.WaitAsync(ct).ConfigureAwait(false);
-            try
+            if (inventory?.SourceBuildPath is { Length: > 0 })
             {
-                if (_installedRuntimeStore is not null
-                    && (await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false))?.SourceBuildPath is { Length: > 0 })
-                {
-                    throw new LlamaRuntimeException(SourceBuildInstalledMessage);
-                }
+                throw new LlamaRuntimeException(SourceBuildInstalledMessage);
+            }
 
-                return await InstallTagCoreAsync(tag, assetName, digestSha256, expectedSize, variant, pinVariant, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                _sourceMutationGate.Release();
-            }
+            return await InstallTagCoreAsync(tag, assetName, digestSha256, expectedSize, variant, pinVariant, generation, request?.AllowDownload ?? true, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -723,11 +673,11 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(mutationLease);
-        return InstallTagCoreLockedAsync(tag, assetName, digestSha256, expectedSize, variant, pinVariant, ct);
+        return InstallTagCoreLockedAsync(tag, assetName, digestSha256, expectedSize, variant, pinVariant, null, ct);
     }
 
     private async Task<LlamaBinary> InstallTagCoreAsync(string tag, string assetName, string digestSha256, long expectedSize, GpuVariant variant, bool pinVariant,
-        CancellationToken ct)
+        long generation, bool allowDownload, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assetName);
 
@@ -767,56 +717,58 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         {
             // Reuse the shared download→verify→atomic-extract pipeline, verifying against the live publisher digest. On any
             // failure the previously-installed binary (a sibling versioned dir) is untouched — versioned dirs isolate tiers.
-            var stagingDir = await _archiveDownloader.DownloadVerifyExtractAsync(url, assetName, expectedDigest, expectedSize, variantDir, reporter, stepIndex: 1, ct).ConfigureAwait(false);
-
-            // Pair the CUDA runtime libraries (live companion, name derived from the main asset) in staging, BEFORE publish and the smoke test, so nothing ever sees a
-            // half-CUDA dir; a cudart failure discards the staging dir and throws, never installs blind.
-            try
+            var inventory = _installedRuntimeStore is null ? null : await _installedRuntimeStore.ReadInventoryAsync(ct).ConfigureAwait(false);
+            CheckGeneration(inventory, generation);
+            var cached = inventory?.Builds.FirstOrDefault(b => b.Tag == tag && b.Variant == variant);
+            if (cached is not null && (cached.Sha256 != expectedDigest || cached.Asset != assetName))
             {
-                var stagedServer = ResolveServerPathForAsset(stagingDir, pin)
-                                   ?? throw new LlamaRuntimeException("The downloaded llama.cpp runtime did not contain the expected server executable.");
-                await EnsureCudartRuntimeAsync(tag, pin, cudartAsset: assetName, variant, stagingDir, stagedServer, reporter, ct).ConfigureAwait(false);
-                await StagedDirectoryPublish.PublishAsync(stagingDir, variantDir, _logger, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                BestEffortFile.TryDeleteDirectory(stagingDir);
+                throw new LlamaRuntimeException("This tag already names a different verified archive. The local installation was kept.");
             }
 
-            var serverPath = ResolveServerPathForAsset(variantDir, pin)
-                             ?? throw new LlamaRuntimeException("The downloaded llama.cpp runtime did not contain the expected server executable.");
-
-            // Smoke test BEFORE recording the install: a binary that cannot even report its version is not made active, and a failed self-check must not leave a
-            // half-validated variant dir where a later EnsureBinaryAsync tier-1 resolve could serve it unverified — best-effort delete it before surfacing.
-            if (!await SmokeTestAsync(serverPath, ct).ConfigureAwait(false))
+            LlamaCppBuildReceipt? verified = null;
+            if (cached is not null && ResolveServerPath(variantDir, pin) is { } existing)
             {
-                BestEffortFile.TryDeleteDirectory(variantDir);
-                throw new LlamaRuntimeException("The downloaded llama.cpp runtime failed its post-install self-check.");
-            }
-
-            if (_installedRuntimeStore is not null)
-            {
-                // InstallTagAsync's top guard ran BEFORE a minutes-long download, and the lock is deliberately not held across it (that would block every other node
-                // for the transfer), so re-check here under the record lock. The binary stays under its own versioned dir; only the record is refused, with a reason.
-                using var recordLock = await _installedRuntimeStore.AcquireAsync(ct).ConfigureAwait(false);
-                var previous = await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
-                if (previous?.SourceBuildPath is { Length: > 0 })
+                using var check = _installedRuntimeStore?.AcquireUsage(exclusive: false);
+                verified = await VerifiedBuildOrNullAsync(variantDir, cached, ct, requireFullHash: true).ConfigureAwait(false);
+                if (verified is not null)
                 {
-                    throw new LlamaRuntimeException(SourceBuildInstalledMessage);
-                }
-
-                // A named variant pins it; an unnamed one keeps the previous record's pin.
-                var operatorSelected = pinVariant || previous is { OperatorSelected: true };
-                var state = new InstalledRuntimeState(tag, assetName, expectedDigest, variant, _timeProvider.GetUtcNow(), OperatorSelected: operatorSelected);
-                await _installedRuntimeStore.WriteAsync(state, ct).ConfigureAwait(false);
-                if (operatorSelected)
-                {
-                    _managedCudaSignal?.SetActive(variant);
+                    await CheckServerAsync(existing, variant, ct).ConfigureAwait(false);
                 }
             }
 
-            // Same reason as EnsureBinaryAsync: the operator-initiated install replaced the binary the audit was memoized against.
-            _managedCudaSignal?.NotifyBinaryChanged();
+            if (verified is not null)
+            {
+                await CommitBuildAsync(verified, pinVariant, generation, null, variantDir, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                if (!allowDownload)
+                {
+                    throw new LlamaRuntimeException(cached is null ? "The selected build has no verified local installation. Confirm a download to install it." : DamagedSelection);
+                }
+
+                var stagingDir = await _archiveDownloader.DownloadVerifyExtractAsync(url, assetName, expectedDigest, expectedSize, variantDir, reporter, stepIndex: 1, ct).ConfigureAwait(false);
+                try
+                {
+                    var stagedServer = ResolveServerPathForAsset(stagingDir, pin)
+                                       ?? throw new LlamaRuntimeException("The downloaded llama.cpp runtime did not contain the expected server executable.");
+                    var companion = await EnsureCudartRuntimeAsync(tag, pin, assetName, variant, stagingDir, stagedServer, reporter, ct).ConfigureAwait(false);
+                    if (cached is not null && cached.CompanionSha256 != companion)
+                    {
+                        throw new LlamaRuntimeException("The CUDA companion differs from the verified release. The local installation was kept.");
+                    }
+
+                    var build = await MeasureAsync(stagingDir, tag, variant, assetName, expectedDigest, companion, ct).ConfigureAwait(false);
+                    await CheckServerAsync(stagedServer, variant, ct).ConfigureAwait(false);
+                    await CommitBuildAsync(build, pinVariant, generation, stagingDir, variantDir, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    BestEffortFile.TryDeleteDirectory(stagingDir);
+                }
+            }
+
+            var serverPath = ResolveServerPathForAsset(variantDir, pin) ?? throw new LlamaRuntimeException(DamagedSelection);
             reporter.Complete();
             return new LlamaBinary
             {
@@ -850,13 +802,13 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     value (the live <see cref="InstallTagAsync(string, string, string, long, GpuVariant, CancellationToken)" /> path) is the resolved MAIN asset name the cudart name derives
     ///     from, whose digest resolves live the SAME way; an unresolvable live digest throws rather than reproduce the silent-CPU bug.
     /// </remarks>
-    private async Task EnsureCudartRuntimeAsync(string tag, LlamaCppAssetPin? pin, string? cudartAsset, GpuVariant variant, string variantDir, string serverPath, AcquisitionReporter? reporter,
+    private async Task<string?> EnsureCudartRuntimeAsync(string tag, LlamaCppAssetPin? pin, string? cudartAsset, GpuVariant variant, string variantDir, string serverPath, AcquisitionReporter? reporter,
         CancellationToken ct)
     {
         // CUDA only — Vulkan/CPU need no second archive and must be byte-unchanged.
         if (!PairsCudaCompanion(variant))
         {
-            return;
+            return null;
         }
 
         var serverDir = Path.GetDirectoryName(serverPath);
@@ -869,7 +821,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         // Only staging dirs come here; a published dir is repaired by TryRepairCudaCompanionSetAsync. This is step 2 of 2 (CudartStepIndex).
         if (CudartRuntimePresent(serverDir))
         {
-            return;
+            return null;
         }
 
         // Resolve the companion archive name + expected digest. Pinned/cached path: the pin row carries both. Live path:
@@ -932,10 +884,12 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             BestEffortFile.TryDeleteDirectory(variantDir);
             throw new LlamaRuntimeException(message);
         }
+
+        return cudartDigest;
     }
 
     /// <summary>
-    ///     Best-effort repair of a PUBLISHED CUDA dir missing part of its companion set. False when it did not complete; the dir is served as before.
+    ///     Best-effort repair of a published CUDA directory. Only a legacy directory without a receipt can still serve after failure.
     /// </summary>
     /// <remarks>
     ///     The companion is checked in temp first; a failure up to there touches nothing. The DLLs then land one file at a time, never moving the dir, which
@@ -944,13 +898,13 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     name and digest belong to that release alone.
     /// </remarks>
     private async Task<bool> TryRepairCudaCompanionSetAsync(string tag, LlamaCppAssetPin pin, bool isPinnedTag, string serverPath, AcquisitionReporter reporter,
-        CancellationToken ct)
+        long generation, CancellationToken ct)
     {
         var serverDir = Path.GetDirectoryName(serverPath)!;
         if (!isPinnedTag)
         {
             Diagnose(() => _logger.LogWarning(
-                "The CUDA runtime libraries of llama.cpp {Tag} are incomplete (no {Family} next to the server), so it runs without CUDA; reinstalling that tag repairs it.",
+                "The CUDA runtime libraries of llama.cpp {Tag} are incomplete (no {Family} next to the server), and reinstalling that tag repairs it.",
                 tag,
                 MissingCudaCompanionFamily(serverDir)));
             return false;
@@ -973,6 +927,9 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
 
             // A target of the verified length is kept: a running server may have it loaded, and Windows refuses to replace a loaded DLL. Any other target
             // (missing, or cut short by an older build's non-atomic copy) is replaced whole by rename.
+            using var writer = _installedRuntimeStore is null ? null : await _installedRuntimeStore.AcquireAsync(ct).ConfigureAwait(false);
+            CheckGeneration(await CurrentInventoryAsync(ct).ConfigureAwait(false), generation);
+            using var exclusive = AcquireChange();
             foreach (var dll in CudartLast(Directory.EnumerateFiles(companionDir, CompanionLibraryPattern(_os))))
             {
                 var target = Path.Combine(serverDir, Path.GetFileName(dll));
@@ -1005,7 +962,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             // Failed, not Idle: the runtime still serves, but without CUDA on a CUDA box, and an Idle would hide that again. The banner's retry re-runs this repair.
             var reason = exception is LlamaRuntimeException ? exception.Message : "The runtime folder could not be read or written.";
             Diagnose(() => _logger.LogWarning(exception,
-                "Repairing the incomplete CUDA runtime libraries of llama.cpp {Tag} in {ServerDir} failed; the runtime is served without them and the next ensure retries.",
+                "Repairing the incomplete CUDA runtime libraries of llama.cpp {Tag} in {ServerDir} failed. The next ensure retries.",
                 tag,
                 serverDir));
             Diagnose(() => reporter.Fail(new LlamaRuntimeException($"{CudaRepairFailurePrefix} {reason}", exception)));
@@ -1039,12 +996,11 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     }
 
     /// <summary>
-    ///     The refused counterpart of <see cref="TryRepairCudaCompanionSetAsync" />: the policy forbids an implicit download, so nothing is requested and the
-    ///     banner says why the runtime runs without CUDA. Always true (the repair did not happen), for the caller's <c>repairFailed</c>.
+    ///     The refused counterpart of <see cref="TryRepairCudaCompanionSetAsync" />: the policy forbids an implicit download. Report why and return true for <c>repairFailed</c>.
     /// </summary>
     private bool RefuseCudaCompanionRepair(string tag, AcquisitionReporter reporter)
     {
-        _logger.LogWarning("The CUDA runtime libraries of llama.cpp {Tag} are incomplete and the acquisition policy refuses an automatic download, so it runs without CUDA.",
+        _logger.LogWarning("The CUDA runtime libraries of llama.cpp {Tag} are incomplete and the acquisition policy refuses an automatic download.",
             tag);
         reporter.Refuse($"{CudaRepairFailurePrefix} {CudaRepairRefusedReason}");
         return true;
@@ -1090,7 +1046,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
 
     /// <summary>How every Failed status of a published-dir repair starts; the one mark a later cache hit clears it by, never another acquisition's failure.</summary>
     private const string CudaRepairFailurePrefix =
-        "The CUDA runtime libraries of the installed llama.cpp runtime are incomplete and could not be repaired, so it runs without CUDA until a retry succeeds.";
+        "The CUDA runtime libraries of the installed llama.cpp runtime are incomplete and could not be repaired.";
 
     /// <summary>True when the complete CUDA companion set is present next to the server (the pairing has already happened).</summary>
     private bool CudartRuntimePresent(string serverDir)
@@ -1223,6 +1179,19 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     non-zero exit, a launch failure or a timeout is a fail.
     /// </summary>
     /// <remarks>The process is tree-killed on timeout so no orphan lingers.</remarks>
+    private async Task CheckServerAsync(string path, GpuVariant variant, CancellationToken ct)
+    {
+        if (!await SmokeTestAsync(path, ct).ConfigureAwait(false))
+        {
+            throw new LlamaRuntimeException("The downloaded llama.cpp runtime failed its post-install self-check.");
+        }
+
+        if (variant != GpuVariant.Cpu && !await OverrideExposesGpuDeviceAsync(path, ct).ConfigureAwait(false))
+        {
+            throw new LlamaRuntimeException("The selected llama.cpp GPU build reported no GPU. Check the driver and companion libraries.");
+        }
+    }
+
     private async Task<bool> SmokeTestAsync(string serverPath, CancellationToken ct)
     {
         try
@@ -1248,9 +1217,10 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             {
                 await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
             {
                 ProcessTreeKill.TryKill(process);
+                ct.ThrowIfCancellationRequested();
                 return false;
             }
 
@@ -1350,7 +1320,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     }
 
     /// <summary>Validates a release tag against the upstream <c>b&lt;N&gt;</c> scheme before it is composed into a URL.</summary>
-    private static bool IsValidTag(string? tag)
+    internal static bool IsValidTag(string? tag)
     {
         return !string.IsNullOrWhiteSpace(tag) && TagRegex().IsMatch(tag);
     }
@@ -1359,7 +1329,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     Allow-list gate on a release asset name (a live-GitHub value) before it is interpolated into a temp file path or
     ///     the download URL. Only the file-name alphabet is permitted — no path/URL separators or <c>..</c> segments.
     /// </summary>
-    private static bool IsValidAssetName(string? assetName)
+    internal static bool IsValidAssetName(string? assetName)
     {
         return !string.IsNullOrWhiteSpace(assetName)
                && !assetName.Contains("..", StringComparison.Ordinal)
@@ -1387,10 +1357,10 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         return value;
     }
 
-    [GeneratedRegex(@"^b[0-9]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
+    [GeneratedRegex(@"\Ab[0-9]{1,32}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
     private static partial Regex TagRegex();
 
-    [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
+    [GeneratedRegex(@"\A[A-Za-z0-9._-]{1,255}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 2000)]
     private static partial Regex AssetNameRegex();
 
     private static string VariantSlug(GpuVariant variant)

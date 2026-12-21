@@ -85,6 +85,24 @@ public sealed class VllmArtifactsTests
     }
 
     [Test]
+    public async Task ACustomConfirmationUnderADifferentRuntime_IsRefusedBeforeDownloading()
+    {
+        await using var rig = await CreateAsync();
+        var inspection = await rig.Artifacts.InspectAsync(new RuntimeInspectRequest
+        {
+            Repo = CustomRepo
+        }, CancellationToken.None);
+        AssertEx.Empty(inspection.Refusals);
+        _ = await rig.Models.Runtime.Service.RemoveAsync(CancellationToken.None);
+
+        var refused = await rig.Artifacts.AddAsync(Searched(inspection), CancellationToken.None);
+
+        AssertEx.Equal(RuntimeActionOutcome.Refused, refused.Outcome);
+        AssertEx.Contains(AssertEx.NotNull(refused.Message), "Inspect it again");
+        AssertEx.Empty(rig.Models.Requested);
+    }
+
+    [Test]
     public async Task ARepeatedAdd_IsRefused_WithoutASecondTransfer()
     {
         await using var rig = await CreateAsync();

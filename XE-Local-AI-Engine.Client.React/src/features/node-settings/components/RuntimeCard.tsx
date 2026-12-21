@@ -11,12 +11,13 @@ import type {
 	XeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse as RuntimeServer,
 	XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse as RuntimeSetup,
 } from "@/core/api/generated";
+import { RuntimeVersionsButton } from "@/core/runtimes/components/RuntimeVersionsButton";
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { useRuntimes } from "@/core/runtimes/queries/useRuntimes";
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { toast } from "@/core/ui/notifications/Toast";
-import { useRuntimeAction } from "@/features/node-settings/queries/useRuntimeAction";
+import { useRuntimeAction } from "@/core/runtimes/queries/useRuntimeAction";
 
 const prefix = "pages.nodeSettings.runtimeCards";
 
@@ -331,6 +332,7 @@ function RuntimeCard({ runtime }: { readonly runtime: Runtime }) {
 				{setup && !setup.supported ? renderPrerequisites(setup) : null}
 				{setup?.supported ? renderSetup(setup) : null}
 				{setup?.supported && server ? renderServer(server) : null}
+				<RuntimeVersionsButton runtimes={[runtime]} />
 				{runtime.canManage ? (
 					<Text size="sm" c="dimmed">
 						{t(`${prefix}.modelsNote`)}

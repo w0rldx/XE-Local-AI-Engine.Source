@@ -30,6 +30,7 @@ internal sealed class LlamaServerLaunchCapabilityInspector : ILlamaServerLaunchC
     {
         var variant = await _variantSelector.SelectVariantAsync(ct).ConfigureAwait(false);
         var binary = await _binaryManager.EnsureBinaryAsync(variant, ct).ConfigureAwait(false);
+        using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, ct).ConfigureAwait(false);
         var manifest = await _manifestProbe.GetManifestAsync(binary, ct).ConfigureAwait(false);
 
         return new LlamaServerLaunchCapabilities

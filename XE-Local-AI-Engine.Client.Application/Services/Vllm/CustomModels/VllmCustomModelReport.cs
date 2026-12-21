@@ -10,6 +10,8 @@ namespace XE_Local_AI_Engine.Client.Services.Vllm.CustomModels;
 /// </remarks>
 public sealed class VllmCustomModelReport
 {
+    internal string? ConfirmationDigest { get; init; }
+
     /// <summary>The canonical repo id once the Hub confirmed it, else the id that was asked for.</summary>
     public required string RepoId { get; init; }
 

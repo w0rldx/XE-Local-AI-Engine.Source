@@ -20,6 +20,7 @@ public sealed class StaleProcessReaper : IHostedService
 {
     private readonly string? _binariesRoot;
     private readonly bool _logExecutablePath;
+    private readonly Func<IDisposable?>? _guardRoot;
     private readonly ILogger<StaleProcessReaper> _logger;
     private readonly ProcessSpawnReceiptStore? _receipts;
     private readonly IStaleProcessScanner _scanner;
@@ -38,7 +39,8 @@ public sealed class StaleProcessReaper : IHostedService
         string serverName,
         bool logExecutablePath,
         ILogger<StaleProcessReaper> logger,
-        ProcessSpawnReceiptStore? receipts = null)
+        ProcessSpawnReceiptStore? receipts = null,
+        Func<IDisposable?>? guardRoot = null)
     {
         ArgumentNullException.ThrowIfNull(scanner);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
@@ -49,6 +51,7 @@ public sealed class StaleProcessReaper : IHostedService
         _logExecutablePath = logExecutablePath;
         _logger = logger;
         _receipts = receipts;
+        _guardRoot = guardRoot;
     }
 
     /// <inheritdoc />
@@ -103,6 +106,8 @@ public sealed class StaleProcessReaper : IHostedService
             return;
         }
 
+        // A path under the shared cache can belong to a live, cooperating host with a different data root.
+        using var exclusive = _guardRoot?.Invoke();
         var fullRoot = Path.GetFullPath(_binariesRoot!);
         foreach (var candidate in _scanner.EnumerateProcesses())
         {

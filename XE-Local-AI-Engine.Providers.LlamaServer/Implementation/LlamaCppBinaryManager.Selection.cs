@@ -32,6 +32,12 @@ public sealed partial class LlamaCppBinaryManager
             return ManagedSourceServerPath(installed);
         }
 
+        if (installed is { ExactVersion: true })
+        {
+            return installed.Variant == variant && InstalledTagServedFirst(variant, installed) is { } exact
+                ? ResolvePrebuiltServer(exact, variant) : null;
+        }
+
         var (refusal, tagOnDisk) = await ReadImplicitAcquisitionAsync(variant, installed, ct).ConfigureAwait(false);
         var tag = refusal is null ? InstalledTagServedFirst(variant, installed) ?? LastServedTag(variant, installed) : tagOnDisk;
         return tag is null ? null : ResolvePrebuiltServer(tag, variant);

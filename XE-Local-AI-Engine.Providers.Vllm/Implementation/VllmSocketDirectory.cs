@@ -2,10 +2,10 @@ namespace XE_Local_AI_Engine.Providers.Vllm.Implementation;
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>
@@ -27,18 +27,6 @@ internal sealed class VllmSocketDirectory
 
     private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
-    // statx(2), not stat(2): struct statx has one layout on every architecture (see DockerWorkspaceHostFiles).
-    private const int AtFileDescriptorCurrentWorkingDirectory = -100;
-    private const int AtSymlinkNoFollow = 0x100;
-    private const uint StatxTypeModeAndUid = 0x1 | 0x2 | 0x8;
-    private const int StatxUserIdOffset = 20;
-    private const int StatxModeOffset = 28;
-    private const int StatxBufferBytes = 256;
-    private const int FileTypeMask = 0xF000;
-    private const int DirectoryType = 0x4000;
-    private const int PermissionMask = 0xFFF;
-    private const int OwnerOnlyMode = 0x1C0;
-
     private readonly uint _ownerUid;
 
     /// <param name="ownerUid">The uid the directory must belong to: this process's effective uid in production.</param>
@@ -59,7 +47,7 @@ internal sealed class VllmSocketDirectory
 
     public static VllmSocketDirectory ForNode(string nodeDataRoot)
     {
-        var uid = geteuid();
+        var uid = LinuxFileStatus.EffectiveUserId;
         return new VllmSocketDirectory(ResolveShortRoot(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"), uid), nodeDataRoot, uid);
     }
 
@@ -69,7 +57,7 @@ internal sealed class VllmSocketDirectory
         "S5443:Using publicly writable directories is security-sensitive",
         Justification = "Only the parent; the xe-vllm directory under it is lstat-verified 0700 and owned by this uid before every spawn.")]
     internal static string ResolveShortRoot(string? runtimeDirectory, uint uid) =>
-        runtimeDirectory is { Length: > 0 } && Path.IsPathFullyQualified(runtimeDirectory) && IsOwnerOnlyDirectory(runtimeDirectory, uid)
+        runtimeDirectory is { Length: > 0 } && Path.IsPathFullyQualified(runtimeDirectory) && LinuxFileStatus.IsOwnerOnlyDirectory(runtimeDirectory, uid)
             ? runtimeDirectory
             : "/tmp";
 
@@ -109,7 +97,7 @@ internal sealed class VllmSocketDirectory
             // A dangling symlink or a file at the path: the check below names the refusal.
         }
 
-        if (!IsOwnerOnlyDirectory(Root, _ownerUid))
+        if (!LinuxFileStatus.IsOwnerOnlyDirectory(Root, _ownerUid))
         {
             throw Refusal("The vLLM socket directory is not a private directory of this user (a symlink, another owner or not mode 0700).");
         }
@@ -124,35 +112,9 @@ internal sealed class VllmSocketDirectory
         return socketPath;
     }
 
-    /// <summary>lstat-based: a symlink, another owner, any mode but 0700 or an unreadable path is false.</summary>
-    private static bool IsOwnerOnlyDirectory(string path, uint uid)
-    {
-        var pathBytes = new byte[Encoding.UTF8.GetByteCount(path) + 1];
-        _ = Encoding.UTF8.GetBytes(path, pathBytes);
-        var buffer = new byte[StatxBufferBytes];
-        if (statx(AtFileDescriptorCurrentWorkingDirectory, pathBytes, AtSymlinkNoFollow, StatxTypeModeAndUid, buffer) != 0)
-        {
-            return false;
-        }
-
-        var mode = BitConverter.ToUInt16(buffer, StatxModeOffset);
-        return (mode & FileTypeMask) == DirectoryType
-               && (mode & PermissionMask) == OwnerOnlyMode
-               && BitConverter.ToUInt32(buffer, StatxUserIdOffset) == uid;
-    }
-
     private static VllmServerStartException Refusal(string message) =>
         new(message)
         {
             Failure = VllmServerStartFailure.Refused
         };
-
-    // DllImport, not LibraryImport: the generated form needs AllowUnsafeBlocks on the whole project.
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static extern int statx(int directoryFileDescriptor, byte[] pathname, int flags, uint mask, byte[] buffer);
-
-    [DllImport("libc", EntryPoint = "geteuid")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static extern uint geteuid();
 }

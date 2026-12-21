@@ -517,7 +517,7 @@ public sealed class VllmModelStoreRecoveryTests
     ///     hidden until the facade's next status poll, which probes through the store, sees the GPU again.
     /// </summary>
     [Test]
-    public async Task AFailedGpuQuery_KeepsTheLastConfirmedGpu_AndAStatusPollRecoversOneThatFailedAtStartup()
+    public async Task AFailedGpuQuery_HidesOffersWithoutErasingTheProof_AndAStatusPollRecoversIt()
     {
         await using var harness = await CreateAsync();
         await harness.DownloadToEndAsync();
@@ -532,7 +532,7 @@ public sealed class VllmModelStoreRecoveryTests
         harness.Runtime.Report = failed;
 
         _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
-        AssertEx.Equal(Entry.Id, harness.Store.ListOffered().Single().WireId, "A failed query hid a model on a confirmed GPU.");
+        AssertEx.Empty(harness.Store.ListOffered(), "A failed query left an unconfirmed GPU available.");
 
         var restarted = await harness.RestartAsync();
         AssertEx.Empty(restarted.ListOffered(), "No GPU was confirmed at startup.");

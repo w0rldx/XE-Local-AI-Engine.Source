@@ -55,6 +55,7 @@ public sealed partial class LlamaListDevicesProcessVramBudgetProbe : IProcessVra
         try
         {
             var binary = await _binaryManager.EnsureBinaryAsync(variant.Value, ct).ConfigureAwait(false);
+            using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, ct).ConfigureAwait(false);
             var output = await RunListDevicesAsync(binary, ct).ConfigureAwait(false);
             return output is null ? null : ParseMaxFreeVramBytesOrNull(output);
         }

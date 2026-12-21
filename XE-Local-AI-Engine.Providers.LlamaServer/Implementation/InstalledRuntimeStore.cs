@@ -17,13 +17,18 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
     private const string StateFileName = "installed-runtime.json";
 
     /// <summary>Attempts <see cref="AcquireAsync" /> makes, 25 ms apart — just under ten seconds of waiting on another node.</summary>
+    internal const string InvalidState = "The llama.cpp selection record is unreadable. Restore its last valid copy before starting or changing builds.";
+    private const int MaxStateBytes = 1024 * 1024;
     private const int LockAttempts = 400;
 
     private static readonly TimeSpan LockPollInterval = TimeSpan.FromMilliseconds(25);
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true
+        WriteIndented = true,
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        MaxDepth = 12
     };
 
     private readonly SemaphoreSlim _lock = new(initialCount: 1, maxCount: 1);
@@ -68,27 +73,60 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
     /// <inheritdoc />
     public async Task<InstalledRuntimeState?> ReadAsync(CancellationToken ct)
     {
+        try
+        {
+            var state = await ReadInventoryAsync(ct).ConfigureAwait(false);
+            return state is { Removed: true } ? null : state;
+        }
+        catch (LlamaRuntimeException)
+        {
+            // Legacy status queries tolerate an unreadable record. Acquisition and mutation use the strict inventory.
+            return null;
+        }
+    }
+
+    public IDisposable AcquireUsage(bool exclusive)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_statePath)!);
+        try
+        {
+            return new FileStream(_statePath + ".use", FileMode.OpenOrCreate,
+                exclusive ? FileAccess.ReadWrite : FileAccess.Read, exclusive ? FileShare.None : FileShare.ReadWrite);
+        }
+        catch (IOException exception)
+        {
+            throw new LlamaRuntimeException("Another process is using or changing the llama.cpp runtime. Stop its models and retry.", exception);
+        }
+    }
+
+    public async Task<InstalledRuntimeState?> ReadInventoryAsync(CancellationToken ct)
+    {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_statePath))
-            {
-                return null;
-            }
-
             try
             {
-                await using var stream = File.OpenRead(_statePath);
-                return await JsonSerializer.DeserializeAsync<InstalledRuntimeState>(stream, SerializerOptions, ct).ConfigureAwait(false);
+                if (new FileInfo(_statePath).LinkTarget is not null)
+                {
+                    throw new LlamaRuntimeException(InvalidState);
+                }
+
+                await using var stream = new FileStream(_statePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (stream.Length is 0 or > MaxStateBytes)
+                {
+                    throw new LlamaRuntimeException(InvalidState);
+                }
+
+                var state = await JsonSerializer.DeserializeAsync<InstalledRuntimeState>(stream, SerializerOptions, ct).ConfigureAwait(false);
+                return Validate(state);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
-                // Corrupt state file → treat as no installed state; resolution falls to the pinned floor.
                 return null;
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
             {
-                return null;
+                throw new LlamaRuntimeException(InvalidState, exception);
             }
         }
         finally
@@ -97,16 +135,53 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
         }
     }
 
+    private static InstalledRuntimeState Validate(InstalledRuntimeState? state)
+    {
+        if (state is null || state.Tag is null || state.Asset is null || state.Sha256 is null
+            || state.Generation is < 0 or long.MaxValue || state.Builds is null || !Enum.IsDefined(state.Variant)
+            || state.Builds.Any(static build => build is null || !Enum.IsDefined(build.Variant) || !LlamaCppBinaryManager.IsValidTag(build.Tag)
+                || !LlamaCppBinaryManager.IsValidAssetName(build.Asset) || !Digest(build.Sha256) || !Digest(build.TreeSha256)
+                || build.TreeStamp is { } stamp && !Digest(stamp)
+                || build.CompanionSha256 is { } companion && !Digest(companion) || build.Bytes < 0)
+            || state.Builds.DistinctBy(static build => build.Id, StringComparer.Ordinal).Count() != state.Builds.Count
+            || state.ExactVersion && (state.Removed || state.SourceBuildPath is not null || !state.Builds.Any(build =>
+                build.Tag == state.Tag && build.Variant == state.Variant && build.Sha256 == state.Sha256 && build.Asset == state.Asset)))
+        {
+            throw new LlamaRuntimeException(InvalidState);
+        }
+
+        return state;
+
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+    }
+
     /// <inheritdoc />
     public async Task WriteAsync(InstalledRuntimeState state, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
 
+        var prior = await ReadInventoryAsync(ct).ConfigureAwait(false);
+        var changed = prior is { Removed: false, SourceBuildPath: null } && (prior.Tag != state.Tag || prior.Variant != state.Variant || state.Removed || state.SourceBuildPath is not null);
+        var previousId = changed ? LlamaCppBuildReceipt.Key(prior!.Tag, prior.Variant) : prior?.PreviousId;
+        var builds = state.Builds.Concat(prior?.Builds ?? []).DistinctBy(static build => build.Id, StringComparer.Ordinal).ToArray();
+        state = state with
+        {
+            Generation = checked((prior?.Generation ?? 0) + 1),
+            PreviousId = builds.Any(build => build.Id == previousId) ? previousId : null,
+            Builds = builds
+        };
+
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(Validate(state), SerializerOptions);
+        if (bytes.Length > MaxStateBytes)
+        {
+            throw new LlamaRuntimeException("The llama.cpp build inventory exceeds its size limit.");
+        }
+
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_statePath)!);
-            await SecureFilePermissions.WriteJsonAtomicAsync(_statePath, state, SerializerOptions, ct).ConfigureAwait(false);
+            await SecureFilePermissions.WriteAllBytesAtomicAsync(_statePath, bytes, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -117,14 +192,12 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
     /// <inheritdoc />
     public async Task DeleteAsync(CancellationToken ct)
     {
-        await _lock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        if (await ReadInventoryAsync(ct).ConfigureAwait(false) is { Removed: false })
         {
-            BestEffortFile.TryDeleteFile(_statePath);
-        }
-        finally
-        {
-            _lock.Release();
+            await WriteAsync(new InstalledRuntimeState(string.Empty, string.Empty, string.Empty, GpuVariant.Cpu, default)
+            {
+                Removed = true
+            }, ct).ConfigureAwait(false);
         }
     }
 }

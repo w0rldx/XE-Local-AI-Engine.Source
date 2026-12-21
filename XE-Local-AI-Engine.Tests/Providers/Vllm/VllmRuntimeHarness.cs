@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Python.Implementation;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
@@ -30,7 +31,8 @@ internal sealed class VllmRuntimeHarness : IDisposable
     {
     }
 
-    private VllmRuntimeHarness(TempDirectory root, TrainingRuntimeTestInfrastructure.FakeProcessRunner runner, VllmRuntimePrerequisiteReport report, bool ownsRoot)
+    private VllmRuntimeHarness(TempDirectory root, TrainingRuntimeTestInfrastructure.FakeProcessRunner runner, VllmRuntimePrerequisiteReport report, bool ownsRoot,
+        RuntimeProfileTrust? trust = null, TimeProvider? clock = null)
     {
         _root = root;
         OwnsRoot = ownsRoot;
@@ -51,14 +53,15 @@ internal sealed class VllmRuntimeHarness : IDisposable
         var probe = Substitute.For<IVllmRuntimePrerequisiteProbe>();
         probe.ProbeAsync(Arg.Any<CancellationToken>()).Returns(_ => Report);
         Probe = probe;
+        Space.GetAvailableFreeBytes(Layout.Root).Returns(long.MaxValue);
         Service = new VllmRuntimeService(probe,
             new UvBinaryAcquirer(_http),
             runner,
             NullLogger<VllmRuntimeService>.Instance,
             Layout,
-            TimeProvider.System,
+            clock ?? TimeProvider.System,
             Toolchain,
-            TimeSpan.FromMilliseconds(300));
+            TimeSpan.FromMilliseconds(300), trust, space: Space);
     }
 
     public string RuntimeCacheRoot { get; }
@@ -72,6 +75,7 @@ internal sealed class VllmRuntimeHarness : IDisposable
     public TrainingRuntimeTestInfrastructure.FakeProcessRunner Runner { get; }
 
     public IVllmRuntimePrerequisiteProbe Probe { get; }
+    public IFreeSpaceProbe Space { get; } = Substitute.For<IFreeSpaceProbe>();
 
     public VllmRuntimePrerequisiteReport Report { get; set; }
 
@@ -80,9 +84,10 @@ internal sealed class VllmRuntimeHarness : IDisposable
     private bool OwnsRoot { get; }
 
     /// <summary>A second service over the same directories, as a restarted host (or another host) sees them.</summary>
-    public VllmRuntimeHarness Restart(TrainingRuntimeTestInfrastructure.FakeProcessRunner? runner = null)
+    public VllmRuntimeHarness Restart(TrainingRuntimeTestInfrastructure.FakeProcessRunner? runner = null,
+        RuntimeProfileTrust? trust = null, TimeProvider? clock = null)
     {
-        return new VllmRuntimeHarness(_root, runner ?? Runner, Report, ownsRoot: false);
+        return new VllmRuntimeHarness(_root, runner ?? Runner, Report, ownsRoot: false, trust, clock);
     }
 
     public async Task<VllmRuntimeStatus> InstallToCompletionAsync()

@@ -454,3 +454,28 @@ rewrite, alias or downgrade path.
   refusal returned by a facet answers 409 with the same schema and an `outcome`.
 - **ADR 0005.** Unchanged: vLLM stays a GPU device tenant; the llama verification probe takes the existing exclusive
   profiling admission.
+
+## Amendment 2026-12-20. Select a runtime version independently of a model
+
+A runtime version changes how the node executes a model. Keep the routing ID, artifact key, ownership and
+per-model settings stable. Use the existing optional facet mechanism for `IRuntimeVersions`. Both runtimes expose it
+alongside setup or management. The registry still rejects duplicate facets. A future adapter can opt in without
+adding version methods to every runtime.
+
+- The operator reads a local inventory and selects an exact ID with the observed generation. The request names
+  whether XE may download missing files. A recommendation and a stable upstream announcement are separate fields.
+  Neither one changes the selection. An announcement alone cannot authorize an install.
+- Each provider owns its installer and verifies the unit it will run. For llama.cpp that unit includes the exact tag,
+  variant and required companion libraries. Preserve the existing source, custom path and automatic variant rules.
+  For vLLM the unit is [a complete locked environment](0025-managed-vllm-runtime.md). A common package installer
+  would lose these checks.
+- Use the existing installed record as the only active pointer. Stage separately, recheck the generation and use
+  leases before publication, and keep the verified predecessor for explicit rollback. Recheck the execution identity
+  on a new grant. Metadata refresh alone does not grant or invalidate a model proof.
+- Use OS locks on one machine with a local filesystem. Changes apply to every cooperating host sharing that cache.
+  A live process or ambiguous ownership can prevent a switch after the parent dies. Give older hosts a separate
+  runtime cache. An old binary cannot safely interpret an independent selection or coordinate with these locks.
+
+The operator controls version changes from Models or Node Settings. The
+[runtime endpoints](../wiki/reference/09-endpoint-inventory.md) use the existing management authorization and
+problem responses. The added facet supplies no new inference route, execution policy, model store or plugin loader.

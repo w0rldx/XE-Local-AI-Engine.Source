@@ -23,6 +23,9 @@ public sealed partial class VllmModelStore
         return CurrentKeyOrNull(entry, record);
     }
 
+    internal string? CurrentLaunchKeyOrNull(string modelId) =>
+        FindEntry(modelId) is { } entry && RecordOf(modelId) is { } record ? CurrentKeyOrNull(entry, record) : null;
+
     /// <summary>The key of the model's stored passed verification, or <see langword="null" />; in memory only, so it may be read under the coordinator's lock.</summary>
     public string? VerifiedLaunchKeyOrNull(string modelId) =>
         RecordOf(modelId)?.Verification?.Key;
@@ -30,7 +33,7 @@ public sealed partial class VllmModelStore
     /// <summary>The serving declarations (sampling, thinking switch, proven budget) of the model's stored verification, or <see langword="null" />.</summary>
     /// <remarks>Read per send under a lease, which already proved the verification matches the leased launch.</remarks>
     public ExternalProviderModelDescriptor? ServingDescriptorOrNull(string modelId) =>
-        FindEntry(modelId) is { } entry && RecordOf(entry.Id)?.Verification is { } verification ? ToDescriptor(entry, verification) : null;
+        FindEntry(modelId) is { } entry && MatchingVerification(entry) is { } verification ? ToDescriptor(entry, verification) : null;
 
     /// <summary>
     ///     The start request for <paramref name="modelId" /> on the bound GPU, after a fresh GPU probe and the start check
@@ -98,13 +101,16 @@ public sealed partial class VllmModelStore
         }
 
         var runtime = _runtime.GetStatus();
-        if (!IsRuntimeReady(runtime))
+        if (!IsRuntimeReady(runtime) || ProfileRefusal(entry, runtime, gpu) is not null)
         {
             return null;
         }
 
         // The generation only names the socket, which the description replaces by a placeholder, as it does the model directory.
         var launch = _supervisor.DescribeLaunch(VllmLaunchIdentity.StartRequest(entry, _layout.ModelDirectory(entry), gpu, generation: 0));
-        return VllmLaunchIdentity.ComputeVerificationKey(entry, launch, record.ArtifactDigest, runtime.Installed!.LockfileSha256, gpu.Uuid);
+        return VllmLaunchIdentity.ComputeVerificationKey(entry, launch, record.ArtifactDigest, VllmLaunchIdentity.ExecutionIdentity(runtime, gpu), gpu.Uuid);
     }
+
+    private static string? ProfileRefusal(VllmCatalogEntry entry, VllmRuntimeStatus runtime, VllmGpu? gpu) =>
+        runtime.BlockedReason ?? runtime.Target?.Blocked(gpu) ?? VllmSupportSnapshot.For(runtime).Refusal(entry);
 }

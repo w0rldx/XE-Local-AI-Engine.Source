@@ -444,7 +444,7 @@ public sealed class BinaryManagerCudartAtomicPublishTests
             Pin = AssertEx.NotNull(LlamaCppReleasePins.ResolveExactOrNull(OSPlatform.Windows, Architecture.X64, GpuVariant.Cuda));
             _cudartName = AssertEx.NotNull(LlamaCppReleasePins.DeriveCudartAssetName(Pin.AssetName));
             _cudartArchive = BuildZip([.. (companionDlls ?? CompleteCompanionSet).Select(dll => (dll, "fake-cuda-runtime", false))]);
-            MainArchive = BuildZip([(Pin.ServerRelativePath, "#!/bin/sh\necho 'version: b9799'\nexit 0\n", true)]);
+            MainArchive = BuildZip([(Pin.ServerRelativePath, "#!/bin/sh\necho 'CUDA0: Test (10240 MiB, 9000 MiB free)'\necho 'version: b9799'\nexit 0\n", true)]);
             VariantDir = Path.Combine(cacheRoot, "llama.cpp", tag, "cuda");
             _handler = new ScriptedHandler(Respond);
             _http = new HttpClient(_handler, disposeHandler: false);

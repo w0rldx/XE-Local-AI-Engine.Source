@@ -4,7 +4,7 @@ using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 /// <summary>The managed vLLM runtime's management facet: install, remove and cancel through <see cref="VllmFacade" />, and the operator's server stop.</summary>
-public sealed class VllmManagement : IRuntimeManagement
+public sealed class VllmManagement : IRuntimeManagement, IRuntimeVersions
 {
     private readonly VllmServerCoordinator _server;
     private readonly VllmFacade _vllm;
@@ -18,6 +18,23 @@ public sealed class VllmManagement : IRuntimeManagement
     }
 
     public string RuntimeId => RuntimeIds.Vllm;
+
+    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) => _vllm.Versions.ListVersionsAsync(ct);
+
+    public Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct) =>
+        _vllm.Versions.SelectAsync(versionId, expectedGeneration, allowDownload, ct);
+
+    public async Task<RuntimeActionResult> ImportAsync(string document, CancellationToken ct)
+    {
+        var result = await _vllm.Versions.ImportAsync(document, ct);
+        if (result.Outcome == RuntimeActionOutcome.Completed && _vllm.PolicyBlocksActiveVersion)
+        {
+            // The policy has committed. Stop a revoked warm server even if the submitting client disconnects.
+            await _server.StopAsync(force: true, CancellationToken.None);
+        }
+
+        return result;
+    }
 
     public async Task<RuntimeActionResult> InstallAsync(CancellationToken ct) =>
         ToRuntimeResult(await _vllm.InstallAsync(ct));

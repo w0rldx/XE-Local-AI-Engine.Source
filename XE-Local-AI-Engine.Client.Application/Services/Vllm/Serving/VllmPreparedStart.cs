@@ -43,14 +43,21 @@ internal sealed class VllmPreparedStart : IDisposable
         long generation,
         CancellationToken ct)
     {
-        var useLock = runtime.AcquireUseLockOrNull()
-                      ?? throw VllmServerCoordinator.Busy("The vLLM runtime is being installed, updated or removed. Try again when it finishes.");
+        var useLock = runtime.AcquireUseLockOrNull();
+        if (useLock is null)
+        {
+            throw runtime.GetStatus().BlockedReason is { } reason
+                ? VllmServerCoordinator.Refusal(reason)
+                : VllmServerCoordinator.Busy("The vLLM runtime is being installed, updated or removed. Try again when it finishes.");
+        }
+
         IDisposable? modelLock = null;
         try
         {
-            if (!VllmModelStore.IsRuntimeReady(runtime.GetStatus()))
+            var status = runtime.GetStatus();
+            if (!VllmModelStore.IsRuntimeReady(status))
             {
-                throw VllmServerCoordinator.Refusal("The vLLM runtime is not installed, or this build needs an update of it. Install it in Node Settings.");
+                throw VllmServerCoordinator.Refusal(status.BlockedReason ?? "The vLLM runtime is not installed, or this build needs an update of it. Install it in Node Settings.");
             }
 
             var entry = models.FindEntry(modelId) ?? throw VllmServerCoordinator.Refusal("Not a vLLM catalog model.");

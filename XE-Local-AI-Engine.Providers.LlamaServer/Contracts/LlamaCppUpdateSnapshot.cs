@@ -30,6 +30,34 @@ public sealed class LlamaCppUpdateSnapshot
     public required DateTimeOffset? CheckedAtUtc { get; init; }
 
     /// <summary>The empty pre-check snapshot: nothing resolved yet, no update advertised, not flagged offline.</summary>
+    public DateTimeOffset? UpstreamObservedAtUtc { get; init; }
+
+    public string? UpstreamWarning { get; init; }
+
+    public LlamaCppUpdateSnapshot Refresh(string? installedTag, string recommendedTag, LlamaCppReleaseResult recommended,
+        LlamaCppReleaseResult upstream, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(recommended);
+        ArgumentNullException.ThrowIfNull(upstream);
+        return new LlamaCppUpdateSnapshot
+        {
+            InstalledTag = installedTag,
+            RecommendedTag = recommended.Tag ?? recommendedTag,
+            UpstreamLatestTag = upstream.Tag ?? UpstreamLatestTag,
+            UpstreamObservedAtUtc = upstream.Tag is null ? UpstreamObservedAtUtc : now,
+            UpstreamWarning = upstream switch
+            {
+                { Tag: not null } => null,
+                { IsRateLimited: true } => "GitHub rate limited the stable release check.",
+                { IsOffline: true } => "The stable release check was offline.",
+                _ => "The latest stable release could not be verified."
+            },
+            UpdateAvailable = LlamaCppRuntimeTag.IsUpdateAvailable(installedTag, recommended.Tag),
+            IsOffline = recommended.IsOffline || recommended.IsRateLimited,
+            CheckedAtUtc = now
+        };
+    }
+
     public static LlamaCppUpdateSnapshot Empty { get; } =
         new()
         {

@@ -25,7 +25,31 @@ public sealed record InstalledRuntimeState(
     LlamaCppSourceRevisionMode? SourceRevisionMode = null,
     string? SourceRequestedCommit = null,
     LlamaCppSourceSelection? SourceSelection = null,
-    bool OperatorSelected = false);
+    bool OperatorSelected = false)
+{
+    public long Generation { get; init; }
+    public bool ExactVersion { get; init; }
+    public bool Removed { get; init; }
+    public string? PreviousId { get; init; }
+
+    /// <summary>Verified prebuilt installations, newest activation first. A legacy record starts without receipts.</summary>
+    public IReadOnlyList<LlamaCppBuildReceipt> Builds { get; init; } = [];
+}
+
+public sealed class LlamaCppBuildReceipt
+{
+    public required string Tag { get; init; }
+    public required GpuVariant Variant { get; init; }
+    public required string Asset { get; init; }
+    public required string Sha256 { get; init; }
+    public string? CompanionSha256 { get; init; }
+    public required string TreeSha256 { get; init; }
+    public string? TreeStamp { get; init; }
+    public required long Bytes { get; init; }
+    public string Id => Key(Tag, Variant);
+
+    public static string Key(string tag, GpuVariant variant) => $"{tag}-{variant}";
+}
 
 /// <summary>
 ///     Reads/writes <c>installed-runtime.json</c> under the cache root (sibling to <c>llama.cpp/</c>). The single record
@@ -52,6 +76,12 @@ public interface IInstalledRuntimeStore
 
     /// <summary>Reads the installed-runtime state, or <see langword="null" /> when absent/corrupt (first run).</summary>
     Task<InstalledRuntimeState?> ReadAsync(CancellationToken ct);
+
+    /// <summary>Includes the removal marker so a remove and reinstall cannot reuse a generation.</summary>
+    Task<InstalledRuntimeState?> ReadInventoryAsync(CancellationToken ct) => ReadAsync(ct);
+
+    /// <summary>Shared for a server lifetime, exclusive for a change. Implemented by the on-disk store.</summary>
+    IDisposable? AcquireUsage(bool exclusive) => null;
 
     /// <summary>Atomically writes the installed-runtime state after a verified, smoke-tested install.</summary>
     Task WriteAsync(InstalledRuntimeState state, CancellationToken ct);

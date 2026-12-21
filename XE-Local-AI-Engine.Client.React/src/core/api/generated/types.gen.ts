@@ -5615,6 +5615,10 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1EstimateRuntimeFitRequest = 
 	contextTokens?: number | null;
 };
 
+export type XeLocalAiEngineClientEndpointsRuntimesV1ImportRuntimeVersionsRequest = {
+	document: string;
+};
+
 export type XeLocalAiEngineClientEndpointsRuntimesV1InspectRuntimeArtifactRequest = {
 	runtimeId: string;
 	repo: string;
@@ -5640,6 +5644,10 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1LaunchOptionValueDto = {
 	choice?: string | null;
 	choices?: Array<string> | null;
 	boolean?: boolean | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1ListRuntimeVersionsRequest = {
+	[key: string]: never;
 };
 
 export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeActionRequest = {
@@ -5795,6 +5803,7 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse = {
 	requiresTurnLease: boolean;
 	verification: XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeVerificationPolicy;
 	canManage: boolean;
+	hasVersions?: boolean;
 	setup?: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse | null;
 };
 
@@ -5872,6 +5881,38 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVerificationResponse 
 	running: boolean;
 	budgetSupported: boolean;
 	lastFailure?: string | null;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionChoiceResponse = {
+	id: string;
+	version: string;
+	source: string;
+	installed: boolean;
+	installationVerified?: boolean;
+	blockedReason?: string | null;
+	downloadBytes?: number | null;
+	requiredFreeBytes?: number | null;
+	installedBytes?: number | null;
+	components: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeComponentResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse = {
+	generation: number;
+	activeId?: string | null;
+	previousId?: string | null;
+	recommendedId?: string | null;
+	latestStable?: string | null;
+	observedAtUtc?: string | null;
+	notice?: string | null;
+	canImport: boolean;
+	retainedBytes: number;
+	choices: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionChoiceResponse>;
+};
+
+export type XeLocalAiEngineClientEndpointsRuntimesV1SelectRuntimeVersionRequest = {
+	versionId: string;
+	expectedGeneration: number;
+	allowDownload?: boolean;
 };
 
 export type XeLocalAiEngineClientEndpointsRuntimesV1SetRuntimeModelOptionsRequest = {
@@ -20940,6 +20981,127 @@ export type SearchRuntimesResponses = {
 };
 
 export type SearchRuntimesResponse = SearchRuntimesResponses[keyof SearchRuntimesResponses];
+
+export type ListRuntimeVersionsData = {
+	body?: never;
+	path: {
+		runtimeId: string;
+	};
+	query?: never;
+	url: "/api/local/v1/runtimes/{runtimeId}/versions";
+};
+
+export type ListRuntimeVersionsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type ListRuntimeVersionsError = ListRuntimeVersionsErrors[keyof ListRuntimeVersionsErrors];
+
+export type ListRuntimeVersionsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse;
+};
+
+export type ListRuntimeVersionsResponse = ListRuntimeVersionsResponses[keyof ListRuntimeVersionsResponses];
+
+export type ImportRuntimeVersionsData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1ImportRuntimeVersionsRequest;
+	path: {
+		runtimeId: string;
+	};
+	query?: never;
+	url: "/api/local/v1/runtimes/{runtimeId}/versions/import";
+};
+
+export type ImportRuntimeVersionsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+	413: MicrosoftAspNetCoreMvcProblemDetails;
+};
+
+export type ImportRuntimeVersionsError = ImportRuntimeVersionsErrors[keyof ImportRuntimeVersionsErrors];
+
+export type ImportRuntimeVersionsResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse;
+};
+
+export type ImportRuntimeVersionsResponse = ImportRuntimeVersionsResponses[keyof ImportRuntimeVersionsResponses];
+
+export type SelectRuntimeVersionData = {
+	body: XeLocalAiEngineClientEndpointsRuntimesV1SelectRuntimeVersionRequest;
+	path: {
+		runtimeId: string;
+	};
+	query?: never;
+	url: "/api/local/v1/runtimes/{runtimeId}/versions/select";
+};
+
+export type SelectRuntimeVersionErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: FastEndpointsProblemDetails;
+	/**
+	 * Unauthorized
+	 */
+	401: unknown;
+	/**
+	 * Forbidden
+	 */
+	403: unknown;
+	/**
+	 * Not Found
+	 */
+	404: unknown;
+	409: XeLocalAiEngineClientCommonProblemDetailModelsConflictProblemDetails;
+};
+
+export type SelectRuntimeVersionError = SelectRuntimeVersionErrors[keyof SelectRuntimeVersionErrors];
+
+export type SelectRuntimeVersionResponses = {
+	/**
+	 * Success
+	 */
+	200: XeLocalAiEngineClientEndpointsRuntimesV1RuntimeVersionListResponse;
+};
+
+export type SelectRuntimeVersionResponse = SelectRuntimeVersionResponses[keyof SelectRuntimeVersionResponses];
 
 export type RunRuntimeActionData = {
 	body?: never;

@@ -13,6 +13,9 @@ internal sealed class InstalledVllmRuntimeStore
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        MaxDepth = 8,
         WriteIndented = true
     };
 
@@ -28,7 +31,10 @@ internal sealed class InstalledVllmRuntimeStore
     public static bool SameInstallation(InstalledVllmRuntime? left, InstalledVllmRuntime? right) =>
         left is null
             ? right is null
-            : right is not null && left.InstalledAtUtc == right.InstalledAtUtc && string.Equals(left.LockfileSha256, right.LockfileSha256, StringComparison.Ordinal);
+            : right is not null && left.InstalledAtUtc == right.InstalledAtUtc && left.VersionId == right.VersionId
+              && left.EnvironmentStamp == right.EnvironmentStamp
+              && left.EnvironmentSha256 == right.EnvironmentSha256 && left.ProjectSha256 == right.ProjectSha256 && left.SnapshotSha256 == right.SnapshotSha256
+              && string.Equals(left.LockfileSha256, right.LockfileSha256, StringComparison.Ordinal);
 
     public InstalledVllmRuntime? Read()
     {
@@ -42,7 +48,16 @@ internal sealed class InstalledVllmRuntimeStore
             // Sync by contract: the synchronous GetStatus() reads it, and the record is a few hundred bytes.
 #pragma warning disable MA0045 // Contract-forced: sync status read.
             using var stream = new FileStream(_statePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return JsonSerializer.Deserialize<InstalledVllmRuntime>(stream, SerializerOptions);
+            if (stream.Length is 0 or > 32 * 1024 || new FileInfo(_statePath).LinkTarget is not null)
+            {
+                return null;
+            }
+
+            var state = JsonSerializer.Deserialize<InstalledVllmRuntime>(stream, SerializerOptions);
+            return state is null || state.Generation is < 0 or long.MaxValue || state.InstalledBytes < 0
+                   || state.VersionId is { } id && !VllmProfile.IsDigest(id)
+                   || state.PreviousId is { } previous && !VllmCatalogStore.ValidId(previous)
+                ? null : state;
 #pragma warning restore MA0045
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
@@ -56,6 +71,11 @@ internal sealed class InstalledVllmRuntimeStore
     {
         try
         {
+            if (new FileInfo(_statePath).LinkTarget is not null)
+            {
+                return false;
+            }
+
 #pragma warning disable MA0045 // Contract-forced: the synchronous status read calls it.
             using var stream = new FileStream(_statePath, FileMode.Open, FileAccess.Read, FileShare.Read);
 #pragma warning restore MA0045

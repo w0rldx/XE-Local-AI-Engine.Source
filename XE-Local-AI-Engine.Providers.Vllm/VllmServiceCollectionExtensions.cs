@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Python.Implementation;
@@ -20,6 +21,12 @@ public static class VllmServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddHttpClient(nameof(VllmRuntimeService));
+        services.AddHttpClient(nameof(VllmWheelhouse), static client => client.Timeout = TimeSpan.FromMinutes(30))
+                .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+                .RemoveAllLoggers();
+
+        // No release root has been issued. A deployment cannot substitute keys via configuration or the API.
+        services.TryAddSingleton(static _ => new RuntimeProfileTrust(new Dictionary<string, string>(StringComparer.Ordinal)));
 
         // One layout for the probe and the service, resolved once: both must name the same tree and lock file.
         services.TryAddSingleton(static _ => VllmRuntimeLayout.Default());
@@ -35,7 +42,10 @@ public static class VllmServiceCollectionExtensions
                 sp.GetRequiredService<VllmRuntimeLayout>(),
                 sp.GetRequiredService<TimeProvider>(),
                 ManagedPythonToolchain.Default(),
-                VllmRuntimeService.DefaultLockWait));
+                VllmRuntimeService.DefaultLockWait,
+                sp.GetRequiredService<RuntimeProfileTrust>(),
+                sp.GetRequiredService<IHttpClientFactory>(),
+                sp.GetService<IFreeSpaceProbe>() ?? new DriveInfoFreeSpaceProbe()));
 
         // ONE receipt store: the supervisor writes the receipts the startup reaper reads back. No node data directory: receipts are
         // off, and the supervisor then refuses every start, since an unrecorded vLLM could outlive a host kill unseen.

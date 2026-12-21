@@ -10,7 +10,7 @@ using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 ///     updater and source-build panels stay), so <see cref="RuntimeSetupStatus.CanInstall" /> is false; a missing runtime is
 ///     downloaded on first use.
 /// </remarks>
-public sealed class LlamaCppSetup : IRuntimeSetup
+public sealed class LlamaCppSetup : IRuntimeSetup, IRuntimeVersions
 {
     internal const string NotInstalledReason = "The llama.cpp runtime is downloaded the first time a model starts.";
 
@@ -27,6 +27,14 @@ public sealed class LlamaCppSetup : IRuntimeSetup
     public string RuntimeId => RuntimeIds.LlamaCpp;
 
     /// <inheritdoc />
+    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) => _administration().ListVersionsAsync(ct);
+
+    public Task<RuntimeActionResult> ImportAsync(string document, CancellationToken ct) =>
+        Task.FromResult(new RuntimeActionResult { Outcome = RuntimeActionOutcome.Unsupported, Message = "Use the llama.cpp release catalog to select an exact build." });
+
+    public Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct) =>
+        _administration().SelectAsync(versionId, expectedGeneration, allowDownload, ct);
+
     public async Task<RuntimeSetupStatus> GetStatusAsync(CancellationToken ct)
     {
         var administration = _administration();

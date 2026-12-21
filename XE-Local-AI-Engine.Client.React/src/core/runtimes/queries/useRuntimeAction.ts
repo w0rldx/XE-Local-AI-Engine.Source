@@ -7,6 +7,7 @@ import type {
 import {
 	listLocalModelsQueryKey,
 	listRuntimeModelsQueryKey,
+	listRuntimeVersionsQueryKey,
 	listRuntimesQueryKey,
 	runRuntimeActionMutation,
 } from "@/core/api/generated/@tanstack/react-query.gen";
@@ -17,10 +18,14 @@ export function useRuntimeAction() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		...runRuntimeActionMutation(),
+		networkMode: "always",
 		onSuccess: (runtime: Runtime) => {
 			queryClient.setQueryData<RuntimeList>(listRuntimesQueryKey(), (list) =>
 				list ? { ...list, runtimes: list.runtimes.map((item) => (item.runtimeId === runtime.runtimeId ? runtime : item)) } : list,
 			);
+			queryClient
+				.invalidateQueries({ queryKey: listRuntimeVersionsQueryKey({ path: { runtimeId: runtime.runtimeId } }) })
+				.catch(() => undefined);
 			queryClient.invalidateQueries({ queryKey: listRuntimeModelsQueryKey() }).catch(() => undefined);
 			queryClient.invalidateQueries({ queryKey: listLocalModelsQueryKey() }).catch(() => undefined);
 		},

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.ProcessSupervision.Contracts;
+using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>Production <see cref="IVllmServerSupervisor" />: one <c>vllm serve</c> child at a time, built from the process-supervision primitives.</summary>
@@ -191,6 +192,21 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
             throw Refusal(VllmServerStartFailure.Refused, "This host has no node data directory for the vLLM socket and spawn receipts.");
         }
 
+        if (_runtime.GetStatus()?.Installed is { VersionId: not null } installed)
+        {
+            try
+            {
+                if (!await _runtime.VerifyBeforeStartAsync(installed, ct).ConfigureAwait(false) || _runtime.ResolveInterpreterPath() != interpreter)
+                {
+                    throw Refusal(VllmServerStartFailure.Refused, "The selected vLLM environment was modified or revoked. Check runtime versions.");
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ManagedPythonException)
+            {
+                throw Refusal(VllmServerStartFailure.Refused, "The selected vLLM environment could not be verified. Check runtime versions.");
+            }
+        }
+
         var spec = VllmServerLaunchSpec.Create(request, interpreter, socketDirectory.Prepare(request.Generation), socketDirectory.HomeDirectory,
             socketDirectory.TempDirectory, _layout, WslLibraryDirectory);
         var label = string.Create(CultureInfo.InvariantCulture, $"{request.ServedModelName} generation {request.Generation}");
@@ -205,15 +221,33 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             ct.ThrowIfCancellationRequested();
-            launched = LinuxProcessGroupHandle.Start(() => StartProcess(startInfo, tail, label, drains), tail, _logger);
+            var marker = VllmServerGroups.Reserve(_layout, request.GpuUuid);
+            try
+            {
+                launched = LinuxProcessGroupHandle.Start(() => StartProcess(startInfo, tail, label, drains), tail, _logger);
+            }
+            catch
+            {
+                BestEffortFile.TryDeleteFile(marker);
+                throw;
+            }
+
             processId = launched.ProcessId;
-            server = new Server(request.Generation, launched);
+            server = new Server(request.Generation, launched, marker);
             _current = server;
         }
 
         VllmServerStartFailure failure;
         try
         {
+            lock (server.Sync)
+            {
+                if (!server.Gone)
+                {
+                    server.GroupMarker = VllmServerGroups.Publish(server.GroupMarker, processId);
+                }
+            }
+
             var tracked = await RecordSpawnAsync(launched, spec.InterpreterPath, label, CancellationToken.None).ConfigureAwait(false);
             if (ReferenceEquals(tracked, launched))
             {
@@ -484,6 +518,7 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
         lock (server.Sync)
         {
             server.Gone = true;
+            BestEffortFile.TryDeleteFile(server.GroupMarker);
             // Receipt publication may have wrapped the raw handle during the kill.
             handle = server.Handle;
         }
@@ -534,15 +569,18 @@ internal sealed class VllmServerSupervisor : IVllmServerSupervisor, IAsyncDispos
     {
         private int _stopRequested;
 
-        public Server(long generation, IProcessTreeHandle handle)
+        public Server(long generation, IProcessTreeHandle handle, string groupMarker)
         {
             Generation = generation;
             Handle = handle;
+            GroupMarker = groupMarker;
         }
 
         public Lock Sync { get; } = new();
 
         public long Generation { get; }
+
+        public string GroupMarker { get; set; }
 
         public IProcessTreeHandle Handle { get; private set; }
 

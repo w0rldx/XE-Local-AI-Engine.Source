@@ -5,8 +5,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { listLocalModelsQueryKey, listRuntimeModelsQueryKey } from "@/core/api/generated/@tanstack/react-query.gen";
-import { useRuntimeAction } from "@/features/node-settings/queries/useRuntimeAction";
+import {
+	listLocalModelsQueryKey,
+	listRuntimeModelsQueryKey,
+	listRuntimeVersionsQueryKey,
+} from "@/core/api/generated/@tanstack/react-query.gen";
+import { useRuntimeAction } from "@/core/runtimes/queries/useRuntimeAction";
 import { jsonRoute } from "@/test/msw/Handlers";
 import { server } from "@/test/msw/Server";
 import { createProvidersWrapper } from "@/test/RenderWithProviders";
@@ -15,7 +19,7 @@ import { setupMswServer } from "@/test/UseMswServer";
 setupMswServer();
 
 describe("useRuntimeAction", () => {
-	it("re-reads both model lists after an action", async () => {
+	it("re-reads the version inventory and both model lists after an action", async () => {
 		server.use(
 			jsonRoute("post", "runtimes/vllm/remove", {
 				runtimeId: "vllm",
@@ -36,7 +40,11 @@ describe("useRuntimeAction", () => {
 		});
 
 		expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(
-			expect.arrayContaining([listRuntimeModelsQueryKey(), listLocalModelsQueryKey()]),
+			expect.arrayContaining([
+				listRuntimeModelsQueryKey(),
+				listLocalModelsQueryKey(),
+				listRuntimeVersionsQueryKey({ path: { runtimeId: "vllm" } }),
+			]),
 		);
 	});
 });

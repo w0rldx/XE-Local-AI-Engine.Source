@@ -27,7 +27,10 @@ public enum VllmRuntimeInstallOutcome
     InUse = 5,
 
     /// <summary>An interrupted update's parked runtime was restored; no install started, as the prerequisites refuse one.</summary>
-    Repaired = 6
+    Repaired = 6,
+    SelectionChanged = 7,
+    Revoked = 8,
+    InvalidPolicy = 9
 }
 
 /// <summary>What a remove request did.</summary>
@@ -37,7 +40,8 @@ public enum VllmRuntimeRemoveOutcome
     AlreadyRunning = 1,
 
     /// <summary>A vLLM server or another install on this machine holds the runtime lock; nothing was deleted.</summary>
-    InUse = 2
+    InUse = 2,
+    InvalidPolicy = 3
 }
 
 public sealed class VllmRuntimeInstallResult
@@ -50,6 +54,19 @@ public sealed class VllmRuntimeInstallResult
 /// <summary>The persisted record of the adopted runtime: the ADR 0016 §4 identity plus the versions verification read.</summary>
 public sealed class InstalledVllmRuntime
 {
+    /// <summary>Missing on legacy installations. Their identity is the embedded lock.</summary>
+    public string? VersionId { get; init; }
+
+    public string? PreviousId { get; set; }
+    public long Generation { get; set; }
+    public string? ProjectSha256 { get; init; }
+    public string? EnvironmentSha256 { get; init; }
+    public string? EnvironmentStamp { get; init; }
+    public string? SnapshotSha256 { get; init; }
+    public long InstalledBytes { get; init; }
+
+    public string SelectionId => VersionId ?? "xe-" + LockfileSha256;
+
     public required string ProfileId { get; init; }
 
     public required string PythonMinor { get; init; }
@@ -79,11 +96,39 @@ public sealed class InstalledVllmRuntime
     public required DateTimeOffset InstalledAtUtc { get; init; }
 }
 
+/// <summary>Hardware covered by a signed profile, rechecked before a new verification or lease.</summary>
+public sealed class VllmRuntimeTarget
+{
+    public required string Compute { get; init; }
+    public required string MinDriver { get; init; }
+
+    public string? Blocked(VllmGpu? gpu)
+    {
+        if (gpu is null || gpu.ComputeCapability != Compute)
+        {
+            return $"This profile requires NVIDIA compute capability {Compute}.";
+        }
+
+        return !Version.TryParse(gpu.DriverVersion, out var driver) || driver < Version.Parse(MinDriver)
+            ? $"This profile requires NVIDIA driver {MinDriver} or later."
+            : null;
+    }
+}
+
 public sealed class VllmRuntimeStatus
 {
+    public VllmRuntimeTarget? Target { get; init; }
+    /// <summary>The authenticated support snapshot, or null for the embedded environment.</summary>
+    public ReadOnlyMemory<byte>? SupportSnapshot { get; init; }
+
+    public string? BlockedReason { get; init; }
+
     public required VllmRuntimePhase Phase { get; init; }
 
     public required bool IsRunning { get; init; }
+
+    /// <summary>A separate version is being prepared. The active runtime can still admit users under its shared lock.</summary>
+    public bool PreparingVersion { get; init; }
 
     public required IReadOnlyList<string> LogLines { get; init; }
 
@@ -103,18 +148,20 @@ public sealed class VllmRuntimeStatus
 }
 
 /// <summary>
-///     Single-flight install, update and removal of the machine-global managed vLLM runtime (ADR 0025), strictly from the
-///     shipped <c>tools/vllm</c> lockfile, staged and swapped under the cross-process <c>vllm-runtime.lock</c>.
+///     Single-flight management of the shared vLLM runtime, including the shipped lock and signed version profiles.
 /// </summary>
 /// <remarks>
-///     Install, update and remove hold the lock exclusively and refuse <c>InUse</c> while anything holds it; a server and
-///     the load test hold it shared through <see cref="AcquireUseLockOrNull" /> from spawn to exit. Reading status never provisions.
+///     Writers serialize preparation independently of catalog imports. They need exclusive use to start and publish.
+///     A server and the load test hold shared use via <see cref="AcquireUseLockOrNull" /> until exit.
 /// </remarks>
 public interface IVllmRuntimeService
 {
     /// <summary>Starts an install (or an update over the adopted runtime), or reports the refusal that stopped it.</summary>
     /// <param name="ct">Cancels the start transaction, never the detached install.</param>
     Task<VllmRuntimeInstallResult> InstallAsync(CancellationToken ct);
+
+    /// <summary>Reconciles owned incomplete installs at node startup if the shared runtime is idle.</summary>
+    Task RecoverInterruptedAsync(CancellationToken ct);
 
     VllmRuntimeStatus GetStatus();
 
@@ -126,6 +173,9 @@ public interface IVllmRuntimeService
 
     /// <summary>The adopted venv's interpreter, or <see langword="null" /> when none is installed, it is missing, or the live tree is not the committed one.</summary>
     string? ResolveInterpreterPath();
+
+    /// <summary>Checks an installed signed environment under a usage lease and records confirmed file changes.</summary>
+    Task<bool> VerifyBeforeStartAsync(InstalledVllmRuntime installed, CancellationToken ct);
 
     /// <summary>
     ///     Raised after an install, update or remove ends, whatever its outcome, so what depends on the runtime being ready can

@@ -16,6 +16,7 @@ using XE_Local_AI_Engine.Providers.Training.Implementation;
 using XE_Local_AI_Engine.Providers.WhisperCpp;
 using XE_Local_AI_Engine.Providers.WhisperCpp.Contracts;
 using XE_Local_AI_Engine.Providers.WhisperCpp.Implementation;
+using XE_Local_AI_Engine.Tests.Providers.LlamaServer;
 using XE_Local_AI_Engine.Tests.Testing;
 
 [Category(TestCategories.Unit)]
@@ -117,7 +118,7 @@ public sealed class RuntimeCacheDirectoryTests
         await llama.WriteAsync(llamaState, CancellationToken.None);
         await images.WriteAsync(imageState, CancellationToken.None);
         await whisper.WriteAsync(whisperState, CancellationToken.None);
-        AssertEx.Equal(llamaState, await llama.ReadAsync(CancellationToken.None));
+        InstalledRuntimeAssertions.WithoutReceipts(llamaState, await llama.ReadAsync(CancellationToken.None), generation: 1);
         AssertEx.Equal(imageState, await images.ReadAsync(CancellationToken.None));
         AssertEx.Equal(whisperState, await whisper.ReadAsync(CancellationToken.None));
         AssertEx.True(File.Exists(Path.Combine(root, "installed-runtime.json")));

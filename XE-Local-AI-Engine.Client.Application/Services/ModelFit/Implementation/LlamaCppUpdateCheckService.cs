@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.ModelFit.Implementation;
 
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
-using XE_Local_AI_Engine.Providers.LlamaServer;
 using XE_Local_AI_Engine.Providers.LlamaServer.Contracts;
 
 /// <summary>
@@ -105,35 +104,7 @@ public sealed class LlamaCppUpdateCheckService : BackgroundService
             var upstreamResult = await _catalog.ResolveUpstreamLatestAsync(cancellationToken);
 
             // No live data (offline / rate-limited / unresolved) — record an offline snapshot, advertise no update.
-            if (recommendedResult.HasNoLiveData || recommendedResult.Tag is null)
-            {
-                _updateState.Store(new LlamaCppUpdateSnapshot
-                {
-                    InstalledTag = installedTag,
-                    RecommendedTag = recommendedTag,
-                    UpstreamLatestTag = upstreamResult.Tag,
-                    UpdateAvailable = false,
-                    IsOffline = recommendedResult.IsOffline || recommendedResult.IsRateLimited,
-                    CheckedAtUtc = _timeProvider.GetUtcNow()
-                });
-                return;
-            }
-
-            var resolvedRecommended = recommendedResult.Tag;
-
-            // An update is available only when the resolvable recommended tag is NEWER than the installed one; a fresh node
-            // (no installed state) counts as available. LlamaCppRuntimeTag.IsUpdateAvailable encodes both, and never a downgrade.
-            var updateAvailable = LlamaCppRuntimeTag.IsUpdateAvailable(installedTag, resolvedRecommended);
-
-            _updateState.Store(new LlamaCppUpdateSnapshot
-            {
-                InstalledTag = installedTag,
-                RecommendedTag = resolvedRecommended,
-                UpstreamLatestTag = upstreamResult.Tag,
-                UpdateAvailable = updateAvailable,
-                IsOffline = false,
-                CheckedAtUtc = _timeProvider.GetUtcNow()
-            });
+            _updateState.Store(_updateState.Current.Refresh(installedTag, recommendedTag, recommendedResult, upstreamResult, _timeProvider.GetUtcNow()));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

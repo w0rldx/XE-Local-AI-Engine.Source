@@ -54,12 +54,32 @@ public static class VllmLaunchIdentity
         };
     }
 
+    internal static string ExecutionIdentity(VllmRuntimeStatus runtime, VllmGpu gpu)
+    {
+        var installed = runtime.Installed;
+        var components = string.Join('\n',
+            "vllm-adapter-2",
+            installed?.SelectionId, installed?.ProfileId, installed?.ProfileRevision.ToString(CultureInfo.InvariantCulture),
+            installed?.Rid, installed?.ProjectSha256, installed?.LockfileSha256, VllmSupportSnapshot.For(runtime).Digest,
+            installed?.UvVersion, installed?.PythonVersion, installed?.VllmVersion, installed?.TorchVersion,
+            installed?.TorchCudaVersion, installed?.FlashInferVersion, gpu.Uuid, gpu.ComputeCapability, gpu.DriverVersion);
+        if (installed?.EnvironmentSha256 is { } digest)
+        {
+            components += "\nenvironment=" + digest;
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(components)));
+    }
+
+    internal static string ConfirmationDigest(string manifest, VllmRuntimeStatus runtime, VllmGpu gpu) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest + ExecutionIdentity(runtime, gpu))));
+
     /// <summary>
     ///     The verification key: SHA-256 over the catalog's launch values (never sampling), the supervisor's
     ///     <paramref name="launchSpec" /> (<see cref="IVllmServerSupervisor.DescribeLaunch" />: the exact arguments and the
-    ///     serve environment's names), the artifact digest, the runtime lockfile SHA-256 and the GPU UUID.
+    ///     serve environment's names), the artifact digest, the execution environment fingerprint and the GPU UUID.
     /// </summary>
-    public static string ComputeVerificationKey(VllmCatalogEntry entry, string launchSpec, string artifactDigest, string lockfileSha256, string gpuUuid)
+    public static string ComputeVerificationKey(VllmCatalogEntry entry, string launchSpec, string artifactDigest, string executionIdentity, string gpuUuid)
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentException.ThrowIfNullOrWhiteSpace(launchSpec);
@@ -76,7 +96,7 @@ public static class VllmLaunchIdentity
             "capabilities=" + entry.Capabilities.ToString("D"),
             "launch=" + launchSpec,
             "artifact=" + artifactDigest,
-            "lockfile=" + lockfileSha256,
+            "environment=" + executionIdentity,
             "gpu=" + gpuUuid);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(spec)));
     }

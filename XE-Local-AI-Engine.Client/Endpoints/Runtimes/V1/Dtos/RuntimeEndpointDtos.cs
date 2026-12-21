@@ -22,6 +22,7 @@ public sealed class RuntimeResponse
 
     /// <summary>True when the operator installs, removes and stops the runtime here; otherwise it is set up on its own.</summary>
     public required bool CanManage { get; init; }
+    public bool HasVersions { get; init; }
 
     public RuntimeSetupResponse? Setup { get; init; }
 }

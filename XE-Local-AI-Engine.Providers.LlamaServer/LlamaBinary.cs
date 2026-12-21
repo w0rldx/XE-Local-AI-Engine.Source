@@ -22,6 +22,9 @@ public sealed class LlamaBinary
     /// </summary>
     public required bool IsPinnedFallback { get; init; }
 
+    // Automatic policy may legitimately serve a cached fallback instead of the recorded tag, until the next mutation.
+    internal long? ResolvedGeneration { get; init; }
+
     /// <summary>
     ///     The <c>llama-quantize</c> helper beside this binary, or <see langword="null" /> when this runtime shipped
     ///     none — which means training exports cannot quantize with it, never that the runtime is unusable.

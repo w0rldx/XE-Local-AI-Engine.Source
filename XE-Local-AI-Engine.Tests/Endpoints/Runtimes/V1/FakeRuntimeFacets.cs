@@ -14,6 +14,7 @@ internal sealed class FakeRuntimeFacets
         Setup = Facet<IRuntimeSetup>(runtimeId);
         Setup.GetStatusAsync(Arg.Any<CancellationToken>()).Returns(Status(state));
         Management = Facet<IRuntimeManagement>(runtimeId);
+        Versions = Facet<IRuntimeVersions>(runtimeId);
         Artifacts = Facet<IRuntimeArtifacts>(runtimeId);
         Artifacts.SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new RuntimeSearchResult
         {
@@ -57,6 +58,8 @@ internal sealed class FakeRuntimeFacets
 
     public IRuntimeManagement Management { get; }
 
+    public IRuntimeVersions Versions { get; }
+
     public IRuntimeArtifacts Artifacts { get; }
 
     public IRuntimeFit Fit { get; }
@@ -67,7 +70,7 @@ internal sealed class FakeRuntimeFacets
 
     public IRuntimeDirectInference DirectInference { get; init; }
 
-    public IEnumerable<IRuntimeFacet> All => [Runtime, Setup, Management, Artifacts, Fit, Options, Verification, DirectInference];
+    public IEnumerable<IRuntimeFacet> All => [Runtime, Setup, Management, Versions, Artifacts, Fit, Options, Verification, DirectInference];
 
     public static RuntimeSetupStatus Status(RuntimeSetupState state) =>
         new()

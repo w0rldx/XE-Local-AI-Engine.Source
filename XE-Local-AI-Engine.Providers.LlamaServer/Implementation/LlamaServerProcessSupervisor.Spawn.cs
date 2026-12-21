@@ -144,6 +144,7 @@ public sealed partial class LlamaServerProcessSupervisor
         ModelResidencyIntent intent = ModelResidencyIntent.Interactive)
     {
         var inputs = await PrepareLaunchInputsAsync(key, resolveArgs, admission, benchmarkPolicy, ct).ConfigureAwait(false);
+        using var starting = await _binaryManager.AcquireUseAsync(inputs.Binary, ct).ConfigureAwait(false);
         var variant = inputs.Variant;
         if (fitParamsCapture is not null && inputs.Admitted?.Allocation.MoeCacheMiB is > 0)
         {
@@ -216,6 +217,7 @@ public sealed partial class LlamaServerProcessSupervisor
                 // Receipted from here on, so a host killed mid-load leaves a record the next start can reap by; every teardown below disposes the handle,
                 // which removes it. A receipt that cannot be written leaves the raw handle, never a failed spawn.
                 handle = await _spawnReceipts.TrackAsync(handle, spec.ExecutablePath, $"{key.ModelName}/{key.Role} port {port}", ct).ConfigureAwait(false);
+                handle = await RetainRuntimeAsync(handle, inputs.Binary, ct).ConfigureAwait(false);
                 _logger.LogInformation("llama-server spawned for model {ModelName} role {Role} (pid {ProcessId}, port {Port}){LaunchPlan}.",
                     key.ModelName, key.Role, handle.ProcessId, port, LlamaServerLaunchArgumentComposer.DescribeLaunchPlan(candidate.Plan));
 
@@ -381,6 +383,7 @@ public sealed partial class LlamaServerProcessSupervisor
         }
 
         var binary = await _binaryManager.EnsureBinaryAsync(variant, ct).ConfigureAwait(false);
+        using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, ct).ConfigureAwait(false);
 
         // Follow the binary actually launched: the manager can serve a DIFFERENT variant than was selected, and everything below keys off this one. The admission
         // identity check above stays on the SELECTED variant. On following the served binary, see wiki 03, section Spawn attempt sequencing, startup capture and one-shot fallbacks.

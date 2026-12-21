@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm;
 
 using XE_Local_AI_Engine.Client.Services.Vllm.Serving;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using static VllmActionRefusal;
@@ -29,6 +30,10 @@ public sealed class VllmFacade
         _probe = probe;
     }
 
+    internal IRuntimeVersions Versions => (IRuntimeVersions)_runtime;
+
+    internal bool PolicyBlocksActiveVersion => _runtime.GetStatus().BlockedReason is not null;
+
     public async Task<VllmStatus> GetStatusAsync(CancellationToken ct)
     {
         var report = await _probe.ProbeAsync(ct);
@@ -37,7 +42,7 @@ public sealed class VllmFacade
         return new VllmStatus
         {
             State = state,
-            Reason = ReasonFor(state, report, runtime),
+            Reason = runtime.BlockedReason ?? ReasonFor(state, report, runtime),
             DiskFootprint = DiskFootprint,
             Runtime = runtime,
             Prerequisites = report
@@ -58,6 +63,9 @@ public sealed class VllmFacade
             {
                 Outcome = VllmActionOutcome.Completed
             },
+            VllmRuntimeInstallOutcome.Revoked or VllmRuntimeInstallOutcome.InvalidPolicy =>
+                Refused(VllmActionOutcome.Refused, _runtime.GetStatus().BlockedReason ?? "The current vLLM policy does not allow this installation."),
+            VllmRuntimeInstallOutcome.SelectionChanged => Refused(VllmActionOutcome.Refused, "The vLLM selection changed. Refresh versions and retry."),
             VllmRuntimeInstallOutcome.Unsupported => Refused(VllmActionOutcome.Unsupported, UnsupportedReason(result.Prerequisites)),
             VllmRuntimeInstallOutcome.InsufficientDisk => Refused(VllmActionOutcome.InsufficientDisk, FirstUnsatisfied(result.Prerequisites)),
             VllmRuntimeInstallOutcome.MissingPrerequisites => Refused(VllmActionOutcome.MissingPrerequisites, FirstUnsatisfied(result.Prerequisites)),
@@ -82,6 +90,7 @@ public sealed class VllmFacade
                 {
                     Outcome = VllmActionOutcome.Completed
                 },
+                VllmRuntimeRemoveOutcome.InvalidPolicy => Refused(VllmActionOutcome.Refused, "Restore the last trusted vLLM policy before removing the runtime."),
                 VllmRuntimeRemoveOutcome.AlreadyRunning => Refused(VllmActionOutcome.Busy, "A vLLM runtime install is running; cancel it first."),
                 _ => Refused(VllmActionOutcome.Busy, "A vLLM server or another install on this machine is using the runtime.")
             };

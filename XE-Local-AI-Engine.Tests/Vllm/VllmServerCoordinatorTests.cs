@@ -298,6 +298,72 @@ public sealed class VllmServerCoordinatorTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task InvalidPolicyFromAnotherHost_RefusesWarmGrantsAndDrainsTheUnusableServer(bool inFlight)
+    {
+        await using var harness = await VllmCoordinatorHarness.CreateAsync();
+        var lease = await harness.AcquireReadyAsync();
+        if (!inFlight)
+        {
+            await lease.DisposeAsync();
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(harness.Runtime.RuntimeCacheRoot, "vllm-catalog.json"), "{");
+        var refusal = await AssertEx.ThrowsAsync<VllmServerStartException>(() => harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
+        AssertEx.Contains(refusal.Message, "trusted state");
+        if (inFlight)
+        {
+            AssertEx.Empty(harness.Supervisor.Stops);
+            await lease.DisposeAsync();
+        }
+
+        await AssertEx.EventuallyAsync(() => harness.Coordinator.State.Phase == VllmServerPhase.Stopped, TestBudgets.Contended, "The server did not drain.");
+        AssertEx.Equal("1", string.Join(',', harness.Supervisor.Stops));
+        await AssertReleasedAsync(harness);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InvalidPolicyFromAnotherHost_DrainsWithoutWaitingForAnotherCaller(bool duringTurn)
+    {
+        await using var harness = await VllmCoordinatorHarness.CreateAsync();
+        var lease = await harness.AcquireReadyAsync();
+        if (!duringTurn)
+        {
+            await lease.DisposeAsync();
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(harness.Runtime.RuntimeCacheRoot, "vllm-catalog.json"), "{");
+        if (duringTurn)
+        {
+            harness.Clock.Advance(VllmServerCoordinator.IdlePolicyInterval);
+            AssertEx.Empty(harness.Supervisor.Stops);
+            await lease.DisposeAsync();
+        }
+
+        harness.Clock.Advance(VllmServerCoordinator.IdlePolicyInterval);
+        await AssertEx.EventuallyAsync(() => harness.Coordinator.State.Phase == VllmServerPhase.Stopped,
+            TestBudgets.Contended, "A remote policy refusal retained the idle GPU.");
+        await AssertReleasedAsync(harness);
+    }
+
+    [Test]
+    public async Task InvalidPolicyWhileLoading_RefusesAndDrainsAtReady()
+    {
+        await using var harness = await VllmCoordinatorHarness.CreateAsync();
+        harness.Supervisor.StartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None);
+        await AssertEx.EventuallyAsync(() => harness.Supervisor.Starts.Count == 1, TestBudgets.Contended, "The start never spawned.");
+        await File.WriteAllTextAsync(Path.Combine(harness.Runtime.RuntimeCacheRoot, "vllm-catalog.json"), "{");
+        harness.Supervisor.StartGate.SetResult();
+        _ = await AssertEx.ThrowsAsync<VllmServerStartException>(() => request.WaitAsync(TestBudgets.Contended));
+        await AssertEx.EventuallyAsync(() => harness.Coordinator.State.Phase == VllmServerPhase.Stopped, TestBudgets.Contended, "The server did not drain.");
+        await AssertReleasedAsync(harness);
+    }
+
+    [Test]
     public async Task TheIdleTimer_StopsAServerNobodyHolds_AndALeaseDisarmsIt()
     {
         await using var harness = await VllmCoordinatorHarness.CreateAsync();
@@ -443,6 +509,38 @@ public sealed class VllmServerCoordinatorTests
         AssertEx.Equal(VllmActionOutcome.Completed, stopped.Outcome, stopped.Message);
         AssertEx.Equal(1L, harness.Supervisor.Stops.Single(), "The process that came up was not stopped.");
         await AssertReleasedAsync(harness);
+    }
+
+    [Test]
+    public async Task ADriverChange_HidesTheProofAndRefusesWarmLeasesAndSendsUntilTheExactEnvironmentReturns()
+    {
+        await using var harness = await VllmCoordinatorHarness.CreateAsync();
+        await using var lease = await harness.AcquireReadyAsync();
+        var original = harness.Runtime.Report;
+        harness.Runtime.Report = new VllmRuntimePrerequisiteReport
+        {
+            Supported = true,
+            CanInstall = true,
+            Items = [],
+            Gpu = new VllmGpu
+            {
+                Uuid = VllmRuntimeHarness.GpuUuid,
+                ComputeCapability = "12.0",
+                MemoryTotalMiB = 32607,
+                DriverVersion = "621.47"
+            }
+        };
+        _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
+        AssertEx.Empty(harness.Store.ListOffered());
+        AssertEx.False(harness.Coordinator.TryAcquireReady(EntryId, out _));
+        AssertEx.Null(harness.Store.ServingDescriptorOrNull(EntryId));
+        _ = await AssertEx.ThrowsAsync<VllmServerStartException>(() => harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
+        _ = await AssertEx.ThrowsAsync<ExternalProviderModelUnavailableException>(async () => await harness.Coordinator.ConnectAsync(lease.Generation, CancellationToken.None));
+
+        harness.Runtime.Report = original;
+        _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
+        await using var restored = await harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None);
+        AssertEx.Equal(lease.Generation, restored.Generation);
     }
 
     [Test]
@@ -777,11 +875,42 @@ public sealed class VllmServerCoordinatorTests
             }
         }
 
+        if (reason == "fresh GPU probe refuses")
+        {
+            AssertEx.False(harness.Coordinator.TryAcquireReady(EntryId, out _), "The failed probe must hide the offer.");
+            harness.Runtime.Report = VllmRuntimeHarness.SupportedReport();
+            _ = await harness.Store.RefreshGpuAsync(CancellationToken.None);
+        }
+
         AssertEx.Empty(harness.Supervisor.Stops, "The resident server was drained for a request that could not be served.");
         AssertEx.Equal(resident, harness.Coordinator.CurrentGeneration);
         await using var lease = await harness.AcquireReadyAsync();
         AssertEx.Equal(resident, lease.Generation);
         AssertEx.Equal(1, harness.Supervisor.Starts.Count);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RevocationBeforeOrDuringPreflight_ReportsPolicyInsteadOfContention(bool lockDenied)
+    {
+        const string reason = "This installation was revoked.";
+        await using var harness = await VllmCoordinatorHarness.CreateAsync(coordinatorRuntime: real =>
+        {
+            var runtime = Substitute.For<IVllmRuntimeService>();
+            runtime.AcquireUseLockOrNull().Returns(_ => lockDenied ? null : real.AcquireUseLockOrNull());
+            runtime.GetStatus().Returns(_ => new VllmRuntimeStatus
+            {
+                Phase = VllmRuntimePhase.Ready, Installed = real.GetStatus().Installed, InterpreterPresent = false, IsRunning = false,
+                BlockedReason = reason, LogLines = [], Mismatches = [], SanitizedError = null, StartedAtUtc = null, CompletedAtUtc = null
+            });
+            return runtime;
+        });
+
+        var refused = await AssertEx.ThrowsAsync<VllmServerStartException>(() => harness.Coordinator.AcquireAsync(EntryId, CancellationToken.None));
+        AssertEx.Equal(VllmServerStartFailure.Refused, refused.Failure);
+        AssertEx.Equal(reason, refused.Message);
+        AssertEx.Empty(harness.Supervisor.Starts);
     }
 
     /// <summary>The preflight's runtime status read is outside the coordinator's lock: while it is held, an unrelated lease is granted and given back.</summary>
@@ -798,8 +927,8 @@ public sealed class VllmServerCoordinatorTests
             {
                 if (!hold.IsSet)
                 {
-                    entered.TrySetResult();
-                    hold.Wait(TestBudgets.Contended);
+                    AssertEx.True(entered.TrySetResult(), "An unrelated lease or release read status during the held preflight.");
+                    AssertEx.True(hold.Wait(TestBudgets.Contended), "An unrelated request stalled while preflight was held.");
                 }
 
                 return real.GetStatus();
@@ -811,14 +940,21 @@ public sealed class VllmServerCoordinatorTests
         hold.Reset();
 
         var other = Task.Run(() => harness.Coordinator.AcquireAsync(VllmCoordinatorHarness.Other.Id, CancellationToken.None));
-        await entered.Task.WaitAsync(TestBudgets.Contended);
-        var lease = await harness.AcquireReadyAsync();
-        await lease.DisposeAsync().AsTask().WaitAsync(TestBudgets.Contended);
+        try
+        {
+            await entered.Task.WaitAsync(TestBudgets.Contended);
+            var lease = await harness.AcquireReadyAsync();
+            await lease.DisposeAsync().AsTask().WaitAsync(TestBudgets.Contended);
 
-        AssertEx.False(other.IsCompleted, "The other model's preflight finished before its status read was released.");
-        AssertEx.Equal(resident, lease.Generation);
-        AssertEx.Equal(0, harness.Coordinator.State.Leases);
-        hold.Set();
+            AssertEx.False(other.IsCompleted, "The other model's preflight finished before its status read was released.");
+            AssertEx.Equal(resident, lease.Generation);
+            AssertEx.Equal(0, harness.Coordinator.State.Leases);
+        }
+        finally
+        {
+            hold.Set();
+        }
+
         await using var switched = await other.WaitAsync(TestBudgets.Contended);
         AssertEx.NotEqual(resident, switched.Generation);
     }

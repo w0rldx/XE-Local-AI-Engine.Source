@@ -814,6 +814,9 @@ import type {
 	ImportNodeChatConversationsData,
 	ImportNodeChatConversationsErrors,
 	ImportNodeChatConversationsResponses,
+	ImportRuntimeVersionsData,
+	ImportRuntimeVersionsErrors,
+	ImportRuntimeVersionsResponses,
 	InspectGgufRepositoryData,
 	InspectGgufRepositoryErrors,
 	InspectGgufRepositoryResponses,
@@ -1000,6 +1003,9 @@ import type {
 	ListRuntimesData,
 	ListRuntimesErrors,
 	ListRuntimesResponses,
+	ListRuntimeVersionsData,
+	ListRuntimeVersionsErrors,
+	ListRuntimeVersionsResponses,
 	ListScheduledJobRunsData,
 	ListScheduledJobRunsErrors,
 	ListScheduledJobRunsResponses,
@@ -1291,6 +1297,9 @@ import type {
 	SelectLocalModelData,
 	SelectLocalModelErrors,
 	SelectLocalModelResponses,
+	SelectRuntimeVersionData,
+	SelectRuntimeVersionErrors,
+	SelectRuntimeVersionResponses,
 	SelectTranscriptionModelData,
 	SelectTranscriptionModelErrors,
 	SelectTranscriptionModelResponses,
@@ -1798,6 +1807,7 @@ import {
 	zImportGraphWorkflowDefinitionResponse,
 	zImportKnowledgeRepositoryResponse,
 	zImportNodeChatConversationsResponse,
+	zImportRuntimeVersionsResponse,
 	zInspectGgufRepositoryResponse,
 	zInspectImageRepositoryResponse,
 	zInspectRuntimeArtifactResponse,
@@ -1860,6 +1870,7 @@ import {
 	zListRunningModelsResponse,
 	zListRuntimeModelsResponse,
 	zListRuntimesResponse,
+	zListRuntimeVersionsResponse,
 	zListScheduledJobRunsResponse,
 	zListScheduledJobsResponse,
 	zListScheduledJobTemplatesResponse,
@@ -1956,6 +1967,7 @@ import {
 	zSearchNodeChatConversationsResponse,
 	zSearchRuntimesResponse,
 	zSelectLocalModelResponse,
+	zSelectRuntimeVersionResponse,
 	zSelectTranscriptionModelResponse,
 	zSendGraphWorkflowChatMessageResponse,
 	zSendSwarmCommandResponse,
@@ -10694,6 +10706,80 @@ export const searchRuntimes = <ThrowOnError extends boolean = true>(
 		],
 		url: "/api/local/v1/runtimes/search",
 		...options,
+	});
+
+export const listRuntimeVersions = <ThrowOnError extends boolean = true>(
+	options: Options<ListRuntimeVersionsData, ThrowOnError>,
+): RequestResult<ListRuntimeVersionsResponses, ListRuntimeVersionsErrors, ThrowOnError> =>
+	(options.client ?? client).get<ListRuntimeVersionsResponses, ListRuntimeVersionsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zListRuntimeVersionsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/{runtimeId}/versions",
+		...options,
+	});
+
+export const importRuntimeVersions = <ThrowOnError extends boolean = true>(
+	options: Options<ImportRuntimeVersionsData, ThrowOnError>,
+): RequestResult<ImportRuntimeVersionsResponses, ImportRuntimeVersionsErrors, ThrowOnError> =>
+	(options.client ?? client).post<ImportRuntimeVersionsResponses, ImportRuntimeVersionsErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zImportRuntimeVersionsResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/{runtimeId}/versions/import",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
+	});
+
+export const selectRuntimeVersion = <ThrowOnError extends boolean = true>(
+	options: Options<SelectRuntimeVersionData, ThrowOnError>,
+): RequestResult<SelectRuntimeVersionResponses, SelectRuntimeVersionErrors, ThrowOnError> =>
+	(options.client ?? client).post<SelectRuntimeVersionResponses, SelectRuntimeVersionErrors, ThrowOnError>({
+		responseType: "json",
+		responseValidator: async (data) => await zSelectRuntimeVersionResponse.parseAsync(data),
+		security: [
+			{
+				key: "JWTBearerAuth",
+				scheme: "bearer",
+				type: "http",
+			},
+			{
+				key: "Bearer",
+				scheme: "bearer",
+				type: "http",
+			},
+		],
+		url: "/api/local/v1/runtimes/{runtimeId}/versions/select",
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options.headers,
+		},
 	});
 
 export const runRuntimeAction = <ThrowOnError extends boolean = true>(

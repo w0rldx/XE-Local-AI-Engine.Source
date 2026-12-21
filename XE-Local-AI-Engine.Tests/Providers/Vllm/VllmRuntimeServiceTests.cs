@@ -17,6 +17,78 @@ public sealed class VllmRuntimeServiceTests
 {
     [Test]
     [RunOn(OS.Linux)]
+    public async Task CorruptActiveRecord_PreventsAutomaticCleanupAndReplacement()
+    {
+        using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        _ = await root.InstallToCompletionAsync();
+        Directory.Move(root.Layout.VenvDirectory, root.Layout.BackupDirectory);
+        await File.WriteAllTextAsync(root.Layout.StatePath, "{");
+        using var node = root.Restart(VllmRuntimeHarness.FakeRunner());
+
+        await node.Service.RecoverInterruptedAsync(CancellationToken.None);
+        var choices = await node.Service.ListVersionsAsync(CancellationToken.None);
+        var install = await node.Service.InstallAsync(CancellationToken.None);
+
+        AssertEx.Equal(VllmCatalogStore.Recovery, choices.Notice);
+        AssertEx.Equal(VllmCatalogStore.Recovery, choices.Choices.Single().BlockedReason);
+        AssertEx.Equal(VllmRuntimeInstallOutcome.InvalidPolicy, install.Outcome);
+        AssertEx.Equal("{", await File.ReadAllTextAsync(root.Layout.StatePath));
+        AssertEx.True(Directory.Exists(root.Layout.BackupDirectory));
+        AssertEx.Empty(node.Runner.Invocations);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task Startup_RestoresTheParkedCommittedTree_WithoutReinstallationOrChangingGeneration()
+    {
+        using var harness = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        _ = await harness.InstallToCompletionAsync();
+        var before = await harness.Service.ListVersionsAsync(CancellationToken.None);
+        Directory.Move(harness.Layout.VenvDirectory, harness.Layout.BackupDirectory);
+        using var restarted = harness.Restart(VllmRuntimeHarness.FakeRunner());
+
+        await restarted.Service.RecoverInterruptedAsync(CancellationToken.None);
+
+        var after = await restarted.Service.ListVersionsAsync(CancellationToken.None);
+        AssertEx.True(restarted.Service.GetStatus().InterpreterPresent);
+        AssertEx.Equal(before.Generation, after.Generation);
+        AssertEx.Equal(AssertEx.NotNull(before.ActiveId), after.ActiveId);
+        AssertEx.False(Directory.Exists(harness.Layout.BackupDirectory));
+        AssertEx.Empty(restarted.Runner.Invocations);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task LegacyBundledRecord_IsRetainedInPlaceOnlyWithMatchingProjectFiles(bool intact)
+    {
+        using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        var prior = AssertEx.NotNull((await root.InstallToCompletionAsync()).Installed);
+        File.Delete(root.Layout.TreeStatePath);
+        if (!intact)
+        {
+            await File.AppendAllTextAsync(Path.Combine(root.Layout.VenvDirectory, VllmRuntimeLayout.LockfileName), "changed");
+        }
+
+        using var node = root.Restart(VllmRuntimeHarness.FakeRunner());
+        var before = await node.Service.ListVersionsAsync(CancellationToken.None);
+        AssertEx.True(before.Choices.Single().Installed);
+        AssertEx.False(before.Choices.Single().InstallationVerified);
+        AssertEx.False(File.Exists(root.Layout.TreeStatePath), "Inventory reads must not write a receipt.");
+        await node.Service.RecoverInterruptedAsync(CancellationToken.None);
+        var after = await node.Service.ListVersionsAsync(CancellationToken.None);
+
+        AssertEx.Equal(intact, File.Exists(root.Layout.TreeStatePath));
+        AssertEx.Equal(intact, after.Choices.Single().InstallationVerified);
+        AssertEx.Equal(prior.SelectionId, after.ActiveId);
+        AssertEx.Equal(prior.Generation, after.Generation);
+        AssertEx.True(File.Exists(root.Layout.InterpreterPath));
+        AssertEx.Empty(node.Runner.Invocations);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
     public async Task Install_SyncsTheShippedLockFrozenVerifiesThenRecordsTheIdentity()
     {
         using var harness = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());

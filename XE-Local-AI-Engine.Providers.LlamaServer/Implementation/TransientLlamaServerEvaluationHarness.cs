@@ -169,6 +169,7 @@ internal sealed class TransientLlamaServerEvaluationHarness : ITransientLlamaSer
     {
         var variant = await _variantSelector.SelectVariantAsync(ct).ConfigureAwait(false);
         var binary = await _binaryManager.EnsureBinaryAsync(variant, mutationLease, ct).ConfigureAwait(false);
+        using var runtimeUse = await _binaryManager.AcquireUseAsync(binary, ct).ConfigureAwait(false);
 
         // Follow the served build, as the supervisor and the transient launcher do: it decides the spec's GPU arguments AND whether this evaluation takes a
         // VRAM admission ticket. A GPU build spawned under a Cpu selection would otherwise load onto the device without ever entering the gate.

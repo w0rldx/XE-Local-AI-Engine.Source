@@ -132,7 +132,7 @@ internal sealed class VllmFacetRig : IAsyncDisposable
         Store = await Models.RestartAsync(Curated);
         LoadTest?.Dispose();
         LoadTest = new VllmLoadTest(Coordinator, Store, NullLogger<VllmLoadTest>.Instance);
-        var custom = new VllmCustomModelFacade(Hub.Discovery(), VllmCustomModelInspectorTestData.Inspector(Hub), Store);
+        var custom = new VllmCustomModelFacade(Hub.Discovery(), VllmCustomModelInspectorTestData.Inspector(Hub, runtime: Models.Runtime.Service), Store);
         var facade = new VllmFacade(Models.Runtime.Service, Store);
         Artifacts = new VllmArtifacts(custom, Store);
         Verification = new VllmVerification(facade, Store, LoadTest);

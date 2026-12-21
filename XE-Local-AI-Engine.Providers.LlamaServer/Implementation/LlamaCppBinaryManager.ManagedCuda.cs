@@ -50,7 +50,7 @@ public sealed partial class LlamaCppBinaryManager
         {
             if (!File.Exists(serverPath) || new FileInfo(serverPath).LinkTarget is not null)
             {
-                await DiscardManagedSourceRecordIfAllowedAsync(discardInvalidRecord, ct).ConfigureAwait(false);
+                await DiscardManagedSourceRecordIfAllowedAsync(installed, discardInvalidRecord, ct).ConfigureAwait(false);
                 return null;
             }
 
@@ -61,7 +61,7 @@ public sealed partial class LlamaCppBinaryManager
             // Recorded-SHA256 recompare: a swapped binary (same path, different bytes) is rejected.
             if (!await FileSha256.MatchesAsync(serverPath, installed.Sha256, ct).ConfigureAwait(false))
             {
-                await DiscardManagedSourceRecordIfAllowedAsync(discardInvalidRecord, ct).ConfigureAwait(false);
+                await DiscardManagedSourceRecordIfAllowedAsync(installed, discardInvalidRecord, ct).ConfigureAwait(false);
                 return null;
             }
 
@@ -92,9 +92,9 @@ public sealed partial class LlamaCppBinaryManager
 
     // The self-heal write, applied only when the caller allows one. The read-only FindInstalledBinaryAsync lookup
     // passes false so a diagnostics read never mutates installed-runtime.json; the next ensure does the discard.
-    private Task DiscardManagedSourceRecordIfAllowedAsync(bool discardInvalidRecord, CancellationToken ct)
+    private Task DiscardManagedSourceRecordIfAllowedAsync(InstalledRuntimeState installed, bool discardInvalidRecord, CancellationToken ct)
     {
-        return discardInvalidRecord ? DiscardManagedSourceRecordAsync(ct) : Task.CompletedTask;
+        return discardInvalidRecord ? DiscardManagedSourceRecordAsync(installed, ct) : Task.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -235,6 +235,8 @@ public sealed partial class LlamaCppBinaryManager
         await _sourceMutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            using var recordLock = _installedRuntimeStore is null ? null : await _installedRuntimeStore.AcquireAsync(ct).ConfigureAwait(false);
+            using var exclusive = AcquireChange();
             var installed = _installedRuntimeStore is null
                 ? null
                 : await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
@@ -294,14 +296,22 @@ public sealed partial class LlamaCppBinaryManager
     internal const string ManagedCudaSourceBuildSentinel = "(source-build:cuda)";
 
     // Discards an invalid, missing, or variant-mismatched managed source record and versions the active-build signal.
-    private async Task DiscardManagedSourceRecordAsync(CancellationToken ct)
+    private async Task DiscardManagedSourceRecordAsync(InstalledRuntimeState installed, CancellationToken ct)
     {
         await _sourceMutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            _managedCudaSignal?.Clear();
             if (_installedRuntimeStore is not null)
             {
+                using var recordLock = await _installedRuntimeStore.AcquireAsync(ct).ConfigureAwait(false);
+                using var exclusive = AcquireChange();
+                var current = await _installedRuntimeStore.ReadAsync(ct).ConfigureAwait(false);
+                if (current?.Generation != installed.Generation || current.SourceBuildPath != installed.SourceBuildPath)
+                {
+                    return;
+                }
+
+                _managedCudaSignal?.Clear();
                 await _installedRuntimeStore.DeleteAsync(ct).ConfigureAwait(false);
             }
         }

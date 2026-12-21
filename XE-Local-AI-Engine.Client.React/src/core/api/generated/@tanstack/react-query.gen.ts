@@ -279,6 +279,7 @@ import {
 	importGraphWorkflowDefinition,
 	importKnowledgeRepository,
 	importNodeChatConversations,
+	importRuntimeVersions,
 	inspectGgufRepository,
 	inspectImageRepository,
 	inspectRuntimeArtifact,
@@ -341,6 +342,7 @@ import {
 	listRunningModels,
 	listRuntimeModels,
 	listRuntimes,
+	listRuntimeVersions,
 	listScheduledJobRuns,
 	listScheduledJobs,
 	listScheduledJobTemplates,
@@ -439,6 +441,7 @@ import {
 	searchNodeChatConversations,
 	searchRuntimes,
 	selectLocalModel,
+	selectRuntimeVersion,
 	selectTranscriptionModel,
 	sendGraphWorkflowChatMessage,
 	sendSwarmCommand,
@@ -1188,6 +1191,9 @@ import type {
 	ImportNodeChatConversationsData,
 	ImportNodeChatConversationsError,
 	ImportNodeChatConversationsResponse,
+	ImportRuntimeVersionsData,
+	ImportRuntimeVersionsError,
+	ImportRuntimeVersionsResponse,
 	InspectGgufRepositoryData,
 	InspectGgufRepositoryResponse,
 	InspectImageRepositoryData,
@@ -1333,6 +1339,9 @@ import type {
 	ListRuntimeModelsResponse,
 	ListRuntimesData,
 	ListRuntimesResponse,
+	ListRuntimeVersionsData,
+	ListRuntimeVersionsError,
+	ListRuntimeVersionsResponse,
 	ListScheduledJobRunsData,
 	ListScheduledJobRunsError,
 	ListScheduledJobRunsResponse,
@@ -1588,6 +1597,9 @@ import type {
 	SelectLocalModelData,
 	SelectLocalModelError,
 	SelectLocalModelResponse,
+	SelectRuntimeVersionData,
+	SelectRuntimeVersionError,
+	SelectRuntimeVersionResponse,
 	SelectTranscriptionModelData,
 	SelectTranscriptionModelError,
 	SelectTranscriptionModelResponse,
@@ -10377,6 +10389,72 @@ export const searchRuntimesOptions = (options?: Options<SearchRuntimesData>) =>
 		},
 		queryKey: searchRuntimesQueryKey(options),
 	});
+
+export const listRuntimeVersionsQueryKey = (options: Options<ListRuntimeVersionsData>) =>
+	createQueryKey("listRuntimeVersions", options, false, ["Runtimes"]);
+
+export const listRuntimeVersionsOptions = (options: Options<ListRuntimeVersionsData>) =>
+	queryOptions<
+		ListRuntimeVersionsResponse,
+		AxiosError<ListRuntimeVersionsError>,
+		ListRuntimeVersionsResponse,
+		ReturnType<typeof listRuntimeVersionsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await listRuntimeVersions({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: listRuntimeVersionsQueryKey(options),
+	});
+
+export const importRuntimeVersionsMutation = (
+	options?: Partial<Options<ImportRuntimeVersionsData>>,
+): UseMutationOptions<
+	ImportRuntimeVersionsResponse,
+	AxiosError<ImportRuntimeVersionsError>,
+	Options<ImportRuntimeVersionsData>
+> => {
+	const mutationOptions: UseMutationOptions<
+		ImportRuntimeVersionsResponse,
+		AxiosError<ImportRuntimeVersionsError>,
+		Options<ImportRuntimeVersionsData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await importRuntimeVersions({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const selectRuntimeVersionMutation = (
+	options?: Partial<Options<SelectRuntimeVersionData>>,
+): UseMutationOptions<SelectRuntimeVersionResponse, AxiosError<SelectRuntimeVersionError>, Options<SelectRuntimeVersionData>> => {
+	const mutationOptions: UseMutationOptions<
+		SelectRuntimeVersionResponse,
+		AxiosError<SelectRuntimeVersionError>,
+		Options<SelectRuntimeVersionData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await selectRuntimeVersion({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
 
 export const runRuntimeActionMutation = (
 	options?: Partial<Options<RunRuntimeActionData>>,

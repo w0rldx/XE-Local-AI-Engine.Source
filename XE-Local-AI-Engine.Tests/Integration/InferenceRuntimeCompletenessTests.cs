@@ -47,6 +47,16 @@ public sealed class InferenceRuntimeCompletenessTests
         AssertEx.Empty(missing, "Runtimes missing a mandatory facet:" + Environment.NewLine + string.Join(Environment.NewLine, missing));
     }
 
+    [Test]
+    public void ShippingHost_ExposesVersionManagementForBothProviders_WithoutFixtureTrust()
+    {
+        var registry = BuildRegistry();
+        var versions = registry.All.Where(static handle => handle.FacetTypes.Contains(typeof(IRuntimeVersions)))
+                               .Select(static handle => handle.RuntimeId);
+        AssertEx.Equal(string.Join(',', ExpectedRuntimeIds.Order(StringComparer.Ordinal)), string.Join(',', versions));
+        AssertEx.False(Factory.Services.GetRequiredService<RuntimeProfileTrust>().CanImport);
+    }
+
     private InferenceRuntimeRegistry BuildRegistry()
     {
         return new InferenceRuntimeRegistry(Factory.Services.GetServices<IRuntimeFacet>());

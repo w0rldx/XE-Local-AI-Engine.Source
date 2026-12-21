@@ -38,6 +38,8 @@ public sealed class VllmServerSupervisorTests
         AssertEx.Equal(harness.SocketDirectory.SocketPath(7), started.SocketPath);
         AssertEx.True(File.Exists(started.SocketPath), "The server bound its socket.");
         AssertEx.Equal(1, harness.ReceiptFiles.Count);
+        AssertEx.True(VllmServerGroups.InUse(harness.Layout), "A second node must refuse mutation even if the parent's lock is gone.");
+        _ = AssertEx.Throws<VllmServerStartException>(() => VllmServerGroups.Reserve(harness.Layout, harness.Request(8).GpuUuid));
         var receiptFile = harness.ReceiptFiles[0];
         var receipt = AssertEx.NotNull(JsonSerializer.Deserialize<ProcessSpawnReceipt>(await File.ReadAllTextAsync(receiptFile), JsonSerializerOptions.Web));
         AssertEx.Equal(started.ProcessId, receipt.Pid);
@@ -45,10 +47,37 @@ public sealed class VllmServerSupervisorTests
 
         AssertEx.True(await harness.Supervisor.StopAsync(7, CancellationToken.None));
 
+        AssertEx.False(VllmServerGroups.InUse(harness.Layout));
         AssertEx.Empty(harness.ReceiptFiles);
         AssertEx.False(File.Exists(started.SocketPath), "A verified stop removes the generation's socket file.");
         AssertEx.Empty(harness.LiveStubProcesses());
         AssertEx.Empty(exits, "a stop raises no exit callback");
+    }
+
+    [Test]
+    public async Task IncompleteOwnership_QuarantinesCache_AndOnlyConfirmedExitFreesIt()
+    {
+        using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        var pending = VllmServerGroups.Reserve(root.Layout, VllmRuntimeHarness.GpuUuid);
+        AssertEx.True(VllmServerGroups.InUse(root.Layout));
+        AssertEx.Equal(VllmRuntimeRemoveOutcome.InUse, await root.Service.RemoveAsync(CancellationToken.None));
+        _ = VllmServerGroups.Publish(pending, int.MaxValue);
+        AssertEx.False(VllmServerGroups.InUse(root.Layout));
+        AssertEx.Empty(Directory.GetFiles(VllmServerGroups.DirectoryPath(root.Layout)));
+    }
+
+    [Test]
+    public void EarlierBootOrReusedPid_CannotKeepAnUnrelatedProcessBusy()
+    {
+        using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
+        var pending = VllmServerGroups.Reserve(root.Layout, VllmRuntimeHarness.GpuUuid);
+        File.Move(pending, pending.Replace(AssertEx.NotNull(LinuxBootId.Current), Guid.Empty.ToString("D"), StringComparison.Ordinal));
+        var current = VllmServerGroups.Reserve(root.Layout, VllmRuntimeHarness.GpuUuid);
+        var published = VllmServerGroups.Publish(current, Environment.ProcessId);
+        AssertEx.True(VllmServerGroups.InUse(root.Layout));
+        File.Move(published, Path.ChangeExtension(published, long.MaxValue.ToString(CultureInfo.InvariantCulture)));
+        AssertEx.False(VllmServerGroups.InUse(root.Layout));
+        AssertEx.Empty(Directory.GetFiles(VllmServerGroups.DirectoryPath(root.Layout)));
     }
 
     [Test]
@@ -60,7 +89,7 @@ public sealed class VllmServerSupervisorTests
 
         var argv = AssertEx.NotNull(JsonSerializer.Deserialize<string[]>(harness.ReadModelFile("argv.json")!));
         AssertEx.Equal(started.SocketPath, argv[Array.IndexOf(argv, "--uds") + 1]);
-        AssertEx.Equal($"-I -m vllm.entrypoints.cli.main serve {harness.ModelDirectory}", string.Join(' ', argv[..5]));
+        AssertEx.Equal($"-I -B -m vllm.entrypoints.cli.main serve {harness.ModelDirectory}", string.Join(' ', argv[..6]));
         var environment = AssertEx.NotNull(JsonSerializer.Deserialize<Dictionary<string, string>>(harness.ReadModelFile("env.json")!));
         // Python's PEP 538 locale coercion sets LC_CTYPE in its own environment; nothing else may appear.
         AssertEx.Equal(string.Join(',', VllmServerTestValues.Allowlist),

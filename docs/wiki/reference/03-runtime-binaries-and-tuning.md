@@ -18,6 +18,66 @@ It lists GPU vendor detection, the llama.cpp binary manager and updater, runtime
 
 **A variant disagreement at serve time is evidence about the CALLER's selection, never about the build.** The selector reads a per-process cached signal that is empty until the startup seed runs and that no other process can set, so a spawn beating startup — or one running while a second checkout adopts a build — asks for Vulkan while a valid CUDA source build is recorded. The record is authoritative there, so `LlamaCppBinaryManager.EnsureBinaryAsync` seeds the signal from it and serves the recorded build; every later selection then agrees. Discarding the record instead is what let the next acquisition write a prebuilt over the operator's source build, whereupon the following start's reconcile deleted the tree.
 
+## Choose a runtime version
+
+Open **Runtime versions** on **Models**, or open the version manager on the relevant card under **Node Settings**.
+The selection applies to every cooperating XE node using the same runtime cache. Downloaded models, their routing IDs
+and per-model launch settings stay in place. Keep a separate cache for any older XE host that lacks these locks.
+
+1. Check the active, recommended and previous entries. Expand **Components and identifier** to compare targets.
+   A newer stable release can still be pending qualification. Read the date and source before treating it as current.
+2. Stop the model and wait for active requests to finish. For llama.cpp, eject loaded models and turn off keep-warm.
+   A custom path or installed source build takes precedence. Remove the override or use the existing source controls
+   before choosing a managed prebuilt.
+3. Choose the exact build. Select **Use local files only** to refuse downloads for this change.
+   Check the size and free space, then confirm. A selection can fail if another node starts a server or changes
+   the selection. Refresh the list and review the new state before trying again.
+4. Wait for verification and the **Active** badge. A successful request can mean installation has started.
+   Cancel from the dialog during preparation. A failed transfer leaves the prior selection in place.
+   **Stop waiting** ends the browser request. XE may already have applied the action. Refresh and check the active
+   version and policy before trying again. A browser offline warning still allows requests to the local node.
+5. Check the model before serving it. vLLM requires a proof that matches the selected environment.
+   Use **Roll back** on a verified predecessor to switch back. Restore a verified baseline before downgrading XE.
+   Never roll back revocations by copying an old state file over the current policy.
+
+For llama.cpp, check GitHub from the dialog or use the existing exact-build updater. The stable pointer resolves to
+a concrete build. The variant pin and the exact tag are independent. An old cached tree without a verified receipt
+needs a checked installation before XE offers it as a verified offline rollback target. Retained builds include the
+required companion libraries. Changing or removing a managed version does not delete GGUF weights.
+
+For vLLM, the list reads local catalog information. **Import signed catalog** is available only in a host with
+a pinned verifier. The shipping host currently has no production key. A catalog import can revoke a running
+installation and stop a stream. It never downloads packages. The [runtime reference](03-satellite-and-cloud-providers.md#managed-vllm-runtime)
+covers repair, signed environments and rollback.
+
+### Runtime version API
+
+Use the Operator policy for these routes under `/api/local/v1/runtimes/{runtimeId}/versions`.
+Read `hasVersions` from `GET runtimes` before offering them. Treat each choice ID as opaque.
+
+| Method and suffix | Request | Outcome |
+| --- | --- | --- |
+| `GET` | No body | Read the local inventory, generation, choices, previous selection, recommendation and known stable release |
+| `POST /import` | `document` contains the signed JSON file as a string, up to 2 MiB | Verify and persist policy locally, then return the inventory. No package install |
+| `POST /select` | `versionId`, `expectedGeneration` and optional `allowDownload` (default `false`) | Select or start preparing the target and return the inventory |
+
+A 200 response can precede activation. Observe `GET runtimes` for progress and terminal errors, then read the
+inventory again. For rollback, select `previousId` against the latest generation. The server checks its eligibility
+again. A missing runtime returns 404. Unsupported, stale, busy or refused actions return 409 with the existing
+problem outcome. Refresh on a generation conflict. Never silently retry a local-only choice with downloads enabled.
+
+### Validate a runtime version change
+
+Run `VllmRuntimeLiveInstallTests` against disposable directories. Its bundled install and removal test uses
+`XE_VLLM_LIVE_ROOT` and deletes the test runtime tree. Keep that path separate from your serving cache.
+The [offline profile test](../../../tools/vllm/README.md#exercise-a-signed-profile-offline) uses
+`XE_VLLM_PROFILE_LIVE_ROOT` with an empty and a prepared cache. Both controls are opt-in.
+
+Exercise the previous and candidate versions one at a time. Record actual process identity, progress,
+generation, model proof, usage, output and GPU activity. Test selection with a live lease, cancellation, a
+failed install, offline rollback and a cold restart. Keep the model owner and manifest unchanged. Check
+the signed catalog on an isolated verifier host and check refusal on a host without a pinned public key.
+
 ## Binary manager + dynamic updater
 
 `ILlamaCppBinaryManager` → `LlamaCppBinaryManager` (a partial class split across `LlamaCppBinaryManager.cs`, `.Override.cs`, `.ManagedCuda.cs`) resolves the `llama-server` executable for the selected `GpuVariant`. **Three acquisition sources exist**, checked in this order by `EnsureBinaryAsync` (`LlamaCppBinaryManager.cs`):
@@ -34,7 +94,14 @@ Sources 1 and 2 short-circuit acquisition completely — no download, no cache w
 
 **The operator variant pin.** `AcquireBinaryAsync` (the explicit operator install) records the variant it served with `OperatorSelected` true: it flips the flag on a record that already names that tag and variant, or writes a pinned-floor record, and seeds `ICudaManagedBuildSignal` so the selector answers the pin at once; `CudaBuildStartupService.RecordedPinnedVariant` seeds it again after a restart. The seed keys off the flag alone, not the binary's presence: a pinned binary that went missing is re-acquired by the next serve, and that re-acquire keeps the pin, because an implicit `EnsureBinaryAsync` never rewrites a pinned record. `InstallTagAsync` pins when the caller named a variant and otherwise keeps the previous record's flag. One case pins this process only: an explicit acquire that lands on a non-floor tag whose record names another variant has no truthful asset or digest to record, so only the signal carries the pin until restart. `ClearVariantPinAsync` (behind `POST model-fit/llamacpp/variant/automatic`) rewrites a flagged record with the flag false and clears the signal, which also drops a process-only pin, and is a no-op for a source-build record.
 
-**3-tier tag resolution** for the prebuilt path (`ResolveActiveTagAsync`, `LlamaCppBinaryManager.cs`). A recorded installed tag that is not older than the pin and whose variant directory still holds a server binary wins outright, online or not, so a newer runtime the user installed is never replaced by the pin, while one older than the pin (the minimum tested version) keeps the live → installed → floor order; the live catalog only chooses a tag to acquire when nothing valid is installed, and the BYO override and a recorded source build keep their precedence above all three:
+**Exact selection.** An explicit version takes precedence over automatic tag selection, even below the bundled
+floor. XE rejects a damaged or mismatched selection instead of silently substituting a different build.
+The installed record keeps a generation, previous ID and per-build receipts. A corrupt inventory blocks writes.
+Version selection preserves an automatic variant unless you explicitly change it. Other cooperating nodes check
+the stored variant again before choosing a server. A stable GitHub release can identify a nightly build. XE
+requires the checked pointer and the matching commit before listing that target.
+
+**Automatic tag resolution** for the prebuilt path (`ResolveActiveTagAsync`, `LlamaCppBinaryManager.cs`). A recorded installed tag that is not older than the pin and whose variant directory still holds a server binary wins outright, online or not, so a newer runtime the user installed is never replaced by the pin, while one older than the pin (the minimum tested version) keeps the live → installed → floor order; the live catalog only chooses a tag to acquire when nothing valid is installed, and the BYO override and a recorded source build keep their precedence above all three:
 
 1. **Live** — `GitHubLlamaCppReleaseCatalog` (`ILlamaCppReleaseCatalog`) queries the `ggml-org/llama.cpp` GitHub Releases API for the recommended tag. Best-effort: any network failure (DNS/connect/timeout/rate-limit) is treated as "offline" and falls through; acquisition never depends on the network.
 2. **Installed** — `IInstalledRuntimeStore` / `InstalledRuntimeStore` reads `installed-runtime.json` (the tag actually on disk, written only after a verified, smoke-tested install). Atomic temp-file write, owner-only `0600` on non-Windows, tolerant deserialize (corrupt → null). `InstalledRuntimeState` (`Contracts/IInstalledRuntimeStore.cs`) is `(Tag, Asset, Sha256, Variant, InstalledAtUtc)` plus six **optional trailing** source-provenance fields — `SourceBuildPath`, `SourceRepository`, `SourceCommit`, `SourceRevisionMode`, `SourceRequestedCommit`, `SourceSelection`. They are optional positionals precisely so an older file deserializes with nulls and needs no migration step. **`SourceBuildPath` presence is the single signal that the record describes a source build**; readers must key off it (or the wire `isSourceBuild` flag) and never parse the sentinel `Asset` value `(source-build:cuda)`.
@@ -46,7 +113,26 @@ Prebuilt acquisition: resolve tag → resolve pin → reuse cached binary if pre
 
 ### The read-only installed-binary query
 
-**Read-only means, precisely:** no network request of any kind; no directory created, the cache tree being probed only with `File.Exists` / `Directory.Exists`; and `installed-runtime.json` READ but never written — not to record a resolved runtime, and not to self-heal a stale source-build record, that discard being left to the next ensure, so a stale record simply reads here as "not resolvable". A Windows-CUDA prebuilt dir without its complete companion set — `cudart64_*.dll`, `cublas64_*.dll` and `cublasLt64_*.dll`, the one list being `LlamaCppBinaryManager.CudaCompanionFamilies` — (a pre-fix install, an older build's interrupted top-up, or one damaged on disk) also reads as "not installed": without cudart the build enumerates no GPU, and the device probe would cache that empty list. The next ensure repairs a pinned-tag dir (`TryRepairCudaCompanionSetAsync`): it downloads and checks the companion in temp (a failure there touches nothing), then lands the DLLs in the served dir one file at a time by copy-to-`.partial`-and-rename, `cudart64_*` last, never renaming the dir itself (Windows refuses that while a shell, Explorer, a virus scan or a running server holds it open). A target that already has the verified length is kept, since a running server may have it loaded; a missing or different-length one is replaced whole. A failed landing never removes or truncates a file that was there, may have added complete ones, serves the dir, logs the full path and the exception, and ends the acquisition status Failed with a reason that names the file and says that closing programs using the runtime folder and retrying helps. A dir of any other tag is never repaired (the pin's companion name and digest belong to the pinned release); it is served as is with a warning that reinstalling the tag repairs it.
+**Read-only lookup** makes no network requests and creates no directories. It reads `installed-runtime.json` without
+writing it. A stale source record reads as unresolved until the next ensure. Legacy prebuilt installations still use
+file and directory probes. For an installation with a receipt, XE checks the entire bundle identity during resolution
+and again when it takes the use lease. Linux includes the kernel change time in the file identity. Other systems
+require a full hash on first use in a process. A change to metadata triggers another full check. XE can remember
+that result for later probes without writing the selection. Explicit switches always hash the complete local bundle.
+
+A Windows CUDA installation needs `cudart64_*.dll`, `cublas64_*.dll` and `cublasLt64_*.dll`
+(`LlamaCppBinaryManager.CudaCompanionFamilies`). An incomplete set reads as missing so the device probe cannot
+cache a false CPU result against an unchanged executable. Automatic acquisition can repair the pinned tag.
+`TryRepairCudaCompanionSetAsync` verifies the companion in temporary storage before changing any installed file.
+It keeps files of the verified length and publishes missing or different-length files by a temporary copy and rename,
+with cudart last. This avoids renaming a directory Windows may have open. A failed transfer preserves the original
+directory. A failed publish may leave some complete replacements. Check the acquisition error and close programs
+using the files before retrying.
+
+Legacy installations without receipts can still serve without CUDA after an unsuccessful repair. A build with a
+receipt must match its recorded bytes before use. If repair fails, the external access policy blocks it, or a
+different tag needs its own companion, reinstall that exact build from **Runtime versions**. An explicit selection
+never silently falls back to another build.
 
 **It is not process-free.** When an operator bring-your-own override is configured, the override is validated exactly as an ensure validates it, which spawns the binary twice under bounded, tree-killed timeouts: a `--version` smoke test and, for a GPU variant, a `--list-devices` GPU-presence check. A configured-but-broken override still THROWS rather than reporting "nothing installed" — that refusal is the operator-actionable answer, not a glitch, and the probe surfaces it as the undetermined-backend reason.
 

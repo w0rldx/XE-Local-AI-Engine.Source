@@ -574,6 +574,7 @@ public sealed class LlamaCppRuntimeEndpointTests
                 // asserted updateAvailable/upstream fields. Default: no installed runtime (not a source build).
                 var installedStore = Substitute.For<IInstalledRuntimeStore>();
                 installedStore.ReadAsync(Arg.Any<CancellationToken>()).Returns(installedRuntime);
+                installedStore.ReadInventoryAsync(Arg.Any<CancellationToken>()).Returns(installedRuntime);
                 services.RemoveAll<IInstalledRuntimeStore>();
                 services.AddSingleton(installedStore);
 

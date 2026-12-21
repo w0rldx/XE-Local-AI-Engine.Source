@@ -1,7 +1,9 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm.Catalog;
 
 using System.Collections.Frozen;
+using System.Security.Cryptography;
 using System.Text.Json;
+using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 
 /// <summary>
 ///     What the locked vLLM runtime registers (architectures, model types, parsers), read from the committed
@@ -21,14 +23,17 @@ public sealed class VllmSupportSnapshot
 
     private static readonly Lazy<VllmSupportSnapshot> Embedded = new(LoadEmbedded);
 
+    private static volatile VllmSupportSnapshot? _selected;
+
     private readonly FrozenDictionary<string, VllmArchitectureKind> _architectures;
     private readonly FrozenSet<string> _modelTypes;
     private readonly FrozenSet<string> _reasoningParsers;
     private readonly FrozenSet<string> _toolParsers;
 
-    private VllmSupportSnapshot(string vllmVersion, string transformersVersion, FrozenDictionary<string, VllmArchitectureKind> architectures,
+    private VllmSupportSnapshot(string digest, string vllmVersion, string transformersVersion, FrozenDictionary<string, VllmArchitectureKind> architectures,
         FrozenSet<string> modelTypes, FrozenSet<string> toolParsers, FrozenSet<string> reasoningParsers)
     {
+        Digest = digest;
         VllmVersion = vllmVersion;
         TransformersVersion = transformersVersion;
         _architectures = architectures;
@@ -39,6 +44,50 @@ public sealed class VllmSupportSnapshot
 
     /// <summary>The snapshot embedded in this build, loaded once.</summary>
     public static VllmSupportSnapshot Current => Embedded.Value;
+
+    internal string Digest { get; }
+
+    internal static VllmSupportSnapshot For(VllmRuntimeStatus? runtime)
+    {
+        if (runtime?.SupportSnapshot is not { IsEmpty: false } bytes)
+        {
+            return Current;
+        }
+
+        // A verified receipt binds the snapshot bytes. Keep at most the last parsed import.
+        var cached = _selected;
+        if (cached is not null && cached.Digest == runtime.Installed?.SnapshotSha256)
+        {
+            return cached;
+        }
+
+        using var stream = new MemoryStream(bytes.ToArray(), writable: false);
+        return _selected = Parse(stream);
+    }
+
+    internal string? Refusal(VllmCatalogEntry entry)
+    {
+        if (entry.Architecture is { } architecture &&
+            (ArchitectureKind(architecture) is VllmArchitectureKind.Unknown or VllmArchitectureKind.Other
+             || (entry.CatalogModelId is null && ArchitectureKind(architecture) != VllmArchitectureKind.TextGeneration)))
+        {
+            return $"vLLM {VllmVersion} cannot serve the model architecture {architecture} with this adapter.";
+        }
+
+        if (entry.ModelType is { } type && !IsKnownModelType(type))
+        {
+            return $"The transformers {TransformersVersion} snapshot lacks model type {type}.";
+        }
+
+        if (VllmCatalog.ToolParserName(entry.ToolParser) is { } tool && !HasToolParser(tool))
+        {
+            return $"vLLM {VllmVersion} lacks the {tool} tool parser.";
+        }
+
+        return VllmCatalog.ReasoningParserName(entry.ReasoningParser) is { } parser && !HasReasoningParser(parser)
+            ? $"vLLM {VllmVersion} lacks the {parser} reasoning parser."
+            : null;
+    }
 
     public string VllmVersion { get; }
 
@@ -70,6 +119,8 @@ public sealed class VllmSupportSnapshot
         try
         {
 #pragma warning disable MA0045 // Read once from the Lazy initializer, which cannot await.
+            var digest = Convert.ToHexStringLower(SHA256.HashData(stream));
+            stream.Position = 0;
             using var document = JsonDocument.Parse(stream);
 #pragma warning restore MA0045
             var root = document.RootElement;
@@ -79,7 +130,7 @@ public sealed class VllmSupportSnapshot
                 architectures.Add(property.Name, KindOf(property.Value.GetString()));
             }
 
-            return new VllmSupportSnapshot(RequiredString(root, "vllmVersion"),
+            return new VllmSupportSnapshot(digest, RequiredString(root, "vllmVersion"),
                 RequiredString(root, "transformersVersion"),
                 architectures.ToFrozenDictionary(StringComparer.Ordinal),
                 Names(root, "modelTypes"),

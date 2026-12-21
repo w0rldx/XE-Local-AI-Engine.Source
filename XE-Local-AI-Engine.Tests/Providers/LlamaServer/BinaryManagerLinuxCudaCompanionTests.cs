@@ -200,7 +200,7 @@ public sealed class BinaryManagerLinuxCudaCompanionTests
                     tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, path)
                     {
                         Mode = mode,
-                        DataStream = new MemoryStream("#!/bin/sh\nexit 0\n"u8.ToArray())
+                        DataStream = new MemoryStream("#!/bin/sh\necho 'CUDA0: Test (10240 MiB, 9000 MiB free)'\nexit 0\n"u8.ToArray())
                     });
                 }
             }

@@ -259,6 +259,11 @@ public sealed class VllmLoadTest : IDisposable
                 };
             }
 
+            if (!string.Equals(key, await _models.CurrentVerificationKeyAsync(modelId, ct), StringComparison.Ordinal))
+            {
+                return Refused(VllmActionOutcome.Failed, "The model, GPU or vLLM profile changed during verification. Verify again.");
+            }
+
             if (failure is not null)
             {
                 await _models.RecordVerificationFailureAsync(modelId, failure, ct);

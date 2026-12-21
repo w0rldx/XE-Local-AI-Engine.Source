@@ -441,7 +441,7 @@ public sealed class RuntimeAcquisitionProgressTests
             tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "build/bin/llama-server")
             {
                 Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
-                DataStream = new MemoryStream("#!/bin/sh\necho 'version: b9799'\nexit 0\n"u8.ToArray())
+                DataStream = new MemoryStream("#!/bin/sh\necho 'CUDA0: Test (10240 MiB, 9000 MiB free)'\necho 'version: b9799'\nexit 0\n"u8.ToArray())
             });
         }
 

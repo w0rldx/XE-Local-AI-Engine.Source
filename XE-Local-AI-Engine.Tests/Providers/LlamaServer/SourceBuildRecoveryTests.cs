@@ -515,20 +515,26 @@ public sealed class SourceBuildRecoveryTests
         }
 
         using var temp = new TempDirectory("xe-recovery");
-        var backup = Path.Combine(temp.Path, "llama.cpp", "source-build", ".backup");
-        Directory.CreateDirectory(backup);
+        using var store = new InstalledRuntimeStore(temp.Path);
+        var sourceRoot = Path.Combine(temp.Path, "llama.cpp", "source-build");
+        var backup = Path.Combine(sourceRoot, ".backup");
+        await SeedTreeAndStateAsync(backup, GpuVariant.Cpu, store, manifestVariant: GpuVariant.Cpu);
         await File.WriteAllTextAsync(Path.Combine(backup, "sentinel"), "keep");
-        var store = new ThrowingStore();
-        var signal = new CudaManagedBuildSignal();
-        using var service = CreateService(temp.Path, store, signal);
+        using var service = CreateService(temp.Path, store, new CudaManagedBuildSignal());
 
-        await AssertEx.ThrowsAsync<IOException>(() => service.StartAsync(new LlamaCppSourceBuildRequest
+        await using (new FileStream(temp.FilePath("installed-runtime.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            Backend = LlamaCppSourceBackend.Cpu,
-            Source = LlamaCppSourceSelection.Official
-        }, CancellationToken.None));
+            var failure = await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => service.StartAsync(new LlamaCppSourceBuildRequest
+            {
+                Backend = LlamaCppSourceBackend.Cpu,
+                Source = LlamaCppSourceSelection.Official
+            }, CancellationToken.None));
+            AssertEx.True(failure.InnerException is IOException);
+            AssertEx.True(File.Exists(Path.Combine(backup, "sentinel")));
+        }
 
-        AssertEx.True(File.Exists(Path.Combine(backup, "sentinel")));
+        await service.RecoverAsync(CancellationToken.None);
+        AssertEx.Equal("keep", await File.ReadAllTextAsync(Path.Combine(sourceRoot, "active", "sentinel")));
     }
 
     private static async Task<InstalledRuntimeState> SeedTreeAndStateAsync(string tree,
@@ -665,20 +671,5 @@ public sealed class SourceBuildRecoveryTests
 
         public bool IsBackgroundLaunchBlocked(string modelName, ModelRole role) =>
             false;
-    }
-
-    private sealed class ThrowingStore : IInstalledRuntimeStore
-    {
-        public Task<IDisposable> AcquireAsync(CancellationToken ct) =>
-            throw new NotSupportedException();
-
-        public Task<InstalledRuntimeState?> ReadAsync(CancellationToken ct) =>
-            throw new IOException("read failed");
-
-        public Task WriteAsync(InstalledRuntimeState state, CancellationToken ct) =>
-            throw new NotSupportedException();
-
-        public Task DeleteAsync(CancellationToken ct) =>
-            throw new NotSupportedException();
     }
 }

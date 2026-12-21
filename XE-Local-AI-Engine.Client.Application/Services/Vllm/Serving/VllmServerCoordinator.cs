@@ -1,6 +1,5 @@
 namespace XE_Local_AI_Engine.Client.Services.Vllm.Serving;
 
-using System.Globalization;
 using System.Net.Sockets;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Capacity.Implementation;
@@ -169,6 +168,9 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
         {
             while (true)
             {
+                // Read the shared selection outside _sync. The stored proof is checked again inside it.
+                var currentKey = models.CurrentLaunchKeyOrNull(modelId);
+                var blocked = currentKey is null ? _runtime.GetStatus().BlockedReason : null;
                 Server? server = null;
                 Task? settling = null;
                 long? reserved = null;
@@ -183,13 +185,27 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
                         throw StoppedBeforeReady();
                     }
 
+                    if (blocked is not null)
+                    {
+                        if (_current is { Phase: VllmServerPhase.Ready, Leases: 0 } idle)
+                        {
+                            _ = BeginDrain(idle, "the shared runtime policy blocks this environment");
+                        }
+
+                        else if (_current is { } leased)
+                        {
+                            leased.PolicyBlocked = true;
+                        }
+                        throw Refusal(blocked);
+                    }
+
                     var needsStart = _current is null || (_current is { Phase: VllmServerPhase.Ready, Leases: 0 } && !SameModel(_current, modelId));
                     if (needsStart && prepared is null)
                     {
                         // In memory: a model with no stored pass is refused before anything is prepared, drained or started.
                         if (serving && models.VerifiedLaunchKeyOrNull(modelId) is null)
                         {
-                            throw NotVerified(models);
+                            throw NotVerified(models, serving);
                         }
 
                         // One preflight at a time, so a concurrent caller of the same model joins the start it prepares.
@@ -205,12 +221,12 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
                     }
                     else if (needsStart && _current is null)
                     {
-                        if (serving && !MayServe(prepared!.Launch.LaunchKey, models, modelId))
+                        if (!MayGrant(prepared!.Launch.LaunchKey, currentKey, serving, models, modelId))
                         {
-                            throw NotVerified(models);
+                            throw NotVerified(models, serving);
                         }
 
-                        _current = server = BeginStart(modelId, prepared!);
+                        _current = server = BeginStart(modelId, prepared);
                     }
                     else if (needsStart)
                     {
@@ -222,9 +238,9 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
                         switch (server.Phase)
                         {
                             case VllmServerPhase.Ready when SameModel(server, modelId):
-                                if (serving && !MayServe(server.Launch.LaunchKey, models, server.ModelId))
+                                if (!MayGrant(server.Launch.LaunchKey, currentKey, serving, models, server.ModelId))
                                 {
-                                    throw NotVerified(models);
+                                    throw NotVerified(models, serving);
                                 }
 
                                 server.Leases++;
@@ -237,9 +253,9 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
                                 break;
                             case VllmServerPhase.Starting when SameModel(server, modelId):
                                 // No pass can be recorded for a key while it starts, so a refusal now is the refusal at ready.
-                                if (serving && !MayServe(server.Launch.LaunchKey, models, server.ModelId))
+                                if (!MayGrant(server.Launch.LaunchKey, currentKey, serving, models, server.ModelId))
                                 {
-                                    throw NotVerified(models);
+                                    throw NotVerified(models, serving);
                                 }
 
                                 server.Leases++;
@@ -326,6 +342,8 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
             await beforeGrant();
         }
 
+        var currentKey = models.CurrentLaunchKeyOrNull(server.ModelId);
+        var blocked = currentKey is null && _runtime.GetStatus().BlockedReason is not null;
         var stopped = false;
         lock (_sync)
         {
@@ -334,14 +352,15 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
             {
                 stopped = true;
             }
-            else if (!serving || MayServe(server.Launch.LaunchKey, models, server.ModelId))
+            else if (MayGrant(server.Launch.LaunchKey, currentKey, serving, models, server.ModelId))
             {
                 return Lease(server);
             }
+            server.PolicyBlocked |= blocked;
         }
 
         await ReleaseAsync(server);
-        throw stopped ? Refusal("The vLLM server was stopped before this request could use it.") : NotVerified(models);
+        throw stopped ? Refusal("The vLLM server was stopped before this request could use it.") : NotVerified(models, serving);
     }
 
     // Interlocked, so the write needs no lock; every read of _preparing is under it.
@@ -381,7 +400,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
         if (serving && !MayServe(prepared.Launch.LaunchKey, models, modelId))
         {
             prepared.Dispose();
-            throw NotVerified(models);
+            throw NotVerified(models, serving);
         }
 
         return prepared;
@@ -401,6 +420,8 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
     public async ValueTask<Stream> ConnectAsync(long generation, CancellationToken ct)
     {
         string socketPath;
+        string modelId;
+        string? launchKey;
         lock (_sync)
         {
             if (_current is not { Phase: VllmServerPhase.Ready, Started: { } started } server || server.Generation != generation)
@@ -409,6 +430,13 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
             }
 
             socketPath = started.SocketPath;
+            modelId = server.ModelId;
+            launchKey = server.Launch.LaunchKey;
+        }
+
+        if (launchKey is null || launchKey != _models().CurrentLaunchKeyOrNull(modelId))
+        {
+            throw new ExternalProviderModelUnavailableException("The selected vLLM runtime or model changed. Verify it again.");
         }
 
         Socket? socket = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -571,12 +599,17 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
     }
 
     /// <summary>The grant check (invariant I1): a launch key that is the model's stored passed verification now. Under the lock.</summary>
+    private static bool MayGrant(string? launchKey, string? currentKey, bool serving, VllmModelStore models, string modelId) =>
+        launchKey is not null && launchKey == currentKey && (!serving || MayServe(launchKey, models, modelId));
+
     private static bool MayServe(string? launchKey, VllmModelStore models, string modelId) =>
         launchKey is not null && string.Equals(launchKey, models.VerifiedLaunchKeyOrNull(modelId), StringComparison.Ordinal);
 
     // An unreadable records file empties the stored passes: its own error names the remedy, not a verify the operator already did.
-    private static VllmServerStartException NotVerified(VllmModelStore models) =>
-        Refusal(models.RecordsErrorOrNull() ?? "Verify this model on the Models page first.");
+    private static VllmServerStartException NotVerified(VllmModelStore models, bool serving) =>
+        Refusal(models.RecordsErrorOrNull() ?? (serving
+            ? "Verify this model on the Models page first."
+            : "The model or the vLLM runtime changed while the server started. Verify again."));
 
     private VllmServerLease Lease(Server server) =>
         new(server.Generation, server.Launch.LaunchKey, () => ReleaseAsync(server));
@@ -605,7 +638,14 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
             }
             else if (server.Phase == VllmServerPhase.Ready)
             {
-                ArmIdleTimer(server);
+                if (server.PolicyBlocked)
+                {
+                    _ = BeginDrain(server, "the shared runtime policy blocks this environment");
+                }
+                else
+                {
+                    ArmIdleTimer(server);
+                }
             }
         }
 
@@ -614,30 +654,6 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
         {
             BeforeAbandonedStartCancel?.Invoke();
             await CancelStartAsync(server);
-        }
-    }
-
-    /// <summary>Under the lock.</summary>
-    private void ArmIdleTimer(Server server)
-    {
-        DisarmIdleTimer(server);
-        server.IdleTimer = _time.CreateTimer(state => OnIdleTimeout((Server)state!), server, IdleTimeout, Timeout.InfiniteTimeSpan);
-    }
-
-    private static void DisarmIdleTimer(Server server)
-    {
-        server.IdleTimer?.Dispose();
-        server.IdleTimer = null;
-    }
-
-    private void OnIdleTimeout(Server server)
-    {
-        lock (_sync)
-        {
-            if (ReferenceEquals(_current, server) && server is { Phase: VllmServerPhase.Ready, Leases: 0 })
-            {
-                _ = BeginDrain(server, string.Create(CultureInfo.InvariantCulture, $"it was idle for {IdleTimeout}"));
-            }
         }
     }
 
@@ -923,6 +939,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
         public Task<bool> Drain { get; set; } = Task.FromResult(result: true);
 
         public ITimer? IdleTimer { get; set; }
+        public long IdleSince { get; set; }
 
         public VllmServerStarted? Started { get; set; }
 
@@ -939,6 +956,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
 
         /// <summary>Set under the lock once nobody waits for this start or a Stop cancels it: no caller joins it from then on.</summary>
         public bool WindingDown { get; set; }
+        public bool PolicyBlocked { get; set; }
 
         public bool IsIdle => _owner.IsIdle(this);
 

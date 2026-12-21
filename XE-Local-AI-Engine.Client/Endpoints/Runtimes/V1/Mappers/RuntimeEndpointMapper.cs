@@ -16,7 +16,39 @@ internal static class RuntimeEndpointMapper
             RequiresTurnLease = runtime.Descriptor.RequiresTurnLease,
             Verification = runtime.Descriptor.Verification,
             CanManage = runtime.TryGet<IRuntimeManagement>(out _),
+            HasVersions = runtime.TryGet<IRuntimeVersions>(out _),
             Setup = setup?.ToResponse()
+        };
+
+    public static RuntimeVersionListResponse ToResponse(this RuntimeVersionList versions) =>
+        new()
+        {
+            Generation = versions.Generation,
+            ActiveId = versions.ActiveId,
+            PreviousId = versions.PreviousId,
+            RecommendedId = versions.RecommendedId,
+            LatestStable = versions.LatestStable,
+            ObservedAtUtc = versions.ObservedAtUtc,
+            Notice = versions.Notice,
+            CanImport = versions.CanImport,
+            RetainedBytes = versions.RetainedBytes,
+            Choices = [.. versions.Choices.Select(static choice => new RuntimeVersionChoiceResponse
+            {
+                Id = choice.Id,
+                Version = choice.Version,
+                Source = choice.Source,
+                Installed = choice.Installed,
+                InstallationVerified = choice.InstallationVerified,
+                BlockedReason = choice.BlockedReason,
+                DownloadBytes = choice.DownloadBytes,
+                RequiredFreeBytes = choice.RequiredFreeBytes,
+                InstalledBytes = choice.InstalledBytes,
+                Components = [.. choice.Components.Select(static component => new RuntimeComponentResponse
+                {
+                    Name = component.Name,
+                    Version = component.Version
+                })]
+            })]
         };
 
     public static RuntimeSetupResponse ToResponse(this RuntimeSetupStatus status) =>

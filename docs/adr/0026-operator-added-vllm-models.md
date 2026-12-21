@@ -344,3 +344,16 @@ amendment changes §8 accordingly.
   not offered; an allow-list entry for it is removed by the next sync, and a send naming it is refused.
 
 The pre-download check, records schema 2, the per-row `Invalid` state and §9 (downgrade unsupported) stand.
+
+## Amendment 2026-12-20. Inspect and verify against the selected environment
+
+Use the embedded support snapshot for the bundled environment. For a signed profile, use its authenticated
+snapshot and check its vLLM and transformers versions against the exact wheel set. Keep the existing architecture,
+parser, quantization and remote-code restrictions. Both inspection and confirmation use the selected profile.
+Repeat the inspection if the execution identity changes before confirmation.
+
+A model can stay on disk while the selected environment cannot serve it. Report the reason, preserve its files
+and settings, and withhold the offer until the selected setup passes verification. Bind a successful proof to
+the runtime, support data, GPU and driver as well as the existing artifact and launch inputs. A transient probe
+failure hides the offer while preserving the previous proof. [ADR 0025](0025-managed-vllm-runtime.md) describes
+selection and recovery.

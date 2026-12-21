@@ -212,7 +212,7 @@ XE-Local-AI-Engine.Tests/Providers/LlamaServer/BinaryManagerCudartAtomicPublishT
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/CudaManagedRuntimeTests.cs|2
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerEmbeddingGeneratorFailureTests.cs|1
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/DeferredLlamaServerReasoningControlTests.cs|2
-XE-Local-AI-Engine.Tests/Providers/LlamaServer/GitHubLlamaCppReleaseCatalogTests.cs|10
+XE-Local-AI-Engine.Tests/Providers/LlamaServer/GitHubLlamaCppReleaseCatalogTests.cs|3
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/LlamaCppPinConsistencyTests.cs|11
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/LlamaCppSourceBuildServiceTests.cs|2
 XE-Local-AI-Engine.Tests/Providers/LlamaServer/LlamaCppSourceBuildTransportTests.cs|2
