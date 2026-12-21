@@ -3,9 +3,7 @@ namespace XE_Local_AI_Engine.Tests.Strata;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-
 using NSubstitute;
-
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Strata;
@@ -112,6 +110,7 @@ public sealed class StrataOperationsTests
             await node.Server.StartAsync(CancellationToken.None);
             node.Tools.ClearReceivedCalls();
         }
+
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         node.Session.PrepareAsync(Arg.Any<Action<string>>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
@@ -134,6 +133,7 @@ public sealed class StrataOperationsTests
             AssertEx.False(node.Runtime.Service.IsAuthorized(id));
             AssertEx.Equal(RuntimeActionOutcome.Completed, (await node.Server.StopAsync(force: true, CancellationToken.None)).Outcome);
         }
+
         await refreshed.Task.WaitAsync(TestBudgets.Contended);
         _ = await node.Session.Received(1).StopAsync();
         AssertEx.Equal("Stopped", node.Server.Status.Phase);
@@ -147,22 +147,34 @@ public sealed class StrataOperationsTests
         var options = node.Options;
         var record = new StrataRegistration
         {
-            Consumer = Guid.NewGuid(), Key = Recipe.StorageKey, Source = "model", State = RuntimeArtifactState.Downloaded,
-            Proof = new string('a', 64), VerifiedAtUtc = TimeProvider.System.GetUtcNow()
+            Consumer = Guid.NewGuid(),
+            Key = Recipe.StorageKey,
+            Source = "model",
+            State = RuntimeArtifactState.Downloaded,
+            Proof = new string('a', 64),
+            VerifiedAtUtc = TimeProvider.System.GetUtcNow()
         };
         await node.Files.SaveAsync(Recipe, record, CancellationToken.None);
         AssertEx.False(options.SchemaFor(Recipe.ArtifactKey).Fields.Single().Choices.Contains("131072"));
         AssertEx.True(options.SchemaFor(StrataRecipe.Qwen4.ArtifactKey).Fields.Single().Choices.Contains("131072"));
         AssertEx.Empty((await options.SetAsync(Recipe.ArtifactKey, Values("16384"), CancellationToken.None)).Errors);
         AssertEx.Equal(record, await node.Files.RegistrationAsync(Recipe, CancellationToken.None));
-        foreach (var invalid in new[] { "131072", "004096", "4097", "4096 --args" })
+        foreach (var invalid in new[]
+                 {
+                     "131072",
+                     "004096",
+                     "4097",
+                     "4096 --args"
+                 })
         {
             AssertEx.Equal(1, (await options.SetAsync(Recipe.ArtifactKey, Values(invalid), CancellationToken.None)).Errors.Count);
         }
+
         await using (node.Files.Hold(Recipe, exclusive: false))
         {
             AssertEx.Equal(1, (await options.SetAsync(Recipe.ArtifactKey, Values("4096"), CancellationToken.None)).Errors.Count);
         }
+
         AssertEx.Equal(record, await node.Files.RegistrationAsync(Recipe, CancellationToken.None));
         AssertEx.Empty((await options.SetAsync(Recipe.ArtifactKey, Values("4096"), CancellationToken.None)).Errors);
         var changed = AssertEx.NotNull(await node.Files.RegistrationAsync(Recipe, CancellationToken.None));
@@ -172,10 +184,17 @@ public sealed class StrataOperationsTests
         await options.ResetAsync(Recipe.ArtifactKey, CancellationToken.None);
         AssertEx.Equal("16384", (await options.GetAsync(Recipe.ArtifactKey, CancellationToken.None)).Values["max-context"].Choice);
 
-        static LaunchOptionValues Values(string choice) => new()
-        {
-            Values = new Dictionary<string, LaunchOptionValue>(StringComparer.Ordinal) { ["max-context"] = new() { Choice = choice } }
-        };
+        static LaunchOptionValues Values(string choice) =>
+            new()
+            {
+                Values = new Dictionary<string, LaunchOptionValue>(StringComparer.Ordinal)
+                {
+                    ["max-context"] = new()
+                    {
+                        Choice = choice
+                    }
+                }
+            };
     }
 
     [Test]
@@ -185,8 +204,14 @@ public sealed class StrataOperationsTests
         var caps = await direct.GetCapabilitiesAsync(Recipe.ArtifactKey, CancellationToken.None);
         AssertEx.False(caps.ReasoningBudget || caps.Tokenize || caps.Timings || caps.TokenSpecialMarks);
         AssertEx.Equal(DirectInferenceLogprobs.None, caps.Logprobs);
-        var options = new ChatOptions { AdditionalProperties = [] };
-        var shaped = direct.Shape(options, new DirectInferenceShaping { DisableThinking = true });
+        var options = new ChatOptions
+        {
+            AdditionalProperties = []
+        };
+        var shaped = direct.Shape(options, new DirectInferenceShaping
+        {
+            DisableThinking = true
+        });
         AssertEx.Empty(options.AdditionalProperties);
         AssertEx.Equal(false, shaped.AdditionalProperties![ExternalProviderConstants.ThinkKey]);
     }
@@ -215,14 +240,29 @@ public sealed class StrataOperationsTests
             Runtime.Space.GetAvailableFreeBytes(_root.Path).Returns(long.MaxValue);
             hardware.GetProfileAsync(Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => new HardwareProfile
             {
-                TotalRamBytes = 32L << 30, AvailableRamBytes = Ram, VramKnown = true, GpuVendor = GpuVendor.Nvidia, GpuAccelAvailable = true,
-                CpuCores = 8, FreeDiskBytes = 100L << 30, VramBytes = 32L << 30, AvailableVramBytes = 30L << 30
+                TotalRamBytes = 32L << 30,
+                AvailableRamBytes = Ram,
+                VramKnown = true,
+                GpuVendor = GpuVendor.Nvidia,
+                GpuAccelAvailable = true,
+                CpuCores = 8,
+                FreeDiskBytes = 100L << 30,
+                VramBytes = 32L << 30,
+                AvailableVramBytes = 30L << 30
             });
             sessions.Create(Arg.Any<StrataRuntimeLease>(), Recipe, Arg.Any<string>(), Arg.Any<string>()).Returns(Session);
             var source = new GgufModelRegistryEntry
             {
-                ModelName = "model", RepoId = "local/test", Quant = "UD-Q4_K_M", SourceRevision = "local", FileName = "original.gguf",
-                LocalPath = Weight, SizeBytes = Recipe.SourceBytes, Sha256 = Recipe.SourceSha256, Role = GgufRole.Chat, DownloadedAtUtc = TimeProvider.System.GetUtcNow()
+                ModelName = "model",
+                RepoId = "local/test",
+                Quant = "UD-Q4_K_M",
+                SourceRevision = "local",
+                FileName = "original.gguf",
+                LocalPath = Weight,
+                SizeBytes = Recipe.SourceBytes,
+                Sha256 = Recipe.SourceSha256,
+                Role = GgufRole.Chat,
+                DownloadedAtUtc = TimeProvider.System.GetUtcNow()
             };
             registry.ListAsync(Arg.Any<CancellationToken>()).Returns([source]);
             var member = new InstalledModelPhysicalMember(source.FileName, InstalledModelPhysicalMemberRole.Weight, Recipe.SourceBytes, Recipe.SourceSha256,
@@ -250,12 +290,15 @@ public sealed class StrataOperationsTests
             _ = await Runtime.InstallAsync();
         }
 
-        internal async Task<RuntimeLocalPreparation> OfferAsync() => (await Artifacts.ListAsync(CancellationToken.None)).LocalPreparations.Single();
+        internal async Task<RuntimeLocalPreparation> OfferAsync() =>
+            (await Artifacts.ListAsync(CancellationToken.None)).LocalPreparations.Single();
 
         internal Task<RuntimeAddResult> AddAsync(RuntimeLocalPreparation entry, long? bytes = null) =>
             Artifacts.AddAsync(new RuntimeAddRequest
             {
-                SourceArtifactKey = entry.SourceArtifactKey, ConfirmedDerivedBytes = bytes ?? entry.DerivedBytes, ManifestDigest = entry.ManifestDigest
+                SourceArtifactKey = entry.SourceArtifactKey,
+                ConfirmedDerivedBytes = bytes ?? entry.DerivedBytes,
+                ManifestDigest = entry.ManifestDigest
             }, CancellationToken.None);
 
         public async ValueTask DisposeAsync()

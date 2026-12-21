@@ -14,7 +14,8 @@ using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 [SupportedOSPlatform("linux")]
 internal static class VllmServerGroups
 {
-    internal static string DirectoryPath(VllmRuntimeLayout layout) => layout.LockPath + ".groups";
+    internal static string DirectoryPath(VllmRuntimeLayout layout) =>
+        layout.LockPath + ".groups";
 
     // Called with the exclusive runtime lock. No cooperating node can be between reserve and publish here.
     internal static bool InUse(VllmRuntimeLayout layout)

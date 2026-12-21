@@ -14,7 +14,8 @@ internal sealed class StrataInputs : IAsyncDisposable
     internal string Stamp { get; }
     internal string SourcePath => _weight!.Name;
 
-    internal void Pin(string source) => _weight = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+    internal void Pin(string source) =>
+        _weight = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
 
     public async ValueTask DisposeAsync()
     {

@@ -35,7 +35,7 @@ public sealed partial class LlamaCppBinaryManager
             if (installed is { Removed: true }
                 || installed?.SourceBuildPath is not null && ManagedSourceServerPath(installed) != binary.ServerExecutablePath
                 || installed is { SourceBuildPath: null } && (installed.Tag != binary.Version || installed.Variant != binary.Variant)
-                && (installed.ExactVersion || installed.OperatorSelected || installed.Generation != binary.ResolvedGeneration))
+                                                          && (installed.ExactVersion || installed.OperatorSelected || installed.Generation != binary.ResolvedGeneration))
             {
                 throw new LlamaRuntimeException(StaleSelection);
             }
@@ -78,7 +78,7 @@ public sealed partial class LlamaCppBinaryManager
         if (cached is null)
         {
             if (!operatorRequested && _implicitAcquisitionPolicy is not null
-                && await _implicitAcquisitionPolicy.GetRefusalAsync(ct).ConfigureAwait(false) is { } refusal)
+                                   && await _implicitAcquisitionPolicy.GetRefusalAsync(ct).ConfigureAwait(false) is { } refusal)
             {
                 throw new LlamaRuntimeNotInstalledException(refusal);
             }
@@ -114,7 +114,7 @@ public sealed partial class LlamaCppBinaryManager
             // A killed parent releases flock before the child necessarily exits. Only the startup reaper may kill it.
             var root = Path.Combine(_cacheRoot, "llama.cpp");
             if (lease is not null && new OsStaleProcessScanner("llama-server").EnumerateProcesses()
-                .Any(process => process.ExecutablePath is { } path && PathContainment.IsUnderRoot(path, root)))
+                                                                              .Any(process => process.ExecutablePath is { } path && PathContainment.IsUnderRoot(path, root)))
             {
                 throw new LlamaRuntimeException("A llama-server child is still using the shared runtime. Stop it before changing versions.");
             }
@@ -180,7 +180,7 @@ public sealed partial class LlamaCppBinaryManager
             metadataOnly: true).ConfigureAwait(false);
         var verified = _verifiedBuild;
         return current.Bytes == receipt.Bytes && ((allowPersisted && current.TreeStamp == receipt.TreeStamp)
-            || (verified?.Id == receipt.Id && verified.TreeSha256 == receipt.TreeSha256 && verified.TreeStamp == current.TreeStamp));
+                                                  || (verified?.Id == receipt.Id && verified.TreeSha256 == receipt.TreeSha256 && verified.TreeStamp == current.TreeStamp));
     }
 
     private static async Task<LlamaCppBuildReceipt> MeasureAsync(string directory, string tag, GpuVariant variant, string asset, string archiveDigest,
@@ -244,7 +244,7 @@ public sealed partial class LlamaCppBinaryManager
 
         // Only Linux includes the kernel change time. Elsewhere require a full read at least once per process.
         if (!requireFullHash && receipt.TreeStamp is not null
-            && await MatchesStampAsync(directory, receipt, ct, allowPersisted: OperatingSystem.IsLinux()).ConfigureAwait(false))
+                             && await MatchesStampAsync(directory, receipt, ct, allowPersisted: OperatingSystem.IsLinux()).ConfigureAwait(false))
         {
             return receipt;
         }
@@ -372,7 +372,7 @@ public sealed partial class LlamaCppBinaryManager
             // must not downgrade). Replaced: a same-variant record OLDER than the pin (pre pin bump): this ensure just served the pinned tag, and status reads the record.
             if (current is { } existing
                 && (existing.OperatorSelected || existing.ExactVersion
-                    || (existing.Variant == variant && !LlamaCppRuntimeTag.IsUpdateAvailable(existing.Tag, resolvedTag))))
+                                              || (existing.Variant == variant && !LlamaCppRuntimeTag.IsUpdateAvailable(existing.Tag, resolvedTag))))
             {
                 return;
             }

@@ -451,11 +451,23 @@ public sealed class AgentToolPipelinePolicyTests
             2 => FunctionCall("Calculate", call),
             _ => FinalAnswer()
         });
-        var selector = new LexicalToolRelevanceSelector(Microsoft.Extensions.Options.Options.Create(new ToolRelevanceOptions { MinimumRankedSlots = 1 }));
+        var selector = new LexicalToolRelevanceSelector(Microsoft.Extensions.Options.Options.Create(new ToolRelevanceOptions
+        {
+            MinimumRankedSlots = 1
+        }));
         using var provider = BuildProvider(inner, selector: selector, toolRelevanceThreshold: 2);
-        using var budget = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions { DefaultContextTokens = window });
+        using var budget = ProviderCallBudget.BeginScope(new ProviderCallBudgetOptions
+        {
+            DefaultContextTokens = window
+        });
         using var scope = ToolRelevanceScope.BeginScope(active: true, new HashSet<string>(StringComparer.Ordinal),
-            fitted ? new FittedToolOffer { TokenCosts = costs, RankedTokenBudget = 100 } : null);
+            fitted
+                ? new FittedToolOffer
+                {
+                    TokenCosts = costs,
+                    RankedTokenBudget = 100
+                }
+                : null);
         var response = await SendAsync(provider.GetRequiredService<IChatClient>(), new ChatOptions
         {
             Tools = tools,
@@ -487,7 +499,12 @@ public sealed class AgentToolPipelinePolicyTests
         using var inner = new ScriptedChatClient((call, _, _) => call switch
         {
             1 => new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent("id", ListToolsFunction.ToolName, new Dictionary<string, object?>(StringComparer.Ordinal) { ["name"] = "guarded" })])),
+            [
+                new FunctionCallContent("id", ListToolsFunction.ToolName, new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["name"] = "guarded"
+                })
+            ])),
             2 => FunctionCall("guarded", call),
             _ => FinalAnswer()
         });
@@ -495,9 +512,16 @@ public sealed class AgentToolPipelinePolicyTests
         using var scope = ToolRelevanceScope.BeginScope(active: true, new HashSet<string>(StringComparer.Ordinal), new FittedToolOffer
         {
             RankedTokenBudget = 100,
-            TokenCosts = new Dictionary<string, int>(StringComparer.Ordinal) { ["initial"] = 60, ["guarded"] = 60 }
+            TokenCosts = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["initial"] = 60,
+                ["guarded"] = 60
+            }
         });
-        var response = await SendAsync(provider.GetRequiredService<IChatClient>(), new ChatOptions { Tools = tools }, streaming: false);
+        var response = await SendAsync(provider.GetRequiredService<IChatClient>(), new ChatOptions
+        {
+            Tools = tools
+        }, streaming: false);
 
         AssertEx.Contains(inner.ReceivedToolNames[0], "initial");
         AssertEx.Contains(inner.ReceivedToolNames[1], "guarded");

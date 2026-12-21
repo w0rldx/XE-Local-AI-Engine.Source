@@ -32,7 +32,10 @@ public sealed class BinaryManagerInstallTagTests
         using var cache = new TempDirectory("xe-versions");
         var archive = BuildExecutableTarGz();
         var digest = Sha256Hex(archive);
-        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(archive)
+        });
         using var http = new HttpClient(handler, disposeHandler: false);
         using var store = new InstalledRuntimeStore(cache.Path);
         var manager = new LlamaCppBinaryManager(http, cache.Path, LlamaCppReleasePins.PinnedTag,
@@ -50,11 +53,19 @@ public sealed class BinaryManagerInstallTagTests
         AssertEx.Equal(LlamaCppBuildReceipt.Key(Tag, GpuVariant.Cpu), state.PreviousId);
         AssertEx.Equal(2L, state.Generation);
         var lease = Substitute.For<ILlamaServerRuntimeMutationLease>();
-        Task<LlamaBinary> Select(long generation) => manager.SelectBuildAsync(new LlamaCppBuildRequest
-        {
-            ExpectedGeneration = generation, AllowDownload = false, PinVariant = false, Tag = Tag,
-            Asset = AssetName, Sha256 = digest, Variant = GpuVariant.Cpu, DownloadBytes = 0
-        }, lease, CancellationToken.None);
+
+        Task<LlamaBinary> Select(long generation) =>
+            manager.SelectBuildAsync(new LlamaCppBuildRequest
+            {
+                ExpectedGeneration = generation,
+                AllowDownload = false,
+                PinVariant = false,
+                Tag = Tag,
+                Asset = AssetName,
+                Sha256 = digest,
+                Variant = GpuVariant.Cpu,
+                DownloadBytes = 0
+            }, lease, CancellationToken.None);
 
         await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => Select(1));
         using (secondStore.AcquireUsage(exclusive: false))
@@ -99,7 +110,10 @@ public sealed class BinaryManagerInstallTagTests
         using var cache = new TempDirectory("xe-cancel-extract");
         var archive = BuildExecutableTarGz();
         var digest = Sha256Hex(archive);
-        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(archive)
+        });
         using var http = new HttpClient(handler, disposeHandler: false);
         using var store = new InstalledRuntimeStore(cache.Path);
         var progress = Substitute.For<IRuntimeAcquisitionStatusRegistry>();
@@ -109,12 +123,18 @@ public sealed class BinaryManagerInstallTagTests
         var lease = Substitute.For<ILlamaServerRuntimeMutationLease>();
         var next = new LlamaCppBuildRequest
         {
-            ExpectedGeneration = 1, AllowDownload = true, PinVariant = false, Tag = "b9800", Variant = GpuVariant.Cpu,
-            Asset = "llama-b9800-bin-ubuntu-x64.tar.gz", Sha256 = digest, DownloadBytes = archive.Length
+            ExpectedGeneration = 1,
+            AllowDownload = true,
+            PinVariant = false,
+            Tag = "b9800",
+            Variant = GpuVariant.Cpu,
+            Asset = "llama-b9800-bin-ubuntu-x64.tar.gz",
+            Sha256 = digest,
+            DownloadBytes = archive.Length
         };
         using var cancellation = new CancellationTokenSource();
         progress.When(r => r.Report(Arg.Is<RuntimeAcquisitionUpdate>(u => u.Phase == RuntimeAcquisitionPhase.Extracting)))
-            .Do(_ => cancellation.Cancel());
+                .Do(_ => cancellation.Cancel());
 
         await AssertEx.ThrowsAsync<OperationCanceledException>(() => manager.SelectBuildAsync(next, lease, cancellation.Token));
 
@@ -141,7 +161,10 @@ public sealed class BinaryManagerInstallTagTests
             Sha256 = Sha256Hex(archive),
             ServerRelativePath = "build/bin/llama-server"
         };
-        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var handler = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(archive)
+        });
         using var http = new HttpClient(handler, disposeHandler: false);
         using var store = new InstalledRuntimeStore(cache.Path);
         var manager = new LlamaCppBinaryManager(http, cache.Path, LlamaCppReleasePins.PinnedTag,
@@ -176,7 +199,10 @@ public sealed class BinaryManagerInstallTagTests
         var archive = BuildExecutableTarGz();
         var digest = Sha256Hex(archive);
         using var held = new GatedHandler(archive);
-        using var ready = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) });
+        using var ready = new ScriptedHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(archive)
+        });
         using var slow = new HttpClient(held, disposeHandler: false);
         using var fast = new HttpClient(ready, disposeHandler: false);
         using var first = new InstalledRuntimeStore(cache.Path);
@@ -192,8 +218,14 @@ public sealed class BinaryManagerInstallTagTests
             await held.Entered.WaitAsync(TestBudgets.Contended);
             _ = await current.SelectBuildAsync(new LlamaCppBuildRequest
             {
-                ExpectedGeneration = 0, AllowDownload = true, PinVariant = false, Tag = next,
-                Asset = AssetName.Replace(Tag, next, StringComparison.Ordinal), Sha256 = digest, Variant = GpuVariant.Cpu, DownloadBytes = archive.Length
+                ExpectedGeneration = 0,
+                AllowDownload = true,
+                PinVariant = false,
+                Tag = next,
+                Asset = AssetName.Replace(Tag, next, StringComparison.Ordinal),
+                Sha256 = digest,
+                Variant = GpuVariant.Cpu,
+                DownloadBytes = archive.Length
             }, Substitute.For<ILlamaServerRuntimeMutationLease>(), CancellationToken.None).WaitAsync(TestBudgets.Contended);
         }
         finally
@@ -237,7 +269,11 @@ public sealed class BinaryManagerInstallTagTests
         AssertEx.Equal(expected: 0, handler.CallCount);
         var saved = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
         AssertEx.Empty(saved.Builds);
-        AssertEx.Equal(source with { Generation = 1, Builds = saved.Builds }, saved);
+        AssertEx.Equal(source with
+        {
+            Generation = 1,
+            Builds = saved.Builds
+        }, saved);
     }
 
     [Test]
@@ -323,7 +359,11 @@ public sealed class BinaryManagerInstallTagTests
         await AssertEx.ThrowsAsync<LlamaRuntimeException>(() => install);
         var saved = AssertEx.NotNull(await store.ReadAsync(CancellationToken.None));
         AssertEx.Empty(saved.Builds);
-        AssertEx.Equal(source with { Generation = 1, Builds = saved.Builds }, saved);
+        AssertEx.Equal(source with
+        {
+            Generation = 1,
+            Builds = saved.Builds
+        }, saved);
     }
 
     /// <summary>

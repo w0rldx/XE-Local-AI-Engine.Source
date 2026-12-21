@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Providers.Strata.Implementation;
 
+using System.Text;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 internal sealed partial class StrataRuntimeService
@@ -25,7 +26,8 @@ internal sealed partial class StrataRuntimeService
         return Result(RuntimeActionOutcome.Completed);
     }
 
-    public Task<RuntimeActionResult> RemoveAsync(CancellationToken ct) => BeginAsync(null, 0, allowDownload: false, ct);
+    public Task<RuntimeActionResult> RemoveAsync(CancellationToken ct) =>
+        BeginAsync(null, 0, allowDownload: false, ct);
 
     public Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct)
     {
@@ -76,10 +78,12 @@ internal sealed partial class StrataRuntimeService
                 {
                     return Refused("This Strata version needs a verified download.");
                 }
+
                 if (download && state.DownloadBlocked(id, _clock.GetUtcNow()) is { } missing)
                 {
                     return Refused(missing);
                 }
+
                 if (download && !HasRoom(target) && saved.Retiring.Count == 0)
                 {
                     return Result(RuntimeActionOutcome.InsufficientDisk, "Free more disk space before installing Strata.");
@@ -96,7 +100,10 @@ internal sealed partial class StrataRuntimeService
 
                 _progress = new RuntimeInstallProgress
                 {
-                    Phase = id is null ? "Removing" : "Verifying", IsRunning = true, StartedAtUtc = _clock.GetUtcNow(), LogLines = []
+                    Phase = id is null ? "Removing" : "Verifying",
+                    IsRunning = true,
+                    StartedAtUtc = _clock.GetUtcNow(),
+                    LogLines = []
                 };
                 _cancel = new CancellationTokenSource();
                 var token = _cancel.Token;
@@ -108,6 +115,7 @@ internal sealed partial class StrataRuntimeService
                     {
                         await RunAsync(saved, target, download, token).ConfigureAwait(false);
                     }
+
                     StateChanged?.Invoke(this, EventArgs.Empty);
                 }, CancellationToken.None);
                 return Result(RuntimeActionOutcome.Started);
@@ -134,7 +142,10 @@ internal sealed partial class StrataRuntimeService
             {
                 await UpdateAsync(null, current => current with
                 {
-                    ActiveId = null, PreviousId = null, Installed = [], Retiring = [.. current.Installed.Select(static item => item.Slot)]
+                    ActiveId = null,
+                    PreviousId = null,
+                    Installed = [],
+                    Retiring = [.. current.Installed.Select(static item => item.Slot)]
                 }, ct).ConfigureAwait(false);
             }
             else
@@ -147,7 +158,7 @@ internal sealed partial class StrataRuntimeService
             phase = "Cancelled";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
-            or HttpRequestException or OperationCanceledException or TimeoutException or FormatException or NotSupportedException)
+                                       or HttpRequestException or OperationCanceledException or TimeoutException or FormatException or NotSupportedException)
         {
             phase = "Failed";
             failure = ex is InvalidDataException ? "Strata file verification failed. Check the selected version and retry." : Failed;
@@ -163,6 +174,7 @@ internal sealed partial class StrataRuntimeService
                 failure = Cleanup;
                 phase = "Failed";
             }
+
             SetProgress(phase, failure, finished: true);
         }
     }
@@ -181,10 +193,15 @@ internal sealed partial class StrataRuntimeService
 
             installed = new StrataStore.Installed
             {
-                Slot = Guid.NewGuid(), Id = profile.Id, Receipt = profile.Id == StrataProfile.BuiltIn.Id ? null : saved.Document
+                Slot = Guid.NewGuid(),
+                Id = profile.Id,
+                Receipt = profile.Id == StrataProfile.BuiltIn.Id ? null : saved.Document
             };
             // Record the unique staging directory before the first byte. A crash leaves the previous selection intact.
-            await UpdateAsync(expected, current => current with { Retiring = [installed.Slot] }, ct).ConfigureAwait(false);
+            await UpdateAsync(expected, current => current with
+            {
+                Retiring = [installed.Slot]
+            }, ct).ConfigureAwait(false);
             expected++;
             var stage = _store.PathFor(installed.Slot);
             StrataStore.EnsurePrivate(stage);
@@ -204,8 +221,8 @@ internal sealed partial class StrataRuntimeService
         await UpdateAsync(expected, current =>
         {
             if (download && profile.Id != StrataProfile.BuiltIn.Id
-                && (current.Document is null || _store.Decode(System.Text.Encoding.UTF8.GetString(current.Document))
-                    .DownloadBlocked(profile.Id, _clock.GetUtcNow()) is not null))
+                         && (current.Document is null || _store.Decode(Encoding.UTF8.GetString(current.Document))
+                                                               .DownloadBlocked(profile.Id, _clock.GetUtcNow()) is not null))
             {
                 throw new InvalidOperationException(StrataStore.Stale);
             }
@@ -231,7 +248,10 @@ internal sealed partial class StrataRuntimeService
                 throw new InvalidOperationException(StrataStore.Stale);
             }
 
-            await _store.SaveAsync(change(current.Saved) with { Generation = current.Saved.Generation + 1 }, ct).ConfigureAwait(false);
+            await _store.SaveAsync(change(current.Saved) with
+            {
+                Generation = current.Saved.Generation + 1
+            }, ct).ConfigureAwait(false);
         }
     }
 
@@ -250,6 +270,7 @@ internal sealed partial class StrataRuntimeService
             {
                 throw new InvalidDataException(Cleanup);
             }
+
             if (Directory.Exists(directory))
             {
                 StrataStore.EnsurePrivate(directory);
@@ -266,7 +287,11 @@ internal sealed partial class StrataRuntimeService
             {
                 throw new InvalidOperationException(StrataStore.Stale);
             }
-            await _store.SaveAsync(state.Saved with { Retiring = [] }, CancellationToken.None).ConfigureAwait(false);
+
+            await _store.SaveAsync(state.Saved with
+            {
+                Retiring = []
+            }, CancellationToken.None).ConfigureAwait(false);
         }
     }
 

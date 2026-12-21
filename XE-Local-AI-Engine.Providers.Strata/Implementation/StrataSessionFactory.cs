@@ -42,6 +42,7 @@ internal sealed class StrataSessionFactory : IStrataSessionFactory
         {
             return;
         }
+
         try
         {
             if (!RequiresRecovery && LinuxFileStatus.IsOwnerOnlyDirectory(SocketRoot, LinuxFileStatus.EffectiveUserId))
@@ -61,7 +62,7 @@ internal sealed class StrataSessionFactory : IStrataSessionFactory
     internal void RemoveGeneration(string directory)
     {
         if (!OperatingSystem.IsLinux() || !Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
-            || !LinuxFileStatus.IsOwnerOnlyDirectory(directory, LinuxFileStatus.EffectiveUserId))
+                                       || !LinuxFileStatus.IsOwnerOnlyDirectory(directory, LinuxFileStatus.EffectiveUserId))
         {
             return;
         }

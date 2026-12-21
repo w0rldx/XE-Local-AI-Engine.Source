@@ -21,6 +21,7 @@ internal sealed partial class StrataCoordinator
             {
                 throw new ExternalProviderModelUnavailableException("Restart the node to reconcile the last Strata process before retrying.");
             }
+
             job.Runtime = await _runtime.AcquireAsync(ct);
             if (job.Work == Job.Prepare)
             {
@@ -40,6 +41,7 @@ internal sealed partial class StrataCoordinator
                         job.RequestStop();
                     }
                 }
+
                 await MonitorAsync(job, ct);
             }
         }
@@ -62,11 +64,13 @@ internal sealed partial class StrataCoordinator
             _logger.LogWarning("Strata {Operation} failed for {Model} ({ExceptionType}) in generation {Generation}.",
                 job.Work, job.Recipe.WireId, ex.GetType().Name, job.Id);
         }
+
         lock (_sync)
         {
             job.Phase = "Draining";
             _ = job.Ready.TrySetResult(false);
         }
+
         return await FinishAsync(job);
     }
 
@@ -80,23 +84,33 @@ internal sealed partial class StrataCoordinator
         {
             throw new ExternalProviderModelUnavailableException(Unverified);
         }
+
         job.Inputs = await _files.PinAsync(recipe, source, exclusive: false, ct);
         if (await _files.RegistrationAsync(recipe, ct) != record || await _files.PublishedAsync(recipe, ct) is not { Prepared: true } item
-            || !item.Consumers.Contains(record.Consumer))
+                                                                 || !item.Consumers.Contains(record.Consumer))
         {
             throw new ExternalProviderModelUnavailableException(StrataModelFiles.Stale);
         }
+
         var proof = StrataModelFiles.Proof(recipe, record, item, job.Inputs.Stamp, runtime.Identity);
         if (job.Work == Job.Serve && (record.Proof != proof || record.VerifiedAtUtc is null))
         {
             throw new ExternalProviderModelUnavailableException(Unverified);
         }
+
         if (job.Work == Job.Verify)
         {
-            job.Pending = record with { Proof = null, VerifiedAtUtc = null, Source = source.ModelName, Error = null };
+            job.Pending = record with
+            {
+                Proof = null,
+                VerifiedAtUtc = null,
+                Source = source.ModelName,
+                Error = null
+            };
             await _files.SaveAsync(recipe, job.Pending, ct);
             await _files.SyncToolsAsync(ct);
         }
+
         var directory = _files.DirectoryFor(item);
         await recipe.VerifyAsync(directory, force: false, ct);
         job.Gpu = await _gpu.ReserveAsync(job, ct);
@@ -106,9 +120,14 @@ internal sealed partial class StrataCoordinator
         {
             throw new ExternalProviderModelUnavailableException(StrataModelFiles.Stale);
         }
+
         if (job.Pending is { } verifying)
         {
-            await _files.SaveAsync(recipe, verifying with { Proof = proof, VerifiedAtUtc = _time.GetUtcNow() }, ct);
+            await _files.SaveAsync(recipe, verifying with
+            {
+                Proof = proof,
+                VerifiedAtUtc = _time.GetUtcNow()
+            }, ct);
             job.Pending = null;
             await _files.SyncToolsAsync(ct);
         }
@@ -128,6 +147,7 @@ internal sealed partial class StrataCoordinator
                     return;
                 }
             }
+
             if (await Task.WhenAny(session.Exited, Task.Delay(TimeSpan.FromSeconds(1), _time, ct)) == session.Exited)
             {
                 throw new ExternalProviderModelUnavailableException("The private Strata server exited unexpectedly.");
@@ -147,6 +167,7 @@ internal sealed partial class StrataCoordinator
                 await Task.Delay(TimeSpan.FromSeconds(1), _time, CancellationToken.None);
                 stopped = await session.StopAsync();
             }
+
             if (stopped)
             {
                 try
@@ -159,7 +180,10 @@ internal sealed partial class StrataCoordinator
                         }
                         else
                         {
-                            await _files.SaveAsync(job.Recipe, record with { Error = job.Error }, CancellationToken.None);
+                            await _files.SaveAsync(job.Recipe, record with
+                            {
+                                Error = job.Error
+                            }, CancellationToken.None);
                         }
                     }
                 }
@@ -189,6 +213,7 @@ internal sealed partial class StrataCoordinator
                 _logger.LogError("Strata exit unconfirmed for generation {Generation}. Retaining the resource reservations.", job.Id);
             }
         }
+
         // A different node can revoke this lease without raising a local change event.
         if (job.Runtime is { } lease && !_runtime.IsAuthorized(lease.ProfileId))
         {

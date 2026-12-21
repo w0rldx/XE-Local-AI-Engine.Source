@@ -16,6 +16,7 @@ internal sealed class StrataRuntime : IInferenceRuntime, IRuntimeSetup, IRuntime
     }
 
     public string RuntimeId => RuntimeIds.Strata;
+
     public RuntimeDescriptor Descriptor { get; } = new()
     {
         RuntimeId = RuntimeIds.Strata,
@@ -26,20 +27,27 @@ internal sealed class StrataRuntime : IInferenceRuntime, IRuntimeSetup, IRuntime
         Verification = RuntimeVerificationPolicy.RequiredBeforeOffer
     };
 
-    public Task<RuntimeSetupStatus> GetStatusAsync(CancellationToken ct) => _runtime.GetStatusAsync(_server.Status, ct);
+    public Task<RuntimeSetupStatus> GetStatusAsync(CancellationToken ct) =>
+        _runtime.GetStatusAsync(_server.Status, ct);
 
-    public Task<RuntimeActionResult> InstallAsync(CancellationToken ct) => _runtime.InstallAsync(ct);
+    public Task<RuntimeActionResult> InstallAsync(CancellationToken ct) =>
+        _runtime.InstallAsync(ct);
 
-    public Task<RuntimeActionResult> RemoveAsync(CancellationToken ct) => _runtime.RemoveAsync(ct);
+    public Task<RuntimeActionResult> RemoveAsync(CancellationToken ct) =>
+        _runtime.RemoveAsync(ct);
 
-    public Task<RuntimeActionResult> CancelAsync(CancellationToken ct) => _runtime.CancelAsync(ct);
+    public Task<RuntimeActionResult> CancelAsync(CancellationToken ct) =>
+        _runtime.CancelAsync(ct);
 
-    public Task<RuntimeActionResult> StopAsync(bool force, CancellationToken ct) => _server.StopAsync(force, ct);
+    public Task<RuntimeActionResult> StopAsync(bool force, CancellationToken ct) =>
+        _server.StopAsync(force, ct);
 
-    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) => _runtime.ListVersionsAsync(ct);
+    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) =>
+        _runtime.ListVersionsAsync(ct);
 
     public Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct) =>
         _runtime.SelectAsync(versionId, expectedGeneration, allowDownload, ct);
 
-    public Task<RuntimeActionResult> ImportAsync(string document, CancellationToken ct) => _runtime.ImportAsync(document, ct);
+    public Task<RuntimeActionResult> ImportAsync(string document, CancellationToken ct) =>
+        _runtime.ImportAsync(document, ct);
 }

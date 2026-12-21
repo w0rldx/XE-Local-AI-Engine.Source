@@ -140,7 +140,7 @@ public sealed partial class GitHubLlamaCppReleaseCatalog : ILlamaCppReleaseCatal
             }
 
             if (bytes.Length != pointer.Size || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), digest, StringComparison.OrdinalIgnoreCase)
-                || !IsValidTag(tag))
+                                             || !IsValidTag(tag))
             {
                 return LlamaCppReleaseResult.NotFound();
             }

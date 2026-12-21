@@ -474,11 +474,17 @@ public sealed class LlamaCppRuntimeAdministrationServiceTests
         var digest = new string('a', 64);
         var build = new LlamaCppBuildReceipt
         {
-            Tag = "b1", Asset = "asset", Sha256 = digest, TreeSha256 = digest, Bytes = 256, Variant = GpuVariant.Cpu
+            Tag = "b1",
+            Asset = "asset",
+            Sha256 = digest,
+            TreeSha256 = digest,
+            Bytes = 256,
+            Variant = GpuVariant.Cpu
         };
         var installed = new InstalledRuntimeState(build.Tag, build.Asset, digest, build.Variant, DateTimeOffset.UtcNow)
         {
-            Generation = 7, Builds = [build]
+            Generation = 7,
+            Builds = [build]
         };
         store.ReadAsync(Arg.Any<CancellationToken>()).Returns(installed);
         store.ReadInventoryAsync(Arg.Any<CancellationToken>()).Returns(installed);

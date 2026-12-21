@@ -167,9 +167,13 @@ public sealed partial class NodeAdminMcpTools
             {
                 return new McpModelDeleteResponse
                 {
-                    Deleted = false, ModelName = model_name, FailureCode = "model_delete_conflict", DisplayMessage = exception.Message
+                    Deleted = false,
+                    ModelName = model_name,
+                    FailureCode = "model_delete_conflict",
+                    DisplayMessage = exception.Message
                 };
             }
+
             return new McpModelDeleteResponse
             {
                 Deleted = result.Deleted,

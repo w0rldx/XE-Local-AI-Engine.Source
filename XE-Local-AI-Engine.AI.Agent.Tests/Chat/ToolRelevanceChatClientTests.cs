@@ -377,7 +377,13 @@ public sealed class ToolRelevanceChatClientTests
         var fitted = new FittedToolOffer
         {
             RankedTokenBudget = 100,
-            TokenCosts = new Dictionary<string, int>(StringComparer.Ordinal) { ["A"] = 60, ["B"] = 60, ["C"] = 60, ["D"] = 101 }
+            TokenCosts = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["A"] = 60,
+                ["B"] = 60,
+                ["C"] = 60,
+                ["D"] = 101
+            }
         };
         using var inner = new CapturingChatClient();
         using var sut = BuildSut(inner);
@@ -402,16 +408,31 @@ public sealed class ToolRelevanceChatClientTests
         await CheckRoundAsync(first);
         AssertEx.Equal(listing, await list.InvokeAsync(new AIFunctionArguments()) as string);
         await CheckRoundAsync(first);
-        _ = await list.InvokeAsync(new AIFunctionArguments { ["name"] = deferred });
+        _ = await list.InvokeAsync(new AIFunctionArguments
+        {
+            ["name"] = deferred
+        });
         await CheckRoundAsync(deferred);
-        foreach (var rejected in new[] { "D", "unknown_cost", "unauthorized", "a" })
+        foreach (var rejected in new[]
+                 {
+                     "D",
+                     "unknown_cost",
+                     "unauthorized",
+                     "a"
+                 })
         {
             AssertEx.Equal("""{"error":"Tool unavailable. Do not retry this name. Use an offered tool or an exact name from the list."}""",
-                await list.InvokeAsync(new AIFunctionArguments { ["name"] = rejected }) as string);
+                await list.InvokeAsync(new AIFunctionArguments
+                {
+                    ["name"] = rejected
+                }) as string);
             await CheckRoundAsync(deferred);
         }
 
-        _ = await list.InvokeAsync(new AIFunctionArguments { ["name"] = "A" });
+        _ = await list.InvokeAsync(new AIFunctionArguments
+        {
+            ["name"] = "A"
+        });
         await CheckRoundAsync("A");
         AssertEx.Equal(listing, await list.InvokeAsync(new AIFunctionArguments()) as string);
         await CheckRoundAsync(first);

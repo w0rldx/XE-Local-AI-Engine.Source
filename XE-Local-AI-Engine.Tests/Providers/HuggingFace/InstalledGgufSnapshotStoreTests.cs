@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Providers.HuggingFace;
 
 using System.Security.Cryptography;
+using TUnit.Core.Enums;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
@@ -47,7 +48,7 @@ public sealed class InstalledGgufSnapshotStoreTests
     }
 
     [Test]
-    [RunOn(TUnit.Core.Enums.OS.Linux)]
+    [RunOn(OS.Linux)]
     public async Task LoadVerified_RejectsReplacedInodeEvenWithIdenticalLengthAndTimestamp()
     {
         using var directory = new TempDirectory("xe-hf-test");

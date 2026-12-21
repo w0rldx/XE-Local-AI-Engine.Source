@@ -22,7 +22,11 @@ public static class VllmServiceCollectionExtensions
 
         services.AddHttpClient(nameof(VllmRuntimeService));
         services.AddHttpClient(nameof(VllmWheelhouse), static client => client.Timeout = TimeSpan.FromMinutes(30))
-                .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+                .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false
+                })
                 .RemoveAllLoggers();
 
         // No release root has been issued. A deployment cannot substitute keys via configuration or the API.

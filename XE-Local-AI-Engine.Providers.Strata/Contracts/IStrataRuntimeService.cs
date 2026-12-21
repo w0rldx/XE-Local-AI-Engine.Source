@@ -16,5 +16,6 @@ public interface IStrataRuntimeService : IRuntimeVersions
 
     /// <summary>The writer can revoke a profile while it is leased. Check on warm turns and during long operations.</summary>
     Task<string?> GetEnvironmentAsync(CancellationToken ct);
+
     bool IsAuthorized(string profileId);
 }

@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Endpoints.LocalModels.V1;
 
+using FastEndpoints;
 using XE_Local_AI_Engine.Providers.Abstractions.Contracts;
 
 /// <summary>Provider tags for <see cref="LocalModelResponse.Provider" /> (chat picker grouping + egress hint).</summary>
@@ -55,7 +56,7 @@ public sealed class GetLocalModelDetailsRequest
 
 public sealed class DeleteLocalModelRequest
 {
-    [FastEndpoints.QueryParam]
+    [QueryParam]
     public string? ConfirmedPreparation { get; init; }
 
     public string? ModelName { get; init; }

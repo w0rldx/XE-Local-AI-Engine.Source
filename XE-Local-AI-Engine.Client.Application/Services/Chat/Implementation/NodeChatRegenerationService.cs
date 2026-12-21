@@ -450,7 +450,10 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
         var history = selected.Where(message => anchor(message) <= cutoff)
                               .OrderBy(anchor)
                               .Select(message => anchor(message) <= conversation.CompactionSummaryCoversToSequence
-                                  ? message with { Parts = null }
+                                  ? message with
+                                  {
+                                      Parts = null
+                                  }
                                   : message)
                               .ToList();
         return new RegenerationTurnLoad
@@ -705,11 +708,11 @@ public sealed class NodeChatRegenerationService : INodeChatRegenerationService
     {
         return history.Where(static message => string.Equals(message.Role, UserRole, StringComparison.OrdinalIgnoreCase)
                                                && ConversationContextBuilder.IsSendable(message))
-               .Select(static message => new MemoryExtractionTurn
-               {
-                   Content = message.Content
-               })
-               .ToArray();
+                      .Select(static message => new MemoryExtractionTurn
+                      {
+                          Content = message.Content
+                      })
+                      .ToArray();
     }
 
     /// <summary>

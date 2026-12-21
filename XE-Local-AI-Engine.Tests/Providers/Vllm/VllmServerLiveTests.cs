@@ -77,7 +77,8 @@ public sealed class VllmServerLiveTests
         var listeners = TcpListenersOfGroup(started.ProcessId);
         var stopped = await supervisor.StopAsync(started.Generation, CancellationToken.None);
 
-        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"vllm-live-start: ready after {readySeconds:0} s, {request.GpuMemoryGiB:0.0} GiB, pid {started.ProcessId}, reply {reply.Length} chars"));
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"vllm-live-start: ready after {readySeconds:0} s, {request.GpuMemoryGiB:0.0} GiB, pid {started.ProcessId}, reply {reply.Length} chars"));
         Console.WriteLine($"vllm-live-start: TCP listeners of the group: [{string.Join(", ", listeners)}]");
         AssertEx.Contains(reply, "\"choices\"");
         // torch's gloo CPU groups always listen over TCP (its only transports); the serve env pins them to 127.0.0.1 (ADR 0025 §7).

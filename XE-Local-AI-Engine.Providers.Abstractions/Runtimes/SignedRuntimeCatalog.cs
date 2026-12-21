@@ -19,9 +19,11 @@ public sealed class SignedRuntimeCatalog
     [JsonIgnore]
     public string Digest { get; private set; } = string.Empty;
 
-    public static bool IsDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+    public static bool IsDigest(string? value) =>
+        value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
 
-    public static bool ValidId(string? id) => IsDigest(id) || id is not null && id.StartsWith("xe-", StringComparison.Ordinal) && IsDigest(id[3..]);
+    public static bool ValidId(string? id) =>
+        IsDigest(id) || id is not null && id.StartsWith("xe-", StringComparison.Ordinal) && IsDigest(id[3..]);
 
     public static SignedRuntimeCatalog Decode(RuntimeProfileTrust trust, string document, string runtimeId)
     {

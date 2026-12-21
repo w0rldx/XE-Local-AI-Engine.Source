@@ -40,7 +40,7 @@ public sealed class RuntimeProfileTrust
 
         var envelope = Parse<Envelope>(Encoding.UTF8.GetBytes(document));
         if (envelope.KeyId.Length is 0 or > 64 || !_keys.TryGetValue(envelope.KeyId, out var publicKey)
-            || envelope.Payload.Length == 0 || envelope.Signature.Length != 64)
+                                               || envelope.Payload.Length == 0 || envelope.Signature.Length != 64)
         {
             throw new InvalidDataException("The runtime catalog has no trusted signature.");
         }
@@ -49,7 +49,7 @@ public sealed class RuntimeProfileTrust
         var key = Convert.FromBase64String(publicKey);
         verifier.ImportSubjectPublicKeyInfo(key, out var read);
         if (read != key.Length || verifier.ExportParameters(false).Curve.Oid.Value != ECCurve.NamedCurves.nistP256.Oid.Value
-            || !verifier.VerifyData(envelope.Payload, envelope.Signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                               || !verifier.VerifyData(envelope.Payload, envelope.Signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
         {
             throw new InvalidDataException("The runtime catalog signature is invalid.");
         }

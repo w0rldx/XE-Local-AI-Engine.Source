@@ -14,9 +14,11 @@ internal sealed partial class StrataCoordinator
         {
             return Result(RuntimeActionOutcome.InsufficientDisk, "Free more disk space in the model store before preparing this model.");
         }
+
         var host = await _hardware.GetProfileAsync(forceRefresh: true, ct);
         return host.AvailableRamBytes < recipe.PreparationRamBytes
-            ? Result(RuntimeActionOutcome.Busy, "Free more RAM before preparing this model.") : null;
+            ? Result(RuntimeActionOutcome.Busy, "Free more RAM before preparing this model.")
+            : null;
     }
 
     private async Task PrepareAsync(Generation job, GgufModelRegistryEntry source, string consent, CancellationToken ct)
@@ -45,19 +47,28 @@ internal sealed partial class StrataCoordinator
             await _files.ReclaimAsync(recipe, item, ct);
             item = null;
         }
+
         await _files.SaveAsync(recipe, record, ct);
         job.Pending = record;
         if (previous?.Proof is not null)
         {
             await _files.SyncToolsAsync(ct);
         }
+
         if (item is null)
         {
             if (await CheckSpaceAsync(recipe, ct) is { } refusal)
             {
                 throw new ExternalProviderModelUnavailableException(refusal.Message!);
             }
-            item = new StrataPublication { Key = recipe.StorageKey, Consumers = [record.Consumer], Slot = Guid.NewGuid(), Prepared = false };
+
+            item = new StrataPublication
+            {
+                Key = recipe.StorageKey,
+                Consumers = [record.Consumer],
+                Slot = Guid.NewGuid(),
+                Prepared = false
+            };
             await _files.PublishAsync(recipe, item, ct);
             var directory = _files.DirectoryFor(item);
             StrataModelFiles.RequirePrivateDirectory(directory);
@@ -78,15 +89,26 @@ internal sealed partial class StrataCoordinator
             await recipe.VerifyAsync(_files.DirectoryFor(item), force: false, ct);
             if (!item.Consumers.Contains(record.Consumer))
             {
-                item = item with { Consumers = [.. item.Consumers, record.Consumer] };
+                item = item with
+                {
+                    Consumers = [.. item.Consumers, record.Consumer]
+                };
             }
         }
+
         if (job.Inputs.Stamp != StrataModelFiles.SourceStamp(source) || !_runtime.IsAuthorized(runtime.ProfileId))
         {
             throw new ExternalProviderModelUnavailableException(StrataModelFiles.Stale);
         }
-        await _files.PublishAsync(recipe, item with { Prepared = true }, ct);
-        await _files.SaveAsync(recipe, record with { State = RuntimeArtifactState.Downloaded }, CancellationToken.None);
+
+        await _files.PublishAsync(recipe, item with
+        {
+            Prepared = true
+        }, ct);
+        await _files.SaveAsync(recipe, record with
+        {
+            State = RuntimeArtifactState.Downloaded
+        }, CancellationToken.None);
         job.Pending = null;
     }
 }

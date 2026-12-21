@@ -118,6 +118,7 @@ public sealed class VllmRuntimeTarget
 public sealed class VllmRuntimeStatus
 {
     public VllmRuntimeTarget? Target { get; init; }
+
     /// <summary>The authenticated support snapshot, or null for the embedded environment.</summary>
     public ReadOnlyMemory<byte>? SupportSnapshot { get; init; }
 

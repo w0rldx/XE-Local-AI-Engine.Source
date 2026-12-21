@@ -64,7 +64,11 @@ public sealed class ListToolsFunctionTests
             OfferedNames = [ListToolsFunction.ToolName],
             HiddenNames = names,
             RankOrder = names,
-            FittedOffer = new FittedToolOffer { TokenCosts = costs, RankedTokenBudget = 100 }
+            FittedOffer = new FittedToolOffer
+            {
+                TokenCosts = costs,
+                RankedTokenBudget = 100
+            }
         };
         function.Bind(decision);
         var full = AssertEx.NotNull(await function.InvokeAsync(new AIFunctionArguments()) as string);
@@ -75,10 +79,14 @@ public sealed class ListToolsFunctionTests
             new(ChatRole.Tool, [new FunctionResultContent("id", full)])
         ];
 
-        ProviderBudgetResult Budget(int window) => ProviderCallBudgeter.Budget(messages, 2100, window, new ProviderCallBudgetOptions());
+        ProviderBudgetResult Budget(int window) =>
+            ProviderCallBudgeter.Budget(messages, 2100, window, new ProviderCallBudgetOptions());
 
         AssertEx.True(ReferenceEquals(messages, Budget(8192).Messages));
-        var complete = ProviderCallBudgeter.Budget(messages, 2100, 2457, new ProviderCallBudgetOptions { OversizedToolResultExcerptChars = int.MaxValue });
+        var complete = ProviderCallBudgeter.Budget(messages, 2100, 2457, new ProviderCallBudgetOptions
+        {
+            OversizedToolResultExcerptChars = int.MaxValue
+        });
         AssertEx.True(complete.ExceedsWindow);
         AssertEx.True(ReferenceEquals(messages, complete.Messages));
         var reduced = Budget(2457);
@@ -101,16 +109,32 @@ public sealed class ListToolsFunctionTests
     [Test]
     public async Task CountFilteredSelection_AcceptsOfferedOrHiddenNamesOnlyFromTheBoundArray()
     {
-        var function = new ListToolsFunction([.. new[] { "shown", "hidden", "outside" }.Select(name => AIFunctionFactory.Create(() => "ok", name))]);
+        var function = new ListToolsFunction([
+            .. new[]
+            {
+                "shown",
+                "hidden",
+                "outside"
+            }.Select(name => AIFunctionFactory.Create(() => "ok", name))
+        ]);
         var decision = Decision(["shown"], ["hidden"]);
         function.Bind(decision);
 
-        AssertEx.Equal("""{"selected":true}""", await function.InvokeAsync(new AIFunctionArguments { ["name"] = "shown" }) as string);
+        AssertEx.Equal("""{"selected":true}""", await function.InvokeAsync(new AIFunctionArguments
+        {
+            ["name"] = "shown"
+        }) as string);
         AssertEx.False(decision.SentNames().Contains("hidden"));
-        var rejected = await function.InvokeAsync(new AIFunctionArguments { ["name"] = "outside" }) as string;
+        var rejected = await function.InvokeAsync(new AIFunctionArguments
+        {
+            ["name"] = "outside"
+        }) as string;
         AssertEx.Contains(AssertEx.NotNull(rejected), "Tool unavailable");
         AssertEx.False(decision.SentNames().Contains("outside"));
-        AssertEx.Equal("""{"selected":true}""", await function.InvokeAsync(new AIFunctionArguments { ["name"] = "hidden" }) as string);
+        AssertEx.Equal("""{"selected":true}""", await function.InvokeAsync(new AIFunctionArguments
+        {
+            ["name"] = "hidden"
+        }) as string);
         AssertEx.True(decision.SentNames().SetEquals(["shown", "hidden"]));
     }
 

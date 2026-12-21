@@ -47,8 +47,8 @@ public static partial class LinuxFileStatus
         Span<byte> running = stackalloc byte[256];
         // Follow only the kernel link. Compare stx_ino and stx_dev_{major,minor} from linux/stat.h.
         return pid > 1 && Read(executable, typeAndInode, expected) && (BitConverter.ToUInt16(expected[ModeOffset..]) & FileTypeMask) == 0x8000
-            && Statx(AtCurrentDirectory, proc, 0, typeAndInode, running) == 0 && (BitConverter.ToUInt32(running) & typeAndInode) == typeAndInode
-            && expected[32..40].SequenceEqual(running[32..40]) && expected[136..144].SequenceEqual(running[136..144]);
+               && Statx(AtCurrentDirectory, proc, 0, typeAndInode, running) == 0 && (BitConverter.ToUInt32(running) & typeAndInode) == typeAndInode
+               && expected[32..40].SequenceEqual(running[32..40]) && expected[136..144].SequenceEqual(running[136..144]);
     }
 
     /// <summary>Rejects special files and hard links. Optionally contributes the entry's identity to a local change detector.</summary>
@@ -60,7 +60,8 @@ public static partial class LinuxFileStatus
     {
         using var metadata = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         return TryAppendIdentity(path, directory: false, metadata, allowHardLinks: true)
-            ? Convert.ToHexStringLower(metadata.GetHashAndReset()) : null;
+            ? Convert.ToHexStringLower(metadata.GetHashAndReset())
+            : null;
     }
 
     private static bool TryAppendIdentity(string path, bool directory, IncrementalHash? metadata, bool allowHardLinks)

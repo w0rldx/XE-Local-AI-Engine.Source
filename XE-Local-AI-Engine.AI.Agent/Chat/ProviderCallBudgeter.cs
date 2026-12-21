@@ -360,7 +360,7 @@ internal static class ProviderCallBudgeter
 
             // The whole-message check alone lets one large saving hide a lossy rewrite of a smaller sibling.
             if (replacement is not null && (message.Contents.Count == 1 ||
-                estimateTokens(new ChatMessage(message.Role, [replacement]), charsPerToken) < estimateTokens(new ChatMessage(message.Role, [content]), charsPerToken)))
+                                            estimateTokens(new ChatMessage(message.Role, [replacement]), charsPerToken) < estimateTokens(new ChatMessage(message.Role, [content]), charsPerToken)))
             {
                 charsOmitted += omitted;
                 rewritten ??= [.. message.Contents];

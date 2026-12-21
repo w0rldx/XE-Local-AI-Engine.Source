@@ -40,6 +40,7 @@ internal sealed class StrataGpuAdmission
         {
             throw new ExternalProviderModelUnavailableException(Busy);
         }
+
         var hold = new Hold(_broker, owner);
         try
         {
@@ -48,6 +49,7 @@ internal sealed class StrataGpuAdmission
             {
                 throw new ExternalProviderModelUnavailableException(Busy);
             }
+
             if (_gate.Holders.Count != 0 && !await _broker.WaitForReleaseAsync(GpuWorkAdmission.IdleHolderReleaseBound, ct))
             {
                 throw new ExternalProviderModelUnavailableException(Busy);
@@ -59,6 +61,7 @@ internal sealed class StrataGpuAdmission
             {
                 throw new ExternalProviderModelUnavailableException(Busy);
             }
+
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(GpuWorkAdmission.IdleHolderReleaseBound);
             foreach (var process in _llama.ListRunningProcesses())
@@ -71,13 +74,14 @@ internal sealed class StrataGpuAdmission
 
             // This lease also refuses an in-flight spawn which raced the idle scan.
             hold.Llama = await _llama.AcquireRuntimeMutationLeaseOrNullAsync(timeout.Token, raisesDemand: false)
-                ?? throw new ExternalProviderModelUnavailableException(Busy);
+                         ?? throw new ExternalProviderModelUnavailableException(Busy);
         }
         catch
         {
             await hold.DisposeAsync();
             throw;
         }
+
         return hold;
     }
 

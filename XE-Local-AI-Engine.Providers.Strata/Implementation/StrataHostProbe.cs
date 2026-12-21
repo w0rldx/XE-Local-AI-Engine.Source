@@ -76,7 +76,12 @@ internal sealed class StrataHostProbe
 
         return new StrataDevice
         {
-            Gpu = new RuntimeGpu { ComputeCapability = fields[1], DriverVersion = fields[3], MemoryTotalMiB = total },
+            Gpu = new RuntimeGpu
+            {
+                ComputeCapability = fields[1],
+                DriverVersion = fields[3],
+                MemoryTotalMiB = total
+            },
             Uuid = fields[0],
             FreeMiB = free,
             Utilization = utilization,

@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Strata.Store;
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,7 +17,12 @@ public sealed partial class StrataModelFiles
     internal const string InUse = "Strata is using this model. Stop the model or wait for preparation to finish.";
     internal const string Invalid = "Strata could not verify a local record or file. Check the original and the prepared files.";
     internal const string Stale = "The source or its Strata preparation changed. Refresh the model list and confirm the current files.";
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
     private readonly IGgufModelRegistry _registry;
     private readonly ModelReferenceCleaner _cleaner;
     private readonly ILogger<StrataModelFiles> _logger;
@@ -49,7 +55,8 @@ public sealed partial class StrataModelFiles
     internal static StrataRecipe StoredRecipe(string key) =>
         StrataRecipe.All.FirstOrDefault(item => item.StorageKey == key) ?? throw new KeyNotFoundException("No matching Strata model was found.");
 
-    internal static string RoutingId(StrataRecipe recipe) => RuntimeModelId.Format(RuntimeIds.Strata, recipe.ArtifactKey);
+    internal static string RoutingId(StrataRecipe recipe) =>
+        RuntimeModelId.Format(RuntimeIds.Strata, recipe.ArtifactKey);
 
     internal static bool Matches(StrataRecipe recipe, GgufModelRegistryEntry entry) =>
         entry.Role == GgufRole.Chat && recipe.SourceBytes == entry.SizeBytes && string.Equals(recipe.SourceSha256, entry.Sha256, StringComparison.OrdinalIgnoreCase);
@@ -57,9 +64,14 @@ public sealed partial class StrataModelFiles
     internal async Task<IReadOnlyList<GgufModelRegistryEntry>> SourcesAsync(CancellationToken ct) =>
         (await _registry.ListAsync(ct)).Where(entry => StrataRecipe.All.Any(recipe => Matches(recipe, entry))).ToArray();
 
-    internal string DirectoryFor(StrataPublication publication) => Path.Combine(_cache, $"{publication.Key}-{publication.Slot:N}");
-    private string Manifest(StrataRecipe recipe) => Path.Combine(_cache, recipe.StorageKey + ".json");
-    private string Record(StrataRecipe recipe) => Path.Combine(_node, recipe.StorageKey + ".json");
+    internal string DirectoryFor(StrataPublication publication) =>
+        Path.Combine(_cache, $"{publication.Key}-{publication.Slot:N}");
+
+    private string Manifest(StrataRecipe recipe) =>
+        Path.Combine(_cache, recipe.StorageKey + ".json");
+
+    private string Record(StrataRecipe recipe) =>
+        Path.Combine(_node, recipe.StorageKey + ".json");
 
     // An earlier recipe may share this model store. Report its slot without taking ownership or traversing it.
     internal IReadOnlyList<string> UnrecordedDirectories(HashSet<string> published)
@@ -68,17 +80,18 @@ public sealed partial class StrataModelFiles
         {
             return [];
         }
+
         if (!LinuxFileStatus.IsOwnerOnlyDirectory(_cache, LinuxFileStatus.EffectiveUserId))
         {
             throw new InvalidDataException(Invalid);
         }
 
         return new DirectoryInfo(_cache).EnumerateDirectories()
-            .Where(directory => directory.Name is { Length: 97 } name && name[64] == '-'
-                && SignedRuntimeCatalog.IsDigest(name[..64]) && Guid.TryParseExact(name.AsSpan(65), "N", out _)
-                && !published.Contains(directory.FullName) && directory.LinkTarget is null)
-            .Select(static directory => ".strata/" + directory.Name)
-            .Take(128).Order(StringComparer.Ordinal).ToArray();
+                                        .Where(directory => directory.Name is { Length: 97 } name && name[64] == '-'
+                                                                                                  && SignedRuntimeCatalog.IsDigest(name[..64]) && Guid.TryParseExact(name.AsSpan(65), "N", out _)
+                                                                                                  && !published.Contains(directory.FullName) && directory.LinkTarget is null)
+                                        .Select(static directory => ".strata/" + directory.Name)
+                                        .Take(128).Order(StringComparer.Ordinal).ToArray();
     }
 
     internal FileStream Hold(StrataRecipe recipe, bool exclusive)
@@ -104,7 +117,7 @@ public sealed partial class StrataModelFiles
     {
         var record = await ReadAsync<StrataRegistration>(Record(recipe), ct);
         if (record is not null && (record.Key != recipe.StorageKey || record.Consumer == Guid.Empty || !recipe.SupportsContext(record.Context)
-            || string.IsNullOrWhiteSpace(record.Source) || !Enum.IsDefined(record.State) || record.Proof is not null && !SignedRuntimeCatalog.IsDigest(record.Proof)))
+                                   || string.IsNullOrWhiteSpace(record.Source) || !Enum.IsDefined(record.State) || record.Proof is not null && !SignedRuntimeCatalog.IsDigest(record.Proof)))
         {
             throw new InvalidDataException(Invalid);
         }
@@ -116,7 +129,7 @@ public sealed partial class StrataModelFiles
     {
         var item = await ReadAsync<StrataPublication>(Manifest(recipe), ct);
         if (item is not null && (item.Key != recipe.StorageKey || item.Slot == Guid.Empty || item.Consumers.Count > 128
-            || item.Consumers.Contains(Guid.Empty) || item.Consumers.Distinct().Count() != item.Consumers.Count))
+                                 || item.Consumers.Contains(Guid.Empty) || item.Consumers.Distinct().Count() != item.Consumers.Count))
         {
             throw new InvalidDataException(Invalid);
         }
@@ -161,6 +174,7 @@ public sealed partial class StrataModelFiles
         {
             return null;
         }
+
         if (!LinuxFileStatus.IsOwnerOnlyDirectory(Path.GetDirectoryName(path)!, LinuxFileStatus.EffectiveUserId) ||
             new FileInfo(path).LinkTarget is not null)
         {
@@ -173,15 +187,18 @@ public sealed partial class StrataModelFiles
             {
                 return null;
             }
+
             if (!LinuxFileStatus.TryAppendIdentity(path, directory: false, null))
             {
                 throw new InvalidDataException(Invalid);
             }
+
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length is 0 or > 16384)
             {
                 throw new InvalidDataException(Invalid);
             }
+
             var bytes = new byte[stream.Length];
             await stream.ReadExactlyAsync(bytes, ct);
             return RuntimeProfileTrust.Parse<T>(bytes);
@@ -192,7 +209,8 @@ public sealed partial class StrataModelFiles
         }
     }
 
-    internal static string Digest(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    internal static string Digest(string value) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal static string SourceStamp(GgufModelRegistryEntry source)
     {
@@ -200,6 +218,7 @@ public sealed partial class StrataModelFiles
         {
             throw new InvalidDataException(Invalid);
         }
+
         return Digest($"{source.ModelName}/{source.RegistryRevision}/{identity}");
     }
 
@@ -207,7 +226,7 @@ public sealed partial class StrataModelFiles
         Digest($"{recipe.StorageKey}/{SourceStamp(source)}/{profileId}/{item?.Slot:N}/{item?.Prepared}");
 
     internal static string Proof(StrataRecipe recipe, StrataRegistration record, StrataPublication item, string stamp, string environment) =>
-        Digest(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        Digest(string.Create(CultureInfo.InvariantCulture,
             $"strata-text-v1/{recipe.StorageKey}/{record.Consumer:N}/{item.Slot:N}/{record.Context}/{stamp}/{environment}"));
 
     // Acquire the source snapshot first. Transfer to non-blocking file holds and release the non-recursive model domain before loading.
@@ -240,8 +259,10 @@ public sealed partial class StrataModelFiles
             {
                 await inputs.DisposeAsync();
             }
+
             throw;
         }
+
         return inputs;
     }
 }

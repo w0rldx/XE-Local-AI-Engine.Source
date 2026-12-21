@@ -239,10 +239,19 @@ public sealed class GitHubLlamaCppReleaseCatalogTests
         using var handler = new ScriptedHandler(request => request.RequestUri?.AbsolutePath switch
         {
             "/repos/ggml-org/llama.cpp/releases/latest" => ReleaseResponse(stable, "nightly-tag.txt", digest, size, duplicate: scenario == "ambiguous"),
-            "/ggml-org/llama.cpp/releases/download/" + stable + "/nightly-tag.txt" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text) },
+            "/ggml-org/llama.cpp/releases/download/" + stable + "/nightly-tag.txt" => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(text)
+            },
             "/repos/ggml-org/llama.cpp/releases/tags/" + Tag => ReleaseResponse(Tag, AssetName(GpuVariant.Cpu, OSPlatform.Linux), digest, 1),
-            "/repos/ggml-org/llama.cpp/commits/" + stable => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"sha":"{{sha}}"}""") },
-            "/repos/ggml-org/llama.cpp/commits/" + Tag => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"sha":"{{other}}"}""") },
+            "/repos/ggml-org/llama.cpp/commits/" + stable => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($$"""{"sha":"{{sha}}"}""")
+            },
+            "/repos/ggml-org/llama.cpp/commits/" + Tag => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($$"""{"sha":"{{other}}"}""")
+            },
             _ => throw new InvalidOperationException("Unexpected release URL.")
         });
         using var http = new HttpClient(handler, disposeHandler: false);

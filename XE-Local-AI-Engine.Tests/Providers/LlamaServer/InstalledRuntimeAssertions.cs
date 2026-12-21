@@ -9,6 +9,10 @@ internal static class InstalledRuntimeAssertions
     {
         var actual = AssertEx.NotNull(state);
         AssertEx.Empty(actual.Builds);
-        AssertEx.Equal(expected with { Generation = generation, Builds = actual.Builds }, actual);
+        AssertEx.Equal(expected with
+        {
+            Generation = generation,
+            Builds = actual.Builds
+        }, actual);
     }
 }

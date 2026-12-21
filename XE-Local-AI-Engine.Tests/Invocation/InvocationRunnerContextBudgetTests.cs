@@ -272,7 +272,8 @@ public sealed class InvocationRunnerContextBudgetTests
                 sentNames = [.. AssertEx.NotNull(sent).Tools!.Select(static tool => tool.Name)];
 
                 var listing = await discovery.InvokeAsync(new AIFunctionArguments());
-                var answer = await hop.GetResponseAsync([.. round,
+                var answer = await hop.GetResponseAsync([
+                    .. round,
                     new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("discover", ListToolsFunction.ToolName)]),
                     new ChatMessage(ChatRole.Tool, [new FunctionResultContent("discover", listing)])
                 ], options);

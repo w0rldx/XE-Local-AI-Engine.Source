@@ -61,7 +61,14 @@ public sealed class RuntimeEndpointsTests
             RetainedBytes = 32,
             Choices =
             [
-                new RuntimeVersionChoice { Id = "build-1", Version = "1", Source = "XE", Installed = true, Components = [] }
+                new RuntimeVersionChoice
+                {
+                    Id = "build-1",
+                    Version = "1",
+                    Source = "XE",
+                    Installed = true,
+                    Components = []
+                }
             ]
         });
         runtime.Versions.ImportAsync("unsigned", Arg.Any<CancellationToken>()).Returns(Result(RuntimeActionOutcome.Unsupported));
@@ -71,17 +78,36 @@ public sealed class RuntimeEndpointsTests
         const string route = "runtimes/fake/versions";
         using var list = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Get, route, null, HttpStatusCode.OK);
         AssertEx.Equal("build-1", list.RootElement.GetProperty("choices")[0].GetProperty("id").GetString());
-        using var import = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/import", new { document = "unsigned" }, HttpStatusCode.Conflict);
+        using var import = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/import", new
+        {
+            document = "unsigned"
+        }, HttpStatusCode.Conflict);
         AssertEx.Equal("Unsupported", import.RootElement.GetProperty("outcome").GetString());
-        using var invalid = await RuntimeApiHost.SendAsync(factory, HttpMethod.Post, route + "/select", new { versionId = "build-1" });
+        using var invalid = await RuntimeApiHost.SendAsync(factory, HttpMethod.Post, route + "/select", new
+        {
+            versionId = "build-1"
+        });
         AssertEx.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        using var escape = await RuntimeApiHost.SendAsync(factory, HttpMethod.Post, route + "/select", new { versionId = "../x", expectedGeneration = 7 });
+        using var escape = await RuntimeApiHost.SendAsync(factory, HttpMethod.Post, route + "/select", new
+        {
+            versionId = "../x",
+            expectedGeneration = 7
+        });
         AssertEx.Equal(HttpStatusCode.BadRequest, escape.StatusCode);
         using var stale = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/select",
-            new { versionId = "build-1", expectedGeneration = 6 }, HttpStatusCode.Conflict);
+            new
+            {
+                versionId = "build-1",
+                expectedGeneration = 6
+            }, HttpStatusCode.Conflict);
         AssertEx.Equal("Refused", stale.RootElement.GetProperty("outcome").GetString());
         using var selected = await RuntimeApiHost.SendForJsonAsync(factory, HttpMethod.Post, route + "/select?allowDownload=true&versionId=other&expectedGeneration=9",
-            new { runtimeId = "other", versionId = "build-1", expectedGeneration = 7 }, HttpStatusCode.OK);
+            new
+            {
+                runtimeId = "other",
+                versionId = "build-1",
+                expectedGeneration = 7
+            }, HttpStatusCode.OK);
         AssertEx.Equal(7, selected.RootElement.GetProperty("generation").GetInt64());
         await runtime.Versions.ReceivedWithAnyArgs(2).SelectAsync(default!, default, default, default);
     }

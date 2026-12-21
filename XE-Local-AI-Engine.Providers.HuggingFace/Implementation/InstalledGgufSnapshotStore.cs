@@ -222,6 +222,7 @@ internal sealed class InstalledGgufSnapshotStore : IInstalledGgufSnapshotStore
             {
                 throw new InstalledGgufSnapshotException("InstalledModelChanged", "A model file changed while XE was verifying it.");
             }
+
             MemberHashMemo.Set(absolutePath, length, lastWriteTimeUtc, sha256, identity);
         }
 

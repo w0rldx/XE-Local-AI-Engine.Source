@@ -12,14 +12,15 @@ using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 internal sealed partial class VllmRuntimeService
 {
     private const string DistributionProbe = """
-        import importlib.metadata as md, json, re
-        print("XE-DISTRIBUTIONS " + json.dumps({re.sub(r"[-_.]+", "-", p.name).lower(): p.version for p in md.distributions()}))
-        """;
+                                             import importlib.metadata as md, json, re
+                                             print("XE-DISTRIBUTIONS " + json.dumps({re.sub(r"[-_.]+", "-", p.name).lower(): p.version for p in md.distributions()}))
+                                             """;
 
     private string PythonPath(VllmProfile profile) =>
         Path.Combine(_toolchain.PythonInstallDirectory, $"cpython-{profile.Python}-linux-x86_64-gnu", "bin", "python" + ManagedPythonPins.PythonMinor);
 
-    private bool BootstrapPresent(VllmProfile profile) => File.Exists(_toolchain.PinnedUvExecutable) && File.Exists(PythonPath(profile));
+    private bool BootstrapPresent(VllmProfile profile) =>
+        File.Exists(_toolchain.PinnedUvExecutable) && File.Exists(PythonPath(profile));
 
     // A verified, content-identical metadata change needs one full check per host, not one per start.
     private volatile string? _verifiedEnvironment;
@@ -201,8 +202,10 @@ internal sealed partial class VllmRuntimeService
             DeleteDirectoryRequired(Path.Combine(directory, ".venv"));
             AppendLog("Installing the verified wheels locally.");
             // Pin the patch. A path request makes uv prefer its moving minor-version alias.
-            if (await _runner.RunAsync(uv, ["sync", "--quiet", "--project", directory, "--frozen", "--no-build", "--no-index", "--offline",
-                    "--no-python-downloads", "--python", profile.Python], environment, directory, AppendLog, SyncTimeout, ct).ConfigureAwait(false) != 0)
+            if (await _runner.RunAsync(uv, [
+                    "sync", "--quiet", "--project", directory, "--frozen", "--no-build", "--no-index", "--offline",
+                    "--no-python-downloads", "--python", profile.Python
+                ], environment, directory, AppendLog, SyncTimeout, ct).ConfigureAwait(false) != 0)
             {
                 throw new ManagedPythonException("Installing the verified wheel set failed.");
             }
@@ -318,13 +321,15 @@ internal sealed partial class VllmRuntimeService
             SnapshotSha256 = Convert.ToHexStringLower(SHA256.HashData(profile.Snapshot))
         };
 
-    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private static string Hash(string value) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private static void CheckVersions(InstalledVllmRuntime candidate, JsonElement actual)
     {
         if (actual.GetProperty("python").GetString() != candidate.PythonVersion || actual.GetProperty("torch").GetString() != candidate.TorchVersion
-            || actual.GetProperty("vllm").GetString() != candidate.VllmVersion || actual.GetProperty("flashinfer").GetString() != candidate.FlashInferVersion
-            || actual.GetProperty("cuda").GetString() != candidate.TorchCudaVersion)
+                                                                                || actual.GetProperty("vllm").GetString() != candidate.VllmVersion ||
+                                                                                actual.GetProperty("flashinfer").GetString() != candidate.FlashInferVersion
+                                                                                || actual.GetProperty("cuda").GetString() != candidate.TorchCudaVersion)
         {
             throw new ManagedPythonException("The probed Python, vLLM, CUDA, torch or FlashInfer version differs from the selected profile.");
         }
@@ -349,8 +354,8 @@ internal sealed partial class VllmRuntimeService
         var policy = PolicyFor(previous);
         var repair = fresh && candidate.VersionId is { } target && policy.Saved.Damaged.Contains(target, StringComparer.Ordinal);
         if (expected != policy.Generation(previous) || policy.Blocked(candidate.SelectionId) is not null
-            || (!repair && Blocked(policy, candidate) is not null)
-            || fresh && candidate.VersionId is { } version && (!Fresh(policy) || policy.Retained.Contains(version)))
+                                                    || (!repair && Blocked(policy, candidate) is not null)
+                                                    || fresh && candidate.VersionId is { } version && (!Fresh(policy) || policy.Retained.Contains(version)))
         {
             throw new ManagedPythonException(Refresh);
         }

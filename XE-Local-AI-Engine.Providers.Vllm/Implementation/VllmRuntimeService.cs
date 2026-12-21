@@ -137,7 +137,8 @@ internal sealed partial class VllmRuntimeService : IVllmRuntimeService, IRuntime
     }
 
     /// <inheritdoc />
-    public Task<VllmRuntimeInstallResult> InstallAsync(CancellationToken ct) => StartAsync(null, null, true, ct);
+    public Task<VllmRuntimeInstallResult> InstallAsync(CancellationToken ct) =>
+        StartAsync(null, null, true, ct);
 
     private async Task<VllmRuntimeInstallResult> StartAsync(string? versionId, long? expectedGeneration, bool allowDownload, CancellationToken ct)
     {
@@ -390,12 +391,18 @@ internal sealed partial class VllmRuntimeService : IVllmRuntimeService, IRuntime
                 try
                 {
                     // Advance the generation outside the removable tree before unlinking the active record.
-                    var next = policy.Saved with { Generation = checked(expected + 1) };
+                    var next = policy.Saved with
+                    {
+                        Generation = checked(expected + 1)
+                    };
                     await _catalog.WriteAsync(next, CancellationToken.None).ConfigureAwait(false);
                     DeleteDirectoryRequired(_layout.Root);
                     if (next.Damaged.Length != 0)
                     {
-                        await _catalog.WriteAsync(next with { Damaged = [] }, CancellationToken.None).ConfigureAwait(false);
+                        await _catalog.WriteAsync(next with
+                        {
+                            Damaged = []
+                        }, CancellationToken.None).ConfigureAwait(false);
                     }
                 }
                 catch (Exception exception) when (exception is ManagedPythonException or IOException or UnauthorizedAccessException)
@@ -476,8 +483,8 @@ internal sealed partial class VllmRuntimeService : IVllmRuntimeService, IRuntime
         }
 
         if (installed.VersionId is { } version && (!VllmProfile.IsDigest(installed.EnvironmentSha256)
-            || Path.Exists(Path.Combine(directory, InstallMarker))
-            || !_catalog.Read().Profiles.TryGetValue(version, out var profile) || !PinnedInterpreter(directory, profile)))
+                                                   || Path.Exists(Path.Combine(directory, InstallMarker))
+                                                   || !_catalog.Read().Profiles.TryGetValue(version, out var profile) || !PinnedInterpreter(directory, profile)))
         {
             return false;
         }
@@ -497,7 +504,7 @@ internal sealed partial class VllmRuntimeService : IVllmRuntimeService, IRuntime
             // Read access with sharing is flock(LOCK_SH) on Unix: it coexists with other users and excludes LOCK_EX.
             var lease = new FileStream(_layout.LockPath, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite);
             if (_store.Read() is { } installed && (Blocked(_catalog.Read(), installed) is not null
-                || installed.VersionId is not null && !IsCommittedInterpreter(installed)))
+                                                   || installed.VersionId is not null && !IsCommittedInterpreter(installed)))
             {
                 lease.Dispose();
                 return null;

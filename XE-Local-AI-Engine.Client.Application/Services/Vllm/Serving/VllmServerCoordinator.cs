@@ -196,6 +196,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
                         {
                             leased.PolicyBlocked = true;
                         }
+
                         throw Refusal(blocked);
                     }
 
@@ -356,6 +357,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
             {
                 return Lease(server);
             }
+
             server.PolicyBlocked |= blocked;
         }
 
@@ -957,6 +959,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
 
         /// <summary>Set under the lock once nobody waits for this start or a Stop cancels it: no caller joins it from then on.</summary>
         public bool WindingDown { get; set; }
+
         public bool PolicyBlocked { get; set; }
 
         public bool IsIdle => _owner.IsIdle(this);

@@ -48,7 +48,8 @@ public sealed class LlamaCppBuildReceipt
     public required long Bytes { get; init; }
     public string Id => Key(Tag, Variant);
 
-    public static string Key(string tag, GpuVariant variant) => $"{tag}-{variant}";
+    public static string Key(string tag, GpuVariant variant) =>
+        $"{tag}-{variant}";
 }
 
 /// <summary>
@@ -78,10 +79,12 @@ public interface IInstalledRuntimeStore
     Task<InstalledRuntimeState?> ReadAsync(CancellationToken ct);
 
     /// <summary>Includes the removal marker so a remove and reinstall cannot reuse a generation.</summary>
-    Task<InstalledRuntimeState?> ReadInventoryAsync(CancellationToken ct) => ReadAsync(ct);
+    Task<InstalledRuntimeState?> ReadInventoryAsync(CancellationToken ct) =>
+        ReadAsync(ct);
 
     /// <summary>Shared for a server lifetime, exclusive for a change. Implemented by the on-disk store.</summary>
-    IDisposable? AcquireUsage(bool exclusive) => null;
+    IDisposable? AcquireUsage(bool exclusive) =>
+        null;
 
     /// <summary>Atomically writes the installed-runtime state after a verified, smoke-tested install.</summary>
     Task WriteAsync(InstalledRuntimeState state, CancellationToken ct);

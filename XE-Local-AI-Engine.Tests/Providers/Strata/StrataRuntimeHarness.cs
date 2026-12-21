@@ -36,9 +36,16 @@ internal sealed class StrataRuntimeHarness : IAsyncDisposable
         var runner = Substitute.For<ISourceCommandRunner>();
         runner.RunAsync(Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<string>(), Arg.Any<Action<string>>(),
             Arg.Any<TimeSpan>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new SourceCommandResult
-            { ExitCode = 0, StandardOutput = Gpu, StandardError = string.Empty });
+        {
+            ExitCode = 0,
+            StandardOutput = Gpu,
+            StandardError = string.Empty
+        });
         _handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) =>
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = Respond?.Invoke() ?? new ByteArrayContent(_archive) });
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = Respond?.Invoke() ?? new ByteArrayContent(_archive)
+            });
         var clients = Substitute.For<IHttpClientFactory>();
         clients.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_handler, disposeHandler: false));
         Space.GetAvailableFreeBytes(Store.Root).Returns(long.MaxValue);
@@ -65,11 +72,16 @@ internal sealed class StrataRuntimeHarness : IAsyncDisposable
     {
         using var buffer = new MemoryStream();
         using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
-        using (var archive = new TarWriter(gzip))
-        using (var stream = new MemoryStream("test"u8.ToArray()))
-        {
-            archive.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { Mode = UnixFileMode.UserRead, DataStream = stream });
-        }
+            using (var archive = new TarWriter(gzip))
+                using (var stream = new MemoryStream("test"u8.ToArray()))
+                {
+                    archive.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name)
+                    {
+                        Mode = UnixFileMode.UserRead,
+                        DataStream = stream
+                    });
+                }
+
         return buffer.ToArray();
     }
 
@@ -79,22 +91,43 @@ internal sealed class StrataRuntimeHarness : IAsyncDisposable
         var fileSha = Convert.ToHexStringLower(SHA256.HashData("test"u8));
         var asset = new StrataProfile.Asset
         {
-            Release = released, Version = "0.1.1", Bytes = _archive.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(_archive)),
-            ExpandedBytes = 4, Files = 1, TreeSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{fileSha} 4 0 file\n")))
+            Release = released,
+            Version = "0.1.1",
+            Bytes = _archive.Length,
+            Sha256 = Convert.ToHexStringLower(SHA256.HashData(_archive)),
+            ExpandedBytes = 4,
+            Files = 1,
+            TreeSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{fileSha} 4 0 file\n")))
         };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new StrataProfile
         {
-            Schema = 1, Platform = "linux-x64-cuda13-sm120", Abi = StrataProfile.RecipeAbi, Version = released,
-            Control = asset, Engine = asset, Q4Lite = asset
+            Schema = 1,
+            Platform = "linux-x64-cuda13-sm120",
+            Abi = StrataProfile.RecipeAbi,
+            Version = released,
+            Control = asset,
+            Engine = asset,
+            Q4Lite = asset
         }, Json);
         var now = TimeProvider.System.GetUtcNow();
         var payload = JsonSerializer.SerializeToUtf8Bytes(new SignedRuntimeCatalog
         {
-            Schema = 1, RuntimeId = runtime, Sequence = sequence, IssuedAtUtc = now, ExpiresAtUtc = now.AddDays(1),
-            LatestStable = "0.2.36", RecommendedId = version is null ? null : Convert.ToHexStringLower(SHA256.HashData(bytes)),
-            RevokedIds = revoke is null ? [] : [revoke], Profiles = version is null ? [] : [bytes]
+            Schema = 1,
+            RuntimeId = runtime,
+            Sequence = sequence,
+            IssuedAtUtc = now,
+            ExpiresAtUtc = now.AddDays(1),
+            LatestStable = "0.2.36",
+            RecommendedId = version is null ? null : Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            RevokedIds = revoke is null ? [] : [revoke],
+            Profiles = version is null ? [] : [bytes]
         }, Json);
-        return JsonSerializer.Serialize(new { keyId = "test", payload, signature = _key.SignData(payload, HashAlgorithmName.SHA256) }, Json);
+        return JsonSerializer.Serialize(new
+        {
+            keyId = "test",
+            payload,
+            signature = _key.SignData(payload, HashAlgorithmName.SHA256)
+        }, Json);
     }
 
     internal async Task<string> InstallAsync(int sequence = 1, string version = "0.2.35")

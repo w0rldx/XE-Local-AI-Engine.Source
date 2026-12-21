@@ -985,7 +985,11 @@ public sealed class ConversationContextBudgeterTests
     public async Task Budget_CountFilteredListing_CompactsOnlyOnOverflow()
     {
         var function = new ListToolsFunction([AIFunctionFactory.Create(() => "ok", "search", new string('x', 200))]);
-        function.Bind(new ArrayDecision { OfferedNames = [ListToolsFunction.ToolName], HiddenNames = ["search"] });
+        function.Bind(new ArrayDecision
+        {
+            OfferedNames = [ListToolsFunction.ToolName],
+            HiddenNames = ["search"]
+        });
         var listing = AssertEx.NotNull(await function.InvokeAsync(new AIFunctionArguments()) as string);
         ChatMessage[] messages =
         [
@@ -1005,7 +1009,14 @@ public sealed class ConversationContextBudgeterTests
     [Test]
     public void Budget_Pass5_PreservesDiscoveryJsonAndSkipsExcerptsThatGrow()
     {
-        var listing = JsonSerializer.Serialize(new[] { new { name = "tool", description = new string('x', 100) } });
+        var listing = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                name = "tool",
+                description = new string('x', 100)
+            }
+        });
         ChatMessage[] messages =
         [
             User("list"),
@@ -1025,7 +1036,14 @@ public sealed class ConversationContextBudgeterTests
     [Test]
     public void Budget_Pass5_WhenACallIdIsReused_ExcerptsOnlyTheOrdinaryResult()
     {
-        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        var listing = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                name = "search",
+                description = new string('d', 100)
+            }
+        });
         ChatMessage[] messages =
         [
             User("list"),
@@ -1051,7 +1069,14 @@ public sealed class ConversationContextBudgeterTests
     [Arguments("shared", false)]
     public void Budget_MatchesBatchedDiscoveryResultsInCallOrder(string id, bool discoveryFirst)
     {
-        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        var listing = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                name = "search",
+                description = new string('d', 100)
+            }
+        });
         var discovery = new FunctionCallContent(id, "list_tools");
         var search = new FunctionCallContent(id, "search");
         var menu = new FunctionResultContent(id, listing);

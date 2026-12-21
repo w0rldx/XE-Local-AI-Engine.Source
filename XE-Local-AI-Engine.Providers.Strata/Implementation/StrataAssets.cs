@@ -41,13 +41,14 @@ internal sealed class StrataAssets
             await ExtractAsync(archive, target, asset, timeout.Token).ConfigureAwait(false);
             File.Delete(archive);
         }
+
         await VerifyAsync(profile, stage, force: true, timeout.Token).ConfigureAwait(false);
     }
 
     internal async Task VerifyAsync(StrataProfile profile, string directory, bool force, CancellationToken ct)
     {
         if (!OperatingSystem.IsLinux() || !LinuxFileStatus.IsOwnerOnlyDirectory(directory, LinuxFileStatus.EffectiveUserId)
-            || Directory.EnumerateFileSystemEntries(directory).Take(4).Count() != 3)
+                                       || Directory.EnumerateFileSystemEntries(directory).Take(4).Count() != 3)
         {
             throw new InvalidDataException("Unexpected Strata installation contents.");
         }
@@ -75,7 +76,7 @@ internal sealed class StrataAssets
         {
             var name = entry.Name;
             if (name.Length is 0 or > 1024 || name.Any(static c => c is < ' ' or > '~' or '\\')
-                || name.Split('/').Any(static part => part is "" or "." or ".."))
+                                           || name.Split('/').Any(static part => part is "" or "." or ".."))
             {
                 throw new InvalidDataException("Unsafe Strata archive path.");
             }

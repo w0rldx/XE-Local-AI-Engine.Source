@@ -77,7 +77,11 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
     }
 
     internal static RuntimeActionResult Result(RuntimeActionOutcome outcome, string? message = null) =>
-        new() { Outcome = outcome, Message = message };
+        new()
+        {
+            Outcome = outcome,
+            Message = message
+        };
 
     private Generation Begin(StrataRecipe recipe, Job work, GgufModelRegistryEntry? source = null, string? consent = null)
     {
@@ -96,11 +100,13 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             {
                 return draining.Completion.WaitAsync(ct);
             }
+
             if (_current is { IsIdle: true } idle && idle.Recipe != keep)
             {
                 idle.RequestStop();
                 return idle.Completion.WaitAsync(ct);
             }
+
             return Task.CompletedTask;
         }
     }
@@ -119,6 +125,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
         {
             return Result(RuntimeActionOutcome.NotFound, "Prepare the model first.");
         }
+
         await ReleaseIdleAsync(null, ct);
         lock (_sync)
         {
@@ -126,6 +133,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             {
                 return Result(RuntimeActionOutcome.Busy, Busy);
             }
+
             _ = Begin(recipe, Job.Verify);
             return Result(RuntimeActionOutcome.Started);
         }
@@ -140,6 +148,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             {
                 return Result(RuntimeActionOutcome.Busy, Busy);
             }
+
             _ = Begin(recipe, Job.Prepare, source, consent);
             return Result(RuntimeActionOutcome.Started);
         }
@@ -148,7 +157,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
     public async ValueTask<IManagedExternalLease> AcquireAsync(string wireId, CancellationToken ct)
     {
         var recipe = StrataRecipe.All.FirstOrDefault(entry => entry.WireId == wireId)
-            ?? throw new ExternalProviderModelUnavailableException(Unverified);
+                     ?? throw new ExternalProviderModelUnavailableException(Unverified);
         await ReleaseIdleAsync(recipe, ct);
         Generation job;
         lock (_sync)
@@ -168,17 +177,20 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
                 throw new ExternalProviderModelUnavailableException(Busy);
             }
         }
+
         try
         {
             if (!await job.Ready.Task.WaitAsync(ct))
             {
                 throw new ExternalProviderModelUnavailableException(job.Error ?? Unverified);
             }
+
             if (!await _files.VerifiedAsync(recipe, _runtime, ct))
             {
                 job.RequestPreemption();
                 throw new ExternalProviderModelUnavailableException(Unverified);
             }
+
             lock (_sync)
             {
                 if (_current != job || job.Phase != "Ready")
@@ -186,6 +198,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
                     throw new ExternalProviderModelUnavailableException(Unverified);
                 }
             }
+
             return new TurnLease(this, job.Id);
         }
         catch
@@ -203,6 +216,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             {
                 throw new ExternalProviderModelUnavailableException("The selected Strata server stopped.");
             }
+
             return session.ConnectAsync(ct);
         }
     }
@@ -232,6 +246,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             {
                 return Result(RuntimeActionOutcome.Completed);
             }
+
             if (job.Phase == "StopUnverified")
             {
                 job.Phase = "Draining";
@@ -245,8 +260,10 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             {
                 job.RequestStop();
             }
+
             done = job.Completion;
         }
+
         return await done.WaitAsync(ct) ? Result(RuntimeActionOutcome.Completed) : Result(RuntimeActionOutcome.Failed, Unconfirmed);
     }
 
@@ -256,6 +273,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
         {
             return;
         }
+
         _sessions.RecoverAfterReaping();
         foreach (var recipe in StrataRecipe.All)
         {
@@ -268,6 +286,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
                 _logger.LogWarning("Strata recovery for {Model} needs attention ({ExceptionType}).", recipe.WireId, ex.GetType().Name);
             }
         }
+
         _runtime.StateChanged += OnRuntimeChanged;
         await _files.SyncToolsAsync(cancellationToken);
     }
@@ -282,6 +301,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
                 return;
             }
         }
+
         _ = _files.SyncToolsAsync(CancellationToken.None);
     }
 
@@ -298,6 +318,7 @@ internal sealed partial class StrataCoordinator : IManagedExternalEndpoint, IHos
             _disposed = true;
             _runtime.StateChanged -= OnRuntimeChanged;
         }
+
         _ = await StopAsync(force: true, CancellationToken.None);
     }
 }

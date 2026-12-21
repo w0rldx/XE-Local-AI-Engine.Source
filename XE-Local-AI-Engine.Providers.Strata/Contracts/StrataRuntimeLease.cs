@@ -17,11 +17,14 @@ public sealed class StrataRuntimeLease : IAsyncDisposable
     public string ProfileId { get; }
     public string Identity => Describe(ProfileId, Directory, DeviceIdentity);
 
-    internal static string Describe(string profile, string directory, string device) => $"{profile}/{Path.GetFileName(directory)}/{device}";
+    internal static string Describe(string profile, string directory, string device) =>
+        $"{profile}/{Path.GetFileName(directory)}/{device}";
+
     public string DeviceIdentity => Device.Identity;
     public long AvailableVramBytes => (long)Device.FreeMiB << 20;
     internal StrataDevice Device { get; }
     internal string Directory { get; }
 
-    public ValueTask DisposeAsync() => _lease.DisposeAsync();
+    public ValueTask DisposeAsync() =>
+        _lease.DisposeAsync();
 }

@@ -9,7 +9,7 @@ internal sealed class StrataReleaseHandler : DelegatingHandler
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Method != HttpMethod.Get || request.RequestUri is not { IsAbsoluteUri: true, Scheme: "https", Host: "github.com", IsDefaultPort: true, UserInfo.Length: 0 } url
-            || !url.AbsolutePath.StartsWith("/Niko1221/Strata/releases/download/", StringComparison.Ordinal))
+                                             || !url.AbsolutePath.StartsWith("/Niko1221/Strata/releases/download/", StringComparison.Ordinal))
         {
             throw new HttpRequestException("Unrecognized Strata release location.");
         }

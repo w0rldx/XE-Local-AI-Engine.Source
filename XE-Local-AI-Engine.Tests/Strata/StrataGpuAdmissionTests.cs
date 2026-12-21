@@ -1,9 +1,8 @@
 namespace XE_Local_AI_Engine.Tests.Strata;
 
 using Microsoft.Extensions.DependencyInjection;
-
 using NSubstitute;
-
+using TUnit.Core.Enums;
 using XE_Local_AI_Engine.Client.Services.Capacity;
 using XE_Local_AI_Engine.Client.Services.Strata.Serving;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -40,6 +39,7 @@ public sealed class StrataGpuAdmissionTests
             _ = await AssertEx.ThrowsAsync<ExternalProviderModelUnavailableException>(() => admission.ReserveAsync(_holder, CancellationToken.None));
             AssertEx.Empty(gpu.Gate.Holders);
         }
+
         await using (await admission.ReserveAsync(_holder, CancellationToken.None))
         {
             AssertEx.Empty(gpu.Supervisor.ListRunningProcesses());
@@ -51,6 +51,7 @@ public sealed class StrataGpuAdmissionTests
             AssertEx.False(gpu.Gate.TryBeginShared(GpuWorkKind.VllmServer, out _));
             _holder.Received(1).RequestPreemption();
         }
+
         AssertEx.False(gpu.Supervisor.IsKeepWarmSuppressed());
         AssertEx.False(_speech.GetSnapshot().IsBusy);
         AssertEx.False(_images.GetSnapshot().IsBusy);
@@ -75,7 +76,7 @@ public sealed class StrataGpuAdmissionTests
     }
 
     [Test]
-    [RunOn(TUnit.Core.Enums.OS.Linux)]
+    [RunOn(OS.Linux)]
     public async Task RefusesBusyVllm_ThenHandsOverAfterVerifiedIdleStop()
     {
         await using var gpu = new IdleHolderHarness();
@@ -85,12 +86,14 @@ public sealed class StrataGpuAdmissionTests
             _ = await AssertEx.ThrowsAsync<ExternalProviderModelUnavailableException>(() => Admission(gpu).ReserveAsync(_holder, CancellationToken.None));
             AssertEx.Empty(vllm.Supervisor.Stops);
         }
+
         AssertEx.Succeeded(_speech.TryAcquireJobLease(out var speech));
         using (speech)
         {
             _ = await AssertEx.ThrowsAsync<ExternalProviderModelUnavailableException>(() => Admission(gpu).ReserveAsync(_holder, CancellationToken.None));
             AssertEx.Empty(vllm.Supervisor.Stops);
         }
+
         await using var hold = await Admission(gpu).ReserveAsync(_holder, CancellationToken.None);
         AssertEx.Equal(1, vllm.Supervisor.Stops.Count);
         AssertEx.Equal(GpuWorkKind.StrataServer, gpu.Gate.ExclusiveKind!.Value);

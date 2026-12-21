@@ -3,6 +3,7 @@ namespace XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.Python;
@@ -17,14 +18,16 @@ internal sealed class VllmCatalogStore
     internal const string Recovery = "The saved runtime policy or installation record could not be verified. Restore the last trusted state before starting vLLM.";
 
     private const int MaxStoredBytes = 3 * 1024 * 1024;
+
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         AllowDuplicateProperties = false,
-        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8
     };
+
     private readonly VllmRuntimeLayout _layout;
     private readonly RuntimeProfileTrust _trust;
     private readonly TimeProvider _clock;
@@ -106,7 +109,8 @@ internal sealed class VllmCatalogStore
     }
 
     // An installed version retains its signed provenance. Only the current catalog can authorize a new installation.
-    internal static string ReceiptPath(string directory) => Path.Combine(directory, ".xe-catalog.json");
+    internal static string ReceiptPath(string directory) =>
+        Path.Combine(directory, ".xe-catalog.json");
 
     private void LoadRetained(State state)
     {
@@ -156,7 +160,11 @@ internal sealed class VllmCatalogStore
     {
         var catalog = SignedRuntimeCatalog.Decode(_trust, document, RuntimeIds.Vllm);
         var profiles = catalog.Profiles.Select(VllmProfile.Parse).ToDictionary(static profile => profile.Id, StringComparer.Ordinal);
-        return new State { Catalog = catalog, Profiles = profiles };
+        return new State
+        {
+            Catalog = catalog,
+            Profiles = profiles
+        };
     }
 
     internal async Task<bool> ImportAsync(string document, InstalledVllmRuntimeStore installed, CancellationToken ct)
@@ -208,7 +216,8 @@ internal sealed class VllmCatalogStore
         return SecureFilePermissions.WriteAllBytesAtomicAsync(_path, bytes, ct);
     }
 
-    internal static bool ValidId(string? id) => SignedRuntimeCatalog.ValidId(id);
+    internal static bool ValidId(string? id) =>
+        SignedRuntimeCatalog.ValidId(id);
 
     internal sealed record Saved
     {
@@ -225,20 +234,37 @@ internal sealed class VllmCatalogStore
 
     internal sealed class State
     {
-        internal static State Invalid { get; } = new() { Broken = true };
+        internal static State Invalid { get; } = new()
+        {
+            Broken = true
+        };
+
         internal bool Broken { get; init; }
         internal byte[] Bytes { get; set; } = [];
-        internal Saved Saved { get; set; } = new() { Generation = 0, AcceptedAtUtc = null, Document = null, RevokedIds = [] };
+
+        internal Saved Saved { get; set; } = new()
+        {
+            Generation = 0,
+            AcceptedAtUtc = null,
+            Document = null,
+            RevokedIds = []
+        };
+
         internal string? Digest => Catalog?.Digest;
         internal SignedRuntimeCatalog? Catalog { get; init; }
         internal Dictionary<string, VllmProfile> Profiles { get; init; } = new(StringComparer.Ordinal);
         internal HashSet<string> Retained { get; } = new(StringComparer.Ordinal);
 
-        internal long Generation(InstalledVllmRuntime? installed) => Math.Max(Saved.Generation, installed?.Generation ?? 0);
-        internal long NextGeneration(InstalledVllmRuntime? installed) => checked(Generation(installed) + 1);
+        internal long Generation(InstalledVllmRuntime? installed) =>
+            Math.Max(Saved.Generation, installed?.Generation ?? 0);
 
-        internal string? Blocked(string id) => Broken ? Recovery : Revocation(id);
+        internal long NextGeneration(InstalledVllmRuntime? installed) =>
+            checked(Generation(installed) + 1);
 
-        private string? Revocation(string id) => Saved.RevokedIds.Contains(id, StringComparer.Ordinal) ? Revoked : null;
+        internal string? Blocked(string id) =>
+            Broken ? Recovery : Revocation(id);
+
+        private string? Revocation(string id) =>
+            Saved.RevokedIds.Contains(id, StringComparer.Ordinal) ? Revoked : null;
     }
 }

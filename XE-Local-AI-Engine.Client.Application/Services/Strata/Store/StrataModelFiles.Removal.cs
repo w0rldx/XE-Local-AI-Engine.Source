@@ -10,7 +10,8 @@ public sealed partial class StrataModelFiles
 {
     internal static StrataRecipe? Affected(InstalledModelSnapshot snapshot) =>
         StrataRecipe.All.FirstOrDefault(recipe => snapshot.Members.Any(member => member.Role == InstalledModelPhysicalMemberRole.Weight
-            && member.SizeBytes == recipe.SourceBytes && string.Equals(member.Sha256, recipe.SourceSha256, StringComparison.OrdinalIgnoreCase)));
+                                                                                 && member.SizeBytes == recipe.SourceBytes &&
+                                                                                 string.Equals(member.Sha256, recipe.SourceSha256, StringComparison.OrdinalIgnoreCase)));
 
     internal static string RemovalConfirmation(StrataPublication item, bool lastSource) =>
         Digest($"{item.Key}/{item.Slot:N}/{item.Prepared}/{lastSource}/{string.Join(',', item.Consumers.Order())}");
@@ -22,6 +23,7 @@ public sealed partial class StrataModelFiles
         {
             return null;
         }
+
         var removing = aliases.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var lastSource = !(await SourcesAsync(ct)).Any(entry => Matches(recipe, entry) && !removing.Contains(entry.ModelName) && File.Exists(entry.LocalPath));
         if ((lastSource || confirmation is not null) && confirmation != RemovalConfirmation(item, lastSource))
@@ -29,7 +31,12 @@ public sealed partial class StrataModelFiles
             throw new ModelOperationNotSupportedByProviderException("Check the original and confirm removal of the Strata preparation on the Models page.");
         }
 
-        return new StrataRemoval { Key = recipe.StorageKey, Slot = item.Slot, Bytes = lastSource ? recipe.DerivedBytes : 0 };
+        return new StrataRemoval
+        {
+            Key = recipe.StorageKey,
+            Slot = item.Slot,
+            Bytes = lastSource ? recipe.DerivedBytes : 0
+        };
     }
 
     // The caller holds the recipe writer lock. After recovery, a replacement publication always wins.
@@ -48,11 +55,18 @@ public sealed partial class StrataModelFiles
         {
             if (record is not null && record.Source != survivor.ModelName)
             {
-                await SaveAsync(recipe, record with { Source = survivor.ModelName, Proof = null, VerifiedAtUtc = null }, ct);
+                await SaveAsync(recipe, record with
+                {
+                    Source = survivor.ModelName,
+                    Proof = null,
+                    VerifiedAtUtc = null
+                }, ct);
                 await SyncToolsAsync(ct);
             }
+
             return;
         }
+
         // A receipt that relied on a second source never authorizes reclaiming the final copy.
         if (removal.Bytes == 0)
         {
@@ -63,6 +77,7 @@ public sealed partial class StrataModelFiles
         {
             await ReclaimAsync(recipe, item, ct);
         }
+
         await ForgetAsync(recipe, ct);
     }
 
@@ -74,7 +89,13 @@ public sealed partial class StrataModelFiles
         {
             return false;
         }
-        await SaveAsync(recipe, record with { State = RuntimeArtifactState.Deleting, Proof = null, VerifiedAtUtc = null }, ct);
+
+        await SaveAsync(recipe, record with
+        {
+            State = RuntimeArtifactState.Deleting,
+            Proof = null,
+            VerifiedAtUtc = null
+        }, ct);
         var item = await PublishedAsync(recipe, ct);
         if (item is not null && item.Consumers.Contains(record.Consumer))
         {
@@ -85,7 +106,10 @@ public sealed partial class StrataModelFiles
             }
             else
             {
-                await PublishAsync(recipe, item with { Consumers = remaining }, ct);
+                await PublishAsync(recipe, item with
+                {
+                    Consumers = remaining
+                }, ct);
             }
         }
 
@@ -124,14 +148,20 @@ public sealed partial class StrataModelFiles
             Collect(new DirectoryInfo(directory), string.Empty);
             if (item.Prepared)
             {
-                await PublishAsync(recipe, item with { Prepared = false }, ct);
+                await PublishAsync(recipe, item with
+                {
+                    Prepared = false
+                }, ct);
             }
+
             foreach (var member in owned)
             {
                 member.Delete();
             }
+
             Directory.Delete(directory);
         }
+
         File.Delete(Manifest(recipe));
 
         void Collect(DirectoryInfo folder, string prefix)
@@ -143,12 +173,13 @@ public sealed partial class StrataModelFiles
                 {
                     throw new InvalidDataException(Invalid);
                 }
+
                 if (entry is DirectoryInfo child && name is "pack" or "pack/tokenizer")
                 {
                     Collect(child, name + "/");
                 }
                 else if (entry is not FileInfo || !recipe.OwnsOutput(name, interrupted: !item.Prepared) || !OperatingSystem.IsLinux()
-                    || !LinuxFileStatus.TryAppendIdentity(entry.FullName, directory: false, null))
+                         || !LinuxFileStatus.TryAppendIdentity(entry.FullName, directory: false, null))
                 {
                     throw new InvalidDataException(Invalid);
                 }

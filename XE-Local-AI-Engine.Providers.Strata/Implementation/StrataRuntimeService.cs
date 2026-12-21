@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Providers.Strata.Implementation;
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -23,7 +24,13 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
     private bool _disposed;
     private DateTimeOffset _observationExpires;
     private StrataDevice? _observedDevice;
-    private RuntimeInstallProgress _progress = new() { Phase = "Idle", IsRunning = false, LogLines = [] };
+
+    private RuntimeInstallProgress _progress = new()
+    {
+        Phase = "Idle",
+        IsRunning = false,
+        LogLines = []
+    };
 
     internal StrataRuntimeService(StrataStore store, StrataHostProbe probe, IFreeSpaceProbe space, TimeProvider clock, StrataAssets assets)
     {
@@ -88,12 +95,14 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
                 return _observedDevice;
             }
         }
+
         var device = await _probe.CheckAsync(ct).ConfigureAwait(false);
         lock (_sync)
         {
             _observationExpires = _clock.GetUtcNow().AddSeconds(5);
             _observedDevice = device;
         }
+
         return device;
     }
 
@@ -101,11 +110,12 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
     {
         var state = _store.Read();
         if (state.Saved.Find(state.Saved.ActiveId) is not { } installed || state.Blocked(installed.Id) is not null
-            || await ObserveAsync(ct).ConfigureAwait(false) is not { } device
-            || !await VerifyAsync(state.Profiles[installed.Id], installed, force: false, ct).ConfigureAwait(false))
+                                                                        || await ObserveAsync(ct).ConfigureAwait(false) is not { } device
+                                                                        || !await VerifyAsync(state.Profiles[installed.Id], installed, force: false, ct).ConfigureAwait(false))
         {
             return null;
         }
+
         return StrataRuntimeLease.Describe(installed.Id, _store.PathFor(installed.Slot), device.Identity);
     }
 
@@ -169,11 +179,16 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
                 {
                     return Result(RuntimeActionOutcome.Completed);
                 }
+
                 await _store.SaveAsync(saved with
                 {
-                    Document = Encoding.UTF8.GetBytes(document), Revoked = revoked, AcceptedAtUtc = now, Generation = saved.Generation + 1
+                    Document = Encoding.UTF8.GetBytes(document),
+                    Revoked = revoked,
+                    AcceptedAtUtc = now,
+                    Generation = saved.Generation + 1
                 }, ct).ConfigureAwait(false);
             }
+
             StateChanged?.Invoke(this, EventArgs.Empty);
             return Result(RuntimeActionOutcome.Completed);
         }
@@ -222,9 +237,15 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
         {
             choices.Add(new RuntimeVersionChoice
             {
-                Id = unknown, Version = "Unknown", Source = "XE", Installed = true, BlockedReason = state.Blocked(unknown), Components = []
+                Id = unknown,
+                Version = "Unknown",
+                Source = "XE",
+                Installed = true,
+                BlockedReason = state.Blocked(unknown),
+                Components = []
             });
         }
+
         var recommended = state.Recommended;
         return new RuntimeVersionList
         {
@@ -291,7 +312,7 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
             status = RuntimeSetupState.Failed;
         }
         else if (installed is not null && installed.Id != target.Id && target.Id == state.Catalog?.RecommendedId
-            && state.DownloadBlocked(target.Id, _clock.GetUtcNow()) is null)
+                 && state.DownloadBlocked(target.Id, _clock.GetUtcNow()) is null)
         {
             status = RuntimeSetupState.UpdateAvailable;
         }
@@ -303,12 +324,22 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
             Reason = reason,
             Supported = device is not null,
             CanInstall = room && state.Recommended is not null && !progress.IsRunning && state.Blocked(target.Id) is null && state.DownloadBlocked(target.Id, _clock.GetUtcNow()) is null,
-            DiskFootprint = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{target.ExpandedBytes / 1073741824d:F2} GiB"),
+            DiskFootprint = string.Create(CultureInfo.InvariantCulture, $"{target.ExpandedBytes / 1073741824d:F2} GiB"),
             Gpu = device?.Gpu,
             Prerequisites =
             [
-                new RuntimePrerequisite { Key = "platform", Satisfied = device is not null, Detail = StrataHostProbe.Requirements },
-                new RuntimePrerequisite { Key = "free-disk", Satisfied = room, Detail = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Allow {Math.Ceiling(target.RequiredFreeBytes * 100d / 1073741824d) / 100:F2} GiB during installation.") }
+                new RuntimePrerequisite
+                {
+                    Key = "platform",
+                    Satisfied = device is not null,
+                    Detail = StrataHostProbe.Requirements
+                },
+                new RuntimePrerequisite
+                {
+                    Key = "free-disk",
+                    Satisfied = room,
+                    Detail = string.Create(CultureInfo.InvariantCulture, $"Allow {Math.Ceiling(target.RequiredFreeBytes * 100d / 1073741824d) / 100:F2} GiB during installation.")
+                }
             ],
             Install = progress,
             InstalledVersion = profile?.Version,
@@ -345,7 +376,16 @@ internal sealed partial class StrataRuntimeService : IStrataRuntimeService, IAsy
         }
     }
 
-    private static RuntimeActionResult Result(RuntimeActionOutcome outcome, string? message = null) => new() { Outcome = outcome, Message = message };
-    private static RuntimeActionResult Busy() => Result(RuntimeActionOutcome.Busy, StrataStore.Busy);
-    private static RuntimeActionResult Refused(string reason) => Result(RuntimeActionOutcome.Refused, reason);
+    private static RuntimeActionResult Result(RuntimeActionOutcome outcome, string? message = null) =>
+        new()
+        {
+            Outcome = outcome,
+            Message = message
+        };
+
+    private static RuntimeActionResult Busy() =>
+        Result(RuntimeActionOutcome.Busy, StrataStore.Busy);
+
+    private static RuntimeActionResult Refused(string reason) =>
+        Result(RuntimeActionOutcome.Refused, reason);
 }

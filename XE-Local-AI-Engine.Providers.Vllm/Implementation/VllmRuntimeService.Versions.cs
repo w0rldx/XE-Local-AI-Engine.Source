@@ -35,7 +35,10 @@ internal sealed partial class VllmRuntimeService
         {
             choices.Add(new RuntimeVersionChoice
             {
-                Id = current.SelectionId, Source = current.VersionId is null ? "XE" : "XE signed", Version = current.VllmVersion, Installed = true,
+                Id = current.SelectionId,
+                Source = current.VersionId is null ? "XE" : "XE signed",
+                Version = current.VllmVersion,
+                Installed = true,
                 InstalledBytes = current.InstalledBytes,
                 BlockedReason = Blocked(policy, current) ?? "This older bundled environment has a different lock. Select the current XE bundle or a signed profile.",
                 Components = []
@@ -67,6 +70,7 @@ internal sealed partial class VllmRuntimeService
             {
                 reason ??= Blocked(policy, installed);
             }
+
             if (!report.Supported)
             {
                 reason ??= "This host does not meet the Linux x64 and NVIDIA prerequisites.";
@@ -85,7 +89,17 @@ internal sealed partial class VllmRuntimeService
             var components = new List<RuntimeComponentVersion>();
             if (profile is not null)
             {
-                foreach (var name in new[] { "torch", "torchvision", "torchaudio", "flashinfer-python", "flashinfer-cubin", "flashinfer-jit-cache", "transformers", "xgrammar" })
+                foreach (var name in new[]
+                         {
+                             "torch",
+                             "torchvision",
+                             "torchaudio",
+                             "flashinfer-python",
+                             "flashinfer-cubin",
+                             "flashinfer-jit-cache",
+                             "transformers",
+                             "xgrammar"
+                         })
                 {
                     components.Add(Component(name, profile.Package(name)));
                 }
@@ -132,7 +146,10 @@ internal sealed partial class VllmRuntimeService
                 StateChanged?.Invoke(this, EventArgs.Empty);
             }
 
-            return new RuntimeActionResult { Outcome = RuntimeActionOutcome.Completed };
+            return new RuntimeActionResult
+            {
+                Outcome = RuntimeActionOutcome.Completed
+            };
         }
         catch (InvalidDataException exception)
         {
@@ -177,8 +194,14 @@ internal sealed partial class VllmRuntimeService
         var result = await StartAsync(versionId, expectedGeneration, allowDownload, ct).ConfigureAwait(false);
         return result.Outcome switch
         {
-            VllmRuntimeInstallOutcome.Started => new RuntimeActionResult { Outcome = RuntimeActionOutcome.Started },
-            VllmRuntimeInstallOutcome.Repaired => new RuntimeActionResult { Outcome = RuntimeActionOutcome.Completed },
+            VllmRuntimeInstallOutcome.Started => new RuntimeActionResult
+            {
+                Outcome = RuntimeActionOutcome.Started
+            },
+            VllmRuntimeInstallOutcome.Repaired => new RuntimeActionResult
+            {
+                Outcome = RuntimeActionOutcome.Completed
+            },
             VllmRuntimeInstallOutcome.SelectionChanged => Refuse(Refresh),
             VllmRuntimeInstallOutcome.Revoked => Refuse(VllmCatalogStore.Revoked),
             VllmRuntimeInstallOutcome.InvalidPolicy => Refuse(VllmCatalogStore.Recovery),
@@ -189,9 +212,18 @@ internal sealed partial class VllmRuntimeService
     }
 
     private static RuntimeActionResult Refuse(string reason, RuntimeActionOutcome outcome = RuntimeActionOutcome.Refused) =>
-        new() { Outcome = outcome, Message = reason };
+        new()
+        {
+            Outcome = outcome,
+            Message = reason
+        };
 
-    private static RuntimeComponentVersion Component(string name, string version) => new() { Name = name, Version = version };
+    private static RuntimeComponentVersion Component(string name, string version) =>
+        new()
+        {
+            Name = name,
+            Version = version
+        };
 
     private static string? Blocked(VllmCatalogStore.State policy, InstalledVllmRuntime installed)
     {
@@ -211,7 +243,8 @@ internal sealed partial class VllmRuntimeService
                && installed.VllmVersion == profile.Package("vllm") && installed.TorchVersion == profile.Package("torch")
                && installed.PythonVersion == profile.Python && installed.FlashInferVersion == profile.Package("flashinfer-python")
                && installed.TorchCudaVersion == profile.Cuda && installed.ProfileRevision == profile.Revision
-            ? null : "The active profile cannot be verified against this catalog. Select another verified version.";
+            ? null
+            : "The active profile cannot be verified against this catalog. Select another verified version.";
     }
 
     private bool Fresh(VllmCatalogStore.State policy)
@@ -260,11 +293,17 @@ internal sealed partial class VllmRuntimeService
         }
     }
 
-    private static long DirectoryBytes(string path) => new DirectoryInfo(path)
-        .EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false })
-        .Sum(static file => file.Length);
+    private static long DirectoryBytes(string path) =>
+        new DirectoryInfo(path)
+            .EnumerateFiles("*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = false
+            })
+            .Sum(static file => file.Length);
 
     private bool TrustedDirectory(string directory) =>
         new DirectoryInfo(_layout.Root).LinkTarget is null && new DirectoryInfo(_layout.VersionsDirectory).LinkTarget is null
-        && new DirectoryInfo(directory).LinkTarget is null && new DirectoryInfo(Path.Combine(directory, ".venv")).LinkTarget is null;
+                                                           && new DirectoryInfo(directory).LinkTarget is null && new DirectoryInfo(Path.Combine(directory, ".venv")).LinkTarget is null;
 }

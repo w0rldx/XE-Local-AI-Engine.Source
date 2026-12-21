@@ -52,7 +52,13 @@ internal static class StrataSandbox
             model_name = recipe.WireId,
             arch = recipe == StrataRecipe.Qwen36 ? "qwen35moe" : "qwen4exp_q4_lite",
             log = "/scratch/engine.log",
-            lib_dirs = wsl ? new[] { "/eng", "/usr/lib/wsl/lib" } : ["/eng"],
+            lib_dirs = wsl
+                ? new[]
+                {
+                    "/eng",
+                    "/usr/lib/wsl/lib"
+                }
+                : ["/eng"],
             drafting = "off",
             port = 0,
             open_browser = false
@@ -87,7 +93,11 @@ internal static class StrataSandbox
             handle.Process.WaitForExit();
 #pragma warning restore MA0045
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        return new Launch { Started = started.Task, Exited = exited };
+        return new Launch
+        {
+            Started = started.Task,
+            Exited = exited
+        };
     }
 
     internal static string EngineDirectory(StrataRuntimeLease runtime, StrataRecipe recipe) =>
@@ -129,7 +139,12 @@ internal static class StrataSandbox
             }
             else
             {
-                foreach (var device in new[] { "/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm" })
+                foreach (var device in new[]
+                         {
+                             "/dev/nvidiactl",
+                             "/dev/nvidia0",
+                             "/dev/nvidia-uvm"
+                         })
                 {
                     Add("--dev-bind", device, device);
                 }
@@ -140,6 +155,7 @@ internal static class StrataSandbox
         {
             info.ArgumentList.Add(argument);
         }
+
         return info;
 
         void Add(params string[] args)

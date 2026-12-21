@@ -68,7 +68,7 @@ public sealed partial class VllmServerCoordinator
         lock (_sync)
         {
             if (!ReferenceEquals(_current, server) || server is not { Phase: VllmServerPhase.Ready, Leases: 0 }
-                || server.IdleSince != since || server.IdleTimer is null)
+                                                   || server.IdleSince != since || server.IdleTimer is null)
             {
                 return;
             }
@@ -76,7 +76,8 @@ public sealed partial class VllmServerCoordinator
             var remaining = IdleTimeout - _time.GetElapsedTime(since);
             if (blocked || remaining <= TimeSpan.Zero)
             {
-                _ = BeginDrain(server, blocked ? "the shared runtime policy blocks this environment"
+                _ = BeginDrain(server, blocked
+                    ? "the shared runtime policy blocks this environment"
                     : string.Create(CultureInfo.InvariantCulture, $"it was idle for {IdleTimeout}"));
                 return;
             }

@@ -13,8 +13,8 @@ public sealed partial class StrataModelFiles
 
     internal static GgufModelRegistryEntry? Source(StrataRecipe recipe, string preferred, IReadOnlyList<GgufModelRegistryEntry> sources) =>
         sources.Where(entry => Matches(recipe, entry) && File.Exists(entry.LocalPath))
-            .OrderByDescending(entry => entry.ModelName == preferred)
-            .ThenBy(static entry => entry.ModelName, StringComparer.Ordinal).FirstOrDefault();
+               .OrderByDescending(entry => entry.ModelName == preferred)
+               .ThenBy(static entry => entry.ModelName, StringComparer.Ordinal).FirstOrDefault();
 
     internal async Task<bool> VerifiedAsync(StrataRecipe recipe, IStrataRuntimeService runtime, CancellationToken ct)
     {
@@ -25,13 +25,15 @@ public sealed partial class StrataModelFiles
             {
                 return false;
             }
+
             await using var hold = await ReadHoldAsync(recipe, ct);
             if (await PublishedAsync(recipe, ct) is not { Prepared: true } item || !item.Consumers.Contains(record.Consumer)
-                || Source(recipe, record.Source, await SourcesAsync(ct)) is not { } source
-                || Proof(recipe, record, item, SourceStamp(source), environment) != proof)
+                                                                                || Source(recipe, record.Source, await SourcesAsync(ct)) is not { } source
+                                                                                || Proof(recipe, record, item, SourceStamp(source), environment) != proof)
             {
                 return false;
             }
+
             await recipe.VerifyAsync(DirectoryFor(item), force: false, ct);
             return (await RegistrationAsync(recipe, ct))?.Proof == proof;
         }
@@ -54,6 +56,7 @@ public sealed partial class StrataModelFiles
                 await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
             }
         }
+
         return Hold(recipe, exclusive: false);
     }
 
@@ -83,6 +86,7 @@ public sealed partial class StrataModelFiles
             {
                 await scope.ServiceProvider.GetRequiredService<StrataCoordinator>().YieldIdleAsync(recipe, ct);
             }
+
             return Hold(recipe, exclusive: true);
         }
     }
@@ -108,11 +112,20 @@ public sealed partial class StrataModelFiles
         {
             if (item.Prepared)
             {
-                await SaveAsync(recipe, record with { State = RuntimeArtifactState.Downloaded }, ct);
+                await SaveAsync(recipe, record with
+                {
+                    State = RuntimeArtifactState.Downloaded
+                }, ct);
                 return;
             }
+
             await ReclaimAsync(recipe, item, ct);
         }
-        await SaveAsync(recipe, record with { State = RuntimeArtifactState.Interrupted, Error = message }, ct);
+
+        await SaveAsync(recipe, record with
+        {
+            State = RuntimeArtifactState.Interrupted,
+            Error = message
+        }, ct);
     }
 }

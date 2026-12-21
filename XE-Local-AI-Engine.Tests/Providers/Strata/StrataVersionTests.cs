@@ -41,8 +41,16 @@ public sealed class StrataVersionTests
         var retired = await node.InstallAsync();
         var active = await node.InstallAsync(2, "0.2.36");
         var saved = node.Store.Read().Saved;
-        var damaged = new StrataStore.Installed { Slot = AssertEx.NotNull(saved.Find(retired)).Slot, Id = retired, Receipt = [1] };
-        await node.Store.SaveAsync(saved with { Installed = [damaged, AssertEx.NotNull(saved.Find(active))] }, CancellationToken.None);
+        var damaged = new StrataStore.Installed
+        {
+            Slot = AssertEx.NotNull(saved.Find(retired)).Slot,
+            Id = retired,
+            Receipt = [1]
+        };
+        await node.Store.SaveAsync(saved with
+        {
+            Installed = [damaged, AssertEx.NotNull(saved.Find(active))]
+        }, CancellationToken.None);
         var list = await node.Service.ListVersionsAsync(CancellationToken.None);
         AssertEx.True(list.Choices.Single(choice => choice.Id == active).InstallationVerified);
         AssertEx.NotNull(list.Choices.Single(choice => choice.Id == retired).BlockedReason);
@@ -74,8 +82,17 @@ public sealed class StrataVersionTests
     public async Task Download_RejectsRedirectAwayFromReleaseAssets()
     {
         using var inner = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) =>
-            new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://example.invalid/vendor") } });
-        using var handler = new StrataReleaseHandler { InnerHandler = inner };
+            new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers =
+                {
+                    Location = new Uri("https://example.invalid/vendor")
+                }
+            });
+        using var handler = new StrataReleaseHandler
+        {
+            InnerHandler = inner
+        };
         using var client = new HttpClient(handler, disposeHandler: false);
         _ = await AssertEx.ThrowsAsync<HttpRequestException>(() => client.GetAsync(StrataProfile.BuiltIn.Control.Url));
         AssertEx.Equal(1, inner.CallCount);
@@ -89,7 +106,11 @@ public sealed class StrataVersionTests
         using var root = new TempDirectory("xe-strata-archive");
         var target = Directory.CreateDirectory(Path.Combine(root.Path, "unpack")).FullName;
         var path = Path.Combine(root.Path, "test.tar.gz");
-        foreach (var name in new[] { "../escape", "file" })
+        foreach (var name in new[]
+                 {
+                     "../escape",
+                     "file"
+                 })
         {
             await File.WriteAllBytesAsync(path, StrataRuntimeHarness.Archive(name));
             _ = await AssertEx.ThrowsAsync<InvalidDataException>(() => StrataAssets.ExtractAsync(path, target, StrataProfile.BuiltIn.Control, CancellationToken.None));
@@ -141,6 +162,7 @@ public sealed class StrataVersionTests
             AssertEx.Equal(RuntimeActionOutcome.Completed, (await service.ImportAsync(revocation, CancellationToken.None)).Outcome);
             AssertEx.Equal(1, changed);
         }
+
         AssertEx.Equal(RuntimeActionOutcome.Started, (await service.RemoveAsync(CancellationToken.None)).Outcome);
         await node.FinishAsync("Idle");
         AssertEx.Empty(Directory.GetDirectories(node.Store.Root, "version-*"));
@@ -207,6 +229,7 @@ public sealed class StrataVersionTests
             await node.FinishAsync("Cancelled");
             await pipe.Writer.CompleteAsync();
         }
+
         var state = node.Store.Read();
         AssertEx.Equal(id, state.Saved.ActiveId);
         AssertEx.Empty(state.Saved.Retiring);

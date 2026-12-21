@@ -15,7 +15,8 @@ using Win32Exception = System.ComponentModel.Win32Exception;
 public sealed class StrataProcessTests
 {
     [Test]
-    public Task Start_HoldsLaunchingThreadUntilChildExit() => AssertOwnerAsync(["/bin/cat"]);
+    public Task Start_HoldsLaunchingThreadUntilChildExit() =>
+        AssertOwnerAsync(["/bin/cat"]);
 
     [Test]
     public async Task Start_HoldsBubblewrapParentWithPrivateNamespaces()
@@ -44,6 +45,7 @@ public sealed class StrataProcessTests
             {
                 command.ArgumentList.Add(argument);
             }
+
             return Process.Start(command)!;
         }, NullLogger.Instance);
         using var handle = await launch.Started;
@@ -67,13 +69,21 @@ public sealed class StrataProcessTests
         {
             AssertEx.Equal(1, await ExclusiveAsync());
         }
+
         AssertEx.Equal(0, await ExclusiveAsync());
 
         async Task<int> ExclusiveAsync()
         {
             using var child = Process.Start(new ProcessStartInfo("/usr/bin/flock")
             {
-                UseShellExecute = false, ArgumentList = { "-n", "-x", Path.Combine(node.Store.Root, "use.lock"), "true" }
+                UseShellExecute = false,
+                ArgumentList =
+                {
+                    "-n",
+                    "-x",
+                    Path.Combine(node.Store.Root, "use.lock"),
+                    "true"
+                }
             }) ?? throw new InvalidOperationException("flock did not start.");
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             return child.ExitCode;
@@ -90,7 +100,11 @@ public sealed class StrataProcessTests
         var link = File.CreateSymbolicLink(Path.Combine(root.Path, "renamed-engine"), executable);
         using var child = Process.Start(new ProcessStartInfo(link.FullName)
         {
-            ArgumentList = { "-u", "s/start/ready/" },
+            ArgumentList =
+            {
+                "-u",
+                "s/start/ready/"
+            },
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true

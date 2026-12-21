@@ -27,10 +27,15 @@ public sealed class LlamaCppSetup : IRuntimeSetup, IRuntimeVersions
     public string RuntimeId => RuntimeIds.LlamaCpp;
 
     /// <inheritdoc />
-    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) => _administration().ListVersionsAsync(ct);
+    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) =>
+        _administration().ListVersionsAsync(ct);
 
     public Task<RuntimeActionResult> ImportAsync(string document, CancellationToken ct) =>
-        Task.FromResult(new RuntimeActionResult { Outcome = RuntimeActionOutcome.Unsupported, Message = "Use the llama.cpp release catalog to select an exact build." });
+        Task.FromResult(new RuntimeActionResult
+        {
+            Outcome = RuntimeActionOutcome.Unsupported,
+            Message = "Use the llama.cpp release catalog to select an exact build."
+        });
 
     public Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct) =>
         _administration().SelectAsync(versionId, expectedGeneration, allowDownload, ct);

@@ -877,8 +877,8 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         }
 
         maintenance.Received(1).Dispatch(Arg.Is<ConversationMaintenanceJob>(job => job.Kind == ConversationMaintenanceKind.Compact
-                                                                                  && job.ConversationId == conversation.ConversationId
-                                                                                  && job.IncludeToolHistory == expectToolHistory));
+                                                                                   && job.ConversationId == conversation.ConversationId
+                                                                                   && job.IncludeToolHistory == expectToolHistory));
         return AssertEx.NotNull(runner.LastContext);
     }
 
@@ -2824,7 +2824,12 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
     {
         await using var provider = await BuildProviderAsync("regeneration-history.sqlite");
         var persistence = new NodeChatPersistenceService(provider.GetRequiredService<NodeChatPersistenceWriter>(), UnknownUsageProviderResolver.Instance);
-        var conversation = await persistence.CreateConversationAsync(new NodeChatCreateConversationRequest { Title = "History", UserId = "node", CreatedAtUtc = 10 });
+        var conversation = await persistence.CreateConversationAsync(new NodeChatCreateConversationRequest
+        {
+            Title = "History",
+            UserId = "node",
+            CreatedAtUtc = 10
+        });
         var id = conversation.ConversationId;
         _ = await SeedUserTurnAsync(persistence, id, "old", 11);
         var old = await SeedAssistantTurnAsync(persistence, id, "saved", 12, "covered");
@@ -2856,7 +2861,10 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
         AssertEx.Equal(question, context[^1].Id);
         AssertEx.Equal(clock, context[^2].Id);
         AssertEx.Empty(runner.LastAllowedTools);
-        var sent = ConversationContextBuilder.Build(stored with { Messages = [.. stored.Messages.Where(message => message.MessageId == clock)] },
+        var sent = ConversationContextBuilder.Build(stored with
+            {
+                Messages = [.. stored.Messages.Where(message => message.MessageId == clock)]
+            },
             stored.Messages.Single(message => message.MessageId == question), selectedPath: null, attachmentContext: null, includeToolHistory: true);
         var expected = AssertEx.NotNull(AssertEx.NotNull(sent[0].ToolExchanges).Single().Result);
         var messages = InvocationRunner.BuildChatMessages(AssertEx.NotNull(runner.LastPackage));
@@ -2964,11 +2972,13 @@ public sealed class NodeChatRegenerationServiceTests : IDisposable
             Status = status,
             UpdatedAtUtc = createdAtUtc,
             Content = content,
-            Parts = toolResult is null ? null :
-            [
-                new NodeChatMessagePart(NodeChatMessagePartKinds.Tool, Sequence: 0, ToolCallId: messageId.ToString(),
-                    Name: "GetCurrentTime", State: NodeChatToolPartStates.Received, Args: "{}", Result: toolResult)
-            ],
+            Parts = toolResult is null
+                ? null
+                :
+                [
+                    new NodeChatMessagePart(NodeChatMessagePartKinds.Tool, Sequence: 0, ToolCallId: messageId.ToString(),
+                        Name: "GetCurrentTime", State: NodeChatToolPartStates.Received, Args: "{}", Result: toolResult)
+                ],
             Model = model
         });
         return messageId;

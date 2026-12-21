@@ -179,7 +179,7 @@ internal sealed class ArrayDecision
         }
 
         if (!RankOrder.Contains(name, StringComparer.Ordinal) || !fitted.TokenCosts.TryGetValue(name, out var cost)
-            || cost < 0 || cost > fitted.RankedTokenBudget)
+                                                              || cost < 0 || cost > fitted.RankedTokenBudget)
         {
             return false;
         }

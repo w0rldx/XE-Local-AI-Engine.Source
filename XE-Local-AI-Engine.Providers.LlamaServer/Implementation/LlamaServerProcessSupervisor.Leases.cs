@@ -540,8 +540,12 @@ public sealed partial class LlamaServerProcessSupervisor
         public bool HasExited => _inner.HasExited;
         public int? ExitCode => _inner.ExitCode;
         public string? StderrTail => _inner.StderrTail;
-        public Task<bool> WaitForExitAsync(TimeSpan timeout, CancellationToken ct) => _inner.WaitForExitAsync(timeout, ct);
-        public void TreeKill() => _inner.TreeKill();
+
+        public Task<bool> WaitForExitAsync(TimeSpan timeout, CancellationToken ct) =>
+            _inner.WaitForExitAsync(timeout, ct);
+
+        public void TreeKill() =>
+            _inner.TreeKill();
 
         public void Dispose()
         {

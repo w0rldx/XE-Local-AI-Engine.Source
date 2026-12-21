@@ -87,13 +87,16 @@ internal sealed partial class StrataCoordinator
                 {
                     return true;
                 }
+
                 RequestPreemption();
                 if (Phase != "Draining")
                 {
                     return false;
                 }
+
                 done = Completion;
             }
+
             try
             {
                 return await done.WaitAsync(bound, _owner._time, ct);

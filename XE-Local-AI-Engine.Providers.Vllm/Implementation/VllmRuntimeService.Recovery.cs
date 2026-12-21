@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Providers.Vllm.Implementation;
 
+using System.Runtime.Versioning;
 using Microsoft.Extensions.Logging;
 using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Python;
@@ -73,8 +74,8 @@ internal sealed partial class VllmRuntimeService
                 }
             }
 
-            bool Matches(string path) => InstalledVllmRuntimeStore.SameInstallation(
-                new InstalledVllmRuntimeStore(VllmRuntimeLayout.TreeStatePathIn(path)).Read(), active);
+            bool Matches(string path) =>
+                InstalledVllmRuntimeStore.SameInstallation(new InstalledVllmRuntimeStore(VllmRuntimeLayout.TreeStatePathIn(path)).Read(), active);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ManagedPythonException)
         {
@@ -110,14 +111,14 @@ internal sealed partial class VllmRuntimeService
         await receipt.WriteAsync(active).ConfigureAwait(false);
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("linux")]
     private async Task DiscardIncompleteAsync(string id, VllmProfile? profile, CancellationToken ct)
     {
         try
         {
             var directory = _layout.Project(id);
             if (!TrustedDirectory(directory) || !LinuxFileStatus.IsOwnerOnlyDirectory(directory, LinuxFileStatus.EffectiveUserId)
-                || !await OwnsStagingAsync(new FileInfo(Path.Combine(directory, InstallMarker)), id, ct).ConfigureAwait(false))
+                                             || !await OwnsStagingAsync(new FileInfo(Path.Combine(directory, InstallMarker)), id, ct).ConfigureAwait(false))
             {
                 return;
             }

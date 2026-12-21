@@ -44,14 +44,18 @@ internal sealed class StrataSession : IStrataSession
         _output = output;
     }
 
-    private static string SocketPath(string generation) => Path.Combine(generation, "engine.sock");
+    private static string SocketPath(string generation) =>
+        Path.Combine(generation, "engine.sock");
+
     public bool IsRunning => _handle is { HasExited: false };
 
     public Task Exited { get; private set; } = Task.CompletedTask;
 
-    public Task PrepareAsync(Action<string> progress, CancellationToken ct) => RunAsync(progress, 0, ct);
+    public Task PrepareAsync(Action<string> progress, CancellationToken ct) =>
+        RunAsync(progress, 0, ct);
 
-    public Task StartAsync(int context, CancellationToken ct) => RunAsync(null, context, ct);
+    public Task StartAsync(int context, CancellationToken ct) =>
+        RunAsync(null, context, ct);
 
     private async Task RunAsync(Action<string>? preparation, int context, CancellationToken ct)
     {
@@ -59,6 +63,7 @@ internal sealed class StrataSession : IStrataSession
         {
             throw new InvalidOperationException("The Strata process is still in use.");
         }
+
         try
         {
             if (preparation is null)
@@ -105,6 +110,7 @@ internal sealed class StrataSession : IStrataSession
                 throw new InvalidOperationException("Strata preparation failed. Check resources and retry.");
             }
         }
+
         progress("Verifying");
         await _recipe.VerifyAsync(_output, force: true, limit.Token).ConfigureAwait(false);
     }
@@ -140,6 +146,7 @@ internal sealed class StrataSession : IStrataSession
         {
             throw new InvalidOperationException("The GPU changed or available VRAM is insufficient to start Strata.");
         }
+
         _initialFreeMiB = before.FreeMiB;
         _server = true;
         var expected = Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture, $"ready {_recipe.WireId} {context}\n"));
@@ -172,14 +179,15 @@ internal sealed class StrataSession : IStrataSession
         {
             await SampleAsync().ConfigureAwait(false);
             await Task.WhenAny(inference, Task.Delay(TimeSpan.FromMilliseconds(250), _factory.Clock, limit.Token)).ConfigureAwait(false);
-        }
-        while (!inference.IsCompleted);
+        } while (!inference.IsCompleted);
+
         await inference.ConfigureAwait(false);
 
         if (!IsRunning || utilization == 0)
         {
             throw new InvalidOperationException("Strata did not demonstrate both VRAM use and GPU activity.");
         }
+
         _factory.Log.LogInformation("Strata verified {Model} with {Context} context. Peak VRAM increase {VRAM} MiB and GPU utilization {Gpu}%.",
             _recipe.WireId, context, peak, utilization);
 
@@ -218,9 +226,11 @@ internal sealed class StrataSession : IStrataSession
                 {
                     return;
                 }
+
                 break;
             }
         }
+
         throw new InvalidOperationException("Strata stopped because available RAM was too low or unknown.");
     }
 
@@ -250,6 +260,7 @@ internal sealed class StrataSession : IStrataSession
         {
             throw new InvalidOperationException("The private Strata sandbox did not become its own process group.");
         }
+
         _handle = await _factory.Receipts.TrackAsync(launched, StrataHostProbe.Bubblewrap, RuntimeIds.Strata, CancellationToken.None).ConfigureAwait(false);
         if (ReferenceEquals(_handle, launched))
         {
@@ -270,6 +281,7 @@ internal sealed class StrataSession : IStrataSession
         {
             // The starter observes the handshake error.
         }
+
         await output.CopyToAsync(Stream.Null, CancellationToken.None).ConfigureAwait(false);
     }
 
@@ -277,7 +289,7 @@ internal sealed class StrataSession : IStrataSession
     {
         var stat = LinuxProcStat.Read(Path.Combine(proc, "stat"));
         return stat.Outcome == LinuxProcStatOutcome.Parsed && stat.ParentProcessId == Environment.ProcessId && stat.ProcessGroupId == pid
-            && !stat.Exited && new FileInfo(Path.Combine(proc, "exe")).LinkTarget == StrataHostProbe.Bubblewrap;
+               && !stat.Exited && new FileInfo(Path.Combine(proc, "exe")).LinkTarget == StrataHostProbe.Bubblewrap;
     }
 
     private async Task CheckInferenceAsync(CancellationToken ct)
@@ -289,14 +301,28 @@ internal sealed class StrataSession : IStrataSession
             UseCookies = false,
             UseProxy = false
         };
-        using var client = new HttpClient(handler, disposeHandler: false) { MaxResponseContentBufferSize = 64 * 1024, Timeout = TimeSpan.FromSeconds(45) };
+        using var client = new HttpClient(handler, disposeHandler: false)
+        {
+            MaxResponseContentBufferSize = 64 * 1024,
+            Timeout = TimeSpan.FromSeconds(45)
+        };
         using var body = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
         {
             model = _recipe.WireId,
-            messages = new[] { new { role = "user", content = "What is 17 plus 26? Return only the integer." } },
+            messages = new[]
+            {
+                new
+                {
+                    role = "user",
+                    content = "What is 17 plus 26? Return only the integer."
+                }
+            },
             temperature = 0,
             max_tokens = 40,
-            chat_template_kwargs = new { enable_thinking = false }
+            chat_template_kwargs = new
+            {
+                enable_thinking = false
+            }
         }));
         body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var response = await client.PostAsync(ProbeUri, body, ct).ConfigureAwait(false);
@@ -305,9 +331,9 @@ internal sealed class StrataSession : IStrataSession
         var root = document.RootElement;
         var choices = root.GetProperty("choices");
         if (root.GetProperty("model").GetString() != _recipe.WireId || choices.GetArrayLength() != 1
-            || choices[0].GetProperty("finish_reason").GetString() != "stop"
-            || choices[0].GetProperty("message").GetProperty("content").GetString()?.Trim(' ', '\n', '\r', '.') != "43"
-            || root.GetProperty("usage").GetProperty("completion_tokens").GetInt32() <= 0)
+                                                                    || choices[0].GetProperty("finish_reason").GetString() != "stop"
+                                                                    || choices[0].GetProperty("message").GetProperty("content").GetString()?.Trim(' ', '\n', '\r', '.') != "43"
+                                                                    || root.GetProperty("usage").GetProperty("completion_tokens").GetInt32() <= 0)
         {
             throw new InvalidDataException("Strata did not return a valid result for the selected model.");
         }
@@ -330,6 +356,7 @@ internal sealed class StrataSession : IStrataSession
             {
                 throw new InvalidOperationException("Strata socket ownership changed.");
             }
+
             var connection = new NetworkStream(socket, ownsSocket: true);
             socket = null;
             return connection;
@@ -346,7 +373,7 @@ internal sealed class StrataSession : IStrataSession
         const int peerCredentials = 17;
         Span<byte> credentials = stackalloc byte[12];
         if (!OperatingSystem.IsLinux() || socket.GetRawSocketOption(solSocket, peerCredentials, credentials) != credentials.Length
-            || BitConverter.ToUInt32(credentials[4..]) != LinuxFileStatus.EffectiveUserId)
+                                       || BitConverter.ToUInt32(credentials[4..]) != LinuxFileStatus.EffectiveUserId)
         {
             return false;
         }
@@ -358,10 +385,11 @@ internal sealed class StrataSession : IStrataSession
     [SupportedOSPlatform("linux")]
     internal static int FindNativeProcess(int leader, string executable) =>
         Directory.EnumerateDirectories("/proc")
-            .Select(static path => int.TryParse(Path.GetFileName(path), NumberStyles.None, CultureInfo.InvariantCulture, out var pid) ? pid : 0)
-            .SingleOrDefault(pid => pid > 1 && pid != leader && LinuxFileStatus.RunsExecutable(pid, executable) && IsDescendant(pid, leader));
+                 .Select(static path => int.TryParse(Path.GetFileName(path), NumberStyles.None, CultureInfo.InvariantCulture, out var pid) ? pid : 0)
+                 .SingleOrDefault(pid => pid > 1 && pid != leader && LinuxFileStatus.RunsExecutable(pid, executable) && IsDescendant(pid, leader));
 
-    private static LinuxProcStat Proc(int pid) => LinuxProcStat.Read(string.Create(CultureInfo.InvariantCulture, $"/proc/{pid}/stat"));
+    private static LinuxProcStat Proc(int pid) =>
+        LinuxProcStat.Read(string.Create(CultureInfo.InvariantCulture, $"/proc/{pid}/stat"));
 
     private static bool IsDescendant(int pid, int leader)
     {
@@ -371,8 +399,10 @@ internal sealed class StrataSession : IStrataSession
             {
                 return true;
             }
+
             pid = Proc(pid).ParentProcessId;
         }
+
         return false;
     }
 
@@ -403,6 +433,7 @@ internal sealed class StrataSession : IStrataSession
             {
                 return false;
             }
+
             if (_server && !await ReclaimedAsync().ConfigureAwait(false))
             {
                 return false;
@@ -414,11 +445,13 @@ internal sealed class StrataSession : IStrataSession
             _process = null;
             _drain = null;
         }
+
         if (_generation is { } directory)
         {
             _factory.RemoveGeneration(directory);
             _generation = null;
         }
+
         return true;
     }
 
@@ -436,6 +469,7 @@ internal sealed class StrataSession : IStrataSession
         {
             log.LogWarning("Strata exited with a process or pipe error ({ExceptionType}).", ex.GetType().Name);
         }
+
         return true;
     }
 
@@ -445,6 +479,7 @@ internal sealed class StrataSession : IStrataSession
         {
             return false;
         }
+
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15), _factory.Clock);
         try
         {
@@ -455,6 +490,7 @@ internal sealed class StrataSession : IStrataSession
                 {
                     return true;
                 }
+
                 await Task.Delay(TimeSpan.FromMilliseconds(250), _factory.Clock, limit.Token).ConfigureAwait(false);
             }
         }
@@ -465,6 +501,7 @@ internal sealed class StrataSession : IStrataSession
             {
                 return false;
             }
+
             _factory.Log.LogWarning("The owned Strata process tree exited but device-wide VRAM did not return to baseline. New loads must check free memory.");
             return true;
         }

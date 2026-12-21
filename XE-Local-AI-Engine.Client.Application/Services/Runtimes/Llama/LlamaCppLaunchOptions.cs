@@ -58,7 +58,8 @@ public sealed class LlamaCppLaunchOptions : IRuntimeLaunchOptions
     public string RuntimeId => RuntimeIds.LlamaCpp;
 
     /// <inheritdoc />
-    public LaunchOptionSchema SchemaFor(string artifactKey) => LlamaLaunchOptionSchema.Schema;
+    public LaunchOptionSchema SchemaFor(string artifactKey) =>
+        LlamaLaunchOptionSchema.Schema;
 
     /// <summary>
     ///     The model's per-model thread counts as a launch may use them: each stored value inside 1..logical cores,

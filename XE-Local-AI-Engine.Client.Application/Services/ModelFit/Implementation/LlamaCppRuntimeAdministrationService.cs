@@ -230,10 +230,15 @@ internal sealed partial class LlamaCppRuntimeAdministrationService : ILlamaCppRu
                 DisplayMessage = exception.Message
             };
         }
+
         var generation = inventory?.Generation ?? 0;
         if (expectedGeneration is not null && generation != expectedGeneration)
         {
-            return new LlamaCppRuntimeMutationResult.Rejected { Failure = LlamaCppRuntimeAdministrationFailure.Busy, DisplayMessage = RefreshVersions };
+            return new LlamaCppRuntimeMutationResult.Rejected
+            {
+                Failure = LlamaCppRuntimeAdministrationFailure.Busy,
+                DisplayMessage = RefreshVersions
+            };
         }
 
         var canonicalTag = tag.Trim();
@@ -306,7 +311,11 @@ internal sealed partial class LlamaCppRuntimeAdministrationService : ILlamaCppRu
 
             if (_overrideOptions.IsActive || await _nodeRuntimeSettings.GetKeepModelWarmEnabledAsync(cancellationToken))
             {
-                return new LlamaCppRuntimeMutationResult.Rejected { Failure = LlamaCppRuntimeAdministrationFailure.Busy, DisplayMessage = RefreshVersions };
+                return new LlamaCppRuntimeMutationResult.Rejected
+                {
+                    Failure = LlamaCppRuntimeAdministrationFailure.Busy,
+                    DisplayMessage = RefreshVersions
+                };
             }
 
             var binary = await _binaryManager.SelectBuildAsync(new LlamaCppBuildRequest

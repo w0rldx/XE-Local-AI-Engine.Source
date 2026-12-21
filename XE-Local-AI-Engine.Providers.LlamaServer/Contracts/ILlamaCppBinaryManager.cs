@@ -78,7 +78,8 @@ public interface ILlamaCppBinaryManager
     Task<LlamaBinary?> FindInstalledBinaryAsync(GpuVariant variant, CancellationToken ct);
 
     /// <summary>Inventory hint only. Selection must still check the retained files by content before activation.</summary>
-    Task<bool> IsBuildUnchangedAsync(LlamaCppBuildReceipt receipt, CancellationToken ct) => Task.FromResult(false);
+    Task<bool> IsBuildUnchangedAsync(LlamaCppBuildReceipt receipt, CancellationToken ct) =>
+        Task.FromResult(false);
 
     /// <summary>
     ///     The executable a serve of <paramref name="variant" /> would select now, spelled as the serve returns it: the override's
@@ -175,7 +176,8 @@ public interface ILlamaCppBinaryManager
     }
 
     /// <summary>Checks the selection again under the shared cache lease before starting a process.</summary>
-    Task<IDisposable?> AcquireUseAsync(LlamaBinary binary, CancellationToken ct) => Task.FromResult<IDisposable?>(null);
+    Task<IDisposable?> AcquireUseAsync(LlamaBinary binary, CancellationToken ct) =>
+        Task.FromResult<IDisposable?>(null);
 
     /// <summary>
     ///     Adopts an in-app source-built CUDA runtime: validates the freshly-built <c>llama-server</c> under

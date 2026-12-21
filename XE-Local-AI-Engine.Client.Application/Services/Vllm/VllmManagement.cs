@@ -19,7 +19,8 @@ public sealed class VllmManagement : IRuntimeManagement, IRuntimeVersions
 
     public string RuntimeId => RuntimeIds.Vllm;
 
-    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) => _vllm.Versions.ListVersionsAsync(ct);
+    public Task<RuntimeVersionList> ListVersionsAsync(CancellationToken ct) =>
+        _vllm.Versions.ListVersionsAsync(ct);
 
     public Task<RuntimeActionResult> SelectAsync(string versionId, long expectedGeneration, bool allowDownload, CancellationToken ct) =>
         _vllm.Versions.SelectAsync(versionId, expectedGeneration, allowDownload, ct);

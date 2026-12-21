@@ -329,9 +329,10 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
             {
                 // Only legacy and automatic installations attempt implicit CUDA companion repair.
                 var repairFailed = inventory is not { ExactVersion: true } && IsIncompleteCudaDir(variant, cachedServer)
-                                   && (refusal is not null
-                                       ? RefuseCudaCompanionRepair(resolvedTag, reporter)
-                                       : !await TryRepairCudaCompanionSetAsync(resolvedTag, pin, isPinnedFallback, cachedServer, reporter, generation, ct).ConfigureAwait(false));
+                                                                           && (refusal is not null
+                                                                               ? RefuseCudaCompanionRepair(resolvedTag, reporter)
+                                                                               : !await TryRepairCudaCompanionSetAsync(resolvedTag, pin, isPinnedFallback, cachedServer, reporter, generation, ct)
+                                                                                   .ConfigureAwait(false));
                 if (!await CanReuseBuildAsync(inventory, resolvedTag, variant, ct).ConfigureAwait(false))
                 {
                     var reason = DamagedSelection;
@@ -403,7 +404,12 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
                     await CheckServerAsync(stagedServer, variant, ct).ConfigureAwait(false);
                 }
 
-                await RecordResolvedRuntimeAsync(resolvedTag, pin, variant, pinVariant, generation, new PendingBuild { Build = build, Staging = stagingDir, Destination = variantDir }, ct).ConfigureAwait(false);
+                await RecordResolvedRuntimeAsync(resolvedTag, pin, variant, pinVariant, generation, new PendingBuild
+                {
+                    Build = build,
+                    Staging = stagingDir,
+                    Destination = variantDir
+                }, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -495,7 +501,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         // Filesystem probes only, nothing created. A CUDA dir missing any companion library family is NOT topped up (that downloads) and reads as NOT installed: it enumerates
         // no GPU, and the device probe would cache that against an exe mtime the later top-up never changes. The next ensure repairs a pinned-tag dir.
         if (cachedServer is not null && (IsIncompleteCudaDir(variant, cachedServer)
-            || !await CanReuseBuildAsync(inventory, resolvedTag, variant, ct).ConfigureAwait(false)))
+                                         || !await CanReuseBuildAsync(inventory, resolvedTag, variant, ct).ConfigureAwait(false)))
         {
             return null;
         }
@@ -802,7 +808,8 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
     ///     value (the live <see cref="InstallTagAsync(string, string, string, long, GpuVariant, CancellationToken)" /> path) is the resolved MAIN asset name the cudart name derives
     ///     from, whose digest resolves live the SAME way; an unresolvable live digest throws rather than reproduce the silent-CPU bug.
     /// </remarks>
-    private async Task<string?> EnsureCudartRuntimeAsync(string tag, LlamaCppAssetPin? pin, string? cudartAsset, GpuVariant variant, string variantDir, string serverPath, AcquisitionReporter? reporter,
+    private async Task<string?> EnsureCudartRuntimeAsync(string tag, LlamaCppAssetPin? pin, string? cudartAsset, GpuVariant variant, string variantDir, string serverPath,
+        AcquisitionReporter? reporter,
         CancellationToken ct)
     {
         // CUDA only — Vulkan/CPU need no second archive and must be byte-unchanged.
@@ -903,8 +910,7 @@ public sealed partial class LlamaCppBinaryManager : ILlamaCppBinaryManager
         var serverDir = Path.GetDirectoryName(serverPath)!;
         if (!isPinnedTag)
         {
-            Diagnose(() => _logger.LogWarning(
-                "The CUDA runtime libraries of llama.cpp {Tag} are incomplete (no {Family} next to the server), and reinstalling that tag repairs it.",
+            Diagnose(() => _logger.LogWarning("The CUDA runtime libraries of llama.cpp {Tag} are incomplete (no {Family} next to the server), and reinstalling that tag repairs it.",
                 tag,
                 MissingCudaCompanionFamily(serverDir)));
             return false;

@@ -32,7 +32,9 @@ public sealed class StrataRecipe
 
     public static IReadOnlyList<StrataRecipe> All { get; } = [Qwen36, Qwen4];
     public string WireId { get; }
+
     public string Name { get; }
+
     // Routing stays readable and stable when the recipe or its derived files change.
     public string ArtifactKey { get; }
     public string StorageKey { get; }
@@ -48,18 +50,20 @@ public sealed class StrataRecipe
     public int MaxContext => Contexts[^1];
     private int Files { get; }
 
-    public static StrataRecipe? Find(string artifactKey) => All.FirstOrDefault(recipe => recipe.ArtifactKey == artifactKey);
+    public static StrataRecipe? Find(string artifactKey) =>
+        All.FirstOrDefault(recipe => recipe.ArtifactKey == artifactKey);
 
-    public bool SupportsContext(int context) => Contexts.Contains(context);
+    public bool SupportsContext(int context) =>
+        Contexts.Contains(context);
 
     public bool OwnsOutput(string relativePath, bool interrupted)
     {
         ArgumentNullException.ThrowIfNull(relativePath);
         var path = interrupted && relativePath.EndsWith(".tmp", StringComparison.Ordinal) ? relativePath[..^4] : relativePath;
         return path is "pack/tokenizer/chat_template.jinja" or "pack/tokenizer/merges.txt" or "pack/tokenizer/token_type.json"
-            or "pack/tokenizer/tokenizer.json" or "pack/tokenizer/vocab.json"
-            || this == Qwen4 && path is "trunk40.gguf" or "profile.bin" or "pack/compat-bf16.json" or "pack/conversions.json"
-                or "pack/dense.bin" or "pack/index.txt" or "pack/native_experts.txt";
+                   or "pack/tokenizer/tokenizer.json" or "pack/tokenizer/vocab.json"
+               || this == Qwen4 && path is "trunk40.gguf" or "profile.bin" or "pack/compat-bf16.json" or "pack/conversions.json"
+                   or "pack/dense.bin" or "pack/index.txt" or "pack/native_experts.txt";
     }
 
     public Task VerifyAsync(string directory, bool force, CancellationToken ct) =>

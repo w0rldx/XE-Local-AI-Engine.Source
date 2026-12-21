@@ -32,12 +32,12 @@ internal sealed class ListToolsFunction : AIFunction
     internal const string UnknownCostDescription = "Unavailable: schema cost unknown.";
 
     private static readonly JsonElement Schema = MetadataToolFunction.ParseSchema("""
-        {
-          "type": "object",
-          "properties": { "name": { "type": "string" } },
-          "additionalProperties": false
-        }
-        """);
+                                                                                  {
+                                                                                    "type": "object",
+                                                                                    "properties": { "name": { "type": "string" } },
+                                                                                    "additionalProperties": false
+                                                                                  }
+                                                                                  """);
 
     private static readonly JsonSerializerOptions ListingSerializerOptions = new()
     {
@@ -126,14 +126,16 @@ internal sealed class ListToolsFunction : AIFunction
         var decision = Volatile.Read(ref _decision);
         if (arguments.Count > 0)
         {
-            var name = arguments.TryGetValue("name", out var value) ? value switch
-            {
-                string text => text,
-                JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
-                _ => null
-            } : null;
+            var name = arguments.TryGetValue("name", out var value)
+                ? value switch
+                {
+                    string text => text,
+                    JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+                    _ => null
+                }
+                : null;
             var selected = arguments.Count == 1 && !string.IsNullOrWhiteSpace(name)
-                           && _executableTools.Any(tool => tool.Name == name) && decision?.TrySelect(name) == true;
+                                                && _executableTools.Any(tool => tool.Name == name) && decision?.TrySelect(name) == true;
             return ValueTask.FromResult<object?>(selected
                 ? """{"selected":true}"""
                 : """{"error":"Tool unavailable. Do not retry this name. Use an offered tool or an exact name from the list."}""");
@@ -146,7 +148,11 @@ internal sealed class ListToolsFunction : AIFunction
 
         // Under a window-fitted offer only the tools that fit its budget become callable; the listing says so of the rest.
         var revealable = decision.RevealableNames();
-        var listing = decision.HiddenNames.Select(name => new { Name = name, Status = Status(name) }).ToList();
+        var listing = decision.HiddenNames.Select(name => new
+        {
+            Name = name,
+            Status = Status(name)
+        }).ToList();
         var full = JsonSerializer.Serialize(listing.Select(tool => new
         {
             tool.Name,

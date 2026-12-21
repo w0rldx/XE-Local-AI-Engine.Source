@@ -16,7 +16,11 @@ public static class StrataServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddHttpClient(nameof(StrataAssets), static client => client.Timeout = TimeSpan.FromMinutes(10))
-                .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+                .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false
+                })
                 .AddHttpMessageHandler(static () => new StrataReleaseHandler())
                 .RemoveAllLoggers();
         services.TryAddSingleton(static sp =>

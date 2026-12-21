@@ -19,8 +19,16 @@ internal sealed partial class LlamaCppRuntimeAdministrationService
         }
         catch (LlamaRuntimeException exception)
         {
-            return new RuntimeVersionList { Generation = 0, RetainedBytes = 0, Notice = exception.Message, CanImport = false, Choices = [] };
+            return new RuntimeVersionList
+            {
+                Generation = 0,
+                RetainedBytes = 0,
+                Notice = exception.Message,
+                CanImport = false,
+                Choices = []
+            };
         }
+
         var active = inventory is { Removed: false } ? inventory : null;
         var activeId = active is null ? null : LlamaCppBuildReceipt.Key(active.Tag, active.Variant);
         var snapshot = _updateState.Current;
@@ -75,12 +83,24 @@ internal sealed partial class LlamaCppRuntimeAdministrationService
             var source = tag == LlamaCppReleasePins.PinnedTag ? "XE" : "GitHub";
             var components = new List<RuntimeComponentVersion>
             {
-                new() { Name = "llama.cpp", Version = tag },
-                new() { Name = "Backend", Version = variant.ToString() }
+                new()
+                {
+                    Name = "llama.cpp",
+                    Version = tag
+                },
+                new()
+                {
+                    Name = "Backend",
+                    Version = variant.ToString()
+                }
             };
             if (receipt?.CompanionSha256 is { } sha)
             {
-                components.Add(new RuntimeComponentVersion { Name = "CUDA SHA-256", Version = sha });
+                components.Add(new RuntimeComponentVersion
+                {
+                    Name = "CUDA SHA-256",
+                    Version = sha
+                });
             }
 
             choices.TryAdd(id, new RuntimeVersionChoice
@@ -104,12 +124,20 @@ internal sealed partial class LlamaCppRuntimeAdministrationService
         var choice = list.Choices.FirstOrDefault(row => row.Id == versionId);
         if (expectedGeneration != list.Generation || choice is null)
         {
-            return new RuntimeActionResult { Outcome = RuntimeActionOutcome.Refused, Message = RefreshVersions };
+            return new RuntimeActionResult
+            {
+                Outcome = RuntimeActionOutcome.Refused,
+                Message = RefreshVersions
+            };
         }
 
         if (choice.BlockedReason is { } blocked)
         {
-            return new RuntimeActionResult { Outcome = RuntimeActionOutcome.Busy, Message = blocked };
+            return new RuntimeActionResult
+            {
+                Outcome = RuntimeActionOutcome.Busy,
+                Message = blocked
+            };
         }
 
         var separator = versionId.LastIndexOf('-');
@@ -117,7 +145,10 @@ internal sealed partial class LlamaCppRuntimeAdministrationService
         var result = await InstallCoreAsync(versionId[..separator], variant, expectedGeneration, allowDownload, ct);
         if (result is not LlamaCppRuntimeMutationResult.Rejected rejection)
         {
-            return new RuntimeActionResult { Outcome = RuntimeActionOutcome.Completed };
+            return new RuntimeActionResult
+            {
+                Outcome = RuntimeActionOutcome.Completed
+            };
         }
 
         return new RuntimeActionResult

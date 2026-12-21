@@ -1,5 +1,6 @@
 namespace XE_Local_AI_Engine.Providers.Strata.Implementation;
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using XE_Local_AI_Engine.Providers.Abstractions;
@@ -27,7 +28,7 @@ internal sealed class StrataTree
         {
             var sha = await FileSha256.ComputeAsync(file.FullName, ct).ConfigureAwait(false);
             var execute = (file.UnixFileMode & UnixFileMode.UserExecute) == UnixFileMode.None ? 0 : 1;
-            var line = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{sha} {file.Length} {execute} {name}\n");
+            var line = string.Create(CultureInfo.InvariantCulture, $"{sha} {file.Length} {execute} {name}\n");
             tree.AppendData(Encoding.UTF8.GetBytes(line));
         }
 
@@ -42,6 +43,7 @@ internal sealed class StrataTree
             {
                 _verified.Clear();
             }
+
             _verified[directory] = digest + identity;
         }
     }
@@ -83,8 +85,8 @@ internal sealed class StrataTree
 
                 var file = (FileInfo)item;
                 if (entries.Count >= files || !LinuxFileStatus.TryAppendIdentity(file.FullName, directory: false, metadata)
-                    || (file.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) != UnixFileMode.None
-                    || remaining < file.Length)
+                                           || (file.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) != UnixFileMode.None
+                                           || remaining < file.Length)
                 {
                     throw new InvalidDataException("A Strata file is unsafe or exceeds its manifest.");
                 }

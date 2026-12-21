@@ -155,8 +155,13 @@ public sealed class ImplicitRuntimeAcquisitionPolicyTests
         var pin = AssertEx.NotNull(LlamaCppReleasePins.ResolveExactOrNull(OSPlatform.Windows, Architecture.X64, GpuVariant.Cuda));
         var receipt = new LlamaCppBuildReceipt
         {
-            Tag = LlamaCppReleasePins.PinnedTag, Variant = GpuVariant.Cuda, Asset = pin.AssetName, Sha256 = pin.Sha256,
-            CompanionSha256 = pin.CudartSha256, TreeSha256 = new string('a', 64), Bytes = 1000
+            Tag = LlamaCppReleasePins.PinnedTag,
+            Variant = GpuVariant.Cuda,
+            Asset = pin.AssetName,
+            Sha256 = pin.Sha256,
+            CompanionSha256 = pin.CudartSha256,
+            TreeSha256 = new string('a', 64),
+            Bytes = 1000
         };
         await store.WriteAsync(new InstalledRuntimeState(receipt.Tag, pin.AssetName, pin.Sha256, receipt.Variant, DateTimeOffset.UnixEpoch)
         {

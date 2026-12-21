@@ -43,7 +43,13 @@ public sealed class VllmVersionTests
         var cached = Path.Combine(wheels, profile.Wheels[0].Filename);
         var partial = $"{cached}.{Guid.NewGuid():N}.part";
         var unrelated = Path.Combine(wheels, "other.part");
-        foreach (var path in new[] { marker, cached, partial, unrelated })
+        foreach (var path in new[]
+                 {
+                     marker,
+                     cached,
+                     partial,
+                     unrelated
+                 })
         {
             await File.WriteAllTextAsync(path, "preserve");
         }
@@ -399,8 +405,12 @@ public sealed class VllmVersionTests
         var bytes = memory.ToArray();
         profile.Wheels[0] = new VllmProfile.Wheel
         {
-            Name = wheel.Name, Version = wheel.Version, Filename = wheel.Filename, Source = wheel.Source,
-            Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes))
+            Name = wheel.Name,
+            Version = wheel.Version,
+            Filename = wheel.Filename,
+            Source = wheel.Source,
+            Bytes = bytes.Length,
+            Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes))
         };
         await File.WriteAllBytesAsync(path, bytes);
         var failure = await AssertEx.ThrowsAsync<ManagedPythonException>(StageAsync);
@@ -408,7 +418,8 @@ public sealed class VllmVersionTests
         AssertEx.Equal(0, handler.CallCount);
         AssertEx.False(File.Exists(Path.Combine(directory, VllmRuntimeLayout.LockfileName)));
 
-        async Task StageAsync() => await VllmWheelhouse.StageAsync(client, profile, directory, false, static _ => { }, CancellationToken.None);
+        async Task StageAsync() =>
+            await VllmWheelhouse.StageAsync(client, profile, directory, false, static _ => { }, CancellationToken.None);
     }
 
     [Test]
@@ -430,12 +441,19 @@ public sealed class VllmVersionTests
         var bytes = memory.ToArray();
         profile.Wheels[0] = new VllmProfile.Wheel
         {
-            Name = wheel.Name, Version = wheel.Version, Filename = wheel.Filename, Source = wheel.Source,
-            Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes))
+            Name = wheel.Name,
+            Version = wheel.Version,
+            Filename = wheel.Filename,
+            Source = wheel.Source,
+            Bytes = bytes.Length,
+            Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes))
         };
         var body = new byte[bytes.Length];
         using var handler = new GgufStoreTestInfrastructure.ScriptedHandler((_, _) =>
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(body)
+            });
         using var client = new HttpClient(handler);
         _ = await AssertEx.ThrowsAsync<ManagedPythonException>(() => StageAsync(false));
         AssertEx.Equal(0, handler.CallCount);
@@ -451,7 +469,8 @@ public sealed class VllmVersionTests
         AssertEx.Equal(1, Directory.GetFiles(wheels).Length);
         AssertEx.False(File.Exists(Path.Combine(directory, VllmRuntimeLayout.LockfileName)));
 
-        async Task StageAsync(bool download) => await VllmWheelhouse.StageAsync(client, profile, directory, download, static _ => { }, CancellationToken.None);
+        async Task StageAsync(bool download) =>
+            await VllmWheelhouse.StageAsync(client, profile, directory, download, static _ => { }, CancellationToken.None);
     }
 
     [Test]
@@ -459,7 +478,13 @@ public sealed class VllmVersionTests
     {
         using var root = new VllmRuntimeHarness(VllmRuntimeHarness.FakeRunner());
         using var handler = new GgufStoreTestInfrastructure.ScriptedHandler(static (_, _) =>
-            new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://example.invalid/release") } });
+            new HttpResponseMessage(HttpStatusCode.Found)
+            {
+                Headers =
+                {
+                    Location = new Uri("https://example.invalid/release")
+                }
+            });
         using var client = new HttpClient(handler);
         var profile = VllmProfile.Parse(Profile());
         profile.Wheels[0] = profile.Wheels.First(static wheel => wheel.Source == "flashinfer");
@@ -491,7 +516,11 @@ public sealed class VllmVersionTests
         AssertEx.Equal(previousId, blocked.PreviousId);
         AssertEx.Equal(baseline, blocked.RecommendedId);
         AssertEx.Null(node.Service.ResolveInterpreterPath());
-        foreach (var id in new[] { activeId, previousId })
+        foreach (var id in new[]
+                 {
+                     activeId,
+                     previousId
+                 })
         {
             AssertEx.Equal(VllmCatalogStore.Revoked, blocked.Choices.Single(row => row.Id == id).BlockedReason);
             AssertEx.Equal(RuntimeActionOutcome.Refused, (await node.Service.SelectAsync(id, blocked.Generation, false, CancellationToken.None)).Outcome);
@@ -524,12 +553,24 @@ public sealed class VllmVersionTests
         await File.WriteAllTextAsync(VllmCatalogStore.ReceiptPath(directory), catalog);
         var receipt = new InstalledVllmRuntime
         {
-            VersionId = profile.Id, Generation = profile.Revision + 1, PreviousId = previousId, ProfileId = VllmRuntimeLayout.ProfileId, ProfileRevision = profile.Revision,
-            Rid = profile.Rid, PythonMinor = ManagedPythonPins.PythonMinor, UvVersion = profile.Uv,
-            PythonInstallDirectory = root.Toolchain.PythonInstallDirectory, PythonVersion = profile.Python,
-            TorchVersion = profile.Package("torch"), TorchCudaVersion = profile.Cuda, VllmVersion = profile.Package("vllm"),
-            FlashInferVersion = profile.Package("flashinfer-python"), InstalledAtUtc = Now, EnvironmentSha256 = await VllmEnvironmentIntegrity.ComputeAsync(directory, CancellationToken.None),
-            LockfileSha256 = new string('a', 64), SnapshotSha256 = Convert.ToHexStringLower(SHA256.HashData(profile.Snapshot))
+            VersionId = profile.Id,
+            Generation = profile.Revision + 1,
+            PreviousId = previousId,
+            ProfileId = VllmRuntimeLayout.ProfileId,
+            ProfileRevision = profile.Revision,
+            Rid = profile.Rid,
+            PythonMinor = ManagedPythonPins.PythonMinor,
+            UvVersion = profile.Uv,
+            PythonInstallDirectory = root.Toolchain.PythonInstallDirectory,
+            PythonVersion = profile.Python,
+            TorchVersion = profile.Package("torch"),
+            TorchCudaVersion = profile.Cuda,
+            VllmVersion = profile.Package("vllm"),
+            FlashInferVersion = profile.Package("flashinfer-python"),
+            InstalledAtUtc = Now,
+            EnvironmentSha256 = await VllmEnvironmentIntegrity.ComputeAsync(directory, CancellationToken.None),
+            LockfileSha256 = new string('a', 64),
+            SnapshotSha256 = Convert.ToHexStringLower(SHA256.HashData(profile.Snapshot))
         };
         await new InstalledVllmRuntimeStore(VllmRuntimeLayout.TreeStatePathIn(directory)).WriteAsync(receipt);
         await new InstalledVllmRuntimeStore(root.Layout.StatePath).WriteAsync(receipt);
@@ -553,7 +594,10 @@ public sealed class VllmVersionTests
         AssertEx.Equal(RuntimeActionOutcome.Refused, (await node.Service.ImportAsync(document, CancellationToken.None)).Outcome);
 
     private static RuntimeProfileTrust Trust(ECDsa signer) =>
-        new(new Dictionary<string, string>(StringComparer.Ordinal) { ["test"] = Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo()) });
+        new(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["test"] = Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo())
+        });
 
     private static string Catalog(ECDsa signer, long sequence, DateTimeOffset? issue = null, string[]? revoked = null, byte[]? profile = null)
     {
@@ -561,8 +605,15 @@ public sealed class VllmVersionTests
         var id = profile is null ? null : Convert.ToHexStringLower(SHA256.HashData(profile));
         var payload = new SignedRuntimeCatalog
         {
-            Schema = 1, RuntimeId = "vllm", Sequence = sequence, IssuedAtUtc = issued, ExpiresAtUtc = issued.AddDays(1),
-            LatestStable = "0.35.0", RecommendedId = id, RevokedIds = revoked ?? [], Profiles = profile is null ? [] : [profile]
+            Schema = 1,
+            RuntimeId = "vllm",
+            Sequence = sequence,
+            IssuedAtUtc = issued,
+            ExpiresAtUtc = issued.AddDays(1),
+            LatestStable = "0.35.0",
+            RecommendedId = id,
+            RevokedIds = revoked ?? [],
+            Profiles = profile is null ? [] : [profile]
         };
         return Sign(signer, JsonSerializer.SerializeToUtf8Bytes(payload, Json));
     }

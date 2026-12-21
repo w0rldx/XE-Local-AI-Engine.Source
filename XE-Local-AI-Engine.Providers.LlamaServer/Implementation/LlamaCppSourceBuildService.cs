@@ -201,7 +201,10 @@ public sealed partial class LlamaCppSourceBuildService : ILlamaCppSourceBuildSer
 #pragma warning restore CA2000
             if (preparation is null)
             {
-                return new LlamaCppSourceBuildStartResult { Outcome = LlamaCppSourceBuildStartOutcome.RuntimeBusy };
+                return new LlamaCppSourceBuildStartResult
+                {
+                    Outcome = LlamaCppSourceBuildStartOutcome.RuntimeBusy
+                };
             }
 
             await RecoverUnderLockAsync(ct).ConfigureAwait(false);

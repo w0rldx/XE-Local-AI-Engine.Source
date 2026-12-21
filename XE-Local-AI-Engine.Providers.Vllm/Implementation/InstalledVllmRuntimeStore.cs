@@ -57,7 +57,8 @@ internal sealed class InstalledVllmRuntimeStore
             return state is null || state.Generation is < 0 or long.MaxValue || state.InstalledBytes < 0
                    || state.VersionId is { } id && !VllmProfile.IsDigest(id)
                    || state.PreviousId is { } previous && !VllmCatalogStore.ValidId(previous)
-                ? null : state;
+                ? null
+                : state;
 #pragma warning restore MA0045
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)

@@ -18,6 +18,7 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
 
     /// <summary>Attempts <see cref="AcquireAsync" /> makes, 25 ms apart — just under ten seconds of waiting on another node.</summary>
     internal const string InvalidState = "The llama.cpp selection record is unreadable. Restore its last valid copy before starting or changing builds.";
+
     private const int MaxStateBytes = 1024 * 1024;
     private const int LockAttempts = 400;
 
@@ -140,9 +141,9 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
         if (state is null || state.Tag is null || state.Asset is null || state.Sha256 is null
             || state.Generation is < 0 or long.MaxValue || state.Builds is null || !Enum.IsDefined(state.Variant)
             || state.Builds.Any(static build => build is null || !Enum.IsDefined(build.Variant) || !LlamaCppBinaryManager.IsValidTag(build.Tag)
-                || !LlamaCppBinaryManager.IsValidAssetName(build.Asset) || !Digest(build.Sha256) || !Digest(build.TreeSha256)
-                || build.TreeStamp is { } stamp && !Digest(stamp)
-                || build.CompanionSha256 is { } companion && !Digest(companion) || build.Bytes < 0)
+                                                || !LlamaCppBinaryManager.IsValidAssetName(build.Asset) || !Digest(build.Sha256) || !Digest(build.TreeSha256)
+                                                || build.TreeStamp is { } stamp && !Digest(stamp)
+                                                || build.CompanionSha256 is { } companion && !Digest(companion) || build.Bytes < 0)
             || state.Builds.DistinctBy(static build => build.Id, StringComparer.Ordinal).Count() != state.Builds.Count
             || state.ExactVersion && (state.Removed || state.SourceBuildPath is not null || !state.Builds.Any(build =>
                 build.Tag == state.Tag && build.Variant == state.Variant && build.Sha256 == state.Sha256 && build.Asset == state.Asset)))
@@ -152,7 +153,8 @@ public sealed class InstalledRuntimeStore : IInstalledRuntimeStore, IDisposable
 
         return state;
 
-        static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+        static bool Digest(string? value) =>
+            value is { Length: 64 } && value.All(Uri.IsHexDigit);
     }
 
     /// <inheritdoc />

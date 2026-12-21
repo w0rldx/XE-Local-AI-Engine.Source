@@ -61,20 +61,23 @@ public sealed class ListRuntimeModelsEndpoint : EndpointWithoutRequest<RuntimeMo
 
         await Send.OkAsync(new RuntimeModelListResponse
         {
-            LocalPreparations = [.. listings.SelectMany(static listing => listing.LocalPreparations).Select(static item => new RuntimeLocalPreparationResponse
-            {
-                RuntimeId = item.RuntimeId,
-                ArtifactKey = item.ArtifactKey,
-                SourceArtifactKey = item.SourceArtifactKey,
-                SourceSha256 = item.SourceSha256,
-                DerivedBytes = item.DerivedBytes,
-                RequiredFreeBytes = item.RequiredFreeBytes,
-                ReclaimableBytes = item.ReclaimableBytes,
-                Registrations = item.Registrations,
-                Prepared = item.Prepared,
-                ManifestDigest = item.ManifestDigest,
-                RemovalConfirmation = item.RemovalConfirmation
-            })],
+            LocalPreparations =
+            [
+                .. listings.SelectMany(static listing => listing.LocalPreparations).Select(static item => new RuntimeLocalPreparationResponse
+                {
+                    RuntimeId = item.RuntimeId,
+                    ArtifactKey = item.ArtifactKey,
+                    SourceArtifactKey = item.SourceArtifactKey,
+                    SourceSha256 = item.SourceSha256,
+                    DerivedBytes = item.DerivedBytes,
+                    RequiredFreeBytes = item.RequiredFreeBytes,
+                    ReclaimableBytes = item.ReclaimableBytes,
+                    Registrations = item.Registrations,
+                    Prepared = item.Prepared,
+                    ManifestDigest = item.ManifestDigest,
+                    RemovalConfirmation = item.RemovalConfirmation
+                })
+            ],
             Models = [.. listings.SelectMany(static listing => listing.Models)],
             Runtimes = [.. listings.Select(static listing => listing.Problems)]
         }, ct);

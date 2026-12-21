@@ -50,7 +50,8 @@ public sealed class AddRuntimeModelRequestValidator : Validator<AddRuntimeModelR
         }
 
         return string.IsNullOrWhiteSpace(request.SourceArtifactKey) || request.SourceArtifactKey.Length > RuntimeModelId.MaxArtifactKeyLength
-            || request.ConfirmedDerivedBytes is null or <= 0 || !SignedRuntimeCatalog.IsDigest(request.ManifestDigest)
-                ? "Confirm the current local source, preparation manifest and derived byte count." : null;
+                                                                    || request.ConfirmedDerivedBytes is null or <= 0 || !SignedRuntimeCatalog.IsDigest(request.ManifestDigest)
+            ? "Confirm the current local source, preparation manifest and derived byte count."
+            : null;
     }
 }

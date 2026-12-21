@@ -12,6 +12,7 @@ internal sealed partial class VllmProfile
 {
     internal const int AdapterVersion = 1;
     internal const string Invalid = "The vLLM profile is incomplete or incompatible with this adapter.";
+
     private static readonly string[] RequiredPackages =
     [
         "vllm", "torch", "torchvision", "torchaudio", "transformers", "xgrammar", "triton", "nvidia-cuda-runtime",
@@ -40,7 +41,9 @@ internal sealed partial class VllmProfile
 
     internal long DownloadBytes => Wheels.Sum(static wheel => wheel.Bytes);
     internal long FreeBytes => DownloadBytes + (2 * InstalledBytes) + (2L << 30);
-    internal string Package(string name) => Wheels.Single(w => w.Name == name).Version;
+
+    internal string Package(string name) =>
+        Wheels.Single(w => w.Name == name).Version;
 
     internal static VllmProfile Parse(byte[] bytes)
     {
@@ -50,11 +53,18 @@ internal sealed partial class VllmProfile
         return profile;
     }
 
-    internal VllmRuntimeTarget Target => new() { Compute = Compute, MinDriver = MinDriver };
+    internal VllmRuntimeTarget Target =>
+        new()
+        {
+            Compute = Compute,
+            MinDriver = MinDriver
+        };
 
-    internal string? Blocked(VllmGpu? gpu) => Target.Blocked(gpu);
+    internal string? Blocked(VllmGpu? gpu) =>
+        Target.Blocked(gpu);
 
-    internal static bool IsDigest(string? value) => SignedRuntimeCatalog.IsDigest(value);
+    internal static bool IsDigest(string? value) =>
+        SignedRuntimeCatalog.IsDigest(value);
 
     private void Validate()
     {
@@ -90,9 +100,9 @@ internal sealed partial class VllmProfile
 
         var snapshot = RuntimeProfileTrust.Parse<Support>(Snapshot);
         if (snapshot.VllmVersion != Package("vllm") || snapshot.TransformersVersion != Package("transformers")
-            || snapshot.Architectures.Count is 0 or > 4096
-            || snapshot.Architectures.Any(static a => a.Key.Length is 0 or > 160 || a.Value is not ("text-generation" or "multimodal" or "other"))
-            || !ValidNames(snapshot.ModelTypes) || !ValidNames(snapshot.ToolParsers) || !ValidNames(snapshot.ReasoningParsers))
+                                                    || snapshot.Architectures.Count is 0 or > 4096
+                                                    || snapshot.Architectures.Any(static a => a.Key.Length is 0 or > 160 || a.Value is not ("text-generation" or "multimodal" or "other"))
+                                                    || !ValidNames(snapshot.ModelTypes) || !ValidNames(snapshot.ToolParsers) || !ValidNames(snapshot.ReasoningParsers))
         {
             throw new InvalidDataException(Invalid);
         }
@@ -100,7 +110,7 @@ internal sealed partial class VllmProfile
 
     private static bool ValidNames(string[] names) =>
         names.Length is > 0 and <= 4096 && names.All(static n => n is { Length: > 0 and <= 160 })
-        && names.Distinct(StringComparer.Ordinal).Count() == names.Length;
+                                        && names.Distinct(StringComparer.Ordinal).Count() == names.Length;
 
     private static bool Compatible(Wheel wheel, string torch, string flash)
     {
@@ -163,11 +173,12 @@ internal sealed partial class VllmProfile
             return Filename.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && WheelTarget().IsMatch(Filename[prefix.Length..]);
         }
 
-        internal Uri DownloadUri() => Source switch
-        {
-            "flashinfer" => new Uri($"https://github.com/flashinfer-ai/flashinfer/releases/download/v{Version.Split('+')[0]}/{Filename}"),
-            "cu130" or "cu132" => new Uri($"https://download-r2.pytorch.org/whl/{Source}/{Uri.EscapeDataString(Filename)}"),
-            _ => new Uri($"https://files.pythonhosted.org/packages/{Source[..2]}/{Source[2..4]}/{Source[4..]}/{Filename}")
-        };
+        internal Uri DownloadUri() =>
+            Source switch
+            {
+                "flashinfer" => new Uri($"https://github.com/flashinfer-ai/flashinfer/releases/download/v{Version.Split('+')[0]}/{Filename}"),
+                "cu130" or "cu132" => new Uri($"https://download-r2.pytorch.org/whl/{Source}/{Uri.EscapeDataString(Filename)}"),
+                _ => new Uri($"https://files.pythonhosted.org/packages/{Source[..2]}/{Source[2..4]}/{Source[4..]}/{Filename}")
+            };
     }
 }

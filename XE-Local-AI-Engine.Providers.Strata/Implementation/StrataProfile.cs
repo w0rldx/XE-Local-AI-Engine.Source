@@ -22,8 +22,16 @@ internal sealed class StrataProfile
     internal long DownloadBytes => Assets.Sum(static asset => asset.Bytes);
     internal long ExpandedBytes => Assets.Sum(static asset => asset.ExpandedBytes);
     internal long RequiredFreeBytes => ExpandedBytes + Assets.Max(static asset => asset.Bytes) + (512L << 20);
-    internal RuntimeComponentVersion[] Components => [.. Assets.Select(static asset =>
-        new RuntimeComponentVersion { Name = asset.Name, Version = asset.Version })];
+
+    internal RuntimeComponentVersion[] Components =>
+    [
+        .. Assets.Select(static asset =>
+            new RuntimeComponentVersion
+            {
+                Name = asset.Name,
+                Version = asset.Version
+            })
+    ];
 
     internal static StrataProfile Parse(byte[] bytes)
     {
@@ -41,7 +49,8 @@ internal sealed class StrataProfile
         return profile;
     }
 
-    private static bool ValidVersion(string version) => version.Length <= 24
+    private static bool ValidVersion(string version) =>
+        version.Length <= 24
         && System.Version.TryParse(version, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0
         && parsed.ToString() == version;
 
@@ -76,6 +85,7 @@ internal sealed class StrataProfile
             {
                 throw new InvalidDataException("The selected Strata component has invalid pins.");
             }
+
             Name = name;
         }
     }

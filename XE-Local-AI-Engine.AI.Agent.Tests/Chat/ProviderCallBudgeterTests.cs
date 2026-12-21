@@ -76,7 +76,14 @@ public sealed class ProviderCallBudgeterTests
     [Arguments("")]
     public void Budget_ReusedIdProtectsOnlyTheDiscoveryResult(string id)
     {
-        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        var listing = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                name = "search",
+                description = new string('d', 100)
+            }
+        });
         ChatMessage[] messages =
         [
             User("find"),
@@ -101,7 +108,14 @@ public sealed class ProviderCallBudgeterTests
     [Arguments("shared", false)]
     public void Budget_MatchesBatchedDiscoveryResultsInCallOrder(string id, bool discoveryFirst)
     {
-        var listing = JsonSerializer.Serialize(new[] { new { name = "search", description = new string('d', 100) } });
+        var listing = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                name = "search",
+                description = new string('d', 100)
+            }
+        });
         var discovery = new FunctionCallContent(id, "list_tools");
         var search = new FunctionCallContent(id, "search");
         var menu = new FunctionResultContent(id, listing);
@@ -149,8 +163,14 @@ public sealed class ProviderCallBudgeterTests
     [Test]
     public void Budget_ExcerptPreservesUnicodeAndMetadataAndUsesTheRoundDivisor()
     {
-        var properties = new AdditionalPropertiesDictionary { ["key"] = "value" };
-        var original = new FunctionResultContent("id", "漢字😀" + new string('x', 500)) { AdditionalProperties = properties };
+        var properties = new AdditionalPropertiesDictionary
+        {
+            ["key"] = "value"
+        };
+        var original = new FunctionResultContent("id", "漢字😀" + new string('x', 500))
+        {
+            AdditionalProperties = properties
+        };
         ChatMessage[] messages = [User("find"), AssistantToolCall("id", "search"), new(ChatRole.Tool, [original])];
         var result = ProviderCallBudgeter.Budget(messages, 10, 100, Options(excerptChars: 3), charsPerToken: 3);
         var part = (FunctionResultContent)result.Messages[^1].Contents.Single();

@@ -11,10 +11,17 @@ internal sealed class StrataStore
 {
     internal const string Recovery = "The Strata policy could not be verified. Restore the last trusted state.";
     internal const string Busy = "Strata is in use. Stop it and wait for any active operation before retrying.";
+
     internal const string Stale = "The Strata selection changed. Refresh and retry.";
+
     // 17 base64 catalogs plus 4,096 revocations and slot metadata must fit in the 2 MiB policy file.
     private const int MaxCatalogBytes = 64 * 1024;
-    private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
     private readonly RuntimeProfileTrust _trust;
     private readonly string _state;
     private readonly string _marker;
@@ -30,7 +37,9 @@ internal sealed class StrataStore
 
     internal string Root { get; }
     internal bool CanImport => _trust.CanImport;
-    internal string PathFor(Guid slot) => Path.Combine(Root, $"version-{slot:N}");
+
+    internal string PathFor(Guid slot) =>
+        Path.Combine(Root, $"version-{slot:N}");
 
     internal static void EnsurePrivate(string directory)
     {
@@ -62,6 +71,7 @@ internal sealed class StrataStore
                 await Task.Delay(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
             }
         }
+
         return null;
     }
 
@@ -113,7 +123,7 @@ internal sealed class StrataStore
             if (saved.Generation is <= 0 or long.MaxValue || saved.Revoked.Count > 4096 || saved.Revoked.Any(static id => !SignedRuntimeCatalog.ValidId(id))
                 || (saved.Document is null) != (saved.AcceptedAtUtc is null) || saved.Installed.Count > 16 || saved.Retiring.Count > 17
                 || saved.Retiring.Contains(Guid.Empty) || saved.Installed.Any(static item => item is null || item.Slot == Guid.Empty
-                    || item.Receipt is { Length: > MaxCatalogBytes } || !SignedRuntimeCatalog.IsDigest(item.Id))
+                                                                                                          || item.Receipt is { Length: > MaxCatalogBytes } || !SignedRuntimeCatalog.IsDigest(item.Id))
                 || saved.Installed.Select(static item => item.Slot).Concat(saved.Retiring).Distinct().Count() != saved.Installed.Count + saved.Retiring.Count
                 || saved.Installed.Select(static item => item.Id).Distinct(StringComparer.Ordinal).Count() != saved.Installed.Count
                 || saved.ActiveId is null && saved.Installed.Count != 0 || saved.ActiveId is not null && saved.Find(saved.ActiveId) is null
@@ -171,7 +181,10 @@ internal sealed class StrataStore
         }
 
         var catalog = SignedRuntimeCatalog.Decode(_trust, document, RuntimeIds.Strata);
-        var state = new State { Catalog = catalog };
+        var state = new State
+        {
+            Catalog = catalog
+        };
         foreach (var profile in catalog.Profiles.Select(StrataProfile.Parse))
         {
             state.Profiles[profile.Id] = profile;
@@ -215,19 +228,37 @@ internal sealed class StrataStore
         public required IReadOnlyList<Installed> Installed { get; init; }
         public required IReadOnlyList<Guid> Retiring { get; init; }
 
-        internal Installed? Find(string? id) => Installed.FirstOrDefault(item => item.Id == id);
+        internal Installed? Find(string? id) =>
+            Installed.FirstOrDefault(item => item.Id == id);
     }
 
     internal sealed class State
     {
-        internal static State Invalid { get; } = new() { Broken = true };
+        internal static State Invalid { get; } = new()
+        {
+            Broken = true
+        };
+
         internal bool Broken { get; init; }
         internal SignedRuntimeCatalog? Catalog { get; init; }
-        internal Dictionary<string, StrataProfile> Profiles { get; } = new(StringComparer.Ordinal) { [StrataProfile.BuiltIn.Id] = StrataProfile.BuiltIn };
+
+        internal Dictionary<string, StrataProfile> Profiles { get; } = new(StringComparer.Ordinal)
+        {
+            [StrataProfile.BuiltIn.Id] = StrataProfile.BuiltIn
+        };
+
         internal HashSet<string> Retained { get; } = new(StringComparer.Ordinal);
+
         internal Saved Saved { get; set; } = new()
         {
-            Generation = 0, Document = null, AcceptedAtUtc = null, Revoked = [], ActiveId = null, PreviousId = null, Installed = [], Retiring = []
+            Generation = 0,
+            Document = null,
+            AcceptedAtUtc = null,
+            Revoked = [],
+            ActiveId = null,
+            PreviousId = null,
+            Installed = [],
+            Retiring = []
         };
 
         internal string? Recommended => Catalog is null ? StrataProfile.BuiltIn.Id : Catalog.RecommendedId;
@@ -247,8 +278,10 @@ internal sealed class StrataStore
             return Saved.Revoked.Contains(id, StringComparer.Ordinal) ? "This Strata profile has been revoked." : null;
         }
 
-        internal string? DownloadBlocked(string id, DateTimeOffset now) => Retained.Contains(id)
+        internal string? DownloadBlocked(string id, DateTimeOffset now) =>
+            Retained.Contains(id)
             || id != StrataProfile.BuiltIn.Id && (Catalog is null || Catalog.ExpiresAtUtc <= now || Saved.AcceptedAtUtc > now)
-                ? "Import a current signed profile before installing this version." : null;
+                ? "Import a current signed profile before installing this version."
+                : null;
     }
 }

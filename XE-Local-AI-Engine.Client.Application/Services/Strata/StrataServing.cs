@@ -1,7 +1,6 @@
 namespace XE_Local_AI_Engine.Client.Services.Strata;
 
 using Microsoft.Extensions.AI;
-
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Runtimes;
 using XE_Local_AI_Engine.Client.Services.Strata.Serving;
@@ -39,15 +38,21 @@ internal sealed class StrataServing : IRuntimeServing
             {
                 throw new ExternalProviderModelUnavailableException(StrataCoordinator.Unverified);
             }
+
             return new ExternalProviderModelDescriptor
             {
-                WireId = recipe.WireId, DisplayName = recipe.Name, ContextLength = record.Context,
-                SupportsTools = true, SupportsReasoning = true, ThinkingSwitch = true
+                WireId = recipe.WireId,
+                DisplayName = recipe.Name,
+                ContextLength = record.Context,
+                SupportsTools = true,
+                SupportsReasoning = true,
+                ThinkingSwitch = true
             };
         });
     }
 
-    public IEmbeddingGenerator<string, Embedding<float>>? OpenEmbeddingGenerator(string artifactKey, ModelResidencyIntent intent) => null;
+    public IEmbeddingGenerator<string, Embedding<float>>? OpenEmbeddingGenerator(string artifactKey, ModelResidencyIntent intent) =>
+        null;
 
     public async Task<RuntimeModelBehaviour?> GetBehaviourAsync(string artifactKey, CancellationToken ct)
     {
@@ -56,11 +61,19 @@ internal sealed class StrataServing : IRuntimeServing
         {
             return null;
         }
+
         var offerable = await _files.VerifiedAsync(recipe, _runtime, ct);
         return new RuntimeModelBehaviour
         {
-            MaxContextTokens = record.Context, Tools = true, Vision = false, Reasoning = true, NativeReasoning = false,
-            ThinkingSwitch = true, ReasoningBudgetEnforceable = false, ServesEmbeddings = false, Offerable = offerable,
+            MaxContextTokens = record.Context,
+            Tools = true,
+            Vision = false,
+            Reasoning = true,
+            NativeReasoning = false,
+            ThinkingSwitch = true,
+            ReasoningBudgetEnforceable = false,
+            ServesEmbeddings = false,
+            Offerable = offerable,
             NotOfferableReason = offerable ? null : StrataCoordinator.Unverified
         };
     }
@@ -76,15 +89,26 @@ internal sealed class StrataServing : IRuntimeServing
             {
                 continue;
             }
+
             offered.Add(new LocalModelDescriptor
             {
-                ModelName = StrataModelFiles.RoutingId(recipe), ProviderName = EngineRuntimeModelProvider.Name,
-                RuntimeId = RuntimeId, ArtifactKey = recipe.ArtifactKey, DisplayName = recipe.Name, Origin = source.Origin,
-                IsAvailable = true, SizeBytes = recipe.DerivedBytes, ModifiedAt = record.VerifiedAtUtc,
-                MaxContextTokens = record.Context, IsToolCapable = true, IsReasoningCapable = true, ReasoningBudgetEnforceable = false,
+                ModelName = StrataModelFiles.RoutingId(recipe),
+                ProviderName = EngineRuntimeModelProvider.Name,
+                RuntimeId = RuntimeId,
+                ArtifactKey = recipe.ArtifactKey,
+                DisplayName = recipe.Name,
+                Origin = source.Origin,
+                IsAvailable = true,
+                SizeBytes = recipe.DerivedBytes,
+                ModifiedAt = record.VerifiedAtUtc,
+                MaxContextTokens = record.Context,
+                IsToolCapable = true,
+                IsReasoningCapable = true,
+                ReasoningBudgetEnforceable = false,
                 Capabilities = ["completion", "tools", "thinking"]
             });
         }
+
         return offered;
     }
 
@@ -93,12 +117,15 @@ internal sealed class StrataServing : IRuntimeServing
         var ready = await _runtime.GetEnvironmentAsync(ct) is not null;
         return new ModelProviderHealth
         {
-            ProviderName = RuntimeId, IsHealthy = ready, ObservedAt = _clock.GetUtcNow(),
+            ProviderName = RuntimeId,
+            IsHealthy = ready,
+            ObservedAt = _clock.GetUtcNow(),
             Diagnostics = ready ? [] : ["Install a compatible Strata version in Node Settings."]
         };
     }
 
-    public Task WarmAsync(string artifactKey, ModelResidencyIntent intent, CancellationToken ct) => Task.CompletedTask;
+    public Task WarmAsync(string artifactKey, ModelResidencyIntent intent, CancellationToken ct) =>
+        Task.CompletedTask;
 
     public async Task UnloadAsync(string artifactKey, CancellationToken ct)
     {
@@ -115,6 +142,7 @@ internal sealed class StrataServing : IRuntimeServing
         {
             return false;
         }
+
         await UnloadAsync(artifactKey, ct);
         try
         {
@@ -134,7 +162,11 @@ internal sealed class StrataServing : IRuntimeServing
         {
             return null;
         }
-        return new LocalModelRuntimeInfo { EffectiveContextTokens = record.Context };
+
+        return new LocalModelRuntimeInfo
+        {
+            EffectiveContextTokens = record.Context
+        };
     }
 
     public async ValueTask<IManagedExternalLease?> AcquireTurnLeaseAsync(string artifactKey, CancellationToken ct) =>

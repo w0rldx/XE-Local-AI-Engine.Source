@@ -901,8 +901,16 @@ public sealed class VllmServerCoordinatorTests
             runtime.AcquireUseLockOrNull().Returns(_ => lockDenied ? null : real.AcquireUseLockOrNull());
             runtime.GetStatus().Returns(_ => new VllmRuntimeStatus
             {
-                Phase = VllmRuntimePhase.Ready, Installed = real.GetStatus().Installed, InterpreterPresent = false, IsRunning = false,
-                BlockedReason = reason, LogLines = [], Mismatches = [], SanitizedError = null, StartedAtUtc = null, CompletedAtUtc = null
+                Phase = VllmRuntimePhase.Ready,
+                Installed = real.GetStatus().Installed,
+                InterpreterPresent = false,
+                IsRunning = false,
+                BlockedReason = reason,
+                LogLines = [],
+                Mismatches = [],
+                SanitizedError = null,
+                StartedAtUtc = null,
+                CompletedAtUtc = null
             });
             return runtime;
         });
