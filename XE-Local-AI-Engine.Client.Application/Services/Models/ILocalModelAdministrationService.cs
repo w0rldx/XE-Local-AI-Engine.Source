@@ -47,7 +47,7 @@ public sealed class LocalModelSelectionResult
 /// <summary>Transport-neutral local-model deletion and default-selection application boundary.</summary>
 public interface ILocalModelAdministrationService
 {
-    Task<LocalModelDeletionResult> DeleteAsync(string? modelName, CancellationToken cancellationToken = default);
+    Task<LocalModelDeletionResult> DeleteAsync(string? modelName, string? confirmedPreparation = null, CancellationToken cancellationToken = default);
 
     Task<LocalModelSelectionResult> SelectDefaultAsync(string? modelName,
         LocalModelSelectionPolicy policy,

@@ -102,6 +102,7 @@ internal static class RuntimeEndpointMapper
                 {
                     Phase = server.Phase,
                     RoutingModelId = server.RoutingModelId,
+                    ModelDisplayName = server.ModelDisplayName,
                     Leases = server.Leases,
                     StartedAtUtc = server.StartedAtUtc,
                     LastFailure = server.LastFailure,

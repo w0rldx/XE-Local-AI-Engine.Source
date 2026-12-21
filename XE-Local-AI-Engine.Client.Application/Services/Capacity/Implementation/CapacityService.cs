@@ -172,7 +172,7 @@ public sealed class CapacityService : ICapacityService
 
         if (_runtimes.TryFindForModel(request.ModelName, out var runtime, out var artifactKey))
         {
-            return runtime.Descriptor.Residency == RuntimeResidencyClass.FixedFootprintTenant
+            return runtime.Descriptor.Residency is RuntimeResidencyClass.FixedFootprintTenant or RuntimeResidencyClass.ExclusiveDevice
                 ? Unbudgeted(CapacityVerdict.Allow, ReasonAllowFixedFootprint)
                 : await DecideLocalAsync(request with
                 {

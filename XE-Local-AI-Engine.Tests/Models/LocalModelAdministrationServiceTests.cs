@@ -186,7 +186,7 @@ public sealed class LocalModelAdministrationServiceTests
             RemovedModelNames = ["local"],
             StageReceipt = receipt
         };
-        harness.DeletionCoordinator.CommitDeleteAsync("local", Arg.Any<CancellationToken>()).Returns(committed);
+        harness.DeletionCoordinator.CommitDeleteAsync("local", null, Arg.Any<CancellationToken>()).Returns(committed);
 
         // The llama.cpp routing id reaches the journalled coordinator as its artifact key.
         var result = await harness.Service.DeleteAsync("rt:llamacpp/local");
@@ -209,7 +209,7 @@ public sealed class LocalModelAdministrationServiceTests
             RemovedModelNames = ["local"],
             StageReceipt = receipt
         };
-        harness.DeletionCoordinator.CommitDeleteAsync("local", Arg.Any<CancellationToken>()).Returns(committed);
+        harness.DeletionCoordinator.CommitDeleteAsync("local", null, Arg.Any<CancellationToken>()).Returns(committed);
         harness.DeletionCoordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None)
                .Returns(Task.FromException(new IOException("purge failed")));
 
@@ -229,7 +229,7 @@ public sealed class LocalModelAdministrationServiceTests
 
         _ = await harness.Service.DeleteAsync("local");
 
-        await harness.DeletionCoordinator.DidNotReceive().CommitDeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await harness.DeletionCoordinator.DidNotReceive().CommitDeleteAsync(Arg.Any<string>(), null, Arg.Any<CancellationToken>());
         _ = await harness.ProviderResolver.Received(1).ResolveProviderNameForModelAsync("local", Arg.Any<CancellationToken>());
     }
 

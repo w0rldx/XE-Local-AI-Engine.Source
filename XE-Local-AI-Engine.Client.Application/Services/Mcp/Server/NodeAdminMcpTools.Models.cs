@@ -158,7 +158,18 @@ public sealed partial class NodeAdminMcpTools
     {
         return await InvokeAuditedAsync("delete_model", AuditArguments(new KeyValuePair<string, object?>("model_name", model_name)), async () =>
         {
-            var result = await _localModelAdministrationService.DeleteAsync(model_name, cancellationToken);
+            LocalModelDeletionResult result;
+            try
+            {
+                result = await _localModelAdministrationService.DeleteAsync(model_name, cancellationToken: cancellationToken);
+            }
+            catch (ModelOperationNotSupportedByProviderException exception)
+            {
+                return new McpModelDeleteResponse
+                {
+                    Deleted = false, ModelName = model_name, FailureCode = "model_delete_conflict", DisplayMessage = exception.Message
+                };
+            }
             return new McpModelDeleteResponse
             {
                 Deleted = result.Deleted,

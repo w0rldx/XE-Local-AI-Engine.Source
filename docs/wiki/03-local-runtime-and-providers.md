@@ -16,7 +16,7 @@
 
 This page is the heart of the 2026-06-17 runtime re-architecture. It explains how XE Local AI Engine runs models through node-owned host child processes: the provider-neutral seams in `Providers.Abstractions`, the host **llama.cpp** process supervisor that spawns and tree-kills `llama-server` children, runtime-binary acquisition (prebuilt download, operator bring-your-own override, and the in-app **source build**), and the satellite providers (HuggingFace GGUF store, capability detection, Codex OAuth cloud chat). Model *recommendation* (hardware-aware GGUF fit) is owned by [07-model-fit.md](07-model-fit.md); this page covers only how a model gets selected, loaded, and served.
 
-The big picture: there is **no Docker** and **no container sandbox** in the inference path, and the old `HostAgent` connection layer has been deleted. Inference = a host `llama-server` child process, localhost-bound, owned by a singleton supervisor. See [01-architecture-overview.md](01-architecture-overview.md) for where this fits in the node.
+XE supervises native inference processes directly. The default llama.cpp server binds to localhost. vLLM uses a private Unix socket. Strata runs in private Linux namespaces and accepts requests over its own Unix socket. See [the architecture overview](01-architecture-overview.md) for how the node routes models.
 
 > **Scoped exception.** [ADR 0004](../adr/0004-development-mode-container-execution-docker-stopgap.md) permits Docker for Development Mode build/test/lint execution only; nothing on this page is affected, since model hosting, acquisition, embeddings and image generation keep a **driver-only** footprint with no container dependency (details: [Architecture Overview](01-architecture-overview.md#what-the-system-is)).
 
@@ -151,6 +151,7 @@ except the idle holder's own lease request (`raisesDemand: false`). A device ten
 | Dataset generation (`DatasetGenerationHostedService`) | shared `DatasetGeneration`, peeked first | through the teacher's llama-server | none | never evicted; a refused claim stays queued | cancel the dataset |
 | Model Lab warm worker (`ModelLabGpuSession`, [wiki 25](25-model-lab.md)) | exclusive `ModelLabExperiment`, held across jobs | none for the worker; steering arms load through the harness under the session's lease | yes, held across jobs (`raisesDemand: false`) | the only lease holder: any demand evicts it once idle | `model-lab/warm/eject` |
 | vLLM server (`VllmServerCoordinator`, ADR 0025) | shared `VllmServer` from start to a verified stop, taken before it registers as a tenant; refused beside `ImageJob` | its start window, ticket before the fit check | never | a device tenant: an explicit wait stops it only while idle; a llama ensure never evicts it | `vllm/server/stop` |
+| Strata (`StrataCoordinator`) | exclusive `StrataServer` from admission to verified stop, including idle time | only during startup | holds llama (`raisesDemand: false`), image and speech reservations until exit | An idle generation yields on demand. A turn retains its lease across tool calls. | `runtimes/strata/stop` |
 | Model Lab CPU jobs (PyTorch source index, training stepper) | none | none | none | no GPU; `TrainingRuntimeUsers` only keeps the runtime from being replaced under them | — |
 
 ### Spawn attempt sequencing, startup capture and one-shot fallbacks
@@ -377,6 +378,15 @@ until a release owner provisions a public verification key.
 `/models` also adds a public Hugging Face safetensors repo found by search ([ADR 0026](../adr/0026-operator-added-vllm-models.md)): a pre-check that reads no weight byte, then Add, whose button names the exact download size, plus a confirmation tick for an unverified publisher. An added model downloads, verifies and deletes like a catalog one and is offered only after its load test passes.
 
 See [the reference page](reference/03-satellite-and-cloud-providers.md#managed-vllm-runtime) for the rest of this section.
+
+### Managed Strata runtime
+
+In **Node Settings → Runtimes**, install Strata on a supported Linux x64 node with one 32 GB NVIDIA GPU.
+Use **Prepare for Strata** on a matching local Qwen3.6 or merged Qwen4 GGUF under **Models**. Verify the
+prepared entry before choosing it in chat. Strata uses the GPU exclusively while loaded. Uninstalling the
+runtime keeps both original and prepared files.
+
+See [Strata storage and execution](reference/03-runtime-binaries-and-tuning.md#managed-strata-runtime) for model sizes, supported features, isolation and recovery.
 
 ---
 

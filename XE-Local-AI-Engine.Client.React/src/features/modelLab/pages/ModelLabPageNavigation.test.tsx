@@ -100,7 +100,7 @@ vi.mock("@/features/modelLab/components/ArchitectureExplorer", () => ({
 }));
 
 // Ambient: the page picker also lists other runtimes' models that read prompt tokens; none here.
-setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [], localPreparations: [] }));
 
 function stubModels(names: string[] = [tiny, other]): void {
 	server.use(

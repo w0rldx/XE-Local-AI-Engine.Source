@@ -352,6 +352,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "external-apps/x",
             "model-lab/x",
             "models/x",
+            "strata-models/registration.json",
             "model-catalog-remote-cache.json",
         ):
             with self.subTest(planted=planted), tempfile.TemporaryDirectory() as root:

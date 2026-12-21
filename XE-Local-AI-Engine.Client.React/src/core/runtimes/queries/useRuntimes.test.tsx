@@ -30,7 +30,9 @@ function model(verified: boolean, running: boolean) {
 
 async function readTwice(first: object, second: object): Promise<unknown[]> {
 	let answer = first;
-	server.use(http.get(localApiPath("runtimes/models"), () => HttpResponse.json({ models: [answer], runtimes: [] })));
+	server.use(
+		http.get(localApiPath("runtimes/models"), () => HttpResponse.json({ models: [answer], runtimes: [], localPreparations: [] })),
+	);
 	const { wrapper, queryClient } = createProvidersWrapper();
 	const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 	const { result } = renderHook(() => useRuntimeModels(), { wrapper });

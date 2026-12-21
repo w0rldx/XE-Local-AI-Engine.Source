@@ -37,6 +37,9 @@ public sealed class ProcessSpawnReceiptStore
     /// <summary>False off Linux or without a data directory: nothing is written and nothing is read back.</summary>
     public bool IsEnabled => _directory is not null;
 
+    /// <summary>A serialized supervisor must not start another generation while a previous receipt is unresolved.</summary>
+    public bool HasReceipts => _directory is not null && Directory.Exists(_directory) && Directory.EnumerateFiles(_directory, "*.json").Any();
+
     /// <summary>
     ///     Records the child behind <paramref name="handle" /> and returns a handle whose dispose also removes the receipt. Best-effort:
     ///     a receipt that cannot be written is logged and the untracked handle returned, so a spawn never fails over bookkeeping.

@@ -1,6 +1,5 @@
 namespace XE_Local_AI_Engine.Providers.Vllm.Implementation;
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -48,18 +47,8 @@ internal sealed class VllmSocketDirectory
     public static VllmSocketDirectory ForNode(string nodeDataRoot)
     {
         var uid = LinuxFileStatus.EffectiveUserId;
-        return new VllmSocketDirectory(ResolveShortRoot(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"), uid), nodeDataRoot, uid);
+        return new VllmSocketDirectory(LinuxFileStatus.ResolveShortRoot(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"), uid), nodeDataRoot, uid);
     }
-
-    /// <summary><paramref name="runtimeDirectory" /> when it is an absolute 0700 directory owned by <paramref name="uid" />, else <c>/tmp</c>.</summary>
-    // S5443 flags "/tmp" as a race hazard; the directory made under it is re-verified owner-only before each use, so a planted one is refused.
-    [SuppressMessage("Security Hotspot",
-        "S5443:Using publicly writable directories is security-sensitive",
-        Justification = "Only the parent; the xe-vllm directory under it is lstat-verified 0700 and owned by this uid before every spawn.")]
-    internal static string ResolveShortRoot(string? runtimeDirectory, uint uid) =>
-        runtimeDirectory is { Length: > 0 } && Path.IsPathFullyQualified(runtimeDirectory) && LinuxFileStatus.IsOwnerOnlyDirectory(runtimeDirectory, uid)
-            ? runtimeDirectory
-            : "/tmp";
 
     public string SocketPath(long generation) =>
         Path.Combine(Root, generation.ToString(CultureInfo.InvariantCulture) + ".sock");

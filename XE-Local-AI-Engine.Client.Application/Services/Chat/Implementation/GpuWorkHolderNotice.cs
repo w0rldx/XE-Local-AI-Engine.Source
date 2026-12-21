@@ -63,6 +63,7 @@ internal static class GpuWorkHolderNotice
                 GpuWorkKind.EvaluationRun => Notice(invocationId, EvaluationRunMessage),
                 GpuWorkKind.Export => Notice(invocationId, ExportMessage),
                 GpuWorkKind.ModelLabExperiment => Notice(invocationId, ModelLabExperimentMessage),
+                GpuWorkKind.StrataServer => Notice(invocationId, "This message was queued behind the managed Strata server."),
                 _ => null
             };
 

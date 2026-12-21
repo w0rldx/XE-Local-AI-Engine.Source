@@ -36,6 +36,7 @@ public sealed class ConfigureAwaitPolicyTests
         "XE-Local-AI-Engine.Providers.ProcessSupervision",
         "XE-Local-AI-Engine.Providers.Python",
         "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
+        "XE-Local-AI-Engine.Providers.Strata",
         "XE-Local-AI-Engine.Providers.Training",
         "XE-Local-AI-Engine.Providers.Vllm",
         "XE-Local-AI-Engine.Providers.WhisperCpp"

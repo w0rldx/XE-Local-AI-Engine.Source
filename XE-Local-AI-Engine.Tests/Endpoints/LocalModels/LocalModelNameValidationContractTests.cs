@@ -145,7 +145,7 @@ public sealed class LocalModelNameValidationContractTests
     public async Task DeleteLocalModel_WhenTheRouteNameCarriesAnEncodedSlash_IsJudgedAfterDecoding()
     {
         var administration = Substitute.For<ILocalModelAdministrationService>();
-        administration.DeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+        administration.DeleteAsync(Arg.Any<string>(), null, Arg.Any<CancellationToken>())
                       .Returns(callInfo => new LocalModelDeletionResult
                       {
                           Succeeded = true,
@@ -169,7 +169,7 @@ public sealed class LocalModelNameValidationContractTests
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
         await administration.Received(requiredNumberOfCalls: 1)
-                            .DeleteAsync("hf.co/unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL", Arg.Any<CancellationToken>());
+                            .DeleteAsync("hf.co/unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL", null, Arg.Any<CancellationToken>());
     }
 
     /// <summary>

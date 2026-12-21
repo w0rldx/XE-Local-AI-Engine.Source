@@ -27,7 +27,7 @@ vi.mock("@/features/modelLab/components/TraceExperiments", () => ({ TraceExperim
 vi.mock("@/core/ui/components/CodeEditor/CodeEditor", () => ({ CodeEditor: () => null }));
 
 // Ambient: the page picker also lists other runtimes' models that read prompt tokens; none unless a test says so.
-setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [], localPreparations: [] }));
 
 const inspection = {
 	modelName: "org/Tiny-GGUF:Q4_K_M",
@@ -354,6 +354,7 @@ describe("ModelLabPage model picker", () => {
 			),
 			jsonRoute("get", "runtimes/models", {
 				runtimes: [],
+				localPreparations: [],
 				models: [
 					{
 						routingModelId: vllm,
@@ -403,6 +404,7 @@ describe("ModelLabPage unverified vLLM model", () => {
 		server.use(
 			jsonRoute("get", "runtimes/models", {
 				runtimes: [],
+				localPreparations: [],
 				models: [
 					{
 						routingModelId: "rt:vllm/qwen-v",
@@ -442,6 +444,7 @@ describe("ModelLabPage model list not answered", () => {
 			http.get(localApiPath("models"), () => HttpResponse.json({ title: "down" }, { status: 500 })),
 			jsonRoute("get", "runtimes/models", {
 				runtimes: [],
+				localPreparations: [],
 				models: [
 					{
 						routingModelId: "rt:vllm/qwen-v",

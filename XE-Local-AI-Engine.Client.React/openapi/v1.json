@@ -19048,6 +19048,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "confirmedPreparation",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
           }
         ],
         "responses": {
@@ -49285,6 +49293,14 @@
           "runtimeId"
         ],
         "properties": {
+          "sourceArtifactKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "confirmedDerivedBytes": {
+            "type": "integer",
+            "nullable": true
+          },
           "runtimeId": {
             "type": "string",
             "minLength": 1,
@@ -49898,6 +49914,59 @@
           }
         }
       },
+      "XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeLocalPreparationResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runtimeId",
+          "artifactKey",
+          "sourceArtifactKey",
+          "sourceSha256",
+          "derivedBytes",
+          "requiredFreeBytes",
+          "reclaimableBytes",
+          "registrations",
+          "prepared"
+        ],
+        "properties": {
+          "runtimeId": {
+            "type": "string"
+          },
+          "artifactKey": {
+            "type": "string"
+          },
+          "sourceArtifactKey": {
+            "type": "string"
+          },
+          "sourceSha256": {
+            "type": "string"
+          },
+          "derivedBytes": {
+            "type": "integer"
+          },
+          "requiredFreeBytes": {
+            "type": "integer"
+          },
+          "reclaimableBytes": {
+            "type": "integer"
+          },
+          "registrations": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "prepared": {
+            "type": "boolean"
+          },
+          "manifestDigest": {
+            "type": "string",
+            "nullable": true
+          },
+          "removalConfirmation": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeManagementAction": {
         "type": "string",
         "description": "",
@@ -49934,10 +50003,17 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "localPreparations",
           "models",
           "runtimes"
         ],
         "properties": {
+          "localPreparations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XE_Local_AI_EngineClientEndpointsRuntimesV1RuntimeLocalPreparationResponse"
+            }
+          },
           "models": {
             "type": "array",
             "items": {
@@ -50281,6 +50357,10 @@
             "type": "string"
           },
           "routingModelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "modelDisplayName": {
             "type": "string",
             "nullable": true
           },
@@ -61457,11 +61537,13 @@
         "description": "",
         "x-enumNames": [
           "FitEstimatedPool",
-          "FixedFootprintTenant"
+          "FixedFootprintTenant",
+          "ExclusiveDevice"
         ],
         "enum": [
           "FitEstimatedPool",
-          "FixedFootprintTenant"
+          "FixedFootprintTenant",
+          "ExclusiveDevice"
         ]
       },
       "XE_Local_AI_EngineProvidersAbstractionsRuntimesRuntimeSetupState": {

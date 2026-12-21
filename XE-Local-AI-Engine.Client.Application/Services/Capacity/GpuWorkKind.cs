@@ -12,5 +12,6 @@ public enum GpuWorkKind
     ModelLabExperiment,
 
     /// <summary>The managed vLLM server, from its start to a verified stop. Shared only: it is a device tenant, never exclusive.</summary>
-    VllmServer
+    VllmServer,
+    StrataServer
 }

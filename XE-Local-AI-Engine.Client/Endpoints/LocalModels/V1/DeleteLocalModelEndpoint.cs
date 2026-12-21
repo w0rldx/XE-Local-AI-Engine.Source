@@ -32,7 +32,7 @@ public sealed class DeleteLocalModelEndpoint : Endpoint<DeleteLocalModelRequest,
         // Decode again here: DeleteLocalModelRequestValidator already ran the grammar over the decoded name, and
         // deleting the same decoded name keeps "validated name == deleted name" true. See ModelRouteName.
         var decodedModelName = ModelRouteName.Decode(req.ModelName);
-        var result = await _administrationService.DeleteAsync(decodedModelName, ct);
+        var result = await _administrationService.DeleteAsync(decodedModelName, req.ConfirmedPreparation, ct);
         if (!result.Succeeded)
         {
             // The validator refuses a bad name first; this keeps the service's own refusal a 400 rather than a 200 without a name.

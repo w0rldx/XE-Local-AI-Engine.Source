@@ -128,6 +128,8 @@ public sealed class RuntimeInspectionIssue
 /// </remarks>
 public sealed class RuntimeAddRequest
 {
+    public string? SourceArtifactKey { get; init; }
+    public long? ConfirmedDerivedBytes { get; init; }
     public string? CatalogModelId { get; init; }
 
     public string? Repo { get; init; }
@@ -171,8 +173,24 @@ public sealed class RuntimeAddResult
 }
 
 /// <summary>The models a runtime holds on this node, plus what its records could not account for.</summary>
+public sealed class RuntimeLocalPreparation
+{
+    public required string RuntimeId { get; init; }
+    public required string ArtifactKey { get; init; }
+    public required string SourceArtifactKey { get; init; }
+    public required string SourceSha256 { get; init; }
+    public required long DerivedBytes { get; init; }
+    public required long RequiredFreeBytes { get; init; }
+    public required long ReclaimableBytes { get; init; }
+    public required int Registrations { get; init; }
+    public required bool Prepared { get; init; }
+    public string? ManifestDigest { get; init; }
+    public string? RemovalConfirmation { get; init; }
+}
+
 public sealed class RuntimeModelList
 {
+    public IReadOnlyList<RuntimeLocalPreparation> LocalPreparations { get; init; } = [];
     public required IReadOnlyList<RuntimeModelRow> Models { get; init; }
 
     /// <summary>Set when the runtime's model records could not be read: nothing is offered and nothing is deleted.</summary>

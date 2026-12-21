@@ -38,8 +38,11 @@ export function useRuntimeAcquisition() {
 
 	const add = useMutation({
 		...addRuntimeModelMutation(),
-		onSuccess: async (response) => {
-			toast.success(response.message?.trim() || t("pages.models.runtimes.added"));
+		onSuccess: async (response, variables) => {
+			toast.success(
+				response.message?.trim() ||
+					(variables.body.sourceArtifactKey ? t("pages.models.strata.started") : t("pages.models.runtimes.added")),
+			);
 			setTarget(null);
 			inspect.reset();
 			await Promise.all([

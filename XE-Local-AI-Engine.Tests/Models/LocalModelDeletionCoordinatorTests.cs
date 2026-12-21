@@ -16,7 +16,7 @@ public sealed class LocalModelDeletionCoordinatorTests
     {
         await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
 
-        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
 
         AssertEx.False(File.Exists(context.WeightPath));
         AssertEx.Null(await context.Registry.FindAsync(context.ModelName, CancellationToken.None));
@@ -42,7 +42,7 @@ public sealed class LocalModelDeletionCoordinatorTests
             Key = "key"
         }, CancellationToken.None);
 
-        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
         await context.Coordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None);
 
         AssertEx.Null(await context.Verifications.GetAsync(context.ModelName, CancellationToken.None));
@@ -55,7 +55,7 @@ public sealed class LocalModelDeletionCoordinatorTests
         // The delete's lease has ended: a re-add of the same key and its options land before the old operation purges.
         await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
         var entry = AssertEx.NotNull(await context.Registry.FindAsync(context.ModelName, CancellationToken.None));
-        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
         context.LaunchOptionsStore.ClearReceivedCalls();
         await File.WriteAllBytesAsync(context.WeightPath, [1, 3, 3, 7]);
         await context.Registry.UpsertAsync(entry, CancellationToken.None);
@@ -78,7 +78,7 @@ public sealed class LocalModelDeletionCoordinatorTests
     public async Task OptionsForADeletedModel_AreRefused()
     {
         await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
-        _ = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        _ = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
 
         var refusal = await AssertEx.ThrowsAsync<ArgumentException>(() => context.LaunchOptions.SetAsync(context.ModelName, LocalModelDeletionTestFixture.Threads(4), CancellationToken.None));
 
@@ -99,7 +99,7 @@ public sealed class LocalModelDeletionCoordinatorTests
         context.LaunchOptionsStore.DeleteAsync(context.ModelName, Arg.Any<CancellationToken>())
                .Returns(_ => Task.FromException<bool>(new IOException("database is locked")), _ => Task.FromResult(true));
 
-        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
         await context.Coordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None);
 
         var journal = Path.Combine(context.Directory.Path, ".operations", "delete", committed.OperationId.ToString("N"), "journal.json");
@@ -122,7 +122,7 @@ public sealed class LocalModelDeletionCoordinatorTests
         context.MapStore.FailRemovalOnCall = 1;
 
         _ = await AssertEx.ThrowsAsync<InvalidOperationException>(() =>
-            context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None));
+            context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None));
 
         AssertEx.True(File.Exists(context.WeightPath));
         AssertEx.NotNull(await context.Registry.FindAsync(context.ModelName, CancellationToken.None));
@@ -143,7 +143,7 @@ public sealed class LocalModelDeletionCoordinatorTests
         // The compensation failure must not become the caller's exception: the endpoint discriminates on the
         // ORIGINAL type to answer its 409, and the journal left behind is what startup recovery replays.
         var thrown = await AssertEx.ThrowsAsync<InvalidOperationException>(() =>
-            context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None));
+            context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None));
 
         AssertEx.Equal("injected removal failure", thrown.Message);
         var deleteRoot = Path.Combine(context.Directory.Path, ".operations", "delete");
@@ -156,7 +156,7 @@ public sealed class LocalModelDeletionCoordinatorTests
     public async Task ReconcileCommittedJournal_PurgesAfterSimulatedResponseCrash()
     {
         await using var context = await LocalModelDeletionTestFixture.CreateContextAsync();
-        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
         var quarantine = Path.Combine(context.Directory.Path, committed.StageReceipt.StagedMembers.Single().QuarantineRelativePath);
         AssertEx.True(File.Exists(quarantine));
 
@@ -195,7 +195,7 @@ public sealed class LocalModelDeletionCoordinatorTests
         // The TYPE is the contract: ConflictExceptionHandler discriminates on it to answer 409
         // InstalledModelHasDependentAdapters instead of the 500 a bare InvalidOperationException would produce.
         _ = await AssertEx.ThrowsAsync<InstalledModelDependentAdaptersException>(() =>
-            context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None));
+            context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None));
 
         AssertEx.True(File.Exists(context.WeightPath), "A refused delete must not touch the base weights.");
         AssertEx.NotNull(await context.Registry.FindAsync(context.ModelName, CancellationToken.None));
@@ -229,7 +229,7 @@ public sealed class LocalModelDeletionCoordinatorTests
         }, CancellationToken.None);
         context.MapStore.Seed(adapterName);
 
-        _ = await context.Coordinator.CommitDeleteAsync(adapterName, CancellationToken.None);
+        _ = await context.Coordinator.CommitDeleteAsync(adapterName, null, CancellationToken.None);
 
         AssertEx.False(File.Exists(adapterPath));
         AssertEx.True(File.Exists(context.WeightPath), "Deleting an adapter must leave its base installed.");

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
+using XE_Local_AI_Engine.Client.Services.Strata.Store;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.HuggingFace.Options;
 
@@ -20,6 +21,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
     private const string LlamaCppRowProvider = "llamacpp";
 
     private readonly DeletionJournalStore _journals;
+    private readonly StrataModelFiles _strata;
     private readonly IInstalledModelSnapshotCoordinator _snapshotCoordinator;
     private readonly IInstalledGgufDeletionStore _deletionStore;
     private readonly ICoordinatedModelProviderMapStore _providerMapStore;
@@ -35,10 +37,13 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         HuggingFaceOptions options,
         LlamaCppLaunchOptions launchOptions,
         LlamaVerificationStore verifications,
+        StrataModelFiles strata,
         ILogger<LocalModelDeletionCoordinator> logger)
     {
         ArgumentNullException.ThrowIfNull(launchOptions);
         ArgumentNullException.ThrowIfNull(verifications);
+        ArgumentNullException.ThrowIfNull(strata);
+        _strata = strata;
         _launchOptions = launchOptions;
         _verifications = verifications;
         _snapshotCoordinator = snapshotCoordinator;
@@ -50,7 +55,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         _journals = new(options.ModelsDirectory, logger);
     }
 
-    public async Task<CommittedModelDeletion> CommitDeleteAsync(string modelName, CancellationToken cancellationToken = default)
+    public async Task<CommittedModelDeletion> CommitDeleteAsync(string modelName, string? confirmedPreparation = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
         await using var lease = await _snapshotCoordinator.AcquireMutationAsync(new InstalledModelMutationRequest
@@ -62,7 +67,12 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         await EnsureNoDependentAdaptersAsync(snapshot, cancellationToken);
         var stagePlan = GgufDeletionStageReceipt.Create(ToProviderSnapshot(snapshot), Guid.NewGuid());
         var mappings = await ReadAliasMappingsAsync(lease, stagePlan.RemovalAliases, cancellationToken);
-        var journal = DeletionJournal.Create(snapshot, stagePlan, mappings);
+        var recipe = OperatingSystem.IsLinux() ? StrataModelFiles.Affected(snapshot) : null;
+        await using var preparationHold = recipe is null ? null : await _strata.HoldForDeletionAsync(recipe, cancellationToken);
+        var journal = DeletionJournal.Create(snapshot, stagePlan, mappings) with
+        {
+            Strata = recipe is null ? null : await _strata.PlanRemovalAsync(recipe, confirmedPreparation, stagePlan.RemovalAliases.Select(static alias => alias.ModelName), cancellationToken)
+        };
         await _journals.WriteAsync(journal, cancellationToken);
 
         GgufDeletionStageReceipt? staged = null;
@@ -153,7 +163,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         // Still under the lease that committed the delete, so no add of the same name can start before this generation's state is gone.
         return committed with
         {
-            PerModelStateForgotten = await TryForgetPerModelStateAsync(committed.RemovedModelNames, CancellationToken.None)
+            PerModelStateForgotten = await TryForgetPerModelStateAsync(committed.RemovedModelNames, journal.Strata, CancellationToken.None)
         };
     }
 
@@ -189,7 +199,7 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
             if (journal.Phase == DeletionJournalPhase.Committed)
             {
                 await _deletionStore.PurgeAsync(journal.StageReceipt, cancellationToken);
-                if (await TryForgetPerModelStateAsync(aliasNames, cancellationToken))
+                if (await RetryCommittedAsync(journal, aliasNames, cancellationToken))
                 {
                     await _journals.DeleteAsync(journal.OperationId);
                 }
@@ -222,9 +232,36 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
     ///     logged, never reported as a failed delete. shortcut: after a failed cleanup, an add of the same name before the next start
     ///     keeps the old row, which reconciliation then leaves to the new install; tag rows with the install generation if that shows up.
     /// </remarks>
-    private async Task<bool> TryForgetPerModelStateAsync(IEnumerable<string> modelNames, CancellationToken cancellationToken)
+    private async Task<bool> RetryCommittedAsync(DeletionJournal journal, string[] aliases, CancellationToken ct)
+    {
+        try
+        {
+            await using var hold = journal.Strata is null ? null : _strata.Hold(StrataModelFiles.StoredRecipe(journal.Strata.Key), exclusive: true);
+            return await TryForgetPerModelStateAsync(aliases, journal.Strata, ct);
+        }
+        catch (Exception ex) when (ex is ModelOperationNotSupportedByProviderException or IOException or InvalidDataException or PlatformNotSupportedException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Prepared model cleanup for operation {Operation} is pending.", journal.OperationId);
+            return false;
+        }
+    }
+
+    private async Task<bool> TryForgetPerModelStateAsync(IEnumerable<string> modelNames, StrataRemoval? removal, CancellationToken cancellationToken)
     {
         var forgotten = true;
+        if (removal is not null)
+        {
+            try
+            {
+                await _strata.ReclaimAfterCommitAsync(removal, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                _logger.LogWarning("Prepared model cleanup is pending for {Key}. The committed deletion journal is retained.", removal.Key);
+                forgotten = false;
+            }
+        }
+
         foreach (var modelName in modelNames)
         {
             try
@@ -359,6 +396,8 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         GgufRegistryAliasMutationReceipt? RegistryReceipt,
         IReadOnlyList<ProviderMapMutationReceipt> ProviderMapReceipts)
     {
+        public StrataRemoval? Strata { get; init; }
+
         public static DeletionJournal Create(InstalledModelSnapshot snapshot,
             GgufDeletionStageReceipt stageReceipt,
             IReadOnlyList<DeletionAliasMapping> mappings) =>
@@ -471,6 +510,15 @@ public sealed class LocalModelDeletionCoordinator : ILocalModelDeletionCoordinat
         private static void Validate(DeletionJournal journal)
         {
             var expectedStage = GgufDeletionStageReceipt.Create(ToProviderSnapshot(journal.Snapshot), journal.OperationId);
+            if (journal.Strata is { } removal)
+            {
+                var recipe = StrataModelFiles.Affected(journal.Snapshot);
+                if (recipe is null || removal.Key != recipe.StorageKey || removal.Slot == Guid.Empty || removal.Bytes != 0 && removal.Bytes != recipe.DerivedBytes)
+                {
+                    throw new InvalidOperationException("The prepared artifact does not belong to this deletion.");
+                }
+            }
+
             if (journal.Version != 1 || journal.OperationId == Guid.Empty || journal.OperationId != journal.StageReceipt.OperationId
                 || !string.Equals(journal.Snapshot.RegistryAliasSetHash,
                     GgufRegistryAliasSetHash.ComputeV1(journal.Snapshot.RegistryAliases), StringComparison.Ordinal)

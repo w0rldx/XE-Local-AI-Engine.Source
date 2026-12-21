@@ -36,7 +36,7 @@ and per-model launch settings stay in place. Keep a separate cache for any older
    Cancel from the dialog during preparation. A failed transfer leaves the prior selection in place.
    **Stop waiting** ends the browser request. XE may already have applied the action. Refresh and check the active
    version and policy before trying again. A browser offline warning still allows requests to the local node.
-5. Check the model before serving it. vLLM requires a proof that matches the selected environment.
+5. Check the model before serving it. Both vLLM and Strata require a proof that matches the selected environment.
    Use **Roll back** on a verified predecessor to switch back. Restore a verified baseline before downgrading XE.
    Never roll back revocations by copying an old state file over the current policy.
 
@@ -49,6 +49,12 @@ For vLLM, the list reads local catalog information. **Import signed catalog** is
 a pinned verifier. The shipping host currently has no production key. A catalog import can revoke a running
 installation and stop a stream. It never downloads packages. The [runtime reference](03-satellite-and-cloud-providers.md#managed-vllm-runtime)
 covers repair, signed environments and rollback.
+
+Strata uses the same signed offline catalog policy. Its built-in profile pins a release of Control, its own
+interpreter, and two CUDA executables. The release label and component versions can differ. The install action
+downloads the exact official archives, checks their size and SHA-256, verifies the extracted trees and activates
+the whole set. A newer stable release can appear as pending qualification. It cannot replace the active set.
+Without a release key the node uses only the built-in profile. Catalog import never fetches a package.
 
 ### Runtime version API
 
@@ -77,6 +83,68 @@ Exercise the previous and candidate versions one at a time. Record actual proces
 generation, model proof, usage, output and GPU activity. Test selection with a live lease, cancellation, a
 failed install, offline rollback and a cold restart. Keep the model owner and manifest unchanged. Check
 the signed catalog on an isolated verifier host and check refusal on a host without a pinned public key.
+
+## Managed Strata runtime
+
+Strata is an optional engine for two specific mixture-of-experts GGUFs. It can reduce the time to read a long Qwen4 prompt at the cost of a cold load, prepared files and exclusive GPU use. It does not change the default runtime or move any existing conversations.
+
+1. In **Node Settings → Runtimes**, check the hardware status and install Strata. The supported target is Linux x64 with AVX2, bubblewrap, private namespaces and one 32 GB NVIDIA GPU with compute capability 12.0 and a CUDA 13 driver. The node also checks the Linux devices or WSL GPU interface. Windows is unavailable.
+2. In **Models**, choose **Prepare for Strata** on a matching local Qwen3.6 or merged Qwen4 35B A3B UD-Q4_K_M file. Check the original digest and disk allowance. If another node already prepared that input, choose **Reuse prepared files**.
+3. **Verify** runs a real load and inference check. After it passes, select the Strata entry in chat, an agent or Direct inference. Changing context in **Launch options** clears the previous result. Verify again when the configuration changes.
+4. Use **Stop** on the runtime card to release an idle generation. Let active turns finish first. Removing the runtime preserves the model files. Deleting the Strata entry unregisters the model on this node and removes prepared files when no registration remains. Deleting the last source GGUF also requires confirmation of its linked preparation.
+
+### Inputs and disk space
+
+`StrataRecipe` checks the exact byte length and SHA-256 of each installed chat GGUF. A similar name, a shard or a
+different quantization cannot establish compatibility. The original stays in the GGUF store. The preparation
+runs in a private namespace without GPU access. XE checks disk and available RAM before work and verifies the
+complete derived tree before publishing the shared manifest. These figures are admission requirements.
+
+| Input | Prepared files | Free disk for preparation | Available RAM for preparation | Supported context in tokens |
+| --- | ---: | ---: | ---: | --- |
+| Qwen3.6 35B A3B UD-Q4_K_M | 9,843,846 bytes | 2 GiB | 4 GiB | 4,096 / 16,384 / 32,768 |
+| Merged Qwen4 35B A3B UD-Q4_K_M | 23,890,270,764 bytes | 54 GiB | 8 GiB | Same plus 65,536 / 131,072 |
+
+Both default to 16,384. A large context still has to fit in memory. The configured message and transport
+limits apply independently to a single prompt. Qwen3.6 uses the original weights and a derived tokenizer.
+Qwen4 uses the original for the PLE tensors together with a generated trunk, expert pack and profile. Large
+preparations benefit from fast local storage. Cancelling leaves a retryable record.
+
+`StrataModelFiles` keeps publications in `.strata` under the model store, keyed by source hash, expected output
+hash and recipe ABI. It keeps registration, options and verification under `strata-models` in the node data
+directory. Each consumer registers separately. The shared writer lock excludes active readers during preparation
+and deletion. Source deletion records the affected slot in the existing deletion journal. A surviving source
+alias keeps the prepared files. Commit precedes reclamation. Unknown directories are reported separately.
+
+### Model API
+
+Read `localPreparations` from `GET runtimes/models`. Display the matching source, digest, derived bytes and
+required free space before asking for confirmation. To accept an offer, send `runtimeId`, `sourceArtifactKey`,
+`manifestDigest` and the offered `derivedBytes` as `confirmedDerivedBytes` to `POST runtimes/models`.
+A changed source, preparation or runtime can invalidate the offer. Refresh it and ask again.
+Use `POST runtimes/models/cancel` to interrupt preparation and `POST runtimes/models/verify` to test a prepared model.
+
+When a deletion affects a preparation, show the current registration count and reclaimable bytes. After the
+operator confirms, pass its `removalConfirmation` as the `confirmedPreparation` query parameter to
+`DELETE models/{modelName}`. Use the routing ID for the entry the operator selected. Removing the Strata entry
+keeps the original. Deleting the original can invalidate other nodes' registrations.
+
+### Execution and recovery
+
+- `StrataCoordinator` acquires the selected verified installation and the checked GGUF snapshot. Verification binds
+  the runtime, GPU and driver, source identity, recipe, registration, prepared slot and context. Each new server must
+  demonstrate the expected model, correct text completion, NVIDIA allocation and GPU activity before accepting a turn.
+- The GPU work gate, idle broker, llama.cpp mutation lease, speech and image activity holds prevent a competing
+  XE allocation. An unrelated application can still consume VRAM. Admission checks 10,500 MiB available RAM and
+  27,392 MiB free VRAM for Qwen3.6 or 25,088 MiB for Qwen4. The running guard also checks host memory.
+- Use `rt:strata/<artifact key>`. Streaming text, tool calls, a thinking switch and direct generation with usage
+  are available. XE retains its tool approval policy. The adapter does not offer a reasoning token budget, vision,
+  embeddings, log probabilities, prompt tokenization or server timings. The proxy and llama.cpp fit profiles
+  keep their existing routes.
+- A server can yield when idle and expires after 15 idle minutes. If exit is unconfirmed, XE retains the resources.
+  Check the runtime card and retry **Stop**. A restart checks this node's process receipts before cleaning up its
+  private sockets. See [process isolation](../12-security-and-privacy.md) and
+  [version management](#runtime-version-api).
 
 ## Binary manager + dynamic updater
 

@@ -10,6 +10,7 @@ import type {
 } from "@/core/api/generated";
 import { formatBytes } from "@/core/formatting/BytesFormatting";
 import { formatTimestamp } from "@/core/formatting/TimeFormatting";
+import { STRATA_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import { useRefreshLlamaCppRuntime } from "@/core/runtimes/queries/useRefreshLlamaCppRuntime";
 import { useRuntimeAction } from "@/core/runtimes/queries/useRuntimeAction";
 import { useRuntimeVersions } from "@/core/runtimes/queries/useRuntimeVersions";
@@ -236,6 +237,7 @@ function VersionPanel({
 			<Text size="sm" ref={summary} tabIndex={-1}>
 				{t(`${prefix}.shared`)}
 			</Text>
+			{runtimeId === STRATA_RUNTIME_ID ? <Text size="sm">{t(`${prefix}.strataProof`)}</Text> : null}
 			{runtimeId === "vllm" ? <Text size="sm">{t(`${prefix}.proof`)}</Text> : null}
 			<Group justify="space-between">
 				<Stack gap={2}>
@@ -435,7 +437,7 @@ function VersionPanel({
 						{t(`${prefix}.importHint`)}
 					</Text>
 				</>
-			) : runtimeId === "vllm" && !data.notice ? (
+			) : (runtimeId === "vllm" || runtimeId === STRATA_RUNTIME_ID) && !data.notice ? (
 				<Text size="sm" c="dimmed">
 					{t(`${prefix}.noKey`)}
 				</Text>

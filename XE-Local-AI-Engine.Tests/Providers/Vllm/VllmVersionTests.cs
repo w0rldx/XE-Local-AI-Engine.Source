@@ -559,7 +559,7 @@ public sealed class VllmVersionTests
     {
         var issued = issue ?? Now;
         var id = profile is null ? null : Convert.ToHexStringLower(SHA256.HashData(profile));
-        var payload = new VllmCatalogStore.CatalogData
+        var payload = new SignedRuntimeCatalog
         {
             Schema = 1, RuntimeId = "vllm", Sequence = sequence, IssuedAtUtc = issued, ExpiresAtUtc = issued.AddDays(1),
             LatestStable = "0.35.0", RecommendedId = id, RevokedIds = revoked ?? [], Profiles = profile is null ? [] : [profile]

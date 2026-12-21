@@ -225,6 +225,7 @@ assert_publish_output_clean() {
     "runtime|local data from a used checkout, past the project's Remove lists"
     "external-apps|local data from a used checkout, past the project's Remove lists"
     "model-lab|local data from a used checkout, past the project's Remove lists"
+    "strata-models|private Strata model registrations and load checks"
     "models|local data from a used checkout, past the project's Remove lists"
     "backups|local data from a used checkout, past the project's Remove lists"
     "knowledge-base|local data from a used checkout, past the project's Remove lists"

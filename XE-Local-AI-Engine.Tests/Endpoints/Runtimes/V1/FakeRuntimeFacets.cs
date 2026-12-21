@@ -27,7 +27,7 @@ internal sealed class FakeRuntimeFacets
         });
         Fit = Facet<IRuntimeFit>(runtimeId);
         Options = Facet<IRuntimeLaunchOptions>(runtimeId);
-        Options.Schema.Returns(new LaunchOptionSchema
+        Options.SchemaFor(Arg.Any<string>()).Returns(new LaunchOptionSchema
         {
             Fields =
             [

@@ -22,6 +22,8 @@ public sealed class AddRuntimeModelRequestValidator : Validator<AddRuntimeModelR
             .WithMessage($"runtimeId must match {RuntimeModelId.RuntimeIdPattern}.");
         this.AddFirstViolationRule(static request => string.IsNullOrWhiteSpace(request.CatalogModelId) switch
         {
+            _ when request.RuntimeId == RuntimeIds.Strata => ValidateLocal(request),
+            _ when request.ConfirmedDerivedBytes is not null || request.SourceArtifactKey is not null => "This runtime cannot prepare a local artifact.",
             false when !string.IsNullOrWhiteSpace(request.Repo) => "Name either catalogModelId or repo, not both.",
             false when request.Revision is not null || request.VariantId is not null || request.ManifestDigest is not null || request.ConfirmedDownloadBytes is not null
                 => "A curated model is added by its catalogModelId alone.",
@@ -36,5 +38,19 @@ public sealed class AddRuntimeModelRequestValidator : Validator<AddRuntimeModelR
         RuleFor(static request => request.ManifestDigest).MaximumLength(128);
         RuleFor(static request => request.ConfirmedDownloadBytes).GreaterThan(0);
         RuleFor(static request => request.Role).IsInEnum();
+    }
+
+    private static string? ValidateLocal(AddRuntimeModelRequest request)
+    {
+        if (request.CatalogModelId is not null || request.Repo is not null || request.Revision is not null || request.VariantId is not null
+            || request.IncludeProjector is not null || request.ConfirmedDownloadBytes is not null || request.ConfirmUnverifiedPublisher is not null
+            || request.Role is not null)
+        {
+            return "A local preparation cannot include download or catalog fields.";
+        }
+
+        return string.IsNullOrWhiteSpace(request.SourceArtifactKey) || request.SourceArtifactKey.Length > RuntimeModelId.MaxArtifactKeyLength
+            || request.ConfirmedDerivedBytes is null or <= 0 || !SignedRuntimeCatalog.IsDigest(request.ManifestDigest)
+                ? "Confirm the current local source, preparation manifest and derived byte count." : null;
     }
 }

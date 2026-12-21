@@ -913,6 +913,7 @@
 						"modelDownload": "Model download",
 						"modelLabExperiment": "Model Lab experiment",
 						"stableDiffusionCppSourceBuild": "stable-diffusion.cpp source build",
+						"strataServer": "Managed Strata server",
 						"trainingExport": "Model export",
 						"trainingRun": "Training run",
 						"transcriptionModelDownload": "Transcription model download",
@@ -6342,6 +6343,10 @@
 						"info": "The GPU memory vLLM reserves for this model: weights, overhead and the KV cache.\n\nEmpty uses the estimate for the context and sequences above. A lower value leaves more GPU memory for llama.cpp but may fail the load test; a higher one gives a larger KV cache. Set it only when verification fails for memory or the estimate is visibly off.",
 						"label": "GPU memory (GiB)"
 					},
+					"max-context": {
+						"info": "Limits the combined input and response. Use 16,384 for everyday chats. Choose a larger window for long documents or a smaller window to save memory. A change requires another load test.",
+						"label": "Context size (tokens)"
+					},
 					"max-model-len": {
 						"info": "The longest prompt plus answer one request may have.\n\nLowering it shrinks the KV cache and the GPU memory the model needs; raising it allows longer conversations up to the model's native maximum. 16384 is typical; lower it when the model does not fit.",
 						"label": "Context length (tokens)"
@@ -6372,7 +6377,7 @@
 				"off": "Off",
 				"on": "On",
 				"readOnly": "These options are fixed: a recommended model keeps its tested configuration. Only a model you added yourself can be edited.",
-				"reset": "Reset to automatic",
+				"reset": "Restore defaults",
 				"resetDone": "Launch options reset.",
 				"resetError": "Could not reset the launch options.",
 				"save": "Save options",
@@ -6447,6 +6452,30 @@
 				"testedConfiguration": "Tested configuration",
 				"title": "Find and add models",
 				"untrustedPublisher": "Unverified publisher"
+			},
+			"strata": {
+				"cancelError": "Could not cancel preparation.",
+				"confirmPrepare": "Create {{size}} of prepared files for {{model}}? Allow {{space}} free while XE prepares the model. The original stays in place.",
+				"confirmReuse": "Use {{model}} with {{size}} of existing prepared files? XE will check them before reuse. The original stays in place.",
+				"confirmTitle": "Prepare for Strata?",
+				"deleteAlias": "Delete {{name}}? XE will check for another matching GGUF before clearing any prepared files. Verify Strata again if the source changes.",
+				"deleteOriginal_one": "Delete {{name}} and {{size}} of prepared Strata files? One registration will lose access. This cannot be undone.",
+				"deleteOriginal_other": "Delete {{name}} and {{size}} of prepared Strata files? {{count}} registrations will lose access. This cannot be undone.",
+				"deletePrepared": "Remove {{name}} from Strata and delete {{size}} of prepared files? The original GGUF stays available.",
+				"description": "Strata uses the original GGUF in place. Verify the prepared model before use. Loading it reserves the GPU and can unload idle models.",
+				"detach": "Remove {{name}} from Strata on this node? XE deletes prepared files only when the last registration is removed. This leaves any original GGUF untouched.",
+				"digest": "Original SHA-256",
+				"empty": "No matching GGUF was found. This version supports the tested Qwen3.6 and merged Qwen4 35B A3B UD-Q4_K_M files.",
+				"locked": "Stop the active Strata operation before changing the context.",
+				"manage": "Manage Strata",
+				"prepare": "Prepare for Strata",
+				"prepared": "Prepared",
+				"preparing": "Preparing",
+				"reuse": "Reuse prepared files",
+				"reuseSize": "Reuse {{size}} of existing prepared files.",
+				"size": "Prepared files take {{size}}. Allow {{space}} free during preparation.",
+				"started": "Strata preparation started.",
+				"title": "Use a local model with Strata"
 			},
 			"type": {
 				"capability": {
@@ -7613,7 +7642,8 @@
 				"cancel": "Cancel install",
 				"descriptions": {
 					"llamacpp": "Runs GGUF models. It is downloaded the first time a model starts; its version, updates and source builds are in the cards below.",
-					"vllm": "An optional second inference runtime for models llama.cpp cannot run, such as safetensors-only NVFP4 releases, newer architectures and vision. Linux x64 with one NVIDIA GPU only."
+					"strata": "Optional runtime for selected mixture-of-experts GGUFs. Uses the GPU exclusively while loaded. Requires Linux x64 and a supported 32 GB NVIDIA GPU.",
+					"vllm": "Optional runtime for safetensors models, including selected NVFP4 and vision releases. Requires Linux x64 and one NVIDIA GPU."
 				},
 				"diskFootprint": "Disk space needed: {{footprint}}",
 				"install": "Install",
@@ -7654,10 +7684,16 @@
 					"lastFailure": "Last failure",
 					"phases": {
 						"Draining": "Stopping",
+						"Packing": "Packing experts",
+						"Preparing": "Checking the source",
+						"Profiling": "Building the expert profile",
 						"Ready": "Running",
+						"Splitting": "Splitting model weights",
 						"Starting": "Starting",
 						"StopUnverified": "Stop not confirmed",
-						"Stopped": "Stopped"
+						"Stopped": "Stopped",
+						"Tokenizer": "Preparing the tokenizer",
+						"Verifying": "Checking prepared files"
 					},
 					"running_one": "Serving {{model}} · {{count}} active turn",
 					"running_other": "Serving {{model}} · {{count}} active turns",
@@ -7677,6 +7713,8 @@
 					"UpdateAvailable": "Update available",
 					"UpdateRequired": "Update required"
 				},
+				"strataFootprint": "Installed size {{footprint}}",
+				"strataNote": "Prepare an existing GGUF under Models, then verify it. Removing Strata keeps the original and the prepared files.",
 				"unsupportedTitle": "Unsupported on this platform",
 				"update": "Update"
 			},
@@ -7732,6 +7770,7 @@
 				"stable": "Latest stable release",
 				"stopWaiting": "Stop waiting",
 				"stopping": "Stop the running server before changing versions.",
+				"strataProof": "After switching Strata versions, verify models again if the last check no longer matches the runtime and GPU.",
 				"unknown": "No release information yet",
 				"updating": "Checking the selected version…",
 				"verified": "Installation verified",

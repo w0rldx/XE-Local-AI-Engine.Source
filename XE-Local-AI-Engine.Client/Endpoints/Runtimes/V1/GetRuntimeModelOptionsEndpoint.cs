@@ -51,6 +51,6 @@ public sealed class GetRuntimeModelOptionsEndpoint : Endpoint<RuntimeModelQueryR
             return;
         }
 
-        await Send.OkAsync(values.ToResponse(req.ModelId, options.Schema, warnings: []), ct);
+        await Send.OkAsync(values.ToResponse(req.ModelId, options.SchemaFor(target.ArtifactKey), warnings: []), ct);
     }
 }

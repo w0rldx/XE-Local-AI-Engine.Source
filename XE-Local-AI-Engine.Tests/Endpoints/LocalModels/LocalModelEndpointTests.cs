@@ -369,7 +369,7 @@ public sealed class LocalModelEndpointTests
         AssertEx.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
         AssertEx.Equal("rt:llamacpp/orca-mini:latest", deleted.ModelName);
         AssertEx.True(deleted.Deleted);
-        await deletionCoordinator.Received(1).CommitDeleteAsync("orca-mini:latest", Arg.Any<CancellationToken>());
+        await deletionCoordinator.Received(1).CommitDeleteAsync("orca-mini:latest", null, Arg.Any<CancellationToken>());
         await deletionCoordinator.Received(1).PurgeAfterSuccessAsync(Arg.Any<CommittedModelDeletion>(), CancellationToken.None);
         await ggufModelStore.DidNotReceiveWithAnyArgs().DeleteModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
@@ -381,7 +381,7 @@ public sealed class LocalModelEndpointTests
         // was already deleted/never existed). Delete must stay idempotent (200) rather than 500ing, and report
         // Deleted=false so the caller can tell the no-op apart from a real removal.
         var deletionCoordinator = Substitute.For<ILocalModelDeletionCoordinator>();
-        deletionCoordinator.CommitDeleteAsync("ghost:model", Arg.Any<CancellationToken>())
+        deletionCoordinator.CommitDeleteAsync("ghost:model", null, Arg.Any<CancellationToken>())
                            .Returns<Task<CommittedModelDeletion>>(_ => throw new KeyNotFoundException("The installed model was not found."));
         await using var factory = CreateFactory(deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
@@ -404,7 +404,7 @@ public sealed class LocalModelEndpointTests
         // answers the one 409 problem+json envelope every other conflict uses, discriminated by conflictType, with the
         // refusal sentence as `detail` (which is what the SPA's apiErrorMessage toasts).
         var deletionCoordinator = Substitute.For<ILocalModelDeletionCoordinator>();
-        deletionCoordinator.CommitDeleteAsync("base:model", Arg.Any<CancellationToken>())
+        deletionCoordinator.CommitDeleteAsync("base:model", null, Arg.Any<CancellationToken>())
                            .Returns<Task<CommittedModelDeletion>>(_ => throw new InstalledModelDependentAdaptersException());
         await using var factory = CreateFactory(deletionCoordinator: deletionCoordinator);
         using var client = factory.CreateClient();
@@ -439,7 +439,7 @@ public sealed class LocalModelEndpointTests
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertEx.Equal(HfModelId, deleted.ModelName);
         AssertEx.True(deleted.Deleted);
-        await deletionCoordinator.Received(1).CommitDeleteAsync(HfName, Arg.Any<CancellationToken>());
+        await deletionCoordinator.Received(1).CommitDeleteAsync(HfName, null, Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -455,7 +455,7 @@ public sealed class LocalModelEndpointTests
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertEx.Equal(ChatModelId, deleted.ModelName);
-        await deletionCoordinator.Received(1).CommitDeleteAsync(ChatModel, Arg.Any<CancellationToken>());
+        await deletionCoordinator.Received(1).CommitDeleteAsync(ChatModel, null, Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -472,7 +472,7 @@ public sealed class LocalModelEndpointTests
         using var response = await client.SendAsync(request);
 
         AssertEx.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        await deletionCoordinator.DidNotReceiveWithAnyArgs().CommitDeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await deletionCoordinator.DidNotReceiveWithAnyArgs().CommitDeleteAsync(Arg.Any<string>(), null, Arg.Any<CancellationToken>());
         await ggufModelStore.DidNotReceiveWithAnyArgs().DeleteModelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
@@ -494,7 +494,7 @@ public sealed class LocalModelEndpointTests
 
         AssertEx.Equal(HttpStatusCode.OK, response.StatusCode);
         await provider.Received(1).DeleteModelAsync("other:model", Arg.Any<CancellationToken>());
-        await deletionCoordinator.DidNotReceiveWithAnyArgs().CommitDeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await deletionCoordinator.DidNotReceiveWithAnyArgs().CommitDeleteAsync(Arg.Any<string>(), null, Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -649,7 +649,7 @@ public sealed class LocalModelEndpointTests
             Array.Empty<GgufDeletionStagedMember>(),
             GgufRegistryAliasSetHash.ComputeV1([]),
             GgufPhysicalMemberSetHash.ComputeV1([]));
-        coordinator.CommitDeleteAsync(modelName, Arg.Any<CancellationToken>())
+        coordinator.CommitDeleteAsync(modelName, null, Arg.Any<CancellationToken>())
                    .Returns(new CommittedModelDeletion
                    {
                        OperationId = receipt.OperationId,

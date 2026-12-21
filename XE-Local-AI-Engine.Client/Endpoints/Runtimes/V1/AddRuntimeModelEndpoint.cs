@@ -50,6 +50,8 @@ public sealed class AddRuntimeModelEndpoint : Endpoint<AddRuntimeModelRequest, A
 
         var result = await artifacts.AddAsync(new RuntimeAddRequest
         {
+            SourceArtifactKey = req.SourceArtifactKey,
+            ConfirmedDerivedBytes = req.ConfirmedDerivedBytes,
             CatalogModelId = req.CatalogModelId?.Trim(),
             Repo = req.Repo?.Trim(),
             Revision = req.Revision?.Trim(),

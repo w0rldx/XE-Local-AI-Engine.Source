@@ -229,7 +229,7 @@ public sealed class NodeAdminMcpToolsTests
             OperationId = operationId
         });
         harness.Download.Cancel("repo/model:Q4_K_M").Returns(true);
-        harness.Models.DeleteAsync("repo/model:Q4_K_M", Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
+        harness.Models.DeleteAsync("repo/model:Q4_K_M", null, Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
         {
             Succeeded = true,
             ModelName = "repo/model:Q4_K_M",
@@ -293,7 +293,7 @@ public sealed class NodeAdminMcpToolsTests
         harness.Download.StartAsync(Arg.Any<GgufModelRequest>(), Arg.Any<CancellationToken>())
                .Returns<Task<GgufDownloadTicket>>(_ => throw new HuggingFaceDownloadException(HuggingFaceDownloadFailure.NotFound,
                    "Model source not found."));
-        harness.Models.DeleteAsync("bad", Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
+        harness.Models.DeleteAsync("bad", null, Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
         {
             Succeeded = false,
             ModelName = null,
@@ -797,7 +797,7 @@ public sealed class NodeAdminMcpToolsTests
             SanitizedError = null
         });
         harness.Download.Cancel("repo/model:Q4_K_M").Returns(true);
-        harness.Models.DeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
+        harness.Models.DeleteAsync(Arg.Any<string>(), null, Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
         {
             Succeeded = true,
             ModelName = "repo/model:Q4_K_M",
@@ -966,11 +966,23 @@ public sealed class NodeAdminMcpToolsTests
     }
 
     [Test]
+    public async Task DeleteModel_PreparedSourceRequiresOperatorReviewAndDoesNotRetry()
+    {
+        var harness = new Harness();
+        harness.Models.DeleteAsync("model", null, Arg.Any<CancellationToken>())
+               .Returns<Task<LocalModelDeletionResult>>(_ => throw new ModelOperationNotSupportedByProviderException("Check the Models page."));
+        var result = await harness.Tools.DeleteModelAsync("model", CancellationToken.None);
+        AssertEx.False(result.Deleted);
+        AssertEx.Equal("model_delete_conflict", result.FailureCode);
+        await harness.Models.Received(1).DeleteAsync("model", null, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task Audit_WhenLoggerThrows_PreservesSuccessFaultAndCancellationWithoutRetryingOperations()
     {
         var successLogger = new ThrowingLogger();
         var successful = new Harness(logger: successLogger);
-        successful.Models.DeleteAsync("model", Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
+        successful.Models.DeleteAsync("model", null, Arg.Any<CancellationToken>()).Returns(new LocalModelDeletionResult
         {
             Succeeded = true,
             ModelName = "model",
@@ -980,33 +992,33 @@ public sealed class NodeAdminMcpToolsTests
         var result = await successful.Tools.DeleteModelAsync("model", CancellationToken.None);
 
         AssertEx.True(result.Deleted);
-        await successful.Models.Received(1).DeleteAsync("model", Arg.Any<CancellationToken>());
+        await successful.Models.Received(1).DeleteAsync("model", null, Arg.Any<CancellationToken>());
         AssertEx.Equal(1, successLogger.CallCount);
 
         var originalFault = new IOException("original-fault-secret");
         var faultLogger = new ThrowingLogger();
         var faulted = new Harness(logger: faultLogger);
-        faulted.Models.DeleteAsync("model", Arg.Any<CancellationToken>())
+        faulted.Models.DeleteAsync("model", null, Arg.Any<CancellationToken>())
                .Returns<Task<LocalModelDeletionResult>>(_ => throw originalFault);
 
         var actualFault = await AssertEx.ThrowsAsync<IOException>(() =>
             faulted.Tools.DeleteModelAsync("model", CancellationToken.None));
 
         AssertEx.True(ReferenceEquals(originalFault, actualFault));
-        await faulted.Models.Received(1).DeleteAsync("model", Arg.Any<CancellationToken>());
+        await faulted.Models.Received(1).DeleteAsync("model", null, Arg.Any<CancellationToken>());
         AssertEx.Equal(1, faultLogger.CallCount);
 
         var originalCancellation = new OperationCanceledException("original-cancellation-secret");
         var cancellationLogger = new ThrowingLogger();
         var cancelled = new Harness(logger: cancellationLogger);
-        cancelled.Models.DeleteAsync("model", Arg.Any<CancellationToken>())
+        cancelled.Models.DeleteAsync("model", null, Arg.Any<CancellationToken>())
                  .Returns<Task<LocalModelDeletionResult>>(_ => throw originalCancellation);
 
         var actualCancellation = await AssertEx.ThrowsAsync<OperationCanceledException>(() =>
             cancelled.Tools.DeleteModelAsync("model", CancellationToken.None));
 
         AssertEx.True(ReferenceEquals(originalCancellation, actualCancellation));
-        await cancelled.Models.Received(1).DeleteAsync("model", Arg.Any<CancellationToken>());
+        await cancelled.Models.Received(1).DeleteAsync("model", null, Arg.Any<CancellationToken>());
         AssertEx.Equal(1, cancellationLogger.CallCount);
     }
 

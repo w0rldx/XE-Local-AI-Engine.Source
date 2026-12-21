@@ -13,8 +13,8 @@ export interface LocalModelViewModel {
 	modelName: string;
 	// What the page shows for the model: its display label, else the routing id without its `rt:{runtimeId}/` scheme.
 	displayName: string;
-	// The runtime that serves this model ("llamacpp", "vllm"), null for an entry no runtime of this node serves. Only
-	// llama.cpp models have a GGUF to inspect, so that tab is gated on this.
+	// The runtime that serves this model (llama.cpp, Strata or vLLM), null for an entry no runtime of this node serves. Only
+	// llama.cpp owns the original GGUF to inspect, so that tab is gated on this.
 	runtimeId: string | null;
 	// The runtime's own name for the model, which model-fit recommendations and the tested catalog are keyed by.
 	artifactKey: string;
@@ -40,7 +40,7 @@ export interface InstalledRuntimeState {
 	readonly tested: boolean;
 	readonly verified: boolean;
 	readonly verifying: boolean;
-	// The runtime offers the model only once its load test passed on this node (vLLM); otherwise the badge is optional.
+	// The runtime offers the model only once its load test passed on this node (vLLM or Strata); otherwise the badge is optional.
 	readonly verificationRequired: boolean;
 	// When the last verification passed, for the badge's tooltip.
 	readonly verifiedAtUtc: string | null;

@@ -14,6 +14,7 @@ using XE_Local_AI_Engine.Client.Services.CustomTools.Implementation;
 using XE_Local_AI_Engine.Client.Services.Insights;
 using XE_Local_AI_Engine.Client.Services.Insights.Implementation;
 using XE_Local_AI_Engine.Client.Services.Models;
+using XE_Local_AI_Engine.Client.Services.Strata.Store;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
 using XE_Local_AI_Engine.Client.Services.WebAccess.Implementation;
 using XE_Local_AI_Engine.Client.Services.Workspace;
@@ -138,6 +139,7 @@ internal static class AddNodeWorkspaceAndAgentsExtensions
         builder.Services.AddSingleton<ModelUnloadCoordinator>();
         // What a runtime's delete runs before the files go: clears the default and keep-warm settings naming the model.
         builder.Services.AddSingleton<ModelReferenceCleaner>();
+        builder.Services.AddSingleton<StrataModelFiles>();
         builder.Services.AddSingleton<DefaultModelSelectionPolicy>();
         builder.Services.AddHostedService<LocalModelDeletionStartupReconciler>();
         builder.Services.AddScoped<GgufAcquisitionStateProbe>();

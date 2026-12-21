@@ -31,7 +31,7 @@ vi.mock("@/core/api/signalr/SharedHubConnection", () => ({
 vi.mock("@/features/modelLab/components/TraceExperiments", () => ({ TraceExperiments: () => null }));
 
 // Ambient: the page picker also lists other runtimes' models that read prompt tokens; none here.
-setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [], localPreparations: [] }));
 
 describe("ModelLabPage when its strings will not load", () => {
 	it("renders its English defaults instead of suspending forever", async () => {

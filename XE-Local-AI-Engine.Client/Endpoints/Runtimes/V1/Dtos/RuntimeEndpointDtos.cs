@@ -86,6 +86,7 @@ public sealed class RuntimeServerResponse
 
     /// <summary>The routing id of the model the server starts or serves.</summary>
     public string? RoutingModelId { get; init; }
+    public string? ModelDisplayName { get; init; }
 
     public required int Leases { get; init; }
     public DateTimeOffset? StartedAtUtc { get; init; }
@@ -285,6 +286,8 @@ public sealed class RuntimeFitResponse
 /// </summary>
 public sealed class AddRuntimeModelRequest
 {
+    public string? SourceArtifactKey { get; init; }
+    public long? ConfirmedDerivedBytes { get; init; }
     public string? RuntimeId { get; init; }
     public string? CatalogModelId { get; init; }
     public string? Repo { get; init; }
@@ -342,8 +345,24 @@ public sealed class RuntimeVerificationResponse
 }
 
 /// <summary>The models of every runtime, and per runtime what its listing could not account for.</summary>
+public sealed class RuntimeLocalPreparationResponse
+{
+    public required string RuntimeId { get; init; }
+    public required string ArtifactKey { get; init; }
+    public required string SourceArtifactKey { get; init; }
+    public required string SourceSha256 { get; init; }
+    public required long DerivedBytes { get; init; }
+    public required long RequiredFreeBytes { get; init; }
+    public required long ReclaimableBytes { get; init; }
+    public required int Registrations { get; init; }
+    public required bool Prepared { get; init; }
+    public string? ManifestDigest { get; init; }
+    public string? RemovalConfirmation { get; init; }
+}
+
 public sealed class RuntimeModelListResponse
 {
+    public required IReadOnlyList<RuntimeLocalPreparationResponse> LocalPreparations { get; init; }
     public required IReadOnlyList<RuntimeModelResponse> Models { get; init; }
     public required IReadOnlyList<RuntimeListProblemsResponse> Runtimes { get; init; }
 }

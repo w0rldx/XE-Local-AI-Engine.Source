@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { nodeCapabilities } from "@/capabilities/NodeCapabilities";
 import { apiErrorMessage } from "@/core/api/errors/ApiErrorMessage";
 import {
+	cancelRuntimeModelDownloadMutation,
 	deleteLocalModelMutation,
 	deleteModelKindMutation,
 	downloadRuntimeModelMutation,
@@ -22,6 +23,8 @@ import {
 import { useUiMode } from "@/core/layout/hooks/useUiMode";
 import { DownloadProgressPanel } from "@/core/model-downloads/components/DownloadProgressPanel/DownloadProgressPanel";
 import { useTestedCatalogModels } from "@/core/model-downloads/queries/useGgufDownload";
+import { formatBytes } from "@/core/formatting/BytesFormatting";
+import { LLAMACPP_RUNTIME_ID, STRATA_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import { RuntimeVersionsButton } from "@/core/runtimes/components/RuntimeVersionsButton";
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { runtimeAvailability } from "@/core/runtimes/models/RuntimeAvailability";
@@ -38,6 +41,7 @@ import { InstalledModelsTable } from "@/features/models/components/InstalledMode
 import { ModelDetailsDialog } from "@/features/models/components/ModelDetailsDialog";
 import { RuntimeInspectDialog } from "@/features/models/components/RuntimeInspectDialog";
 import { RuntimeModelSearch } from "@/features/models/components/RuntimeModelSearch";
+import { StrataPreparationPanel } from "@/features/models/components/StrataPreparationPanel";
 import { useGgufAcquisitionFlow } from "@/features/models/hooks/useGgufAcquisitionFlow";
 import { useModelDetailsDialog } from "@/features/models/hooks/useModelDetailsDialog";
 import { useRuntimeAcquisition } from "@/features/models/hooks/useRuntimeAcquisition";
@@ -92,6 +96,7 @@ export function ModelManagement() {
 	);
 	const acquisition = useGgufAcquisitionFlow();
 	const runtimeAcquisition = useRuntimeAcquisition();
+	const strata = runtimes.find((runtime) => runtime.runtimeId === STRATA_RUNTIME_ID);
 	// The tested GGUF's fit on this machine, shown on its catalog row. A loading or failed read shows no badge.
 	const testedModelsQuery = useTestedCatalogModels(nodeCapabilities.modelFit);
 	const testedFit = useMemo(
@@ -167,6 +172,12 @@ export function ModelManagement() {
 		onError: (error) => toast.error(apiErrorMessage(error, t("pages.models.local.verifyError"))),
 	});
 
+	const cancelPreparation = useMutation({
+		...cancelRuntimeModelDownloadMutation(),
+		onSuccess: invalidateRuntimeModels,
+		onError: (error) => toast.error(apiErrorMessage(error, t("pages.models.strata.cancelError"))),
+	});
+
 	const resumeMutation = useMutation({
 		...downloadRuntimeModelMutation(),
 		onSuccess: async (response) => {
@@ -180,6 +191,7 @@ export function ModelManagement() {
 	const isActionPending =
 		selectMutation.isPending ||
 		deleteMutation.isPending ||
+		cancelPreparation.isPending ||
 		setKindMutation.isPending ||
 		resetKindMutation.isPending ||
 		verifyMutation.isPending ||
@@ -188,22 +200,51 @@ export function ModelManagement() {
 
 	const confirmDelete = useCallback(
 		async (modelName: string) => {
+			const model = modelViewModels.find((row) => row.modelName === modelName);
+			const preparations = runtimeModelsQuery.data?.localPreparations ?? [];
+			const original =
+				model?.runtimeId === LLAMACPP_RUNTIME_ID
+					? preparations.find((item) => item.sourceArtifactKey === model.artifactKey && item.removalConfirmation)
+					: undefined;
+			const derived = model?.runtimeId === STRATA_RUNTIME_ID;
+			const registration = derived ? preparations.find((item) => item.artifactKey === model.artifactKey) : undefined;
+			const name = model?.displayName || withoutRuntimeScheme(modelName);
+			let description = t(
+				"pages.models.local.delete.description",
+				"Delete '{{name}}' from the local model store? This cannot be undone.",
+				{ name },
+			);
+			if (derived) {
+				description =
+					registration?.prepared && registration.registrations === 1
+						? t("pages.models.strata.deletePrepared", { name, size: formatBytes(registration.derivedBytes) })
+						: t("pages.models.strata.detach", { name });
+			} else if (original) {
+				description =
+					original.reclaimableBytes > 0
+						? t("pages.models.strata.deleteOriginal", {
+								name,
+								size: formatBytes(original.reclaimableBytes),
+								count: original.registrations,
+							})
+						: t("pages.models.strata.deleteAlias", { name });
+			}
 			const confirmed = await confirm({
 				title: t("pages.models.local.delete.title", "Delete model"),
-				description: t(
-					"pages.models.local.delete.description",
-					"Delete '{{name}}' from the local model store? This cannot be undone.",
-					{ name: withoutRuntimeScheme(modelName) },
-				),
+				description,
 				confirmationText: t("common.delete", "Delete"),
 				cancellationText: t("common.cancel", "Cancel"),
 			});
 
 			if (confirmed) {
-				deleteMutation.mutate({ path: { modelName } });
+				deleteMutation.mutate(
+					original?.removalConfirmation
+						? { path: { modelName }, query: { confirmedPreparation: original.removalConfirmation } }
+						: { path: { modelName } },
+				);
 			}
 		},
-		[confirm, deleteMutation, t],
+		[confirm, deleteMutation, modelViewModels, runtimeModelsQuery.data, t],
 	);
 
 	return (
@@ -297,8 +338,18 @@ export function ModelManagement() {
 				cancellingOperationId={acquisition.cancellingOperationId}
 			/>
 
+			{strata && runtimeModelsQuery.data ? (
+				<StrataPreparationPanel
+					runtime={strata}
+					models={runtimeModelsQuery.data}
+					onAdd={runtimeAcquisition.confirmAdd}
+					onCancel={(modelId) => cancelPreparation.mutate({ body: { modelId } })}
+					pending={runtimeAcquisition.isAdding || isActionPending}
+				/>
+			) : null}
+
 			<RuntimeModelSearch
-				runtimes={runtimes}
+				runtimes={runtimes.filter((runtime) => runtime.runtimeId !== STRATA_RUNTIME_ID)}
 				simple={simple}
 				result={runtimeAcquisition.search.data}
 				isSearching={runtimeAcquisition.search.isFetching}

@@ -40,6 +40,11 @@ public sealed class RuntimeStatePackagingTests
         },
         new()
         {
+            ProjectGlob = "strata-models/**",
+            GitIgnorePattern = "XE-Local-AI-Engine.Client/strata-models/"
+        },
+        new()
+        {
             ProjectGlob = "uploaded-files/**",
             GitIgnorePattern = "uploaded-files/"
         },

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "version": "0.2.35",
+  "platform": "linux-x64-cuda13-sm120",
+  "abi": "xe-strata-1",
+  "control": {
+    "release": "0.2.35",
+    "version": "0.1.85",
+    "bytes": 96941706,
+    "sha256": "bd4875799f35bba0c9a32992ad6aa3f14248453a839629cdfed51ab17c23b51b",
+    "expandedBytes": 341721591,
+    "files": 5454,
+    "treeSha256": "7ae5aca4953d1dbe827629e84e73425b8472d14559147f624469ae5874e1a82a"
+  },
+  "engine": {
+    "release": "0.2.34",
+    "version": "0.1.84",
+    "bytes": 648208822,
+    "sha256": "795996ff0d4f898b98787f64796f189d7ca868287444a2b5678756da54c1ee28",
+    "expandedBytes": 1028181770,
+    "files": 12,
+    "treeSha256": "4eba2e752a3e6a24aa4a026d6fac4b124bcce6dc3a44e02718addf50c25144d0"
+  },
+  "q4Lite": {
+    "release": "0.2.34",
+    "version": "0.1.84",
+    "bytes": 562491703,
+    "sha256": "3af144ef6d58f1a8a57a7f4a4a6f600716858158715700a61e32e7ddbf293163",
+    "expandedBytes": 890433447,
+    "files": 10,
+    "treeSha256": "dd72e4a7cd09efe81b695c8cfddd75be0f14961f76b394b909756c737d2df652"
+  }
+}

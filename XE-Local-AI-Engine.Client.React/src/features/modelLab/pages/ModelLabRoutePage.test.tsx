@@ -62,7 +62,7 @@ vi.mock("@/features/modelLab/components/SamePromptComparison", () => ({ SameProm
 vi.mock("@/features/modelLab/components/TraceCheckpointForm", () => ({ TraceCheckpointForm: () => null }));
 
 // Ambient: the page picker also lists other runtimes' models that read prompt tokens; none here.
-setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [] }));
+setupMswServer(jsonRoute("get", "runtimes/models", { models: [], runtimes: [], localPreparations: [] }));
 
 const gguf = "org/Tiny-GGUF:Q4_K_M";
 const otherModel = "org/Other-GGUF:Q8_0";

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { formatBytes } from "@/core/formatting/BytesFormatting";
 import { formatTimestamp } from "@/core/formatting/TimeFormatting";
+import { STRATA_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import { EmptyState } from "@/core/ui/components/EmptyState/EmptyState";
 import { ResponsiveTable, type ResponsiveTableColumn } from "@/core/ui/components/ResponsiveTable/ResponsiveTable";
 import type { InstalledModelRow } from "@/features/models/models/LocalModelModel";
@@ -183,7 +184,7 @@ export function InstalledModelsTable({
 							</ActionIcon>
 						</Tooltip>
 					) : null}
-					{model.runtime?.state === "Interrupted" ? (
+					{model.runtime?.state === "Interrupted" && model.runtimeId !== STRATA_RUNTIME_ID ? (
 						<Tooltip label={t("pages.models.local.actions.resume")} withArrow={true}>
 							<ActionIcon
 								aria-label={t("pages.models.local.actions.resumeAria", { name: model.displayName })}
@@ -224,10 +225,11 @@ const stateColors: Readonly<Record<string, string>> = {
 };
 
 // The model's runtime state, its verification on this node and the last failure. A runtime that offers a model only
-// once verified (vLLM) says so on an unverified row; for the others the verification is an optional badge.
+// once verified (Strata and vLLM) says so on an unverified row; for the others the verification is an optional badge.
 function RuntimeStateCell({ model }: { readonly model: InstalledModelRow }) {
 	const { t } = useTranslation();
 	const runtime = model.runtime;
+	const local = model.runtimeId === STRATA_RUNTIME_ID;
 	if (runtime === null) {
 		return "—";
 	}
@@ -235,12 +237,18 @@ function RuntimeStateCell({ model }: { readonly model: InstalledModelRow }) {
 		<Stack gap={4}>
 			<Group gap={6}>
 				<Badge color={stateColors[runtime.state] ?? "gray"} variant="light">
-					{t(`pages.models.local.states.${runtime.state}`, runtime.state)}
+					{local && runtime.state === "Downloading"
+						? t("pages.models.strata.preparing")
+						: local && runtime.state === "Downloaded"
+							? t("pages.models.strata.prepared")
+							: t(`pages.models.local.states.${runtime.state}`, runtime.state)}
 				</Badge>
 				{runtime.verifying ? (
 					<Group gap={4} wrap="nowrap">
 						<Loader size={12} />
-						<Text size="xs">{t("pages.models.local.verifying")}</Text>
+						<Text size="xs" role="status">
+							{t("pages.models.local.verifying")}
+						</Text>
 					</Group>
 				) : null}
 				{!runtime.verifying && runtime.verified ? (
@@ -264,7 +272,7 @@ function RuntimeStateCell({ model }: { readonly model: InstalledModelRow }) {
 					{t("pages.models.local.verifiedAt", { time: formatTimestamp(runtime.verifiedAtUtc) })}
 				</Text>
 			) : null}
-			{runtime.state === "Downloading" && runtime.totalBytes ? (
+			{!local && runtime.state === "Downloading" && runtime.totalBytes ? (
 				<Stack gap={2} data-testid={`model-download-progress-${model.modelName}`}>
 					<Progress
 						value={((runtime.downloadedBytes ?? 0) / runtime.totalBytes) * 100}
@@ -279,7 +287,7 @@ function RuntimeStateCell({ model }: { readonly model: InstalledModelRow }) {
 					</Text>
 				</Stack>
 			) : null}
-			{runtime.lastFailure ? (
+			{!runtime.verifying && runtime.lastFailure ? (
 				<Text size="xs" c="red">
 					{runtime.lastFailure}
 				</Text>

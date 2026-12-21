@@ -12,6 +12,7 @@ import type {
 	XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSetupResponse as RuntimeSetup,
 } from "@/core/api/generated";
 import { RuntimeVersionsButton } from "@/core/runtimes/components/RuntimeVersionsButton";
+import { STRATA_RUNTIME_ID } from "@/core/models/LocalModelProviders";
 import { withoutRuntimeScheme } from "@/core/models/RuntimeModelName";
 import { useRuntimes } from "@/core/runtimes/queries/useRuntimes";
 import { DialogShell } from "@/core/ui/components/DialogShell/DialogShell";
@@ -39,6 +40,12 @@ const serverPhaseColors: Readonly<Record<string, string>> = {
 	Ready: "green",
 	Draining: "blue",
 	StopUnverified: "red",
+	Preparing: "blue",
+	Tokenizer: "blue",
+	Splitting: "blue",
+	Packing: "blue",
+	Profiling: "blue",
+	Verifying: "blue",
 };
 const knownPhases = new Set([
 	"Idle",
@@ -53,9 +60,9 @@ const knownPhases = new Set([
 	"Extracting",
 ]);
 const knownPrerequisites = new Set(["platform", "nvidia-gpu", "nvidia-driver", "free-disk", "lockfile", "c-compiler"]);
-const knownDescriptions = new Set(["llamacpp", "vllm"]);
+const knownDescriptions = new Set(["llamacpp", "vllm", STRATA_RUNTIME_ID]);
 const installableStates = new Set(["NotInstalled", "Failed", "RepairRequired", "UpdateRequired", "UpdateAvailable"]);
-const stoppablePhases = new Set(["Starting", "Ready", "Draining", "StopUnverified"]);
+const stoppablePhases = new Set(Object.keys(serverPhaseColors).filter((phase) => phase !== "Stopped"));
 
 function known(set: ReadonlySet<string> | Readonly<Record<string, string>>, value: string): boolean {
 	return set instanceof Set ? set.has(value) : Object.hasOwn(set, value);
@@ -194,12 +201,16 @@ function RuntimeCard({ runtime }: { readonly runtime: Runtime }) {
 				) : null}
 				{renderPrerequisites(current)}
 				{runtime.canManage && !installed ? (
-					<Text size="sm">{t(`${prefix}.diskFootprint`, { footprint: current.diskFootprint })}</Text>
+					<Text size="sm">
+						{t(runtimeId === STRATA_RUNTIME_ID ? `${prefix}.strataFootprint` : `${prefix}.diskFootprint`, {
+							footprint: current.diskFootprint,
+						})}
+					</Text>
 				) : null}
 				{installing ? (
 					<Group gap="xs">
 						<Loader size="xs" />
-						<Text size="sm" data-testid={`runtime-install-phase-${runtimeId}`}>
+						<Text size="sm" role="status" data-testid={`runtime-install-phase-${runtimeId}`}>
 							{label("phases", knownPhases, current.install.phase)}
 						</Text>
 					</Group>
@@ -249,7 +260,7 @@ function RuntimeCard({ runtime }: { readonly runtime: Runtime }) {
 	};
 
 	const renderServer = (state: RuntimeServer) => {
-		const model = withoutRuntimeScheme(state.routingModelId ?? "");
+		const model = state.modelDisplayName ?? withoutRuntimeScheme(state.routingModelId ?? "");
 		const detail =
 			state.phase === "Starting"
 				? t(`${prefix}.server.starting`, { model, seconds: startingSeconds })
@@ -262,7 +273,11 @@ function RuntimeCard({ runtime }: { readonly runtime: Runtime }) {
 					<Title order={3} size="h5">
 						{t(`${prefix}.server.title`)}
 					</Title>
-					<Badge color={known(serverPhaseColors, state.phase) ? serverPhaseColors[state.phase] : "gray"}>
+					<Badge
+						role="status"
+						variant="dot"
+						color={known(serverPhaseColors, state.phase) ? serverPhaseColors[state.phase] : "gray"}
+					>
 						{label("server.phases", serverPhaseColors, state.phase)}
 					</Badge>
 				</Group>
@@ -307,6 +322,7 @@ function RuntimeCard({ runtime }: { readonly runtime: Runtime }) {
 					</Title>
 					{setup ? (
 						<Badge
+							variant="dot"
 							color={known(stateColors, setup.state) ? stateColors[setup.state] : "gray"}
 							data-testid={`runtime-state-${runtimeId}`}
 						>
@@ -329,13 +345,13 @@ function RuntimeCard({ runtime }: { readonly runtime: Runtime }) {
 						{setup.reason}
 					</Text>
 				) : null}
-				{setup && !setup.supported ? renderPrerequisites(setup) : null}
-				{setup?.supported ? renderSetup(setup) : null}
-				{setup?.supported && server ? renderServer(server) : null}
+				{setup && !setup.supported && !setup.installedVersion ? renderPrerequisites(setup) : null}
+				{setup && (setup.supported || setup.installedVersion) ? renderSetup(setup) : null}
+				{server && (setup?.supported || server.phase !== "Stopped") ? renderServer(server) : null}
 				<RuntimeVersionsButton runtimes={[runtime]} />
 				{runtime.canManage ? (
 					<Text size="sm" c="dimmed">
-						{t(`${prefix}.modelsNote`)}
+						{runtimeId === STRATA_RUNTIME_ID ? t(`${prefix}.strataNote`) : t(`${prefix}.modelsNote`)}
 					</Text>
 				) : null}
 			</Stack>

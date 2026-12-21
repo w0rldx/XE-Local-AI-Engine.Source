@@ -96,6 +96,7 @@ function stubModels(reasoningModels: readonly string[] = [], budgetUnenforceable
 		http.get(localApiPath("runtimes/models"), () =>
 			HttpResponse.json({
 				runtimes: [],
+				localPreparations: [],
 				models: nodeRun.map(([artifactKey = "", runtimeId = ""]) => ({
 					routingModelId: `rt:${runtimeId}/${artifactKey}`,
 					runtimeId,

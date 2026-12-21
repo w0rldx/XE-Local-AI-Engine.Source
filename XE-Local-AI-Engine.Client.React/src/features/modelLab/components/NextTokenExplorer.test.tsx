@@ -115,6 +115,7 @@ function stubModels(reasoningModels: readonly string[] = []): void {
 		http.get(localApiPath("runtimes/models"), () =>
 			HttpResponse.json({
 				runtimes: [],
+				localPreparations: [],
 				models: [
 					...["model-a", "model-b", "embedder"].map((name) =>
 						runtimeModel(`rt:llamacpp/${name}`, reasoningModels.includes(name)),

@@ -24,5 +24,6 @@ public enum AppUpdateBusyKind
     WhisperCppSourceBuild,
     StableDiffusionCppSourceBuild,
     Invocation,
-    WorkSession
+    WorkSession,
+    StrataServer
 }

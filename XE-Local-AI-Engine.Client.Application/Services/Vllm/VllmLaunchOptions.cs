@@ -46,7 +46,7 @@ public sealed class VllmLaunchOptions : IRuntimeLaunchOptions
 
     public string RuntimeId => RuntimeIds.Vllm;
 
-    public LaunchOptionSchema Schema => Fixed;
+    public LaunchOptionSchema SchemaFor(string artifactKey) => Fixed;
 
     /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="artifactKey" /> names no vLLM model on this node.</exception>

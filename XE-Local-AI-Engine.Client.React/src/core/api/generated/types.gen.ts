@@ -5581,6 +5581,8 @@ export type XeLocalAiEngineClientEndpointsPythonV1ManagedPythonToolchainResponse
 };
 
 export type XeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelRequest = {
+	sourceArtifactKey?: string | null;
+	confirmedDerivedBytes?: number | null;
 	runtimeId: string;
 	catalogModelId?: string | null;
 	repo?: string | null;
@@ -5743,6 +5745,20 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeListResponse = {
 	runtimes: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeResponse>;
 };
 
+export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeLocalPreparationResponse = {
+	runtimeId: string;
+	artifactKey: string;
+	sourceArtifactKey: string;
+	sourceSha256: string;
+	derivedBytes: number;
+	requiredFreeBytes: number;
+	reclaimableBytes: number;
+	registrations: number;
+	prepared: boolean;
+	manifestDigest?: string | null;
+	removalConfirmation?: string | null;
+};
+
 export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeManagementAction = "install" | "remove" | "cancel" | "stop";
 
 export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse = {
@@ -5751,6 +5767,7 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelActionResponse =
 };
 
 export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelListResponse = {
+	localPreparations: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeLocalPreparationResponse>;
 	models: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse>;
 	runtimes: Array<XeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsResponse>;
 };
@@ -5841,6 +5858,7 @@ export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchSectionResponse
 export type XeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse = {
 	phase: string;
 	routingModelId?: string | null;
+	modelDisplayName?: string | null;
 	leases: number;
 	startedAtUtc?: string | null;
 	lastFailure?: string | null;
@@ -8834,7 +8852,10 @@ export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeFitVerdict =
 	| "Fits"
 	| "Unsupported";
 
-export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass = "FitEstimatedPool" | "FixedFootprintTenant";
+export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass =
+	| "FitEstimatedPool"
+	| "FixedFootprintTenant"
+	| "ExclusiveDevice";
 
 export type XeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState =
 	| "Unsupported"
@@ -19980,7 +20001,9 @@ export type DeleteLocalModelData = {
 	path: {
 		modelName: string;
 	};
-	query?: never;
+	query?: {
+		confirmedPreparation?: string | null;
+	};
 	url: "/api/local/v1/models/{modelName}";
 };
 

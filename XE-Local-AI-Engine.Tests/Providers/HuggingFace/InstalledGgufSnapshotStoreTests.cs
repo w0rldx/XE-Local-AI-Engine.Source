@@ -47,6 +47,24 @@ public sealed class InstalledGgufSnapshotStoreTests
     }
 
     [Test]
+    [RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task LoadVerified_RejectsReplacedInodeEvenWithIdenticalLengthAndTimestamp()
+    {
+        using var directory = new TempDirectory("xe-hf-test");
+        var options = GgufStoreTestInfrastructure.Options(directory.Path);
+        using var registry = GgufStoreTestInfrastructure.Registry(options);
+        var entry = await SeedAsync(directory.Path, registry, Convert.ToHexStringLower);
+        var store = new InstalledGgufSnapshotStore(registry, options);
+        var candidate = AssertEx.NotNull(await store.DiscoverCandidateAsync(entry.ModelName, CancellationToken.None));
+        _ = await store.LoadVerifiedAsync(entry.ModelName, candidate, CancellationToken.None);
+        var replacement = entry.LocalPath + ".replacement";
+        await File.WriteAllBytesAsync(replacement, new byte[WeightBytes.Length]);
+        File.SetLastWriteTimeUtc(replacement, File.GetLastWriteTimeUtc(entry.LocalPath));
+        File.Move(replacement, entry.LocalPath, overwrite: true);
+        _ = await AssertEx.ThrowsAsync<InstalledGgufSnapshotException>(() => store.LoadVerifiedAsync(entry.ModelName, candidate, CancellationToken.None));
+    }
+
+    [Test]
     public async Task LoadVerified_ReHashesOnlyWhenTheMemberFileChanged()
     {
         using var directory = new TempDirectory("xe-hf-test");

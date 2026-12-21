@@ -76,6 +76,7 @@ public sealed class AppUpdateBusyProbe
                 GpuWorkKind.TrainingRun => AppUpdateBusyKind.TrainingRun,
                 GpuWorkKind.EvaluationRun => AppUpdateBusyKind.EvaluationRun,
                 GpuWorkKind.Export => AppUpdateBusyKind.TrainingExport,
+                GpuWorkKind.StrataServer => AppUpdateBusyKind.StrataServer,
                 GpuWorkKind.ModelLabExperiment => AppUpdateBusyKind.ModelLabExperiment,
                 _ => null
             };

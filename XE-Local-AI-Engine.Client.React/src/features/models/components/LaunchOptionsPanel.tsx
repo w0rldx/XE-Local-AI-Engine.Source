@@ -18,6 +18,8 @@ import {
 	resetRuntimeModelOptionsMutation,
 	setRuntimeModelOptionsMutation,
 } from "@/core/api/generated/@tanstack/react-query.gen";
+import { STRATA_RUNTIME_ID } from "@/core/models/LocalModelProviders";
+import { runtimeIdOf } from "@/core/models/RuntimeModelName";
 import { FieldWithInfo } from "@/core/ui/components/FieldInfo/FieldInfo";
 import { InlineErrorAlert } from "@/core/ui/components/InlineErrorAlert/InlineErrorAlert";
 import { toast } from "@/core/ui/notifications/Toast";
@@ -96,7 +98,7 @@ function LaunchOptionsForm({ modelId, options }: { readonly modelId: string; rea
 	const [draft, setDraft] = useState<Draft>(() =>
 		Object.fromEntries(options.fields.map((field) => [field.key, toDraft(field, options.values[field.key])])),
 	);
-	// A saved or reset option can clear the model's verification (vLLM), which takes it out of `GET models`.
+	// Changing a launch option can invalidate model verification and remove the model from `GET models`.
 	const writeBack = (data: RuntimeModelOptions): void => {
 		queryClient.setQueryData(getRuntimeModelOptionsQueryKey({ query: { modelId } }), data);
 		queryClient.invalidateQueries({ queryKey: listRuntimeModelsQueryKey() }).catch(() => undefined);
@@ -154,7 +156,7 @@ function LaunchOptionsForm({ modelId, options }: { readonly modelId: string; rea
 				{options.fields.length === 0 ? <Text c="dimmed">{t("pages.models.options.none")}</Text> : null}
 				{!options.editable && options.fields.length > 0 ? (
 					<Text size="sm" c="dimmed" data-testid="launch-options-read-only">
-						{t("pages.models.options.readOnly")}
+						{runtimeIdOf(modelId) === STRATA_RUNTIME_ID ? t("pages.models.strata.locked") : t("pages.models.options.readOnly")}
 					</Text>
 				) : null}
 				{options.fields.map((field) => {

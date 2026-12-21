@@ -16,7 +16,16 @@ import {
 // and its idle timer stops it behind the page's back), and faster while an install, removal, start or stop runs.
 const activeRuntimesPollIntervalMs = 5_000;
 const idleRuntimesPollIntervalMs = 10_000;
-const activeServerPhases = new Set(["Starting", "Draining"]);
+const activeServerPhases = new Set([
+	"Starting",
+	"Draining",
+	"Preparing",
+	"Tokenizer",
+	"Splitting",
+	"Packing",
+	"Profiling",
+	"Verifying",
+]);
 
 function runtimesPollInterval(list: RuntimeList | undefined): number {
 	const active = list?.runtimes.some(({ setup }) =>
@@ -65,7 +74,7 @@ export function useRuntimes() {
 
 const activeModelsPollIntervalMs = 5_000;
 
-// No hub pushes a vLLM download or a verification (llama downloads have one, but the row state is read here), so the
+// No hub pushes Strata preparation, vLLM downloads or verification (llama downloads have one, but the row state is read here), so the
 // list polls while a row is mid-flight and stops once every row settled.
 function modelsPollInterval(data: RuntimeModelList | undefined): number | false {
 	const active = data?.models.some(

@@ -141,9 +141,15 @@ The operating view of [ADR 0025](../../adr/0025-managed-vllm-runtime.md); the GP
 - **The GPU.** The server holds a shared `GpuWorkKind.VllmServer` admission from start to a verified stop and registers each generation with `GpuIdleHolderBroker` as a device tenant: explicit `WaitForReleaseAsync` waits stop it while idle, and the bare demand of a llama ensure or a gate refusal never reaches it. Its footprint is reserved only after the load ticket, through `ICapacityService.TryReserveFixedFootprintAsync` against a forced-fresh raw hardware profile. Export, Model Lab and image jobs refuse with `GpuWorkHolderNotice.VllmBusyMessage` while it starts or serves.
 - **Out of the Loaded Models view.** The node owns this process, but its state, lease count and last failure are on the vLLM runtime card in Settings (from `GET runtimes`), not in the running-models list.
 
+## Managed Strata runtime
+
+The engine offers verified entries as `rt:strata/<artifact key>`. It uses `ManagedSocketChatClient` with a
+private, generation-specific bridge to Control. See [Strata setup and execution](03-runtime-binaries-and-tuning.md#managed-strata-runtime)
+for model requirements, supported features, preparation and recovery.
+
 ## The model catalog's four sources
 
-`ListLocalModelsEndpoint` maps them through `LocalModelsMapper` in one fixed order — the engine's runtime models (GGUF, then other runtimes such as verified vLLM models), cloud (Codex, then Azure), external. An engine row has `provider: "engine"` and carries `runtimeId` and `artifactKey` beside its `rt:` id; each entry carries four nullable identity fields beyond its `provider` tag:
+`ListLocalModelsEndpoint` maps them through `LocalModelsMapper` in one fixed order — the engine's runtime models (GGUF, then verified Strata and vLLM models), cloud (Codex, then Azure), external. An engine row has `provider: "engine"` and carries `runtimeId` and `artifactKey` beside its `rt:` id; each entry carries four nullable identity fields beyond its `provider` tag:
 
 | Field | Populated for | Why the tag alone is not enough |
 |---|---|---|

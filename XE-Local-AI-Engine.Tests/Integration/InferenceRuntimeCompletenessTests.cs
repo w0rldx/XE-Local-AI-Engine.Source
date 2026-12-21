@@ -13,9 +13,9 @@ using XE_Local_AI_Engine.Tests.Testing;
 [Category(TestCategories.Integration)]
 public sealed class InferenceRuntimeCompletenessTests
 {
-    private static readonly string[] ExpectedRuntimeIds = [RuntimeIds.LlamaCpp, RuntimeIds.Vllm];
+    private static readonly string[] ExpectedRuntimeIds = [RuntimeIds.LlamaCpp, RuntimeIds.Strata, RuntimeIds.Vllm];
 
-    // Management and direct inference are optional facets (vLLM-only management this round; direct inference is opt-in per runtime).
+    // Management and direct inference are optional facets.
     private static readonly Type[] MandatoryFacets =
     [
         typeof(IInferenceRuntime), typeof(IRuntimeServing), typeof(IRuntimeSetup), typeof(IRuntimeArtifacts), typeof(IRuntimeFit),
@@ -48,7 +48,7 @@ public sealed class InferenceRuntimeCompletenessTests
     }
 
     [Test]
-    public void ShippingHost_ExposesVersionManagementForBothProviders_WithoutFixtureTrust()
+    public void ShippingHost_ExposesVersionManagementForEveryRuntime_WithoutFixtureTrust()
     {
         var registry = BuildRegistry();
         var versions = registry.All.Where(static handle => handle.FacetTypes.Contains(typeof(IRuntimeVersions)))

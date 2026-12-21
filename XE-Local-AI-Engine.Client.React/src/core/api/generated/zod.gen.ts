@@ -5283,6 +5283,23 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsRespons
 	unrecordedDirectories: z.array(z.string()),
 });
 
+export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeLocalPreparationResponse = z.object({
+	runtimeId: z.string(),
+	artifactKey: z.string(),
+	sourceArtifactKey: z.string(),
+	sourceSha256: z.string(),
+	derivedBytes: z.int(),
+	requiredFreeBytes: z.int(),
+	reclaimableBytes: z.int(),
+	registrations: z
+		.int()
+		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
+		.max(2147483647, { error: "Invalid value: Expected int32 to be <= 2147483647" }),
+	prepared: z.boolean(),
+	manifestDigest: z.string().nullish(),
+	removalConfirmation: z.string().nullish(),
+});
+
 export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeManagementAction = z.enum(["install", "remove", "cancel", "stop"]);
 
 export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelQueryRequest = z.record(z.string(), z.never());
@@ -5302,6 +5319,7 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeSearchRequest = z.r
 export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeServerResponse = z.object({
 	phase: z.string(),
 	routingModelId: z.string().nullish(),
+	modelDisplayName: z.string().nullish(),
 	leases: z
 		.int()
 		.min(-2147483648, { error: "Invalid value: Expected int32 to be >= -2147483648" })
@@ -11694,6 +11712,8 @@ export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactFormat 
 export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeArtifactRole = z.enum(["Unspecified", "Chat", "Embedding"]);
 
 export const zXeLocalAiEngineClientEndpointsRuntimesV1AddRuntimeModelRequest = z.object({
+	sourceArtifactKey: z.string().nullish(),
+	confirmedDerivedBytes: z.int().nullish(),
 	runtimeId: z.string().min(1),
 	catalogModelId: z.string().min(0).max(64).nullish(),
 	repo: z.string().min(0).max(200).nullish(),
@@ -11731,6 +11751,7 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse = z.o
 });
 
 export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelListResponse = z.object({
+	localPreparations: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeLocalPreparationResponse),
 	models: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeModelResponse),
 	runtimes: z.array(zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeListProblemsResponse),
 });
@@ -11787,6 +11808,7 @@ export const zXeLocalAiEngineClientEndpointsRuntimesV1RuntimeInspectionResponse 
 export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeResidencyClass = z.enum([
 	"FitEstimatedPool",
 	"FixedFootprintTenant",
+	"ExclusiveDevice",
 ]);
 
 export const zXeLocalAiEngineProvidersAbstractionsRuntimesRuntimeSetupState = z.enum([
@@ -14869,6 +14891,10 @@ export const zSelectLocalModelResponse = zXeLocalAiEngineClientEndpointsLocalMod
 
 export const zDeleteLocalModelPath = z.object({
 	modelName: z.string(),
+});
+
+export const zDeleteLocalModelQuery = z.object({
+	confirmedPreparation: z.string().nullish(),
 });
 
 /**

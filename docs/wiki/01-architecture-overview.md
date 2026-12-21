@@ -295,8 +295,8 @@ Exactly **two** `ILocalModelProvider` registrations route models: `EngineRuntime
 which serves every model the node runs on its own runtimes by routing id `rt:{runtimeId}/{artifactKey}`, and
 `ExternalOpenAiModelProvider` (`external`, the operator's OpenAI-compatible connections). The engine reaches each
 runtime through the runtime contract in `Providers.Abstractions/Runtimes/` (`IInferenceRuntime` plus per-runtime facets,
-collected by `InferenceRuntimeRegistry`); llama.cpp (`LlamaCppServing` over `LlamaServerLocalModelProvider`) and vLLM
-(`VllmServing`) implement it ([ADR 0027](../adr/0027-unified-model-runtimes.md)). The
+collected by `InferenceRuntimeRegistry`); llama.cpp (`LlamaCppServing` over `LlamaServerLocalModelProvider`), vLLM
+(`VllmServing`) and Strata (`StrataServing`) implement it ([ADR 0027](../adr/0027-unified-model-runtimes.md)). The
 remaining `Providers.*` projects sit alongside that seam rather than on it: `Abstractions` (contracts), `HuggingFace` (the
 `IGgufModelStore` the llama-server provider delegates model acquisition to), `CodexOAuth` (a cloud
 `IChatClient` factory, not an `ILocalModelProvider`), `Capabilities` (hardware probing),

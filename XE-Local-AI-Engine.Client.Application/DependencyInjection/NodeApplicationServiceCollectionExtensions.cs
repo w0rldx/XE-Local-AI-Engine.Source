@@ -104,6 +104,7 @@ public static class NodeApplicationServiceCollectionExtensions
         // client AddNodeModelRuntime registers.
         builder.AddNodeTrainingRuntime();
         builder.AddNodeVllm();
+        builder.AddNodeStrata();
 
         // Before the run queue, so its reaper and its service start ahead of the queue's hosted services.
         builder.AddNodeModelLab();

@@ -30,7 +30,7 @@ internal sealed class LocalModelAdministrationService : ILocalModelAdministratio
         _logger = logger;
     }
 
-    public async Task<LocalModelDeletionResult> DeleteAsync(string? modelName, CancellationToken cancellationToken = default)
+    public async Task<LocalModelDeletionResult> DeleteAsync(string? modelName, string? confirmedPreparation = null, CancellationToken cancellationToken = default)
     {
         var validationFailure = Validate(modelName);
         if (validationFailure is not null)
@@ -51,7 +51,7 @@ internal sealed class LocalModelAdministrationService : ILocalModelAdministratio
             CommittedModelDeletion committed;
             try
             {
-                committed = await _deletionCoordinator.CommitDeleteAsync(artifactKey, cancellationToken);
+                committed = await _deletionCoordinator.CommitDeleteAsync(artifactKey, confirmedPreparation, cancellationToken);
             }
             catch (KeyNotFoundException)
             {

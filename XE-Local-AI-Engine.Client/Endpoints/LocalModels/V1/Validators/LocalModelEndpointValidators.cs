@@ -2,6 +2,7 @@ namespace XE_Local_AI_Engine.Client.Endpoints.LocalModels.V1.Validators;
 
 using FastEndpoints;
 using FluentValidation;
+using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 
 public sealed class GetLocalModelDetailsRequestValidator : Validator<GetLocalModelDetailsRequest>
 {
@@ -24,6 +25,9 @@ public sealed class DeleteLocalModelRequestValidator : Validator<DeleteLocalMode
     public DeleteLocalModelRequestValidator()
     {
         ClassLevelCascadeMode = CascadeMode.Stop;
+        RuleFor(static request => request.ConfirmedPreparation)
+            .Must(static digest => digest is null || SignedRuntimeCatalog.IsDigest(digest))
+            .WithMessage("A preparation confirmation must be a SHA-256 digest.");
 
         RuleFor(static request => request.ModelName)
             .NotEmpty();

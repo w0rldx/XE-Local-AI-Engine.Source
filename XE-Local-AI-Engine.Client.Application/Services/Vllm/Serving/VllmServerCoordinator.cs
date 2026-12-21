@@ -567,6 +567,7 @@ public sealed partial class VllmServerCoordinator : IVllmModelServingStopper, IA
             GpuWorkKind.EvaluationRun => "a training evaluation",
             GpuWorkKind.Export => "a model export",
             GpuWorkKind.ModelLabExperiment => "a Model Lab experiment",
+            GpuWorkKind.StrataServer => "the managed Strata server",
             GpuWorkKind.ImageJob => "an image generation",
             _ => "other exclusive work"
         };

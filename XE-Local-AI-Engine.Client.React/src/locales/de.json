@@ -913,6 +913,7 @@
 						"modelDownload": "Modell-Download",
 						"modelLabExperiment": "Model-Lab-Experiment",
 						"stableDiffusionCppSourceBuild": "stable-diffusion.cpp-Build aus dem Quellcode",
+						"strataServer": "Verwalteter Strata-Server",
 						"trainingExport": "Modellexport",
 						"trainingRun": "Trainingslauf",
 						"transcriptionModelDownload": "Download eines Transkriptionsmodells",
@@ -6342,6 +6343,10 @@
 						"info": "Der GPU-Speicher, den vLLM für dieses Modell reserviert: Gewichte, Overhead und KV-Cache.\n\nLeer verwendet die Schätzung für Kontext und Sequenzen oben. Ein niedrigerer Wert lässt llama.cpp mehr GPU-Speicher, kann aber den Lasttest scheitern lassen; ein höherer ergibt einen größeren KV-Cache. Setzen Sie ihn nur, wenn die Verifizierung am Speicher scheitert oder die Schätzung sichtbar danebenliegt.",
 						"label": "GPU-Speicher (GiB)"
 					},
+					"max-context": {
+						"info": "Begrenzt die gemeinsame Länge von Eingabe und Antwort. Für normale Chats eignen sich 16.384 Token. Wählen Sie für lange Dokumente mehr oder bei knappem Speicher weniger Token. Prüfen Sie das Modell nach einer Änderung erneut.",
+						"label": "Kontextgröße (Token)"
+					},
 					"max-model-len": {
 						"info": "Die längste Eingabe samt Antwort, die eine Anfrage haben darf.\n\nEin niedrigerer Wert verkleinert den KV-Cache und den benötigten GPU-Speicher; ein höherer erlaubt längere Unterhaltungen bis zum nativen Maximum des Modells. Üblich sind 16384; senken Sie den Wert, wenn das Modell nicht passt.",
 						"label": "Kontextlänge (Tokens)"
@@ -6372,7 +6377,7 @@
 				"off": "Aus",
 				"on": "Ein",
 				"readOnly": "Diese Optionen sind festgelegt: Ein empfohlenes Modell behält seine getestete Konfiguration. Nur ein selbst hinzugefügtes Modell kann bearbeitet werden.",
-				"reset": "Auf automatisch zurücksetzen",
+				"reset": "Standardwerte wiederherstellen",
 				"resetDone": "Startoptionen zurückgesetzt.",
 				"resetError": "Die Startoptionen konnten nicht zurückgesetzt werden.",
 				"save": "Optionen speichern",
@@ -6447,6 +6452,30 @@
 				"testedConfiguration": "Getestete Konfiguration",
 				"title": "Modelle finden und hinzufügen",
 				"untrustedPublisher": "Nicht verifizierter Herausgeber"
+			},
+			"strata": {
+				"cancelError": "Die Vorbereitung konnte nicht abgebrochen werden.",
+				"confirmPrepare": "Für {{model}} vorbereitete Dateien mit {{size}} erstellen? Halten Sie während der Vorbereitung {{space}} frei. Das Original bleibt erhalten.",
+				"confirmReuse": "{{model}} mit den bereits vorbereiteten Dateien ({{size}}) verwenden? XE prüft die Dateien vor der Verwendung. Das Original bleibt erhalten.",
+				"confirmTitle": "Für Strata vorbereiten?",
+				"deleteAlias": "{{name}} löschen? XE prüft vor dem Entfernen vorbereiteter Dateien, ob eine weitere passende GGUF-Datei vorhanden ist. Prüfen Sie Strata bei einem Wechsel der Quelldatei erneut.",
+				"deleteOriginal_one": "{{name}} und {{size}} vorbereitete Strata-Dateien löschen? Eine Registrierung verliert den Zugriff. Dies lässt sich nicht rückgängig machen.",
+				"deleteOriginal_other": "{{name}} und {{size}} vorbereitete Strata-Dateien löschen? {{count}} Registrierungen verlieren den Zugriff. Dies lässt sich nicht rückgängig machen.",
+				"deletePrepared": "{{name}} aus Strata entfernen und {{size}} vorbereitete Dateien löschen? Die ursprüngliche GGUF-Datei bleibt verfügbar.",
+				"description": "Strata verwendet die vorhandene GGUF-Datei. Prüfen Sie das vorbereitete Modell vor der Verwendung. Beim Laden belegt es die GPU exklusiv und kann inaktive Modelle entladen.",
+				"detach": "{{name}} auf diesem Knoten aus Strata entfernen? XE löscht vorbereitete Dateien erst beim Entfernen der letzten Registrierung. Eine vorhandene GGUF-Datei bleibt unverändert.",
+				"digest": "SHA-256 der Originaldatei",
+				"empty": "Keine passende GGUF-Datei gefunden. Diese Version unterstützt die geprüften Dateien für Qwen3.6 und das zusammengeführte Qwen4 mit 35B A3B und UD-Q4_K_M.",
+				"locked": "Beenden Sie den laufenden Strata-Vorgang, bevor Sie die Kontextgröße ändern.",
+				"manage": "Strata verwalten",
+				"prepare": "Für Strata vorbereiten",
+				"prepared": "Vorbereitet",
+				"preparing": "In Vorbereitung",
+				"reuse": "Vorbereitete Dateien verwenden",
+				"reuseSize": "Vorbereitete Dateien mit {{size}} wiederverwenden.",
+				"size": "Die vorbereiteten Dateien belegen {{size}}. Zur Vorbereitung sind {{space}} freier Speicherplatz erforderlich.",
+				"started": "Die Vorbereitung für Strata läuft.",
+				"title": "Lokales Modell mit Strata verwenden"
 			},
 			"type": {
 				"capability": {
@@ -7613,7 +7642,8 @@
 				"cancel": "Installation abbrechen",
 				"descriptions": {
 					"llamacpp": "Führt GGUF-Modelle aus. Die Laufzeit wird beim ersten Modellstart heruntergeladen; Version, Aktualisierungen und eigene Builds finden Sie in den Karten darunter.",
-					"vllm": "Eine optionale zweite Inferenz-Laufzeit für Modelle, die llama.cpp nicht ausführen kann, etwa reine safetensors-NVFP4-Veröffentlichungen, neuere Architekturen und Bildeingabe. Nur Linux x64 mit genau einer NVIDIA-GPU."
+					"strata": "Optionale Laufzeit für ausgewählte GGUF-Modelle mit Experten (MoE). Ein geladenes Modell belegt die GPU exklusiv. Erfordert Linux x64 und eine unterstützte NVIDIA-GPU mit 32 GB.",
+					"vllm": "Optionale Laufzeit für Safetensors-Modelle, darunter ausgewählte NVFP4- und Bildverarbeitungsmodelle. Erfordert Linux x64 und eine NVIDIA-GPU."
 				},
 				"diskFootprint": "Benötigter Speicherplatz: {{footprint}}",
 				"install": "Installieren",
@@ -7654,10 +7684,16 @@
 					"lastFailure": "Letzter Fehler",
 					"phases": {
 						"Draining": "Wird gestoppt",
+						"Packing": "Experten werden gepackt",
+						"Preparing": "Quelldatei wird geprüft",
+						"Profiling": "Expertenprofil wird erstellt",
 						"Ready": "Läuft",
+						"Splitting": "Modellgewichte werden aufgeteilt",
 						"Starting": "Startet",
 						"StopUnverified": "Stopp nicht bestätigt",
-						"Stopped": "Gestoppt"
+						"Stopped": "Gestoppt",
+						"Tokenizer": "Tokenizer wird vorbereitet",
+						"Verifying": "Vorbereitete Dateien werden geprüft"
 					},
 					"running_one": "Bedient {{model}} · {{count}} aktiver Durchlauf",
 					"running_other": "Bedient {{model}} · {{count}} aktive Durchläufe",
@@ -7677,6 +7713,8 @@
 					"UpdateAvailable": "Aktualisierung verfügbar",
 					"UpdateRequired": "Aktualisierung erforderlich"
 				},
+				"strataFootprint": "Größe nach der Installation {{footprint}}",
+				"strataNote": "Bereiten Sie unter Modelle eine vorhandene GGUF-Datei vor und prüfen Sie das Modell. Beim Entfernen von Strata bleiben das Original und die vorbereiteten Dateien erhalten.",
 				"unsupportedTitle": "Auf dieser Plattform nicht unterstützt",
 				"update": "Aktualisieren"
 			},
@@ -7732,6 +7770,7 @@
 				"stable": "Neueste stabile Version",
 				"stopWaiting": "Warten beenden",
 				"stopping": "Stoppen Sie vor einem Versionswechsel den laufenden Server.",
+				"strataProof": "Prüfen Sie die Modelle nach einem Versionswechsel von Strata erneut, falls die letzte Prüfung nicht mehr zur Laufzeit und zur GPU passt.",
 				"unknown": "Noch keine Versionsinformationen",
 				"updating": "Ausgewählte Version wird geprüft…",
 				"verified": "Installation geprüft",

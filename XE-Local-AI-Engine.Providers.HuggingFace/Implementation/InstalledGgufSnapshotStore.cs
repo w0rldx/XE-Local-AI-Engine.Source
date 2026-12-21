@@ -213,11 +213,16 @@ internal sealed class InstalledGgufSnapshotStore : IInstalledGgufSnapshotStore
 
     private async Task<string> MemberSha256Async(string absolutePath, long length, DateTime lastWriteTimeUtc, CancellationToken cancellationToken)
     {
-        var sha256 = MemberHashMemo.Find(absolutePath, length, lastWriteTimeUtc);
+        var identity = OperatingSystem.IsLinux() ? LinuxFileStatus.SharedFileIdentity(absolutePath) : null;
+        var sha256 = MemberHashMemo.Find(absolutePath, length, lastWriteTimeUtc, identity);
         if (sha256 is null)
         {
             sha256 = await FileSha256.ComputeAsync(absolutePath, cancellationToken).ConfigureAwait(false);
-            MemberHashMemo.Set(absolutePath, length, lastWriteTimeUtc, sha256);
+            if (OperatingSystem.IsLinux() && identity != LinuxFileStatus.SharedFileIdentity(absolutePath))
+            {
+                throw new InstalledGgufSnapshotException("InstalledModelChanged", "A model file changed while XE was verifying it.");
+            }
+            MemberHashMemo.Set(absolutePath, length, lastWriteTimeUtc, sha256, identity);
         }
 
         return sha256;

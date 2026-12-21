@@ -54,7 +54,7 @@ internal sealed partial class VllmProfile
 
     internal string? Blocked(VllmGpu? gpu) => Target.Blocked(gpu);
 
-    internal static bool IsDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+    internal static bool IsDigest(string? value) => SignedRuntimeCatalog.IsDigest(value);
 
     private void Validate()
     {

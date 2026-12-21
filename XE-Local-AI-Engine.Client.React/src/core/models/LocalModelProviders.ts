@@ -21,12 +21,19 @@ export const ENGINE_PROVIDER = "engine";
 /** The llama.cpp runtime serving installed GGUF models (backend `RuntimeIds.LlamaCpp`). */
 export const LLAMACPP_RUNTIME_ID = "llamacpp";
 
+/** The opt-in Strata runtime for qualified local GGUFs. */
+export const STRATA_RUNTIME_ID = "strata";
+
 /** The managed vLLM runtime (backend `RuntimeIds.Vllm`). */
 export const VLLM_RUNTIME_ID = "vllm";
 
 // Product names of the node's runtimes, for a surface that has not read `GET runtimes` yet (or has no reason to); an
 // unknown runtime shows its id. The node's own `displayName` wins wherever it is at hand.
-const KNOWN_RUNTIME_NAMES: Readonly<Record<string, string>> = { [LLAMACPP_RUNTIME_ID]: "llama.cpp", [VLLM_RUNTIME_ID]: "vLLM" };
+const KNOWN_RUNTIME_NAMES: Readonly<Record<string, string>> = {
+	[LLAMACPP_RUNTIME_ID]: "llama.cpp",
+	[VLLM_RUNTIME_ID]: "vLLM",
+	[STRATA_RUNTIME_ID]: "Strata",
+};
 
 /** A runtime's product name: the node's display name when given, else the known name, else the id. */
 export function runtimeDisplayName(runtimeId: string, displayName?: string | null): string {

@@ -109,6 +109,7 @@ public sealed class RuntimeServerStatus
 
     /// <summary>The routing id of the model the server serves or starts, or <see langword="null" /> when it serves none.</summary>
     public string? RoutingModelId { get; init; }
+    public string? ModelDisplayName { get; init; }
 
     /// <summary>The leases held on the server now; a stop with leases held needs force.</summary>
     public required int Leases { get; init; }

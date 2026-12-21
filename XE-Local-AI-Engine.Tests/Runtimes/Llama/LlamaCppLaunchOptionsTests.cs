@@ -22,7 +22,7 @@ public sealed class LlamaCppLaunchOptionsTests
     [Test]
     public void Schema_OffersThreadsAndThreadsBatch_AsAutomaticOrOneToTheLogicalCores()
     {
-        var fields = LlamaCppLaunchOptionsTesting.WithoutValues().Schema.Fields;
+        var fields = LlamaCppLaunchOptionsTesting.WithoutValues().SchemaFor("model").Fields;
 
         AssertEx.Equal("threads,threads-batch", string.Join(',', fields.Select(static field => field.Key)));
         foreach (var field in fields)

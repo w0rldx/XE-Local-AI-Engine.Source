@@ -467,6 +467,7 @@ XE-Local-AI-Engine.Client/development/
 XE-Local-AI-Engine.Client/external-apps/
 XE-Local-AI-Engine.Client/logs/
 XE-Local-AI-Engine.Client/models/
+XE-Local-AI-Engine.Client/strata-models/
 XE-Local-AI-Engine.Client/runtime/
 XE-Local-AI-Engine.Client/training/
 XE-Local-AI-Engine.Client/model-lab/

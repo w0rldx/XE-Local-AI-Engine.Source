@@ -1,6 +1,7 @@
 namespace XE_Local_AI_Engine.Tests.Providers.Vllm;
 
 using System.Runtime.Versioning;
+using XE_Local_AI_Engine.Providers.Abstractions;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Implementation;
 using XE_Local_AI_Engine.Tests.Testing;
@@ -104,11 +105,11 @@ public sealed class VllmSocketDirectoryTests : IDisposable
         var open = Directory.CreateDirectory(_root.FilePath("open")).FullName;
         File.SetUnixFileMode(open, OwnerOnly | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
 
-        AssertEx.Equal(runtime, VllmSocketDirectory.ResolveShortRoot(runtime, uid));
-        AssertEx.Equal("/tmp", VllmSocketDirectory.ResolveShortRoot(runtime, uid + 1));
-        AssertEx.Equal("/tmp", VllmSocketDirectory.ResolveShortRoot(open, uid));
-        AssertEx.Equal("/tmp", VllmSocketDirectory.ResolveShortRoot(null, uid));
-        AssertEx.Equal("/tmp", VllmSocketDirectory.ResolveShortRoot("relative/run", uid));
+        AssertEx.Equal(runtime, LinuxFileStatus.ResolveShortRoot(runtime, uid));
+        AssertEx.Equal("/tmp", LinuxFileStatus.ResolveShortRoot(runtime, uid + 1));
+        AssertEx.Equal("/tmp", LinuxFileStatus.ResolveShortRoot(open, uid));
+        AssertEx.Equal("/tmp", LinuxFileStatus.ResolveShortRoot(null, uid));
+        AssertEx.Equal("/tmp", LinuxFileStatus.ResolveShortRoot("relative/run", uid));
     }
 
     private VllmSocketDirectory Create(string node = "node") =>

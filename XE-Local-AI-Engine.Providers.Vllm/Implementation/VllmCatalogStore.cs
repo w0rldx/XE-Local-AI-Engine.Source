@@ -154,32 +154,9 @@ internal sealed class VllmCatalogStore
 
     internal State Decode(string document)
     {
-        var payload = _trust.Verify(document);
-        var catalog = RuntimeProfileTrust.Parse<CatalogData>(payload);
-        if (catalog.Schema != 1 || catalog.RuntimeId != RuntimeIds.Vllm || catalog.Sequence < 1
-            || catalog.IssuedAtUtc == default || catalog.ExpiresAtUtc <= catalog.IssuedAtUtc
-            || catalog.LatestStable.Length > 40 || !Version.TryParse(catalog.LatestStable, out _)
-            || catalog.Profiles.Length > 8 || catalog.RevokedIds.Length > 1024 || catalog.RevokedIds.Any(static id => !ValidId(id)))
-        {
-            throw new InvalidDataException("This is not a supported vLLM catalog.");
-        }
-
-        var profiles = new Dictionary<string, VllmProfile>(StringComparer.Ordinal);
-        foreach (var bytes in catalog.Profiles)
-        {
-            var profile = VllmProfile.Parse(bytes ?? throw new InvalidDataException(VllmProfile.Invalid));
-            if (!profiles.TryAdd(profile.Id, profile))
-            {
-                throw new InvalidDataException("A profile was listed more than once.");
-            }
-        }
-
-        if (catalog.RecommendedId is { } id && (!profiles.ContainsKey(id) || catalog.RevokedIds.Contains(id, StringComparer.Ordinal)))
-        {
-            throw new InvalidDataException("The catalog recommendation is unavailable.");
-        }
-
-        return new State { Catalog = catalog, Profiles = profiles, Digest = Convert.ToHexStringLower(SHA256.HashData(payload)) };
+        var catalog = SignedRuntimeCatalog.Decode(_trust, document, RuntimeIds.Vllm);
+        var profiles = catalog.Profiles.Select(VllmProfile.Parse).ToDictionary(static profile => profile.Id, StringComparer.Ordinal);
+        return new State { Catalog = catalog, Profiles = profiles };
     }
 
     internal async Task<bool> ImportAsync(string document, InstalledVllmRuntimeStore installed, CancellationToken ct)
@@ -197,25 +174,15 @@ internal sealed class VllmCatalogStore
             }
 
             var now = _clock.GetUtcNow();
-            if (current.Broken || current.Saved.AcceptedAtUtc > now || catalog.IssuedAtUtc > now.AddMinutes(5) || catalog.ExpiresAtUtc <= now)
+            if (current.Broken)
             {
-                throw new InvalidDataException("Cannot accept this catalog. Check the clock, validity period and stored policy.");
+                throw new InvalidDataException(Recovery);
             }
 
-            if (current.Digest == next.Digest)
+            var revoked = catalog.RevocationsAfterImport(current.Catalog, current.Saved.AcceptedAtUtc, current.Saved.RevokedIds, now);
+            if (revoked is null)
             {
                 return false;
-            }
-
-            if (current.Catalog?.Sequence >= catalog.Sequence)
-            {
-                throw new InvalidDataException("The catalog sequence must advance. Obtain a newer signed file.");
-            }
-
-            var revoked = current.Saved.RevokedIds.Union(catalog.RevokedIds, StringComparer.Ordinal).ToArray();
-            if (revoked.Length > 4096 || catalog.RecommendedId is { } id && revoked.Contains(id, StringComparer.Ordinal))
-            {
-                throw new InvalidDataException("The updated catalog conflicts with the revocation policy.");
             }
 
             await WriteAsync(current.Saved with
@@ -241,28 +208,7 @@ internal sealed class VllmCatalogStore
         return SecureFilePermissions.WriteAllBytesAtomicAsync(_path, bytes, ct);
     }
 
-    internal static bool ValidId(string? id) => VllmProfile.IsDigest(id) || id is not null && id.StartsWith("xe-", StringComparison.Ordinal) && VllmProfile.IsDigest(id[3..]);
-
-    internal sealed class CatalogData
-    {
-        public required int Schema { get; init; }
-
-        public required string RuntimeId { get; init; }
-
-        public required long Sequence { get; init; }
-
-        public required DateTimeOffset IssuedAtUtc { get; init; }
-
-        public required DateTimeOffset ExpiresAtUtc { get; init; }
-
-        public required string LatestStable { get; init; }
-
-        public required string? RecommendedId { get; init; }
-
-        public required string[] RevokedIds { get; init; }
-
-        public required byte[][] Profiles { get; init; }
-    }
+    internal static bool ValidId(string? id) => SignedRuntimeCatalog.ValidId(id);
 
     internal sealed record Saved
     {
@@ -283,8 +229,8 @@ internal sealed class VllmCatalogStore
         internal bool Broken { get; init; }
         internal byte[] Bytes { get; set; } = [];
         internal Saved Saved { get; set; } = new() { Generation = 0, AcceptedAtUtc = null, Document = null, RevokedIds = [] };
-        internal string? Digest { get; init; }
-        internal CatalogData? Catalog { get; init; }
+        internal string? Digest => Catalog?.Digest;
+        internal SignedRuntimeCatalog? Catalog { get; init; }
         internal Dictionary<string, VllmProfile> Profiles { get; init; } = new(StringComparer.Ordinal);
         internal HashSet<string> Retained { get; } = new(StringComparer.Ordinal);
 

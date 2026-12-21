@@ -21,7 +21,7 @@ public sealed record CommittedModelDeletion
 
 public interface ILocalModelDeletionCoordinator
 {
-    Task<CommittedModelDeletion> CommitDeleteAsync(string modelName, CancellationToken cancellationToken = default);
+    Task<CommittedModelDeletion> CommitDeleteAsync(string modelName, string? confirmedPreparation = null, CancellationToken cancellationToken = default);
     Task PurgeAfterSuccessAsync(CommittedModelDeletion committedDeletion, CancellationToken cancellationToken = default);
 }
 

@@ -793,6 +793,7 @@ $forbiddenPublishArtifacts = @(
     @{ Pattern = "runtime"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "external-apps"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "model-lab"; Reason = "local data from a used checkout, past the project's Remove lists" },
+    @{ Pattern = "strata-models"; Reason = "private Strata model registrations and load checks" },
     @{ Pattern = "models"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "backups"; Reason = "local data from a used checkout, past the project's Remove lists" },
     @{ Pattern = "knowledge-base"; Reason = "local data from a used checkout, past the project's Remove lists" },

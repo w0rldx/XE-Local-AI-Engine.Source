@@ -479,3 +479,34 @@ adding version methods to every runtime.
 The operator controls version changes from Models or Node Settings. The
 [runtime endpoints](../wiki/reference/09-endpoint-inventory.md) use the existing management authorization and
 problem responses. The added facet supplies no new inference route, execution policy, model store or plugin loader.
+
+## Amendment 2026-12-21. Opt-in Strata for local mixture-of-experts GGUFs
+
+Strata is the third adopter of the runtime contract. This amends the original scope and capability matrix.
+It can accelerate warm prompt processing for a qualified Qwen4 workload. Cold loading, the disk cost of preparation
+and exclusive GPU use make that benefit workload dependent. No default, automatic fallback, speed cutoff or new
+provider kind follows from that result.
+
+- Keep `rt:strata/<artifact key>` stable. `StrataArtifacts` offers only qualified local GGUFs for explicit preparation.
+  The source remains a GGUF registry member. `StrataRecipe` identifies exact inputs and expected derived trees.
+  The storage key includes the preparation ABI. Register users of a shared publication separately. Release a
+  registration under an exclusive hold. Confirm linked files before deleting the last source. Use the existing
+  deletion journal to reclaim only the committed slot, never a later replacement.
+- `Providers.Strata` validates and stages one set of Control, its interpreter and both engines. Keep a qualified
+  built-in profile. Independent releases use the same signed offline catalog boundary as vLLM and need a pinned
+  release verifier. Upstream announcements do not change executable policy. Installation, selection and removal
+  do not own any model bytes. A new compatibility contract requires adapter qualification.
+- Use the existing engine registry, managed chat transport and turn lease. `StrataCoordinator` grants one model
+  at a time after a real GPU-backed inference check. Keep proof local to the node, profile, device, model inputs
+  and launch settings. A context change requires re-verification. Support text chat, tools, visible reasoning,
+  a thinking switch and basic direct generation. Keep enforcement of tool consent in XE.
+- Bind Control's TCP listener to a private Linux network namespace. The only host entry point is a per-generation
+  Unix socket. Require an owned peer, a matching native executable, exact arguments and a process receipt.
+  The engine can rename its main thread. Verify the executable by device and inode under the correct parent.
+  Reconcile after parent death and keep all holds when exit cannot be verified.
+- The adaptive expert cache has no proven fixed memory ceiling. Use exclusive GPU admission for Strata. Retain
+  the established llama.cpp and vLLM policies for all other requests. Do not treat an idle llama.cpp process
+  as free VRAM. Acquire the existing activity and mutation holds as well as the GPU gate. Never interrupt a
+  leased turn to admit a different model. Windows needs equivalent isolation and device validation.
+
+See [operator instructions and limits](../wiki/reference/03-runtime-binaries-and-tuning.md#managed-strata-runtime).

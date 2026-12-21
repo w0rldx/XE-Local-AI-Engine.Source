@@ -39,7 +39,8 @@ public enum RuntimeResidencyClass
     FitEstimatedPool = 0,
 
     /// <summary>The runtime reserves a fixed footprint for itself, outside the per-model byte budget.</summary>
-    FixedFootprintTenant = 1
+    FixedFootprintTenant = 1,
+    ExclusiveDevice = 2
 }
 
 /// <summary>Whether a runtime's per-node load test gates offering a model.</summary>

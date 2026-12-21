@@ -6,6 +6,9 @@ public static class RuntimeIds
     /// <summary>The llama.cpp runtime, serving GGUF models through supervised <c>llama-server</c> children.</summary>
     public const string LlamaCpp = "llamacpp";
 
+    /// <summary>The opt-in Strata runtime serving qualified local GGUFs.</summary>
+    public const string Strata = "strata";
+
     /// <summary>The managed vLLM runtime, serving safetensors models.</summary>
     public const string Vllm = "vllm";
 }

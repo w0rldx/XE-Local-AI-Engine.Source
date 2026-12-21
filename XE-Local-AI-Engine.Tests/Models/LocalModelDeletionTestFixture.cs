@@ -1,12 +1,15 @@
 namespace XE_Local_AI_Engine.Tests.Models;
 
 using System.Security.Cryptography;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using XE_Local_AI_Engine.Client.Persistence.Stores;
 using XE_Local_AI_Engine.Client.Services.Models;
 using XE_Local_AI_Engine.Client.Services.Models.Implementation;
+using XE_Local_AI_Engine.Client.Services.NodeSettings;
 using XE_Local_AI_Engine.Client.Services.Runtimes.Llama;
+using XE_Local_AI_Engine.Client.Services.Strata.Store;
 using XE_Local_AI_Engine.Providers.Abstractions.Gguf;
 using XE_Local_AI_Engine.Providers.Abstractions.Runtimes;
 using XE_Local_AI_Engine.Providers.HuggingFace.Implementation;
@@ -82,6 +85,9 @@ internal static class LocalModelDeletionTestFixture
                 options,
                 launchOptions,
                 verifications,
+                new StrataModelFiles(new FakeNodeDataDirectory(dataDirectory), options, registry,
+                    new ModelReferenceCleaner(Substitute.For<INodeSettingsStore>(), NullLogger<ModelReferenceCleaner>.Instance),
+                    Substitute.For<IServiceScopeFactory>(), NullLogger<StrataModelFiles>.Instance),
                 NullLogger<LocalModelDeletionCoordinator>.Instance);
             return new DeletionTestContext
             {

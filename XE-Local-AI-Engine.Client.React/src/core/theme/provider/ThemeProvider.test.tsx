@@ -5,6 +5,7 @@ import {
 	Alert,
 	Badge,
 	Button,
+	Notification,
 	Pagination,
 	PasswordInput,
 	Radio,
@@ -127,7 +128,7 @@ describe("ThemeProvider dimmed text contrast", () => {
 	});
 });
 
-describe("ThemeProvider alert close button", () => {
+describe("ThemeProvider close buttons", () => {
 	beforeEach(() => {
 		installJsdomEnvironmentMocks();
 	});
@@ -146,17 +147,17 @@ describe("ThemeProvider alert close button", () => {
 		expect(defaultProps?.closeButtonLabel).toBe("Close");
 	});
 
-	// The theme value is only worth anything if it reaches the rendered button, which is what names it.
-	it("renders a named close button for an Alert that asks for one", () => {
+	it("names the close buttons on alerts and notifications", () => {
 		render(
 			<ThemeProvider>
 				<Alert withCloseButton={true} title="Heads up">
 					body
 				</Alert>
+				<Notification withCloseButton={true}>Verification started</Notification>
 			</ThemeProvider>,
 		);
 
-		expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+		expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
 	});
 });
 

@@ -120,6 +120,37 @@ describe("RuntimeCards", () => {
 		expect(within(vllmCard).getByText(copy.modelsNote)).toBeTruthy();
 	});
 
+	it("names the Strata model, preserves the stop action and separates the installed size from free space", async () => {
+		const runtime: Runtime = {
+			...vllm(),
+			runtimeId: "strata",
+			displayName: "Strata",
+			formats: ["Gguf"],
+			residency: "ExclusiveDevice",
+			setup: setup({ installedVersion: null, installedComponents: [], state: "NotInstalled", diskFootprint: "2.11 GiB" }),
+		};
+		server.use(list(runtime));
+		const view = renderWithProviders(<RuntimeCards />);
+		const card = within(await screen.findByTestId("runtime-card-strata"));
+		expect(card.getByText("Installed size 2.11 GiB")).toBeTruthy();
+		expect(card.getByText(copy.strataNote)).toBeTruthy();
+		view.unmount();
+		server.use(
+			list({
+				...runtime,
+				setup: setup({
+					installedVersion: "0.2.35",
+					installedComponents: [],
+					server: { phase: "Ready", leases: 1, modelDisplayName: "Qwen4 35B", routingModelId: "rt:strata/key" },
+				}),
+			}),
+		);
+		renderWithProviders(<RuntimeCards />);
+		const active = within(await screen.findByTestId("runtime-card-strata"));
+		expect(active.getByText("Serving Qwen4 35B · 1 active turn")).toBeTruthy();
+		expect(active.getByRole("button", { name: "Stop" })).toBeTruthy();
+	});
+
 	it("shows an unsupported runtime's reason and failed prerequisites with no action", async () => {
 		const reason = "This node has more than one NVIDIA GPU.";
 		server.use(

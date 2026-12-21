@@ -55,6 +55,9 @@ public sealed class GetLocalModelDetailsRequest
 
 public sealed class DeleteLocalModelRequest
 {
+    [FastEndpoints.QueryParam]
+    public string? ConfirmedPreparation { get; init; }
+
     public string? ModelName { get; init; }
 }
 

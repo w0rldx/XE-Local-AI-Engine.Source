@@ -45,7 +45,8 @@ public sealed class SetRuntimeModelOptionsEndpoint : Endpoint<SetRuntimeModelOpt
         }
 
         var values = req.Values!;
-        foreach (var key in values.Keys.Where(key => options.Schema.Fields.All(field => !string.Equals(field.Key, key, StringComparison.Ordinal))))
+        var schema = options.SchemaFor(target.ArtifactKey);
+        foreach (var key in values.Keys.Where(key => schema.Fields.All(field => !string.Equals(field.Key, key, StringComparison.Ordinal))))
         {
             ValidationFailures.Add(new ValidationFailure($"values.{key}", "This option is not known."));
         }
@@ -70,6 +71,6 @@ public sealed class SetRuntimeModelOptionsEndpoint : Endpoint<SetRuntimeModelOpt
         }
 
         ThrowIfAnyErrors();
-        await Send.OkAsync((await options.GetAsync(target.ArtifactKey, ct)).ToResponse(req.ModelId!, options.Schema, validation.Warnings), ct);
+        await Send.OkAsync((await options.GetAsync(target.ArtifactKey, ct)).ToResponse(req.ModelId!, schema, validation.Warnings), ct);
     }
 }

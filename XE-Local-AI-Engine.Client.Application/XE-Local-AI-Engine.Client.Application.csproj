@@ -100,6 +100,7 @@
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.StableDiffusionCpp\XE-Local-AI-Engine.Providers.StableDiffusionCpp.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.WhisperCpp\XE-Local-AI-Engine.Providers.WhisperCpp.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Python\XE-Local-AI-Engine.Providers.Python.csproj"/>
+    <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Strata\XE-Local-AI-Engine.Providers.Strata.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Training\XE-Local-AI-Engine.Providers.Training.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.Providers.Vllm\XE-Local-AI-Engine.Providers.Vllm.csproj"/>
     <ProjectReference Include="..\XE-Local-AI-Engine.ServiceDefaults\XE-Local-AI-Engine.ServiceDefaults.csproj"/>

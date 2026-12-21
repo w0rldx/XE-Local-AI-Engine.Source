@@ -11,6 +11,7 @@ import {
 	defaultVariantColorsResolver,
 	localStorageColorSchemeManager,
 	MantineProvider,
+	type NotificationProps,
 	type PaginationProps,
 	PasswordInput,
 	Popover,
@@ -194,6 +195,9 @@ export function ThemeProvider({ children }: ThemeProviderProperties) {
 					closeButtonLabel: t("common.close"),
 				},
 			}),
+			Notification: {
+				defaultProps: { closeButtonProps: { "aria-label": t("common.close") } } satisfies Partial<NotificationProps>,
+			},
 			// This entry and the Pagination one are plain objects rather than `X.extend(...)`: a value import would pull
 			// both components into the boot chunk.
 			Tooltip: { defaultProps: tooltipDefaultProps },

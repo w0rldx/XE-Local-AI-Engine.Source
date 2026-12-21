@@ -63,10 +63,10 @@
     and "not globbed" are different guarantees.
   -->
   <ItemGroup>
-    <Compile Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
-    <Content Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
-    <None Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
-    <EmbeddedResource Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
+    <Compile Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;strata-models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
+    <Content Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;strata-models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
+    <None Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;strata-models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
+    <EmbeddedResource Remove="development/**;generated-images/**;logs/**;backups/**;dp-keys/**;models/**;strata-models/**;uploaded-files/**;agent-home-state/**;knowledge-base/**;training/**;runtime/**;external-apps/**;model-lab/**;benchmarks/**;dev-workflows/**;work-sessions/**;swarms/**;dead-letter-queue/**;tmp/**"/>
   </ItemGroup>
 
   <ItemGroup>

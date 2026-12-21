@@ -181,7 +181,7 @@ internal static class ReasoningOptionsResolver
     }
 
     // The runtimes whose chat client reads the marker; a later runtime opts in by adding its id, and without it its registered default applies.
-    private static readonly string[] MarkerRuntimeIds = [RuntimeIds.Vllm];
+    private static readonly string[] MarkerRuntimeIds = [RuntimeIds.Vllm, RuntimeIds.Strata];
 
     private static bool IsMarkerRuntimeModel(string? modelId) =>
         RuntimeModelId.TryParse(modelId, out var runtimeId, out _) && MarkerRuntimeIds.Contains(runtimeId, StringComparer.Ordinal);

@@ -31,11 +31,11 @@ internal sealed class GgufMemberHashMemo
     internal long Misses { get; private set; }
 
     /// <summary>The remembered digest for an unchanged file, or <see langword="null" /> when it must be hashed.</summary>
-    public string? Find(string absolutePath, long length, DateTime lastWriteTimeUtc)
+    public string? Find(string absolutePath, long length, DateTime lastWriteTimeUtc, string? identity = null)
     {
         lock (_gate)
         {
-            if (_entries.TryGetValue(absolutePath, out var entry) && entry.Length == length && entry.LastWriteTimeUtc == lastWriteTimeUtc)
+            if (_entries.TryGetValue(absolutePath, out var entry) && entry.Length == length && entry.LastWriteTimeUtc == lastWriteTimeUtc && entry.Identity == identity)
             {
                 Hits++;
                 return entry.Sha256;
@@ -47,7 +47,7 @@ internal sealed class GgufMemberHashMemo
     }
 
     /// <summary>Remembers a freshly computed digest, replacing whatever was remembered for the same path.</summary>
-    public void Set(string absolutePath, long length, DateTime lastWriteTimeUtc, string sha256)
+    public void Set(string absolutePath, long length, DateTime lastWriteTimeUtc, string sha256, string? identity = null)
     {
         lock (_gate)
         {
@@ -56,9 +56,9 @@ internal sealed class GgufMemberHashMemo
                 _entries.Clear();
             }
 
-            _entries[absolutePath] = new Entry(length, lastWriteTimeUtc, sha256);
+            _entries[absolutePath] = new Entry(length, lastWriteTimeUtc, sha256, identity);
         }
     }
 
-    private readonly record struct Entry(long Length, DateTime LastWriteTimeUtc, string Sha256);
+    private readonly record struct Entry(long Length, DateTime LastWriteTimeUtc, string Sha256, string? Identity);
 }

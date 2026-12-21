@@ -31,7 +31,7 @@ public sealed class LocalModelDeletionCoordinatorRecoveryTests
         await using var context = await LocalModelDeletionTestFixture.CreateContextAsync(store);
         await real.UpsertAsync(context.ModelName, threads: 2, threadsBatch: null);
         var entry = AssertEx.NotNull(await context.Registry.FindAsync(context.ModelName, CancellationToken.None));
-        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, CancellationToken.None);
+        var committed = await context.Coordinator.CommitDeleteAsync(context.ModelName, null, CancellationToken.None);
         await context.Coordinator.PurgeAfterSuccessAsync(committed, CancellationToken.None);
         var journal = Path.Combine(context.Directory.Path, ".operations", "delete", committed.OperationId.ToString("N"), "journal.json");
         AssertEx.True(File.Exists(journal), "the failed cleanup leaves the committed journal for startup recovery.");

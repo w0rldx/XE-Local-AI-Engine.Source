@@ -19,6 +19,7 @@ using XE_Local_AI_Engine.Providers.OpenAICompatible.Core;
 using XE_Local_AI_Engine.Providers.ProcessSupervision;
 using XE_Local_AI_Engine.Providers.Python;
 using XE_Local_AI_Engine.Providers.StableDiffusionCpp.Contracts;
+using XE_Local_AI_Engine.Providers.Strata.Contracts;
 using XE_Local_AI_Engine.Providers.Training.Contracts;
 using XE_Local_AI_Engine.Providers.Vllm.Contracts;
 using XE_Local_AI_Engine.Providers.WhisperCpp;
@@ -69,6 +70,7 @@ public sealed class LayerDependencyTests
     private const string ProcessSupervisionNamespace = "XE_Local_AI_Engine.Providers.ProcessSupervision";
 
     // Checked against the prefix trap: no other project's namespace starts with it, and it starts with none.
+    private const string StrataNamespace = "XE_Local_AI_Engine.Providers.Strata";
     private const string VllmNamespace = "XE_Local_AI_Engine.Providers.Vllm";
     private const string AbstractionsNamespace = "XE_Local_AI_Engine.Providers.Abstractions";
     private const string AiAgentNamespace = "XE_Local_AI_Engine.AI.Agent";
@@ -85,6 +87,7 @@ public sealed class LayerDependencyTests
     private static readonly Assembly TrainingAssembly = typeof(ITrainingRuntimeService).Assembly;
     private static readonly Assembly PythonAssembly = typeof(ManagedPythonPins).Assembly;
     private static readonly Assembly ProcessSupervisionAssembly = typeof(StaleProcessReaper).Assembly;
+    private static readonly Assembly StrataAssembly = typeof(IStrataRuntimeService).Assembly;
     private static readonly Assembly VllmAssembly = typeof(IVllmRuntimeService).Assembly;
     private static readonly Assembly WhisperCppAssembly = typeof(WhisperCppReleasePins).Assembly;
     private static readonly Assembly AbstractionsAssembly = typeof(ILocalModelProvider).Assembly;
@@ -137,6 +140,7 @@ public sealed class LayerDependencyTests
                 // The compute tool provisions its venv through the shared uv machinery directly, not through Training.
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
+                "XE-Local-AI-Engine.Providers.Strata",
                 "XE-Local-AI-Engine.Providers.Training",
                 "XE-Local-AI-Engine.Providers.Vllm",
                 "XE-Local-AI-Engine.Providers.WhisperCpp",
@@ -212,6 +216,11 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.Abstractions",
                 "XE-Local-AI-Engine.Providers.ProcessSupervision",
                 "XE-Local-AI-Engine.Providers.Python"
+            ],
+            ["XE-Local-AI-Engine.Providers.Strata"] =
+            [
+                "XE-Local-AI-Engine.Providers.Abstractions",
+                "XE-Local-AI-Engine.Providers.ProcessSupervision"
             ],
             ["XE-Local-AI-Engine.Providers.WhisperCpp"] =
             [
@@ -377,6 +386,12 @@ public sealed class LayerDependencyTests
                 "Microsoft.Extensions.Http.Resilience",
                 "Microsoft.Extensions.Logging.Abstractions"
             ],
+            ["XE-Local-AI-Engine.Providers.Strata"] =
+            [
+                "Microsoft.Extensions.DependencyInjection.Abstractions",
+                "Microsoft.Extensions.Http.Resilience",
+                "Microsoft.Extensions.Logging.Abstractions"
+            ],
             ["XE-Local-AI-Engine.Providers.WhisperCpp"] =
             [
                 "Microsoft.Extensions.DependencyInjection.Abstractions",
@@ -451,6 +466,7 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.OpenAICompatible.Core",
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
+                "XE-Local-AI-Engine.Providers.Strata",
                 "XE-Local-AI-Engine.Providers.Training",
                 "XE-Local-AI-Engine.Providers.Vllm",
                 "XE-Local-AI-Engine.Providers.WhisperCpp",
@@ -516,6 +532,11 @@ public sealed class LayerDependencyTests
                 "XE-Local-AI-Engine.Providers.ProcessSupervision",
                 "XE-Local-AI-Engine.Providers.Python"
             ],
+            [StrataAssembly] =
+            [
+                "XE-Local-AI-Engine.Providers.Abstractions",
+                "XE-Local-AI-Engine.Providers.ProcessSupervision"
+            ],
             [WhisperCppAssembly] =
             [
                 "XE-Local-AI-Engine.Providers.Abstractions",
@@ -537,6 +558,7 @@ public sealed class LayerDependencyTests
                 // The compute tool provisions its venv through the shared uv machinery directly, not through Training.
                 "XE-Local-AI-Engine.Providers.Python",
                 "XE-Local-AI-Engine.Providers.StableDiffusionCpp",
+                "XE-Local-AI-Engine.Providers.Strata",
                 "XE-Local-AI-Engine.Providers.Training",
                 "XE-Local-AI-Engine.Providers.Vllm",
                 "XE-Local-AI-Engine.Providers.WhisperCpp",
@@ -826,6 +848,7 @@ public sealed class LayerDependencyTests
             StableDiffusionCppNamespace,
             WhisperCppNamespace,
             TrainingNamespace,
+            StrataNamespace,
             VllmNamespace);
     }
 
@@ -846,6 +869,29 @@ public sealed class LayerDependencyTests
             CapabilitiesNamespace,
             StableDiffusionCppNamespace,
             WhisperCppNamespace,
+            StrataNamespace,
+            TrainingNamespace);
+    }
+
+    [Test]
+    public void StrataProvider_DoesNotDependOnApplicationPersistenceHostOrSiblingProviders()
+    {
+        AssertTypesScanned(StrataAssembly, StrataNamespace, 8);
+
+        // ProcessSupervision is the only sibling dependency.
+        AssertNoDependency(StrataAssembly,
+            StrataNamespace,
+            ClientNamespace,
+            PersistenceNamespace,
+            OpenAICompatNamespace,
+            LlamaServerNamespace,
+            HuggingFaceNamespace,
+            CodexOAuthNamespace,
+            CapabilitiesNamespace,
+            StableDiffusionCppNamespace,
+            WhisperCppNamespace,
+            VllmNamespace,
+            PythonNamespace,
             TrainingNamespace);
     }
 
@@ -869,6 +915,7 @@ public sealed class LayerDependencyTests
             WhisperCppNamespace,
             TrainingNamespace,
             PythonNamespace,
+            StrataNamespace,
             VllmNamespace);
     }
 

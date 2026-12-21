@@ -61,6 +61,20 @@ public sealed class ListRuntimeModelsEndpoint : EndpointWithoutRequest<RuntimeMo
 
         await Send.OkAsync(new RuntimeModelListResponse
         {
+            LocalPreparations = [.. listings.SelectMany(static listing => listing.LocalPreparations).Select(static item => new RuntimeLocalPreparationResponse
+            {
+                RuntimeId = item.RuntimeId,
+                ArtifactKey = item.ArtifactKey,
+                SourceArtifactKey = item.SourceArtifactKey,
+                SourceSha256 = item.SourceSha256,
+                DerivedBytes = item.DerivedBytes,
+                RequiredFreeBytes = item.RequiredFreeBytes,
+                ReclaimableBytes = item.ReclaimableBytes,
+                Registrations = item.Registrations,
+                Prepared = item.Prepared,
+                ManifestDigest = item.ManifestDigest,
+                RemovalConfirmation = item.RemovalConfirmation
+            })],
             Models = [.. listings.SelectMany(static listing => listing.Models)],
             Runtimes = [.. listings.Select(static listing => listing.Problems)]
         }, ct);
@@ -73,6 +87,7 @@ public sealed class ListRuntimeModelsEndpoint : EndpointWithoutRequest<RuntimeMo
             var list = await artifacts.ListAsync(ct);
             return new RuntimeListing
             {
+                LocalPreparations = list.LocalPreparations,
                 Models = await Task.WhenAll(list.Models.Select(row => ToResponseAsync(runtime, row, testedGgufKeys, ct))),
                 Problems = new RuntimeListProblemsResponse
                 {
@@ -113,9 +128,13 @@ public sealed class ListRuntimeModelsEndpoint : EndpointWithoutRequest<RuntimeMo
             TotalBytes = row.TotalBytes,
             LastFailure = row.LastFailure,
             // A vLLM row naming a curated model is a catalog row; a GGUF is tested when it is a curated model's tested quant.
-            Tested = string.Equals(runtime.RuntimeId, RuntimeIds.Vllm, StringComparison.Ordinal)
-                ? row.CatalogModelId is not null
-                : string.Equals(runtime.RuntimeId, RuntimeIds.LlamaCpp, StringComparison.Ordinal) && testedGgufKeys.Contains(row.ArtifactKey),
+            Tested = runtime.RuntimeId switch
+            {
+                RuntimeIds.Vllm => row.CatalogModelId is not null,
+                RuntimeIds.LlamaCpp => testedGgufKeys.Contains(row.ArtifactKey),
+                RuntimeIds.Strata => downloaded,
+                _ => false
+            },
             Verification = downloaded && runtime.TryGet<IRuntimeVerification>(out var verification)
                 ? (await verification.GetAsync(row.ArtifactKey, ct)).ToResponse()
                 : null,
@@ -127,6 +146,7 @@ public sealed class ListRuntimeModelsEndpoint : EndpointWithoutRequest<RuntimeMo
 
     private sealed class RuntimeListing
     {
+        public IReadOnlyList<RuntimeLocalPreparation> LocalPreparations { get; init; } = [];
         public required IReadOnlyList<RuntimeModelResponse> Models { get; init; }
 
         public required RuntimeListProblemsResponse Problems { get; init; }

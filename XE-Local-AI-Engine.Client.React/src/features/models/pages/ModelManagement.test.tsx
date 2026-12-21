@@ -66,6 +66,7 @@ const { queryFns, mutationFns } = vi.hoisted(() => ({
 		addRuntimeModel: vi.fn(),
 		verifyRuntimeModel: vi.fn(),
 		downloadRuntimeModel: vi.fn(),
+		cancelRuntimeModelDownload: vi.fn(),
 	},
 }));
 
@@ -132,6 +133,7 @@ vi.mock("@/core/api/generated/@tanstack/react-query.gen", () => ({
 	addRuntimeModelMutation: () => ({ mutationFn: mutationFns.addRuntimeModel }),
 	verifyRuntimeModelMutation: () => ({ mutationFn: mutationFns.verifyRuntimeModel }),
 	downloadRuntimeModelMutation: () => ({ mutationFn: mutationFns.downloadRuntimeModel }),
+	cancelRuntimeModelDownloadMutation: () => ({ mutationFn: mutationFns.cancelRuntimeModelDownload }),
 	// The details dialog's Launch options tab.
 	getRuntimeModelOptionsQueryKey: () => fakeQueryKey("getRuntimeModelOptions"),
 	getRuntimeModelOptionsOptions: () => ({
@@ -286,7 +288,7 @@ describe("ModelManagement", () => {
 		queryFns.getHardwareProfile.mockResolvedValue(hardwareProfile);
 		queryFns.getNodeSettings.mockResolvedValue({ uiMode: "advanced" });
 		queryFns.listRuntimes.mockResolvedValue({ runtimes: [llamaRuntime, vllmRuntime] });
-		queryFns.listRuntimeModels.mockResolvedValue({ models: [], runtimes: [] });
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [], runtimes: [], localPreparations: [] });
 		queryFns.searchRuntimes.mockResolvedValue({ sections: [], catalog: [] });
 		mutationFns.cancelGgufDownload.mockResolvedValue({ cancelled: true });
 		mutationFns.cancelGgufImport.mockResolvedValue({ cancellationRequested: true });
@@ -597,7 +599,7 @@ describe("ModelManagement", () => {
 
 	// F2: a vLLM model is listed beside the GGUFs, named by its display name with its runtime, and asks to be verified.
 	it("lists a vLLM model with its runtime and asks to verify it before use", async () => {
-		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [] });
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [], localPreparations: [] });
 		mutationFns.verifyRuntimeModel.mockResolvedValue({ verified: false, running: true, budgetSupported: false });
 
 		renderWithProviders(<ModelManagement />);
@@ -620,6 +622,7 @@ describe("ModelManagement", () => {
 		queryFns.listRuntimeModels.mockResolvedValue({
 			models: [{ ...vllmModel, verification: { verified: true, running: false, budgetSupported: false } }],
 			runtimes: [],
+			localPreparations: [],
 		});
 
 		renderWithProviders(<ModelManagement />);
@@ -643,6 +646,7 @@ describe("ModelManagement", () => {
 				},
 			],
 			runtimes: [{ runtimeId: "vllm", unrecordedDirectories: ["/models/vllm/stray"] }],
+			localPreparations: [],
 		});
 
 		renderWithProviders(<ModelManagement />);
@@ -655,6 +659,139 @@ describe("ModelManagement", () => {
 		const unrecorded = screen.getByTestId("runtime-unrecorded-vllm");
 		expect(within(unrecorded).getByText("Unrecorded model directories. The node never deletes these.")).toBeTruthy();
 		expect(within(unrecorded).getByText("/models/vllm/stray")).toBeTruthy();
+	});
+
+	const strataRuntime = {
+		...vllmRuntime,
+		runtimeId: "strata",
+		displayName: "Strata",
+		formats: ["Gguf"],
+		residency: "ExclusiveDevice",
+	};
+	const preparation = {
+		runtimeId: "strata",
+		sourceArtifactKey: "local/qwen:ud",
+		artifactKey: "Qwen3.6-35B-A3B-UD-Q4_K_M",
+		sourceSha256: "c".repeat(64),
+		manifestDigest: "a".repeat(64),
+		derivedBytes: 9843846,
+		requiredFreeBytes: 2147483648,
+		registrations: 0,
+		reclaimableBytes: 0,
+		prepared: false,
+	};
+
+	it("confirms local preparation with the current digest and bytes and omits remote Strata search", async () => {
+		queryFns.listRuntimes.mockResolvedValue({ runtimes: [strataRuntime] });
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [], runtimes: [], localPreparations: [preparation] });
+		mutationFns.addRuntimeModel.mockResolvedValue({ routingModelId: `rt:strata/${preparation.artifactKey}` });
+		confirmMock.mockResolvedValueOnce(false);
+		renderWithProviders(<ModelManagement />, { withRouter: true });
+		const button = await screen.findByRole("button", { name: "Prepare for Strata" });
+		expect(screen.queryByTestId("runtime-section-strata")).toBeNull();
+		fireEvent.click(button);
+		await waitFor(() =>
+			expect(confirmMock).toHaveBeenCalledWith(
+				expect.objectContaining({ description: expect.stringContaining("local/qwen:ud") }),
+			),
+		);
+		expect(mutationFns.addRuntimeModel).not.toHaveBeenCalled();
+		fireEvent.click(button);
+		await waitFor(() =>
+			expect(mutationFns.addRuntimeModel.mock.calls[0]?.[0]).toEqual({
+				body: {
+					runtimeId: "strata",
+					sourceArtifactKey: "local/qwen:ud",
+					manifestDigest: preparation.manifestDigest,
+					confirmedDerivedBytes: preparation.derivedBytes,
+				},
+			}),
+		);
+	});
+
+	it("shows verification progress without stale failures or redundant preparation controls", async () => {
+		const routingModelId = `rt:strata/${preparation.artifactKey}`;
+		queryFns.listRuntimes.mockResolvedValue({ runtimes: [strataRuntime] });
+		queryFns.listRuntimeModels.mockResolvedValue({
+			models: [
+				{
+					runtimeId: "strata",
+					artifactKey: preparation.artifactKey,
+					routingModelId,
+					displayName: "Qwen",
+					state: "Downloaded",
+					verification: { running: true, verified: false, budgetSupported: false },
+					lastFailure: "Previous load failed.",
+				},
+			],
+			runtimes: [],
+			localPreparations: [{ ...preparation, prepared: true, registrations: 1 }],
+		});
+		renderWithProviders(<ModelManagement />, { withRouter: true });
+		expect((await screen.findAllByText("Prepared")).length).toBeGreaterThan(0);
+		expect(screen.getAllByText("Verifying…").length).toBeGreaterThan(0);
+		expect(screen.queryByText("Previous load failed.")).toBeNull();
+		expect(screen.queryByText("Use a local model with Strata")).toBeNull();
+	});
+
+	it("shows a real preparation phase and cancels that generation through its routing id", async () => {
+		const routingModelId = `rt:strata/${preparation.artifactKey}`;
+		queryFns.listRuntimes.mockResolvedValue({
+			runtimes: [{ ...strataRuntime, setup: { ...strataRuntime.setup, server: { phase: "Packing", routingModelId } } }],
+		});
+		queryFns.listRuntimeModels.mockResolvedValue({
+			models: [
+				{ runtimeId: "strata", artifactKey: preparation.artifactKey, routingModelId, displayName: "Qwen", state: "Downloading" },
+			],
+			runtimes: [],
+			localPreparations: [preparation],
+		});
+		mutationFns.cancelRuntimeModelDownload.mockResolvedValue({});
+		renderWithProviders(<ModelManagement />, { withRouter: true });
+		expect(await screen.findByText("Packing experts")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await waitFor(() =>
+			expect(mutationFns.cancelRuntimeModelDownload.mock.calls[0]?.[0]).toEqual({ body: { modelId: routingModelId } }),
+		);
+	});
+
+	it("sends the preparation receipt only after confirming the original and the affected files", async () => {
+		const modelName = "rt:llamacpp/local/qwen:ud";
+		const removalConfirmation = "d".repeat(64);
+		queryFns.listRuntimes.mockResolvedValue({ runtimes: [llamaRuntime, strataRuntime] });
+		queryFns.listLocalModels.mockResolvedValue({
+			items: [
+				{
+					modelName,
+					runtimeId: "llamacpp",
+					artifactKey: "local/qwen:ud",
+					kind: "Chat",
+					detectedKind: "Chat",
+					capabilities: ["completion"],
+				},
+			],
+		});
+		queryFns.listRuntimeModels.mockResolvedValue({
+			models: [],
+			runtimes: [],
+			localPreparations: [
+				{ ...preparation, prepared: true, registrations: 1, reclaimableBytes: preparation.derivedBytes, removalConfirmation },
+			],
+		});
+		renderWithProviders(<ModelManagement />, { withRouter: true });
+		await screen.findByRole("button", { name: "Reuse prepared files" });
+		fireEvent.click(screen.getByRole("button", { name: "Delete local/qwen:ud" }));
+		await waitFor(() =>
+			expect(confirmMock).toHaveBeenCalledWith(
+				expect.objectContaining({ description: expect.stringContaining("prepared Strata files") }),
+			),
+		);
+		await waitFor(() =>
+			expect(mutationFns.deleteLocalModel.mock.calls[0]?.[0]).toEqual({
+				path: { modelName },
+				query: { confirmedPreparation: removalConfirmation },
+			}),
+		);
 	});
 
 	// U10: before the runtimes listing answers, a row names its runtime and shows a loading state, never the raw id.
@@ -686,7 +823,7 @@ describe("ModelManagement", () => {
 
 	// C-9: a model the list does not offer has no details, kind or fit yet; its dialog shows only its launch options.
 	it("opens only the launch options of a model the list does not offer, and reads no details for it", async () => {
-		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [] });
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [], localPreparations: [] });
 		queryFns.getRuntimeModelOptions.mockResolvedValue({
 			modelId: vllmModel.routingModelId,
 			fields: [],
@@ -724,7 +861,7 @@ describe("ModelManagement", () => {
 		queryFns.listRuntimes.mockResolvedValue({
 			runtimes: [llamaRuntime, { ...vllmRuntime, setup: { state: "NotInstalled", install: { isRunning: false } } }],
 		});
-		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [] });
+		queryFns.listRuntimeModels.mockResolvedValue({ models: [vllmModel], runtimes: [], localPreparations: [] });
 
 		renderWithProviders(<ModelManagement />, { withRouter: true });
 
